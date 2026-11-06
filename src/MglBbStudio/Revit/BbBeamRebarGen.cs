@@ -486,6 +486,8 @@ namespace MglBb.RevitSide
         internal sealed class Outcome
         {
             public int Created, Deleted, Failed;
+            /// <summary>Өөрчлөгдөөгүй тул хөндөлгүй үлдээсэн хуучин арматур (<see cref="BbRebarKeep"/>).</summary>
+            public int Kept;
             public BbBeamRebar Plan;
             public readonly List<string> Notes = new List<string>();
         }
@@ -503,9 +505,8 @@ namespace MglBb.RevitSide
             foreach (FamilyInstance m in it.Members)
                 foreach (Rebar r in RebarsOf(doc, m))
                     if (replaceForeign || IsOwn(r)) del.Add(r.Id);
-            if (del.Count > 0) { doc.Delete(del); o.Deleted = del.Count; }
-
-            new Builder(doc, it, p, o).Run(o.Plan);
+            var keep = new BbRebarKeep(doc, it.Members.Cast<Element>().ToList(), del);
+            keep.Build(o, () => new Builder(doc, it, p, o).Run(o.Plan));
             return o;
         }
 
@@ -577,19 +578,22 @@ namespace MglBb.RevitSide
             bool whole = parts.Count == 1 && parts[0].Item3 == 0 && parts[0].Item4 == n;
             var o = new Outcome();
             List<ElementId> del = DeleteSet(doc, it, enabled, replaceForeign);
-            if (del.Count > 0) { doc.Delete(del); o.Deleted = del.Count; }
-            foreach (var pt in parts)
+            var keep = new BbRebarKeep(doc, it.Members.Cast<Element>().ToList(), del);
+            keep.Build(o, () =>
             {
-                BbBeamPreset p = presetFor(pt.Item3, pt.Item4);
-                BbBeamRebar plan = BbBeamRebarPlan.Plan(pt.Item2, p);
-                if (o.Plan == null) o.Plan = plan;
-                string where = whole ? "" : "алгасал " + (pt.Item3 + 1) + (pt.Item4 > 1 ? "…" + (pt.Item3 + pt.Item4) : "") + ": ";
-                o.Notes.AddRange(plan.Warnings.Select(w => where + w));
-                var g = new Builder(doc, it, p, new Outcome(), pt.Item1, whole ? null : Tag + " s" + pt.Item3 + "-" + (pt.Item3 + pt.Item4 - 1));
-                Outcome sub = g.Run(plan);
-                o.Created += sub.Created; o.Failed += sub.Failed;
-                o.Notes.AddRange(sub.Notes.Select(w => where + w));
-            }
+                foreach (var pt in parts)
+                {
+                    BbBeamPreset p = presetFor(pt.Item3, pt.Item4);
+                    BbBeamRebar plan = BbBeamRebarPlan.Plan(pt.Item2, p);
+                    if (o.Plan == null) o.Plan = plan;
+                    string where = whole ? "" : "алгасал " + (pt.Item3 + 1) + (pt.Item4 > 1 ? "…" + (pt.Item3 + pt.Item4) : "") + ": ";
+                    o.Notes.AddRange(plan.Warnings.Select(w => where + w));
+                    var g = new Builder(doc, it, p, new Outcome(), pt.Item1, whole ? null : Tag + " s" + pt.Item3 + "-" + (pt.Item3 + pt.Item4 - 1));
+                    Outcome sub = g.Run(plan);
+                    o.Created += sub.Created; o.Failed += sub.Failed;
+                    o.Notes.AddRange(sub.Notes.Select(w => where + w));
+                }
+            });
             return o;
         }
 

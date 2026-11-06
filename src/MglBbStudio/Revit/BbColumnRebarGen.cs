@@ -175,49 +175,51 @@ namespace MglBb.RevitSide
             var o = new BbBeamRebarGen.Outcome();
             BbColumnRebar plan = BbColumnRebarPlan.Plan(it.Input, p);
             o.Notes.AddRange(plan.Warnings);
-            List<ElementId> del = DeleteSet(doc, it, replaceForeign);
-            if (del.Count > 0) { doc.Delete(del); o.Deleted = del.Count; }
+            var keep = new BbRebarKeep(doc, new List<Element> { it.Column }, DeleteSet(doc, it, replaceForeign));
 
-            var bld = new BbRebarBuilder(doc, o, Partition(it));
-            BbFrame fr = it.Frame;
-            Func<double, double, double, XYZ> P = (x, y, z) => fr.World(it.X0 + Ft(x), it.Y0 + Ft(y), it.Z0 + Ft(z));
-            RebarBarType bt = bld.BarType(plan.D, "main");
-            if (bt != null)
-                foreach (BbColumnBar b in plan.Bars)
-                {
-                    List<XYZ> pts = b.Path.Select(q => P(q[0], q[1], q[2])).ToList();
-                    // Хавтгай: босоо + хэвтээ шилжилтийн чиг (тахир / хөл); бүрэн босоо бол R-ийн хавтгай (normal = U).
-                    XYZ norm = fr.U;
-                    for (int i = 1; i < pts.Count; i++)
-                    {
-                        XYZ d = pts[i] - pts[i - 1];
-                        XYZ h = new XYZ(d.X, d.Y, 0);
-                        if (h.GetLength() > Ft(1)) { norm = h.Normalize().CrossProduct(XYZ.BasisZ).Normalize(); break; }
-                    }
-                    bld.Create(RebarStyle.Standard, bt, null, null, it.Column, norm, BbRebarBuilder.Poly(pts), "ажлын Ø" + plan.D);
-                }
-
-            RebarBarType tt = bld.BarType(plan.TieD, "stirrup");
-            if (tt != null)
+            keep.Build(o, () =>
             {
-                RebarHookType h135 = bld.HookType(RebarStyle.StirrupTie, 135, "Seismic");
-                double ds = plan.TieD;
-                foreach (BbTieSet set in plan.Ties)
-                    foreach (BbTieShape sh in plan.Shapes)
+                var bld = new BbRebarBuilder(doc, o, Partition(it));
+                BbFrame fr = it.Frame;
+                Func<double, double, double, XYZ> P = (x, y, z) => fr.World(it.X0 + Ft(x), it.Y0 + Ft(y), it.Z0 + Ft(z));
+                RebarBarType bt = bld.BarType(plan.D, "main");
+                if (bt != null)
+                    foreach (BbColumnBar b in plan.Bars)
                     {
-                        double z = set.Z0;
-                        Rebar r;
-                        if (sh.Closed)
+                        List<XYZ> pts = b.Path.Select(q => P(q[0], q[1], q[2])).ToList();
+                        // Хавтгай: босоо + хэвтээ шилжилтийн чиг (тахир / хөл); бүрэн босоо бол R-ийн хавтгай (normal = U).
+                        XYZ norm = fr.U;
+                        for (int i = 1; i < pts.Count; i++)
                         {
-                            double x0 = sh.X0 + ds / 2, x1 = sh.X1 - ds / 2, y0 = sh.Y0 + ds / 2, y1 = sh.Y1 - ds / 2;
-                            r = bld.CreateLoop(tt, h135, it.Column, XYZ.BasisZ, TieLoop(P, x0, x1, y0, y1, z), ds, "хомут z=" + Math.Round(z));
+                            XYZ d = pts[i] - pts[i - 1];
+                            XYZ h = new XYZ(d.X, d.Y, 0);
+                            if (h.GetLength() > Ft(1)) { norm = h.Normalize().CrossProduct(XYZ.BasisZ).Normalize(); break; }
                         }
-                        else
-                            r = bld.CreateTie(tt, it.Column, XYZ.BasisZ,
-                                BbRebarBuilder.Poly(new[] { P(sh.X0, sh.Y0, z), P(sh.X1, sh.Y1, z) }), "C-хомут z=" + Math.Round(z));
-                        bld.Layout(r, set.Count, set.Spacing);
+                        bld.Create(RebarStyle.Standard, bt, null, null, it.Column, norm, BbRebarBuilder.Poly(pts), "ажлын Ø" + plan.D);
                     }
-            }
+
+                RebarBarType tt = bld.BarType(plan.TieD, "stirrup");
+                if (tt != null)
+                {
+                    RebarHookType h135 = bld.HookType(RebarStyle.StirrupTie, 135, "Seismic");
+                    double ds = plan.TieD;
+                    foreach (BbTieSet set in plan.Ties)
+                        foreach (BbTieShape sh in plan.Shapes)
+                        {
+                            double z = set.Z0;
+                            Rebar r;
+                            if (sh.Closed)
+                            {
+                                double x0 = sh.X0 + ds / 2, x1 = sh.X1 - ds / 2, y0 = sh.Y0 + ds / 2, y1 = sh.Y1 - ds / 2;
+                                r = bld.CreateLoop(tt, h135, it.Column, XYZ.BasisZ, TieLoop(P, x0, x1, y0, y1, z), ds, "хомут z=" + Math.Round(z));
+                            }
+                            else
+                                r = bld.CreateTie(tt, it.Column, XYZ.BasisZ,
+                                    BbRebarBuilder.Poly(new[] { P(sh.X0, sh.Y0, z), P(sh.X1, sh.Y1, z) }), "C-хомут z=" + Math.Round(z));
+                            bld.Layout(r, set.Count, set.Spacing);
+                        }
+                }
+            });
             return o;
         }
     }

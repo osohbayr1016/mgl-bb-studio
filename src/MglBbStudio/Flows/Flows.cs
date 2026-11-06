@@ -579,7 +579,9 @@ namespace MglBb.Generate
                                 : it.Slab != null ? BbPlates.CreateSlab(doc, it.Slab, std, opt, roles)
                                 : it.Frame != null ? BbFramePlan.Create(doc, it.Frame, std, opt, roles)
                                 : BbViews.CreateBeam(doc, it.Beam, std, opt);
-                            t.Commit();
+                            BbSwallowWarnings.LastErrors.Clear();
+                            if (t.Commit() != TransactionStatus.Committed)
+                                throw new InvalidOperationException("Харагдац үүсгэх буцаагдлаа: " + string.Join(" | ", BbSwallowWarnings.LastErrors.Take(3)));
                         }
                         g.Elevs += r.Elevations.Count + r.Plans.Count;
                         g.Secs += r.Sections.Count;
@@ -801,8 +803,9 @@ namespace MglBb.Annotate
             dlg.Note("Стандарт: " + src);
             if (!dlg.Show(uidoc.Application.MainWindowHandle)) return Result.Cancelled;
             std = FlowCommon.StandardFor(doc, book, optBox, out src);
-
             var rep = new BbAnnoReport();
+            if (!SpareForeign(doc, views, rep)) return Result.Cancelled;
+
             var sw = Stopwatch.StartNew();
             using (var tg = new TransactionGroup(doc, "MGL ББ: стандартаар тэмдэглэх"))
             {
@@ -829,6 +832,43 @@ namespace MglBb.Annotate
             lines.AddRange(rep.Notes.Take(8));
             FlowCommon.Summary(uidoc, "Стандартаар тэмдэглэх", "Тэмдэглэгээ дууслаа.", lines, rep.Issues);
             return Result.Succeeded;
+        }
+
+        /// <summary>
+        /// Дахин тэмдэглэхэд плагины өмнөх тэмдэглэгээ солигддог.  Түүнийг өөр хүн тавьсан / зассан харагдацыг анхдагчаар алгасна — солибол тэр хүний ажил
+        /// устаж, Synchronize-оор загвараас алга болно.  false = хэрэглэгч болив, эсвэл тэмдэглэх харагдац үлдсэнгүй.
+        /// </summary>
+        private static bool SpareForeign(Document doc, List<View> views, BbAnnoReport rep)
+        {
+            var foreign = new List<KeyValuePair<View, List<string>>>();
+            foreach (View v in views)
+            {
+                List<string> who = BbAnnoStore.ForeignHands(doc, v);
+                if (who.Count > 0) foreign.Add(new KeyValuePair<View, List<string>>(v, who));
+            }
+            if (foreign.Count == 0) return true;
+            var td = new TaskDialog("MGL ББ — Стандартаар тэмдэглэх")
+            {
+                MainIcon = TaskDialogIcon.TaskDialogIconWarning,
+                MainInstruction = foreign.Count + " харагдацын тэмдэглэгээг өөр хүн тавьсан / зассан",
+                MainContent = string.Join(Environment.NewLine, foreign.Take(10).Select(x => "«" + x.Key.Name + "»: " + string.Join(", ", x.Value))) +
+                    (foreign.Count > 10 ? Environment.NewLine + "… өөр " + (foreign.Count - 10) : "") + Environment.NewLine + Environment.NewLine +
+                    "Солибол тэдний засвар устаж, Synchronize хийсний дараа бүгдээс алга болно.",
+                AllowCancellation = true,
+                DefaultButton = TaskDialogResult.CommandLink1,
+            };
+            td.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Тэдгээр харагдацыг алгасах", "Бусдын ажил хэвээр үлдэнэ.");
+            td.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Бүгдийг нь солих", "Тэр хүнтэй ярилцсан бол.");
+            td.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Болих");
+            TaskDialogResult r = td.Show();
+            if (r == TaskDialogResult.CommandLink2) return true;
+            if (r != TaskDialogResult.CommandLink1) return false;
+            foreach (var x in foreign)
+            {
+                views.Remove(x.Key);
+                rep.Notes.Add("«" + x.Key.Name + "»: " + string.Join(", ", x.Value) + "-ийн ажил тул алгасав.");
+            }
+            return views.Count > 0;
         }
     }
 }

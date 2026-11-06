@@ -101,7 +101,7 @@ namespace MglBb.BeamRebar
                             made += o.Created; done++; failed += o.Failed;
                             List<string> mine = o.Notes.Distinct().ToList();
                             foreach (string n in mine) notes.Add(tag + ": " + n);
-                            return (o.Failed > 0 ? "✗ " : "✓ ") + tag + " — " + o.Created + " элемент" + (o.Failed > 0 ? ", " + o.Failed + " бүтсэнгүй" : "")
+                            return (o.Failed > 0 ? "✗ " : "✓ ") + tag + " — " + o.Created + " элемент" + (o.Kept > 0 ? ", өөрчлөгдөөгүй " + o.Kept + " хэвээр" : "") + (o.Failed > 0 ? ", " + o.Failed + " бүтсэнгүй" : "")
                                 + (mine.Count > 0 ? ", анхааруулга " + mine.Count : "");
                         }
                     },

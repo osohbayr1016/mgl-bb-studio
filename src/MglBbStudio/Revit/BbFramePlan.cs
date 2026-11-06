@@ -172,11 +172,13 @@ namespace MglBb.RevitSide
             {
                 t.Start();
                 FailureHandlingOptions fho = t.GetFailureHandlingOptions();
-                fho.SetFailuresPreprocessor(new BbSwallowWarnings());
+                var guard = new BbSwallowWarnings(view);
+                fho.SetFailuresPreprocessor(guard);
                 t.SetFailureHandlingOptions(fho);
                 int removed = BbAnnoStore.DeletePrevious(doc, view);
                 if (removed > 0) { doc.Regenerate(); rep.Replaced += removed; }
                 HashSet<long> before = BbAnnoStore.Owned(doc, view);
+                guard.Before = before;
 
                 // Харагдацад үнэхээр харагдаж буй гишүүд (загвар/шүүлтүүрээр нуусныг тэмдэглэхгүй) — OwnerViewId-гүй нэг цуглуулга.
                 var visible = new HashSet<long>(new FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType()
@@ -281,8 +283,10 @@ namespace MglBb.RevitSide
                 if (dims + tags > 0)
                 {
                     BbAnnoStore.Record(doc, view, before);
-                    t.Commit();
-                    rep.Views++;
+                    BbSwallowWarnings.LastErrors.Clear();
+                    TransactionStatus ts = t.Commit();
+                    if (ts == TransactionStatus.Committed) rep.Views++;
+                    else BbAnnotate.RolledBack(rep, mark, view, ts);
                 }
                 else t.RollBack();
             }

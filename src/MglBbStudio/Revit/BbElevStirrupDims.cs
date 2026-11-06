@@ -80,7 +80,8 @@ namespace MglBb.RevitSide
             return n;
         }
 
-        public static int Place(Document doc, View view, IList<RfElevContext> ctxs, BbMemberStandard ms, ElementId dimTypeId, BbAnnoReport rep, string mark)
+        /// <param name="foreign">Энэ ажиллагааны өмнө харагдацад байсан тэмдэглэгээ — бусдынх, хөндөхгүй (тэнхлэгийн гинж нэгтгэхэд ч).</param>
+        public static int Place(Document doc, View view, IList<RfElevContext> ctxs, BbMemberStandard ms, ElementId dimTypeId, BbAnnoReport rep, string mark, HashSet<long> foreign = null)
         {
             Created.Clear();
             Wanted.Clear();
@@ -239,7 +240,7 @@ namespace MglBb.RevitSide
             // Тэнхлэгийн гинж(үүд): гишүүн бүрийнхийг НЭГ гинж болгож, захын тулгуурт (эсвэл тулгуургүй бол дамнурууны төгсгөлд) хүртэл сунгана
             // (ТДН-1-9: «… | 7141»; ДДН-3: «550 | 7500 | 6500 | 7000 | 9500 | 9500 | 3026»).
             if (ms.ElevSpans && allGrids.Count >= 2)
-                ExtendGridChain(doc, view, f, s0, s1, ctxs.Where(c => !c.IsColumn).ToList(), allGrids, dimType, rep, mark, tol, ms.ElevGridChainToSupport);
+                ExtendGridChain(doc, view, f, s0, s1, ctxs.Where(c => !c.IsColumn).ToList(), allGrids, dimType, rep, mark, tol, ms.ElevGridChainToSupport, foreign);
             // Эсрэг чиглэлийн (огтлолоор харагдах) тулгуур дамнуурын өндөр — тулгуурын гадна талд босоо (ББ инженер 2026-10-23: хоёр талд;
             // ЖИШЭЭ 3 ТДН-1-5: «500» баруун нүүрээс ≈ 9 мм).
             double off = RfTol.PaperMmToModelFt(Math.Max(2, ms.ElevDimFirstPaperMm), scale);
@@ -413,9 +414,10 @@ namespace MglBb.RevitSide
         /// (ЖИШЭЭ 3 ТДН-1-9: «6500 | 6500 | 8500 | 7141»).  Шинийг ижил шугамд үүсгээд хуучныг устгана.
         /// </summary>
         private static void ExtendGridChain(Document doc, View view, BbFrame f, Support s0, Support s1, List<RfElevContext> beams,
-                                            SortedDictionary<double, Reference> allGrids, DimensionType dimType, BbAnnoReport rep, string mark, double tol, bool toSupport)
+                                            SortedDictionary<double, Reference> allGrids, DimensionType dimType, BbAnnoReport rep, string mark, double tol, bool toSupport, HashSet<long> foreign)
         {
             // Харагдацын тэнхлэг-л хэмжээсүүд (≥ 2 тэнхлэг).  Эхний—сүүлийн тэнхлэгийн НИЙТ урт (3+ тэнхлэгтэй үед) — хэвээр.
+            // Зөвхөн энэ ажиллагаанд тавьсныг нэгтгэнэ — хүний тавьсан тэнхлэгийн хэмжээсийг солиход тэр нь устаж Synchronize-оор бусдаас ч алга болно.
             var gridR = new Dictionary<long, double>();
             foreach (RfElevContext c in beams)
                 foreach (KeyValuePair<double, Element> g in c.Spans)
@@ -424,6 +426,7 @@ namespace MglBb.RevitSide
             foreach (Dimension d in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Dimension)).Cast<Dimension>().ToList())
             {
                 if (d.OwnerViewId != view.Id || !(d.Curve is Line)) continue;
+                if (foreign != null && foreign.Contains(d.Id.Value)) continue;
                 var ids = new List<long>();
                 try { foreach (Reference r in d.References) ids.Add(r.ElementId.Value); } catch { continue; }
                 if (ids.Count < 2 || !ids.All(id => doc.GetElement(new ElementId(id)) is Grid)) continue;

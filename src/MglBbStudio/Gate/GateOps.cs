@@ -361,6 +361,529 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "wsrace":
+                    {
+                        // Хоёр local-ийн уралдаан (зөвхөн ХУУЛБАР загвар дээр, загварыг central болгоно): B арматурт шошго тавиад SYNC ХИЙГЭЭГҮЙ байхад A тэр арматурыг
+                        // устгаад sync хийнэ, дараа нь B sync хийнэ — B-ийн шошго үлдэх үү.  Нэг Windows хэрэглэгч тул эзэмшил нэг нэртэй (шошго арматурыг borrow хийдэг эсэхийг тайлагнана).
+                        if (string.IsNullOrEmpty(doc.PathName) || !doc.PathName.Contains("ws-run")) { sb.AppendLine("зөвхөн ws-run хуулбар дээр"); break; }
+                        string root = Path.Combine(outDir, "wsrace");
+                        Directory.CreateDirectory(root);
+                        string central = Path.Combine(root, "central.rvt"), la = Path.Combine(root, "local_a.rvt"), lb = Path.Combine(root, "local_b.rvt");
+                        var relinquish = new SynchronizeWithCentralOptions { Comment = "gate wsrace" };
+                        relinquish.SetRelinquishOptions(new RelinquishOptions(true));
+                        ModelPath cp = ModelPathUtils.ConvertUserVisiblePathToModelPath(central);
+                        if (!string.Equals(doc.PathName, central, StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (!doc.IsWorkshared) doc.EnableWorksharing("Shared Levels and Grids", "Workset1");
+                            var so = new SaveAsOptions { OverwriteExistingFile = true };
+                            so.SetWorksharingOptions(new WorksharingSaveAsOptions { SaveAsCentral = true });
+                            doc.SaveAs(central, so);
+                            doc.SynchronizeWithCentral(new TransactWithCentralOptions(), relinquish);
+                        }
+                        foreach (string lp in new[] { la, lb })
+                        {
+                            if (File.Exists(lp)) File.Delete(lp);
+                            WorksharingUtils.CreateNewLocal(cp, ModelPathUtils.ConvertUserVisiblePathToModelPath(lp));
+                        }
+                        // Central ба local нэг сессэд зэрэг нээгдэхгүй — түр хоосон төслийг идэвхжүүлж central-ийг хаана.
+                        string stub = Path.Combine(root, "stub.rvt");
+                        Document stubDoc = app.Application.NewProjectDocument(UnitSystem.Metric);
+                        stubDoc.SaveAs(stub, new SaveAsOptions { OverwriteExistingFile = true });
+                        stubDoc.Close(false);
+                        app.OpenAndActivateDocument(stub);
+                        doc.Close(false);
+                        Document a = app.Application.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(la), new OpenOptions());
+                        Document b = app.Application.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(lb), new OpenOptions());
+                        sb.AppendLine("A workshared " + a.IsWorkshared + " · B workshared " + b.IsWorkshared + " · user " + app.Application.Username);
+
+                        // B: арматурт шошго (sync хийхгүй).
+                        ElementId tagB = ElementId.InvalidElementId, rebarId = ElementId.InvalidElementId;
+                        using (var t = new Transaction(b, "B tag"))
+                        {
+                            t.Start();
+                            ElementId tagType = b.GetDefaultFamilyTypeId(new ElementId(BuiltInCategory.OST_RebarTags));
+                            foreach (ViewSection v in new FilteredElementCollector(b).OfClass(typeof(ViewSection)).Cast<ViewSection>().Where(x => !x.IsTemplate))
+                            {
+                                foreach (Autodesk.Revit.DB.Structure.Rebar rb in new FilteredElementCollector(b, v.Id).OfCategory(BuiltInCategory.OST_Rebar).OfType<Autodesk.Revit.DB.Structure.Rebar>().Take(3))
+                                {
+                                    BoundingBoxXYZ bb = rb.get_BoundingBox(v);
+                                    XYZ at = bb != null ? (bb.Min + bb.Max) / 2 : v.Origin;
+                                    var refs = new List<Reference>();
+                                    try { refs.AddRange(rb.GetSubelements().Select(s => s.GetReference())); } catch { }
+                                    refs.Add(new Reference(rb));
+                                    foreach (Reference rf in refs)
+                                    {
+                                        try { tagB = IndependentTag.Create(b, tagType, v.Id, rf, true, TagOrientation.Horizontal, at).Id; rebarId = rb.Id; break; }
+                                        catch { }
+                                    }
+                                    if (tagB != ElementId.InvalidElementId) break;
+                                }
+                                if (tagB != ElementId.InvalidElementId) { sb.AppendLine("B tag " + tagB.Value + " on rebar " + rebarId.Value + " in «" + v.Name + "»"); break; }
+                            }
+                            t.Commit();
+                        }
+                        if (tagB == ElementId.InvalidElementId) { sb.AppendLine("шошго тавьж чадсангүй (арматургүй загвар)"); break; }
+                        sb.AppendLine("B: rebar checkout " + WorksharingUtils.GetCheckoutStatus(b, rebarId) + " (шошго арматурыг borrow хийх эсэх) · tag checkout " + WorksharingUtils.GetCheckoutStatus(b, tagB));
+
+                        // A-ийн dry-run нь B-ийн sync хийгээгүй шошгыг харах уу, A устгаад sync.
+                        var impact = BbDeleteImpact.Scan(a, new[] { new KeyValuePair<string, List<ElementId>>("rebar", new List<ElementId> { rebarId }) });
+                        sb.AppendLine("A dry-run annotations " + impact.Sum(x => x.Annotations) + " (B-ийн шошго үүнд тоологдох уу)");
+                        using (var t = new Transaction(a, "A delete rebar"))
+                        {
+                            t.Start();
+                            a.Delete(rebarId);
+                            t.Commit();
+                        }
+                        a.SynchronizeWithCentral(new TransactWithCentralOptions(), relinquish);
+                        sb.AppendLine("A synced · A has rebar " + (a.GetElement(rebarId) != null));
+
+                        // B sync.
+                        sb.AppendLine("B before sync: tag " + (b.GetElement(tagB) != null) + " rebar " + (b.GetElement(rebarId) != null));
+                        try
+                        {
+                            b.SynchronizeWithCentral(new TransactWithCentralOptions(), relinquish);
+                            sb.AppendLine("B synced");
+                        }
+                        catch (Exception ex) { sb.AppendLine("B sync threw: " + ex.GetType().Name + ": " + ex.Message); }
+                        sb.AppendLine("RESULT B after sync: tag " + (b.GetElement(tagB) != null ? "ALIVE" : "DELETED") + " rebar " + (b.GetElement(rebarId) != null ? "ALIVE" : "DELETED"));
+                        try { b.Close(false); } catch { }
+                        break;
+                    }
+                case "wsgen":
+                    {
+                        // Бүтэн уралдаан (зөвхөн ХУУЧБАР дээр; загварыг central болгоно): A жинхэнэ Generate-ээр арматур үүсгэж sync → B шошго тавьж SYNC ХИЙХГҮЙ → A өөрчлөлтгүй дахин үүсгэж sync → B sync.
+                        if (string.IsNullOrEmpty(doc.PathName) || !doc.PathName.Contains("ws-run")) { sb.AppendLine("зөвхөн ws-run хуулбар дээр"); break; }
+                        string root = Path.Combine(outDir, "wsgen" + DateTime.Now.ToString("HHmmss"));
+                        Directory.CreateDirectory(root);
+                        string central = Path.Combine(root, "central.rvt"), la = Path.Combine(root, "local_a.rvt"), lb = Path.Combine(root, "local_b.rvt"), stub = Path.Combine(root, "stub.rvt");
+                        var rel = new SynchronizeWithCentralOptions { Comment = "gate wsgen" };
+                        rel.SetRelinquishOptions(new RelinquishOptions(true));
+                        if (!doc.IsWorkshared) doc.EnableWorksharing("Shared Levels and Grids", "Workset1");
+                        var so = new SaveAsOptions { OverwriteExistingFile = true };
+                        so.SetWorksharingOptions(new WorksharingSaveAsOptions { SaveAsCentral = true });
+                        doc.SaveAs(central, so);
+                        doc.SynchronizeWithCentral(new TransactWithCentralOptions(), rel);
+                        ModelPath cp = ModelPathUtils.ConvertUserVisiblePathToModelPath(central);
+                        foreach (string lp in new[] { la, lb }) WorksharingUtils.CreateNewLocal(cp, ModelPathUtils.ConvertUserVisiblePathToModelPath(lp));
+                        Document sd = app.Application.NewProjectDocument(UnitSystem.Metric);
+                        sd.SaveAs(stub, new SaveAsOptions { OverwriteExistingFile = true });
+                        sd.Close(false);
+                        app.OpenAndActivateDocument(stub);
+                        doc.Close(false);
+                        Document a = app.Application.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(la), new OpenOptions());
+                        Document b = app.Application.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(lb), new OpenOptions());
+
+                        IEnumerable<FamilyInstance> bms = BbBeamRebarGen.AllBeams(a);
+                        if (kv.TryGetValue("mark", out string gm)) bms = bms.Where(x => BbGeom.Mark(x) == gm);
+                        BbBeamGenItem it = BbBeamRebarGen.Collect(a, bms).FirstOrDefault(x => x.Skip == null);
+                        if (it == null) { sb.AppendLine("үүсгэх гинж алга"); break; }
+                        var book = new BbRebarBook { ReplaceForeign = true };
+                        Func<HashSet<long>> ids = () => new HashSet<long>(it.Members.SelectMany(m => BbBeamRebarGen.RebarsOf(a, m)).Select(r => r.Id.Value));
+                        Action<string> gen = label =>
+                        {
+                            using (var t = new Transaction(a, "gate gen " + label))
+                            {
+                                FailureHandlingOptions fh = t.GetFailureHandlingOptions();
+                                fh.SetFailuresPreprocessor(new BbSwallowWarnings(keepAnnotations: true));
+                                t.SetFailureHandlingOptions(fh);
+                                t.Start();
+                                BbBeamRebarGen.Outcome o = BbBeamRebarGen.Generate(a, it, book, new List<string>());
+                                TransactionStatus ts = t.Commit();
+                                sb.AppendLine(label + ": created " + o.Created + " kept " + o.Kept + " deleted " + o.Deleted + " failed " + o.Failed + " " + ts);
+                            }
+                            a.SynchronizeWithCentral(new TransactWithCentralOptions(), rel);
+                        };
+                        sb.AppendLine("chain " + it.Key);
+                        gen("A run1");
+                        gen("A run2");
+                        gen("A run3");
+                        b.ReloadLatest(new ReloadLatestOptions());
+                        HashSet<long> bars = ids();
+
+                        ElementId tagB = ElementId.InvalidElementId, barB = ElementId.InvalidElementId;
+                        using (var t = new Transaction(b, "B tag"))
+                        {
+                            t.Start();
+                            ElementId tagType = b.GetDefaultFamilyTypeId(new ElementId(BuiltInCategory.OST_RebarTags));
+                            foreach (ViewSection v in new FilteredElementCollector(b).OfClass(typeof(ViewSection)).Cast<ViewSection>().Where(x => !x.IsTemplate))
+                            {
+                                foreach (Autodesk.Revit.DB.Structure.Rebar rb in new FilteredElementCollector(b, v.Id).OfCategory(BuiltInCategory.OST_Rebar).OfType<Autodesk.Revit.DB.Structure.Rebar>().Where(r => bars.Contains(r.Id.Value)))
+                                {
+                                    BoundingBoxXYZ bb = rb.get_BoundingBox(v);
+                                    XYZ at = bb != null ? (bb.Min + bb.Max) / 2 : v.Origin;
+                                    var refs = new List<Reference>();
+                                    try { refs.AddRange(rb.GetSubelements().Select(s => s.GetReference())); } catch { }
+                                    refs.Add(new Reference(rb));
+                                    foreach (Reference rf in refs)
+                                    {
+                                        try { tagB = IndependentTag.Create(b, tagType, v.Id, rf, true, TagOrientation.Horizontal, at).Id; barB = rb.Id; break; }
+                                        catch { }
+                                    }
+                                    if (tagB != ElementId.InvalidElementId) break;
+                                }
+                                if (tagB != ElementId.InvalidElementId) { sb.AppendLine("B unsynced tag " + tagB.Value + " on " + barB.Value + " in «" + v.Name + "»"); break; }
+                            }
+                            t.Commit();
+                        }
+                        if (tagB == ElementId.InvalidElementId) { sb.AppendLine("шошго тавьж чадсангүй"); break; }
+
+                        // Sync хийхэд шинэ элементийн Id өөрчлөгдөж болно — шошгыг Id-гаар биш, байрлал + холбоотой арматураар хайна.  Хяналт: ижил байрлалын TextNote-ийн Id.
+                        long viewB = b.GetElement(tagB).OwnerViewId.Value;
+                        XYZ headB = ((IndependentTag)b.GetElement(tagB)).TagHeadPosition;
+                        Func<Document, long, XYZ, int> tagsAt = (d, bar, head) => new FilteredElementCollector(d).OwnedByView(new ElementId(viewB)).OfClass(typeof(IndependentTag)).Cast<IndependentTag>()
+                            .Count(x => { try { return x.TagHeadPosition.DistanceTo(head) < BbGeom.Ft(1) && x.GetTaggedLocalElementIds().Any(i => i.Value == bar); } catch { return false; } });
+                        sb.AppendLine("B before: tags at spot " + tagsAt(b, barB.Value, headB));
+
+                        // Хоёр дахь шошго — энэ арматурыг A бодитоор устгана (устгалтын хувилбар, өмнөх wsrace-ийн дахин хэмжилт).
+                        ElementId barDel = ElementId.InvalidElementId, tagDel = ElementId.InvalidElementId, noteId = ElementId.InvalidElementId;
+                        XYZ headDel = null;
+                        using (var t = new Transaction(b, "B tag2"))
+                        {
+                            t.Start();
+                            View vb = b.GetElement(new ElementId(viewB)) as View;
+                            ElementId tagType = b.GetDefaultFamilyTypeId(new ElementId(BuiltInCategory.OST_RebarTags));
+                            foreach (Autodesk.Revit.DB.Structure.Rebar rb in new FilteredElementCollector(b, vb.Id).OfCategory(BuiltInCategory.OST_Rebar).OfType<Autodesk.Revit.DB.Structure.Rebar>().Where(r => bars.Contains(r.Id.Value) && r.Id != barB))
+                            {
+                                BoundingBoxXYZ bb = rb.get_BoundingBox(vb);
+                                XYZ at = bb != null ? (bb.Min + bb.Max) / 2 : vb.Origin;
+                                var refs = new List<Reference>();
+                                try { refs.AddRange(rb.GetSubelements().Select(s => s.GetReference())); } catch { }
+                                refs.Add(new Reference(rb));
+                                foreach (Reference rf in refs)
+                                {
+                                    try { tagDel = IndependentTag.Create(b, tagType, vb.Id, rf, true, TagOrientation.Horizontal, at).Id; barDel = rb.Id; break; }
+                                    catch { }
+                                }
+                                if (tagDel != ElementId.InvalidElementId) { headDel = ((IndependentTag)b.GetElement(tagDel)).TagHeadPosition; break; }
+                            }
+                            try { noteId = TextNote.Create(b, vb.Id, headB, "WSGEN-CONTROL", b.GetDefaultElementTypeId(ElementTypeGroup.TextNoteType)).Id; } catch (Exception ex) { sb.AppendLine("control note: " + ex.Message); }
+                            t.Commit();
+                        }
+                        sb.AppendLine("B tag2 " + tagDel.Value + " on " + barDel.Value + " · note " + noteId.Value);
+
+                        gen("A run4 (B-ийн шошго sync хийгдээгүй)");
+                        sb.AppendLine("A: rebar ids unchanged " + bars.SetEquals(ids()));
+                        if (barDel != ElementId.InvalidElementId)
+                        {
+                            using (var t = new Transaction(a, "A delete one"))
+                            {
+                                t.Start();
+                                a.Delete(barDel);
+                                t.Commit();
+                            }
+                            a.SynchronizeWithCentral(new TransactWithCentralOptions(), rel);
+                        }
+                        b.SynchronizeWithCentral(new TransactWithCentralOptions(), rel);
+                        TextNote noteAfter = new FilteredElementCollector(b).OwnedByView(new ElementId(viewB)).OfClass(typeof(TextNote)).Cast<TextNote>().FirstOrDefault(x => x.Text.Contains("WSGEN-CONTROL"));
+                        sb.AppendLine("CONTROL note id " + noteId.Value + " → " + (noteAfter?.Id.Value.ToString() ?? "gone") + (noteAfter != null && noteAfter.Id != noteId ? " (Id ӨӨРЧЛӨГДСӨН)" : ""));
+                        sb.AppendLine("RESULT unchanged bar: by id " + (b.GetElement(tagB) != null ? "ALIVE" : "gone") + " · by spot " + tagsAt(b, barB.Value, headB) + " · rebar " + (b.GetElement(barB) != null ? "ALIVE" : "DELETED"));
+                        if (headDel != null) sb.AppendLine("RESULT deleted bar: spot tags on it " + tagsAt(b, barDel.Value, headDel) + " · rebar " + (b.GetElement(barDel) != null ? "ALIVE" : "DELETED") + " · any tag at spot " + new FilteredElementCollector(b).OwnedByView(new ElementId(viewB)).OfClass(typeof(IndependentTag)).Cast<IndependentTag>().Count(x => { try { return x.TagHeadPosition.DistanceTo(headDel) < BbGeom.Ft(1); } catch { return false; } }));
+                        a.ReloadLatest(new ReloadLatestOptions());
+                        sb.AppendLine("RESULT A after reload: unchanged bar tags at spot " + tagsAt(a, barB.Value, headB));
+                        try { b.Close(false); } catch { }
+                        try { a.Close(false); } catch { }
+                        break;
+                    }
+                case "rebarkeep":
+                    {
+                        // Дахин үүсгэхэд өөрчлөгдөөгүй арматур хэвээр үү: mark= гинж — 1) үүсгэнэ, 2) шошго тавьж дахин үүсгэнэ, 3) нэг ширхгийг 50 мм зөөж дахин үүсгэнэ.  БУЦААНА.
+                        string mk = kv.TryGetValue("mark", out string mk8) ? mk8 : "";
+                        BbBeamGenItem it = BbBeamRebarGen.Collect(doc, BbBeamRebarGen.AllBeams(doc).Where(b => BbGeom.Mark(b) == mk)).FirstOrDefault(x => x.Skip == null);
+                        if (it == null) { sb.AppendLine("no chain " + mk); break; }
+                        var book = new BbRebarBook { ReplaceForeign = true };
+                        BbRebarKeep.Debug = new List<string>();
+                        Func<HashSet<long>> ids = () => new HashSet<long>(it.Members.SelectMany(m => BbBeamRebarGen.RebarsOf(doc, m)).Select(r => r.Id.Value));
+                        Func<string, BbBeamRebarGen.Outcome> gen = label =>
+                        {
+                            BbBeamRebarGen.Outcome o;
+                            using (var t = new Transaction(doc, "gate keep " + label))
+                            {
+                                FailureHandlingOptions fh = t.GetFailureHandlingOptions();
+                                fh.SetFailuresPreprocessor(new BbSwallowWarnings(keepAnnotations: true));
+                                t.SetFailureHandlingOptions(fh);
+                                t.Start();
+                                var sw = System.Diagnostics.Stopwatch.StartNew();
+                                // Цонхны урсгал шиг ажиллуулах бүрт шинээр уншина (reuse=1 — нэг оролтыг давтах).
+                                BbBeamGenItem cur = kv.ContainsKey("reuse") ? it : BbBeamRebarGen.Collect(doc, BbBeamRebarGen.AllBeams(doc).Where(b => BbGeom.Mark(b) == mk)).FirstOrDefault(x => x.Skip == null) ?? it;
+                                o = BbBeamRebarGen.Generate(doc, cur, kv.ContainsKey("reuse") ? book : new BbRebarBook { ReplaceForeign = true }, new List<string>());
+                                BbSwallowWarnings.LastErrors.Clear();
+                                TransactionStatus ts = t.Commit();
+                                sb.AppendLine(label + ": created " + o.Created + " kept " + o.Kept + " deleted " + o.Deleted + " failed " + o.Failed + " commit " + ts + " " + sw.ElapsedMilliseconds + " ms · rebars now " + ids().Count);
+                                foreach (string d in BbRebarKeep.Debug.Take(12)) sb.AppendLine("    " + d);
+                                BbRebarKeep.Debug.Clear();
+                            }
+                            return o;
+                        };
+                        using (var g = new TransactionGroup(doc, "gate rebarkeep"))
+                        {
+                            g.Start();
+                            sb.AppendLine("chain " + it.Key + " before " + ids().Count + " (own " + it.Own + ", foreign " + it.Foreign + ")");
+                            gen("run1 (анхны солих)");
+                            HashSet<long> a1 = ids();
+                            ElementId tagKept = ElementId.InvalidElementId, tagMoved = ElementId.InvalidElementId, barKept = ElementId.InvalidElementId, barMoved = ElementId.InvalidElementId;
+                            using (var t = new Transaction(doc, "gate tags"))
+                            {
+                                t.Start();
+                                ElementId tagType = doc.GetDefaultFamilyTypeId(new ElementId(BuiltInCategory.OST_RebarTags));
+                                foreach (ViewSection v in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>().Where(x => !x.IsTemplate && x.Name.Contains(mk)))
+                                {
+                                    foreach (Autodesk.Revit.DB.Structure.Rebar rb in new FilteredElementCollector(doc, v.Id).OfCategory(BuiltInCategory.OST_Rebar).OfType<Autodesk.Revit.DB.Structure.Rebar>().Where(r => a1.Contains(r.Id.Value)))
+                                    {
+                                        if (rb.Id == barKept || rb.Id == barMoved) continue;
+                                        BoundingBoxXYZ bb = rb.get_BoundingBox(v);
+                                        XYZ at = bb != null ? (bb.Min + bb.Max) / 2 : v.Origin;
+                                        var refs = new List<Reference>();
+                                        try { refs.AddRange(rb.GetSubelements().Select(s => s.GetReference())); } catch { }
+                                        refs.Add(new Reference(rb));
+                                        ElementId made = ElementId.InvalidElementId;
+                                        foreach (Reference rf in refs)
+                                        {
+                                            try { made = IndependentTag.Create(doc, tagType, v.Id, rf, true, TagOrientation.Horizontal, at).Id; break; }
+                                            catch { }
+                                        }
+                                        if (made == ElementId.InvalidElementId) continue;
+                                        if (tagKept == ElementId.InvalidElementId) { tagKept = made; barKept = rb.Id; }
+                                        else { tagMoved = made; barMoved = rb.Id; break; }
+                                    }
+                                    if (tagMoved != ElementId.InvalidElementId) break;
+                                }
+                                t.Commit();
+                            }
+                            Func<ElementId, string> st = id => id == ElementId.InvalidElementId ? "n/a" : doc.GetElement(id) != null ? "ALIVE" : "DELETED";
+                            sb.AppendLine("tags " + tagKept.Value + " on " + barKept.Value + " · " + tagMoved.Value + " on " + barMoved.Value);
+                            gen("run2 (ижил)");
+                            HashSet<long> a2 = ids();
+                            sb.AppendLine("RESULT unchanged: same rebar ids " + a1.SetEquals(a2) + " · tags " + st(tagKept) + " " + st(tagMoved));
+                            gen("run2b (дахин ижил)");
+                            a2 = ids();
+                            if (barMoved != ElementId.InvalidElementId)
+                            {
+                                using (var t = new Transaction(doc, "gate move"))
+                                {
+                                    t.Start();
+                                    ElementTransformUtils.MoveElement(doc, barMoved, new XYZ(0, 0, BbGeom.Ft(50)));
+                                    t.Commit();
+                                }
+                                gen("run3 (нэгийг зөөсөн)");
+                                HashSet<long> a3 = ids();
+                                sb.AppendLine("RESULT changed: replaced " + a2.Count(x => !a3.Contains(x)) + " of " + a2.Count + " · tag on other bar " + st(tagKept) + " · tag on moved bar " + st(tagMoved));
+                            }
+                            g.RollBack();
+                        }
+                        break;
+                    }
+                case "colkeep":
+                    {
+                        // Багана: нэг гишүүнийг хоёр удаа үүсгэж, хоёр дахь нь юу ч солихгүй эсэх.  БУЦААНА.
+                        string mk = kv.TryGetValue("mark", out string mk7) ? mk7 : "";
+                        var cols = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralColumns).WhereElementIsNotElementType().OfType<FamilyInstance>().Where(c => BbGeom.Mark(c) == mk).ToList();
+                        BbColumnGenItem it = BbColumnRebarGen.Collect(doc, cols).FirstOrDefault(x => x.Skip == null);
+                        if (it == null) { sb.AppendLine("no column " + mk); break; }
+                        var book = new BbRebarBook { ReplaceForeign = true };
+                        BbColumnPreset p = BbColumnRebarGen.PresetFor(book, it, null);
+                        using (var g = new TransactionGroup(doc, "gate colkeep"))
+                        {
+                            g.Start();
+                            HashSet<long> before = null;
+                            BbRebarKeep.Debug = new List<string>();
+                            for (int i = 1; i <= 3; i++)
+                            {
+                                using (var t = new Transaction(doc, "gate col " + i))
+                                {
+                                    FailureHandlingOptions fh = t.GetFailureHandlingOptions();
+                                    fh.SetFailuresPreprocessor(new BbSwallowWarnings(keepAnnotations: true));
+                                    t.SetFailureHandlingOptions(fh);
+                                    t.Start();
+                                    BbColumnGenItem cur = kv.ContainsKey("reuse") ? it : BbColumnRebarGen.Collect(doc, cols).FirstOrDefault(x => x.Skip == null) ?? it;
+                                    BbBeamRebarGen.Outcome o = BbColumnRebarGen.Generate(doc, cur, BbColumnRebarGen.PresetFor(kv.ContainsKey("reuse") ? book : new BbRebarBook { ReplaceForeign = true }, cur, null), true);
+                                    TransactionStatus ts = t.Commit();
+                                    var now = new HashSet<long>(BbBeamRebarGen.RebarsOf(doc, it.Column).Select(r => r.Id.Value));
+                                    sb.AppendLine("run" + i + " created " + o.Created + " kept " + o.Kept + " deleted " + o.Deleted + " failed " + o.Failed + " " + ts + " rebars " + now.Count + (before != null ? " · same ids " + before.SetEquals(now) : ""));
+                                    before = now;
+                                    foreach (string d in BbRebarKeep.Debug.Where(x => !x.StartsWith("old ")).Take(4)) sb.AppendLine("    " + d);
+                                    foreach (string d in BbRebarKeep.Debug.Where(x => x.StartsWith("old ")).Take(3)) sb.AppendLine("    " + d);
+                                    BbRebarKeep.Debug.Clear();
+                                }
+                            }
+                            g.RollBack();
+                        }
+                        break;
+                    }
+                case "wsreload":
+                    {
+                        // wsrace-ийн central дээр: B шошго тавьж SYNC ХИЙНЭ, A хараахан reload хийгээгүй — A-ийн шалгалт (хуучин: Scan; шинэ: ReloadFirst + Scan) түүнийг харах уу.
+                        string root = Path.Combine(outDir, "wsrace");
+                        string lb = Path.Combine(root, "local_b.rvt");
+                        Document a = app.Application.Documents.Cast<Document>().FirstOrDefault(d => d.Title.StartsWith("local_a", StringComparison.OrdinalIgnoreCase));
+                        if (a == null) { sb.AppendLine("local_a нээлттэй биш"); break; }
+                        Document b = app.Application.OpenDocumentFile(ModelPathUtils.ConvertUserVisiblePathToModelPath(lb), new OpenOptions());
+                        var rel = new SynchronizeWithCentralOptions { Comment = "gate wsreload" };
+                        rel.SetRelinquishOptions(new RelinquishOptions(true));
+                        ElementId tagB = ElementId.InvalidElementId, rebarId = ElementId.InvalidElementId;
+                        using (var t = new Transaction(b, "B tag"))
+                        {
+                            t.Start();
+                            ElementId tagType = b.GetDefaultFamilyTypeId(new ElementId(BuiltInCategory.OST_RebarTags));
+                            foreach (ViewSection v in new FilteredElementCollector(b).OfClass(typeof(ViewSection)).Cast<ViewSection>().Where(x => !x.IsTemplate))
+                            {
+                                foreach (Autodesk.Revit.DB.Structure.Rebar rb in new FilteredElementCollector(b, v.Id).OfCategory(BuiltInCategory.OST_Rebar).OfType<Autodesk.Revit.DB.Structure.Rebar>().Take(3))
+                                {
+                                    BoundingBoxXYZ bb = rb.get_BoundingBox(v);
+                                    XYZ at = bb != null ? (bb.Min + bb.Max) / 2 : v.Origin;
+                                    var refs = new List<Reference>();
+                                    try { refs.AddRange(rb.GetSubelements().Select(s => s.GetReference())); } catch { }
+                                    refs.Add(new Reference(rb));
+                                    foreach (Reference rf in refs)
+                                    {
+                                        try { tagB = IndependentTag.Create(b, tagType, v.Id, rf, true, TagOrientation.Horizontal, at).Id; rebarId = rb.Id; break; }
+                                        catch { }
+                                    }
+                                    if (tagB != ElementId.InvalidElementId) break;
+                                }
+                                if (tagB != ElementId.InvalidElementId) break;
+                            }
+                            t.Commit();
+                        }
+                        b.SynchronizeWithCentral(new TransactWithCentralOptions(), rel);
+                        var set = new[] { new KeyValuePair<string, List<ElementId>>("rebar", new List<ElementId> { rebarId }) };
+                        Element keepRef = a.GetElement(rebarId);
+                        sb.AppendLine("B tag " + tagB.Value + " synced · A sees tag before reload " + (a.GetElement(tagB) != null) + " · stale scan " + BbDeleteImpact.Scan(a, set).Sum(x => x.Annotations));
+                        string err = BbDeleteImpact.ReloadFirst(a);
+                        sb.AppendLine("reload error " + (err ?? "-") + " · A sees tag " + (a.GetElement(tagB) != null) + " · scan after reload " + BbDeleteImpact.Scan(a, set).Sum(x => x.Annotations) + " · element ref still valid " + (keepRef != null && keepRef.IsValidObject));
+                        List<BbDeleteImpact.Hit> hs = BbDeleteImpact.Scan(a, set);
+                        sb.AppendLine("others seen " + string.Join(",", hs.SelectMany(h => h.Others)) + " (нэг нэртэй тул хоосон байх ёстой)");
+                        View gv = a.GetElement(a.GetElement(tagB).OwnerViewId) as View;
+                        sb.AppendLine("ForeignHands self " + BbAnnoStore.ForeignHands(a, gv).Count);
+                        try { b.Close(false); } catch { }
+                        break;
+                    }
+                case "hostkeep":
+                    {
+                        // «Хост засах» (бодит транзакц, бодит preprocessor): тэмдэглэгээ хэд алга болох вэ.  БУЦААНА.  mark= хүрээ.
+                        string mk = kv.TryGetValue("mark", out string mk9) ? mk9 : "";
+                        var scope = mk.Length == 0 ? new List<Element>() : new FilteredElementCollector(doc).WherePasses(new ElementMulticategoryFilter(new List<BuiltInCategory>
+                            { BuiltInCategory.OST_StructuralFraming, BuiltInCategory.OST_StructuralColumns })).WhereElementIsNotElementType().Where(e => BbGeom.Mark(e) == mk).ToList();
+                        List<BbHostFix> fixes = BbRebarHost.Find(doc, scope, out int chk9, out int unclear9);
+                        sb.AppendLine("checked " + chk9 + " fixes " + fixes.Count + " unclear " + unclear9);
+                        Func<HashSet<long>> annos = () => new HashSet<long>(new FilteredElementCollector(doc).WherePasses(new LogicalOrFilter(new List<ElementFilter> { new ElementClassFilter(typeof(Dimension)), new ElementClassFilter(typeof(IndependentTag)), new ElementClassFilter(typeof(MultiReferenceAnnotation)) })).ToElementIds().Select(x => x.Value));
+                        HashSet<long> a0 = annos();
+                        using (var g = new TransactionGroup(doc, "gate hostkeep"))
+                        {
+                            g.Start();
+                            var errs = new List<string>();
+                            TransactionStatus ts;
+                            using (var t = new Transaction(doc, "gate host"))
+                            {
+                                t.Start();
+                                MglBb.Flows.FlowCommon.Swallow(t);
+                                BbRebarHost.Apply(doc, fixes, LoadStd(kv, outDir), errs, out int sh, out int hd);
+                                BbSwallowWarnings.LastErrors.Clear();
+                                ts = t.Commit();
+                                sb.AppendLine("commit " + ts + " shown " + sh + " hidden " + hd + " errors " + errs.Count);
+                            }
+                            HashSet<long> a1 = annos();
+                            sb.AppendLine("RESULT annotations " + a0.Count + " → " + a1.Count + " · lost " + a0.Count(x => !a1.Contains(x)));
+                            foreach (string e in BbSwallowWarnings.LastErrors.Take(8)) sb.AppendLine("  failure " + e);
+                            g.RollBack();
+                        }
+                        break;
+                    }
+                case "annokeep":
+                    {
+                        // Бусдын тэмдэглэгээ дахин тэмдэглэхэд амьд үлдэх үү: view= харагдацыг хуулбарлаж плагинаар тэмдэглээд, ГАРААР тэнхлэгийн хэмжээс /
+                        // шошго / MRA нэмж, дахин тэмдэглэнэ.  БҮГДИЙГ буцаана.
+                        BbStandard std = LoadStd(kv, outDir);
+                        string vname = kv.TryGetValue("view", out string vnk) ? vnk : "";
+                        var src = new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>().FirstOrDefault(x => x.Name == vname);
+                        if (src == null) { sb.AppendLine("no view"); break; }
+                        using (var g = new TransactionGroup(doc, "gate annokeep"))
+                        {
+                            g.Start();
+                            ViewSection dup;
+                            using (var t = new Transaction(doc, "gate dup"))
+                            {
+                                t.Start();
+                                dup = doc.GetElement(src.Duplicate(ViewDuplicateOption.Duplicate)) as ViewSection;
+                                dup.Name = vname + " (keep " + DateTime.Now.ToString("HHmmss") + ")";
+                                t.Commit();
+                            }
+                            BbViewSample smp = BbLearner.Classify(doc, dup);
+                            if (smp == null) { sb.AppendLine("ангилагдсангүй"); g.RollBack(); break; }
+                            BbMemberStandard ms9 = std.For(smp.Kind);
+                            var rep1 = new BbAnnoReport();
+                            BbAnnotate.Elevation(doc, dup, BbAnnotate.ElevationHosts(doc, dup, smp), ms9, rep1, smp.Mark);
+                            sb.AppendLine("run1 " + Counts(doc, dup) + " registered " + BbAnnoStore.Read(dup).Count);
+
+                            ElementId handDim = ElementId.InvalidElementId, handTag = ElementId.InvalidElementId, handMra = ElementId.InvalidElementId;
+                            BbFrame f9 = BbFrame.Of(dup);
+                            using (var t = new Transaction(doc, "gate hand annotations"))
+                            {
+                                t.Start();
+                                var grids = new FilteredElementCollector(doc, dup.Id).OfClass(typeof(Grid)).Cast<Grid>().OrderBy(x => f9.Local(x.Curve.GetEndPoint(0)).X).ToList();
+                                sb.AppendLine("grids " + grids.Count);
+                                if (grids.Count >= 2)
+                                {
+                                    try
+                                    {
+                                        double r0 = f9.Local(grids[0].Curve.GetEndPoint(0)).X, r1 = f9.Local(grids[1].Curve.GetEndPoint(0)).X;
+                                        BoundingBoxXYZ cb = dup.CropBox;
+                                        double u = f9.Local(cb.Transform.OfPoint((cb.Min + cb.Max) / 2)).Y;
+                                        var ra = new ReferenceArray();
+                                        ra.Append(new Reference(grids[0]));
+                                        ra.Append(new Reference(grids[1]));
+                                        handDim = doc.Create.NewDimension(dup, Line.CreateBound(f9.World(r0, u, 0), f9.World(r1, u, 0)), ra).Id;
+                                    }
+                                    catch (Exception ex) { sb.AppendLine("hand dim: " + ex.Message); }
+                                }
+                                ElementId tagType = doc.GetDefaultFamilyTypeId(new ElementId(BuiltInCategory.OST_RebarTags));
+                                foreach (Autodesk.Revit.DB.Structure.Rebar rb in new FilteredElementCollector(doc, dup.Id).OfCategory(BuiltInCategory.OST_Rebar).OfType<Autodesk.Revit.DB.Structure.Rebar>())
+                                {
+                                    BoundingBoxXYZ bb = rb.get_BoundingBox(dup);
+                                    XYZ at = bb != null ? (bb.Min + bb.Max) / 2 : dup.Origin;
+                                    var refs = new List<Reference>();
+                                    try { refs.AddRange(rb.GetSubelements().Select(s => s.GetReference())); } catch { }
+                                    refs.Add(new Reference(rb));
+                                    foreach (Reference rf in refs)
+                                    {
+                                        try { handTag = IndependentTag.Create(doc, tagType, dup.Id, rf, true, TagOrientation.Horizontal, at).Id; break; }
+                                        catch { }
+                                    }
+                                    if (handTag != ElementId.InvalidElementId) break;
+                                }
+                                MultiReferenceAnnotation mra0 = new FilteredElementCollector(doc, dup.Id).OfClass(typeof(MultiReferenceAnnotation)).Cast<MultiReferenceAnnotation>().FirstOrDefault();
+                                if (mra0 != null && doc.GetElement(mra0.DimensionId) is Dimension md && md.Curve is Line ml && doc.GetElement(mra0.TagId) is IndependentTag mt)
+                                {
+                                    try
+                                    {
+                                        var ids = new HashSet<ElementId>();
+                                        foreach (Reference rf in md.References) ids.Add(rf.ElementId);
+                                        XYZ shift = dup.UpDirection * -2.0;
+                                        var mo = new MultiReferenceAnnotationOptions(doc.GetElement(mra0.GetTypeId()) as MultiReferenceAnnotationType)
+                                        {
+                                            TagHeadPosition = mt.TagHeadPosition + shift,
+                                            DimensionLineOrigin = ml.Origin + shift,
+                                            DimensionLineDirection = ml.Direction,
+                                            DimensionPlaneNormal = dup.ViewDirection,
+                                        };
+                                        mo.SetElementsToDimension(ids.ToList());
+                                        handMra = MultiReferenceAnnotation.Create(doc, dup.Id, mo).Id;
+                                    }
+                                    catch (Exception ex) { sb.AppendLine("hand mra: " + ex.Message); }
+                                }
+                                t.Commit();
+                            }
+                            Func<ElementId, string> alive = id => id == ElementId.InvalidElementId ? "n/a" : doc.GetElement(id) != null ? "ALIVE" : "DELETED";
+                            sb.AppendLine("hand placed: dim " + handDim.Value + " tag " + handTag.Value + " mra " + handMra.Value + " · " + Counts(doc, dup));
+                            var rep2 = new BbAnnoReport();
+                            BbAnnotate.Elevation(doc, dup, BbAnnotate.ElevationHosts(doc, dup, smp), ms9, rep2, smp.Mark);
+                            sb.AppendLine("run2 " + Counts(doc, dup) + " replaced " + rep2.Replaced + " registered " + BbAnnoStore.Read(dup).Count);
+                            sb.AppendLine("RESULT hand dim " + alive(handDim) + " · hand tag " + alive(handTag) + " · hand mra " + alive(handMra));
+                            foreach (BbIssue i in rep2.Issues.Take(10)) sb.AppendLine("  issue " + i.Problem);
+                            foreach (string n in rep2.Notes.Take(10)) sb.AppendLine("  note " + n);
+                            g.RollBack();
+                        }
+                        break;
+                    }
                 case "dupanno":
                     {
                         // Инженерийн харагдацыг (тэмдэглэгээгүй) хуулбарлаж плагинаар тэмдэглээд хоёуланг нь BbElevDump-аар — «сурах → харьцуулах» давталт.

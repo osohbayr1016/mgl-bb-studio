@@ -58,7 +58,12 @@ namespace MglBb.HostFix
                 t.Start();
                 FlowCommon.Swallow(t);
                 done = BbRebarHost.Apply(doc, chosen, std, errors, out shown, out hidden);
-                t.Commit();
+                BbSwallowWarnings.LastErrors.Clear();
+                if (t.Commit() != TransactionStatus.Committed)
+                {
+                    TaskDialog.Show(Title, "Хост засах буцаагдлаа — Revit-ийн алдааг шийдвэл хэмжээс, шошго устах байсан.  Загвар өөрчлөгдөөгүй." + Environment.NewLine + string.Join(Environment.NewLine, BbSwallowWarnings.LastErrors.Take(5)));
+                    return Result.Failed;
+                }
             }
             var lines = chosen.GroupBy(f => BbRebarHost.Describe(f.To)).Select(g => "→ " + g.Key + ": " + g.Count() + " арматур").ToList();
             if (shown + hidden > 0) lines.Add("Дэлгээс: " + shown + " арматур харуулав, " + hidden + " нуув.");

@@ -302,11 +302,13 @@ namespace MglBb.RevitSide
             {
                 t.Start();
                 FailureHandlingOptions fho = t.GetFailureHandlingOptions();
-                fho.SetFailuresPreprocessor(new BbSwallowWarnings());
+                var guard = new BbSwallowWarnings(view);
+                fho.SetFailuresPreprocessor(guard);
                 t.SetFailureHandlingOptions(fho);
                 int removed = BbAnnoStore.DeletePrevious(doc, view);
                 if (removed > 0) { doc.Regenerate(); rep.Replaced += removed; }
                 HashSet<long> before = BbAnnoStore.Owned(doc, view);
+                guard.Before = before;
                 int made = 0;
                 if (hideForeign && (role == RoleRebar || role == RoleCutRebar)) HideForeignSlabBars(doc, view);
                 if (role == RoleRebar || role == RoleSlabBottom || role == RoleSlabTop) made += MiddlePresentation(doc, view, hosts, neighbourMiddle);
@@ -339,8 +341,10 @@ namespace MglBb.RevitSide
                 if (made > 0)
                 {
                     BbAnnoStore.Record(doc, view, before);
-                    t.Commit();
-                    rep.Views++;
+                    BbSwallowWarnings.LastErrors.Clear();
+                    TransactionStatus ts = t.Commit();
+                    if (ts == TransactionStatus.Committed) rep.Views++;
+                    else BbAnnotate.RolledBack(rep, mark, view, ts);
                 }
                 // Шинэ тэмдэглэгээ үүсээгүй бол өмнөхийг ч устгахгүй (буруу ангилал/хоосон үр дүн хэрэглэгчийн зургийг арилгахгүй).
                 else t.RollBack();

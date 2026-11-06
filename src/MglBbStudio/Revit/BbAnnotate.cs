@@ -122,12 +122,14 @@ namespace MglBb.RevitSide
             {
                 t.Start();
                 FailureHandlingOptions fho = t.GetFailureHandlingOptions();
-                fho.SetFailuresPreprocessor(new BbSwallowWarnings());
+                var guard = new BbSwallowWarnings(view);
+                fho.SetFailuresPreprocessor(guard);
                 t.SetFailureHandlingOptions(fho);
                 // Өмнөх ажиллагааны тэмдэглэгээ (энэ plugin-ийн бүртгэлээр) — давхардахгүй.
                 int removed = BbAnnoStore.DeletePrevious(doc, view);
                 if (removed > 0) { doc.Regenerate(); rep.Replaced += removed; }
                 HashSet<long> before = BbAnnoStore.Owned(doc, view);
+                guard.Before = before;
                 bool any = false;
                 var done = new List<RfElevContext>();
                 var plans = new Dictionary<RfElevContext, RfElevPlan>();
@@ -161,7 +163,7 @@ namespace MglBb.RevitSide
                     if (r.Created.Count > 0) any = true;
                 }
                 // Хомутын эгнээнд бүс хоорондын / баганын нүүрээс хомут хүртэлх хэмжээс — гинжийн БҮХ гишүүнээр нэг удаа (гишүүн хоорондын баганад ч).
-                if (any) rep.ElevSpans += BbElevStirrupDims.Place(doc, view, done, ms, ui.DimTypeId, rep, mark);
+                if (any) rep.ElevSpans += BbElevStirrupDims.Place(doc, view, done, ms, ui.DimTypeId, rep, mark, before);
                 // Дээд үеийн гинж (дамнурууны төгсгөл | тэнхлэг | дээд ажлын арматурын таслах цэг) — давхцлын эгнээнээс нэг алхам дээш.
                 Element mainHost = done.Where(c => !c.IsColumn).OrderByDescending(c => c.Input.Stirrups.Count).Select(c => c.Host).FirstOrDefault();
                 if (any && mainHost != null) rep.ElevSpans += BbElevTopChain.Place(doc, view, done, mainHost, ms, ui.DimTypeId, rep, mark, plans);
@@ -180,8 +182,7 @@ namespace MglBb.RevitSide
                             rep.Issues.Add(Issue(mark, view, BbSeverity.Warning, "Revit " + BbSwallowWarnings.LastErrors.Count + " хэмжээсийг хүчингүй лавлагаатай гэж засав/хасав: " + string.Join(" | ", BbSwallowWarnings.LastErrors.Take(3)),
                                 "Тэр хэмжээсийг гараар шалгах.", "elev-resolved"));
                     }
-                    else rep.Issues.Add(Issue(mark, view, BbSeverity.Error, "Тэмдэглэгээ Revit-ийн алдаагаар буцаагдсан (" + ts + "): " + string.Join(" | ", BbSwallowWarnings.LastErrors.Take(5)),
-                        "Алдааны элементийг шалгах.", "elev-rollback"));
+                    else RolledBack(rep, mark, view, ts);
                 }
                 // Шинэ тэмдэглэгээ үүсээгүй бол өмнөхийг ч устгахгүй (буруу ангилал/хоосон үр дүн хэрэглэгчийн зургийг арилгахгүй).
                 else t.RollBack();
@@ -352,27 +353,43 @@ namespace MglBb.RevitSide
             return all.FirstOrDefault()?.Id ?? ElementId.InvalidElementId;
         }
 
+        /// <summary>Тэмдэглэх transaction буцаагдсан — өмнөх байдал хэвээр, бусдын тэмдэглэгээ хөндөгдөөгүй.</summary>
+        internal static void RolledBack(BbAnnoReport rep, string mark, View view, TransactionStatus ts)
+        {
+            rep.Issues.Add(Issue(mark, view, BbSeverity.Error, "Тэмдэглэгээ Revit-ийн алдаагаар буцаагдсан (" + ts + "): " + string.Join(" | ", BbSwallowWarnings.LastErrors.Take(5)),
+                "Харагдац өмнөх байдлаараа үлдлээ, байсан хэмжээс, шошго устаагүй.  Алдааны элементийг шалгаад дахин ажиллуулах.", "anno-rollback"));
+        }
+
         private static BbIssue Issue(string mark, View view, BbSeverity sev, string problem, string proposal, string code)
         {
             return new BbIssue { Tool = "Тэмдэглэх", Severity = sev, Member = mark, View = view?.Name ?? "", ViewId = view?.Id.Value ?? -1, Problem = problem, Proposal = proposal, Key = "anno|" + mark + "|" + (view?.Name ?? "") + "|" + code };
         }
     }
 
-    /// <summary>Анхааруулгыг чимээгүй устгана (тэмдэглэгээ үүсгэхэд Revit-ийн «давхцсан» г.м.).  Алдааг хөндөхгүй.</summary>
+    /// <summary>
+    /// Анхааруулгыг чимээгүй устгана (тэмдэглэгээ үүсгэхэд Revit-ийн «давхцсан» г.м.).  Алдааг <see cref="BbFailurePolicy"/>-ийн дүрмээр: Revit-ийн шийдэл
+    /// бусдын хэмжээс / шошго / MRA-г устгах бол шийдэхгүй, transaction-ийг БУЦААНА — тэр устгалт Synchronize-оор бусдад очдог.
+    /// </summary>
     internal sealed class BbSwallowWarnings : IFailuresPreprocessor
     {
         /// <summary>Сүүлийн transaction-ийн АЛДАА (анхааруулга биш) — commit буцаагдсан шалтгааныг тайлагнахад.</summary>
         [ThreadStatic] public static List<string> LastErrorsStore;
         public static List<string> LastErrors { get { return LastErrorsStore ?? (LastErrorsStore = new List<string>()); } }
 
-        /// <summary>
-        /// true = алдааны шийдэл хэмжээс / шошго / MRA-г устгах бол шийдэхгүй, transaction-ийг БУЦААНА (арматур үүсгэх: хүний тэмдэглэгээ
-        /// чимээгүй устаад Synchronize-оор бусдаас алга болдог байв).  Тэмдэглэх хэрэгсэлд false — өөрийн хэмжээсийг засах/хасах нь хэвийн.
-        /// </summary>
-        private readonly bool _keepAnnotations;
+        private readonly BbFailureMode _mode;
+        private readonly View _view;
 
-        public BbSwallowWarnings() { }
-        public BbSwallowWarnings(bool keepAnnotations) { _keepAnnotations = keepAnnotations; }
+        /// <summary>Тэмдэглэх ажиллагааны өмнө харагдацад байсан тэмдэглэгээ — эдгээрээс бусад нь энэ ажиллагаанд шинээр үүссэн.  Commit-ийн өмнө онооно.</summary>
+        public HashSet<long> Before;
+
+        /// <summary>Бүх тэмдэглэгээг бусдынх гэж хамгаална (харагдац, хуудас, хост г.м. тэмдэглэгээ үүсгэдэггүй хэрэгсэл).</summary>
+        public BbSwallowWarnings() { _mode = BbFailureMode.Protect; }
+
+        /// <summary>true = арматур үүсгэх (<see cref="BbFailureMode.KeepAnnotations"/>); false = gate-ийн хамгаалалтгүй харьцуулалт.</summary>
+        public BbSwallowWarnings(bool keepAnnotations) { _mode = keepAnnotations ? BbFailureMode.KeepAnnotations : BbFailureMode.Legacy; }
+
+        /// <summary>Тэмдэглэх ажиллагаа: энэ харагдацад шинээр тавьсан хэмжээсийг (ЖИШЭЭ 3 ТДН-1-5: налуу тулгуурын хүчингүй лавлагаа) Revit засаж / хасаж болно.</summary>
+        public BbSwallowWarnings(View view) { _mode = BbFailureMode.Protect; _view = view; }
 
         public FailureProcessingResult PreprocessFailures(FailuresAccessor fa)
         {
@@ -381,9 +398,7 @@ namespace MglBb.RevitSide
             {
                 if (m.GetSeverity() == FailureSeverity.Warning) { fa.DeleteWarning(m); continue; }
                 try { LastErrors.Add(m.GetDescriptionText() + " [" + string.Join(",", m.GetFailingElementIds().Select(x => x.Value)) + "]"); } catch { }
-                if (_keepAnnotations && HitsAnnotation(fa.GetDocument(), m)) return FailureProcessingResult.ProceedWithRollBack;
-                // Хэмжээсийн лавлагаа хүчингүй (ЖИШЭЭ 3 ТДН-1-5: налуу тулгуур) — Revit-ийн шийдлээр тэр хэмжээсийг л засах/устгах; бүх тэмдэглэгээ
-                // буцаагдахгүй.
+                if (MustRollBack(fa.GetDocument(), m)) return FailureProcessingResult.ProceedWithRollBack;
                 if (m.GetSeverity() == FailureSeverity.Error && m.HasResolutions())
                 {
                     try { fa.ResolveFailure(m); resolved = true; } catch { }
@@ -392,18 +407,28 @@ namespace MglBb.RevitSide
             return resolved ? FailureProcessingResult.ProceedWithCommit : FailureProcessingResult.Continue;
         }
 
-        static bool HitsAnnotation(Document doc, FailureMessageAccessor m)
+        private bool MustRollBack(Document doc, FailureMessageAccessor m)
         {
             try
             {
-                foreach (ElementId id in m.GetFailingElementIds())
-                {
-                    Element e = doc.GetElement(id);
-                    if (e is Dimension || e is IndependentTag || e is MultiReferenceAnnotation) return true;
-                }
+                bool deletes = m.HasResolutions() && m.GetCurrentResolutionType() == FailureResolutionType.DeleteElements;
+                return BbFailurePolicy.MustRollBack(_mode, Facts(doc, m.GetFailingElementIds()), Facts(doc, m.GetAdditionalElementIds()), deletes);
             }
-            catch { }
-            return false;
+            catch { return _mode != BbFailureMode.Legacy; }   // тодорхойлж чадахгүй бол устгахгүй тал руу
+        }
+
+        private List<BbFailureElement> Facts(Document doc, ICollection<ElementId> ids)
+        {
+            var res = new List<BbFailureElement>();
+            foreach (ElementId id in ids)
+            {
+                Element e = doc.GetElement(id);
+                if (e == null) continue;
+                bool anno = e is Dimension || e is IndependentTag || e is MultiReferenceAnnotation;
+                bool own = anno && _view != null && Before != null && e.OwnerViewId == _view.Id && !Before.Contains(id.Value);
+                res.Add(new BbFailureElement(anno, own));
+            }
+            return res;
         }
     }
 }

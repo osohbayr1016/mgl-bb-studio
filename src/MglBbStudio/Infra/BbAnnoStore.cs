@@ -98,7 +98,7 @@ namespace MglBb.RevitSide
             // (огтлолын RfSectionService.DeleteWouldTakeForeign-тай ижил дүрэм).
             var ours = new HashSet<long>(mine.Select(i => i.Value));
             foreach (ElementId id in mine)
-                if (doc.GetElement(id) is MultiReferenceAnnotation mra) ours.Add(mra.DimensionId.Value);   // MRA-ийн дотоод хэмжээс хамт устна
+                if (doc.GetElement(id) is MultiReferenceAnnotation mra) { ours.Add(mra.DimensionId.Value); ours.Add(mra.TagId.Value); }   // MRA-ийн дотоод хэмжээс, шошго хамт устна
             int n = 0;
             foreach (ElementId id in mine)
             {
@@ -124,7 +124,10 @@ namespace MglBb.RevitSide
             catch { return true; }
         }
 
-        /// <summary>Харагдацын одоогийн өмчлөлийн тэмдэглэгээний элементүүд (хэмжээс, шошго, MRA, бичвэр).</summary>
+        /// <summary>
+        /// Харагдацын одоогийн өмчлөлийн тэмдэглэгээний элементүүд (хэмжээс, шошго, MRA, бичвэр) — НУУГДСАНЫГ ч оруулна (OwnedByView): харагдах элементээр
+        /// авбал ажиллагааны өмнө нуугдсан хүний шошго дараа нь харагдахад «шинээр үүссэн» гэж бүртгэгдээд дараагийн удаа устдаг.
+        /// </summary>
         public static HashSet<long> Owned(Document doc, View view)
         {
             var res = new HashSet<long>();
@@ -135,8 +138,33 @@ namespace MglBb.RevitSide
                 new ElementClassFilter(typeof(MultiReferenceAnnotation)),
                 new ElementClassFilter(typeof(TextNote)),
             });
-            foreach (ElementId id in new FilteredElementCollector(doc, view.Id).WherePasses(filter).ToElementIds()) res.Add(id.Value);
+            foreach (ElementId id in new FilteredElementCollector(doc).OwnedByView(view.Id).WherePasses(filter).ToElementIds()) res.Add(id.Value);
             return res;
+        }
+
+        /// <summary>
+        /// Энэ харагдацад плагины бүртгэлтэй (дахин тэмдэглэхэд солигдох) тэмдэглэгээг өөр хүн тавьсан / сүүлд зассан бол тэдний нэрс.  Workshared биш бол хоосон.
+        /// <paramref name="me"/> зөвхөн gate-д (өөр хэрэглэгчийг дуурайх).
+        /// </summary>
+        public static List<string> ForeignHands(Document doc, View view, string me = null)
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!doc.IsWorkshared || view == null) return names.ToList();
+            me = me ?? doc.Application.Username;
+            IEnumerable<string> uids = Read(view).Concat(RevitMcpAddin.Reinforcement.RfSectionStore.Read(view).Sets.SelectMany(s => s.Ids));
+            foreach (string uid in uids.Distinct())
+            {
+                try
+                {
+                    Element e = doc.GetElement(uid);
+                    if (e == null || e.OwnerViewId != view.Id) continue;
+                    WorksharingTooltipInfo info = WorksharingUtils.GetWorksharingTooltipInfo(doc, e.Id);
+                    foreach (string who in new[] { info.Creator, info.LastChangedBy })
+                        if (!string.IsNullOrWhiteSpace(who) && !MglBb.Core.BbDeleteLog.SameUser(who, me)) names.Add(who.Trim());
+                }
+                catch { }
+            }
+            return names.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
         }
 
         /// <summary>Нээлттэй Transaction дотор: <paramref name="before"/>-оос хойш шинээр үүссэнийг бүртгэнэ.  Workshared + өөр хүн эзэмшсэн бол бичихгүй.</summary>

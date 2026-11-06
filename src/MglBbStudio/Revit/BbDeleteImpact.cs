@@ -17,6 +17,8 @@ namespace MglBb.RevitSide
             public string Key;
             public int Annotations;
             public readonly HashSet<string> Views = new HashSet<string>(StringComparer.Ordinal);
+            /// <summary>Эдгээр тэмдэглэгээг тавьсан / сүүлд зассан өөр хүмүүс (workshared).</summary>
+            public readonly HashSet<string> Others = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -77,6 +79,16 @@ namespace MglBb.RevitSide
                 h.Annotations++;
                 View v = doc.GetElement(e.OwnerViewId) as View;
                 if (v != null) h.Views.Add(v.Name);
+                if (doc.IsWorkshared)
+                {
+                    try
+                    {
+                        WorksharingTooltipInfo info = WorksharingUtils.GetWorksharingTooltipInfo(doc, e.Id);
+                        foreach (string who in new[] { info.Creator, info.LastChangedBy })
+                            if (!string.IsNullOrWhiteSpace(who) && !MglBb.Core.BbDeleteLog.SameUser(who, doc.Application.Username)) h.Others.Add(who.Trim());
+                    }
+                    catch (Exception) { }
+                }
             }
             return h;
         }
@@ -88,26 +100,68 @@ namespace MglBb.RevitSide
         public static HashSet<string> Confirm(Document doc, string title, IEnumerable<KeyValuePair<string, List<ElementId>>> sets)
         {
             var skip = new HashSet<string>(StringComparer.Ordinal);
+            string reloadError = ReloadFirst(doc);
+            // Reload-ийн ДАРАА л устгах жагсаалтыг авна (sets нь залхуу).
+            List<KeyValuePair<string, List<ElementId>>> list;
             List<Hit> hits;
-            try { hits = Scan(doc, sets); }
-            catch (Exception) { return skip; }      // шалгалт унасан ч үүсгэлтийг саатуулахгүй (өмнөх зан төлөв)
-            if (hits.Count == 0) return skip;
+            try { list = sets.ToList(); hits = Scan(doc, list); }
+            catch (Exception ex)
+            {
+                // Шалгаж чадаагүй бол устгахгүй: хэний шошго устахыг мэдэхгүйгээр үргэлжлүүлбэл Synchronize-оор бусдаас алга болно.
+                Autodesk.Revit.UI.TaskDialog.Show(title, "Хамт устах шошго, хэмжээсийг шалгаж чадсангүй — арматур үүсгэсэнгүй." + Environment.NewLine + ex.Message);
+                return null;
+            }
+            int bars = list.Sum(s => s.Value?.Count ?? 0);
+            if (bars == 0) return skip;
+            // Workshared: хэмжсэн (gate wsrace) — шошго арматурыг borrow хийдэггүй тул өөр хүний SYNC ХИЙГЭЭГҮЙ шошгыг энд харах боломжгүй, тэр хүн sync хийхэд чимээгүй устдаг.
+            string unsynced = !doc.IsWorkshared ? "" : Environment.NewLine + Environment.NewLine +
+                "⚠ Өөр хүний Synchronize хийгээгүй шошго, хэмжээс энд тоологдоогүй — өөрчлөгдсөн арматур дээрх нь тэр хүн sync хийхэд анхааруулгагүй устана.  Энэ арматур дээр ажиллаж буй хүмүүсээр эхлээд sync хийлгэнэ үү." +
+                (reloadError != null ? Environment.NewLine + "⚠ Reload Latest бүтсэнгүй (" + reloadError + ") — бусдын sync хийсэн ажил ч тоологдоогүй байж болно." : "");
+            if (hits.Count == 0)
+            {
+                if (!doc.IsWorkshared) return skip;
+                var ask = new Autodesk.Revit.UI.TaskDialog(title)
+                {
+                    MainIcon = Autodesk.Revit.UI.TaskDialogIcon.TaskDialogIconWarning,
+                    MainInstruction = bars + " арматурыг шинэчилнэ",
+                    MainContent = "Өөрчлөгдөөгүй арматур хэвээр үлдэнэ, өөрчлөгдсөн нь л солигдоно.  Загварт одоо харагдах шошго, хэмжээс хамт устахгүй." + unsynced,
+                    AllowCancellation = true,
+                };
+                ask.AddCommandLink(Autodesk.Revit.UI.TaskDialogCommandLinkId.CommandLink1, "Үргэлжлүүлэх");
+                ask.AddCommandLink(Autodesk.Revit.UI.TaskDialogCommandLinkId.CommandLink2, "Болих");
+                return ask.Show() == Autodesk.Revit.UI.TaskDialogResult.CommandLink1 ? skip : null;
+            }
 
+            List<string> others = hits.SelectMany(h => h.Others).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
             var td = new Autodesk.Revit.UI.TaskDialog(title)
             {
                 MainIcon = Autodesk.Revit.UI.TaskDialogIcon.TaskDialogIconWarning,
-                MainInstruction = hits.Sum(h => h.Annotations) + " шошго / хэмжээс хамт устна",
-                MainContent = "Дахин үүсгэхэд хуучин арматур устах бөгөөд Revit түүнд холбогдсон шошго, хэмжээсийг (аль ч харагдацад, хэний ч тавьсан) хамт устгана.  " +
-                    "Хамтын загварт Synchronize хийсний дараа бусдаас ч алга болно." + Environment.NewLine + Environment.NewLine + Describe(hits, 10),
+                MainInstruction = "Хамгийн ихдээ " + hits.Sum(h => h.Annotations) + " шошго / хэмжээс хамт устаж болзошгүй",
+                MainContent = "Өөрчлөгдөөгүй арматур хэвээр үлдэж шошго нь хөндөгдөхгүй.  Өөрчлөгдсөн арматур солигдоход Revit түүнд холбогдсон шошго, хэмжээсийг (аль ч харагдацад, хэний ч тавьсан) хамт устгана — " +
+                    "доорх тоо бүх арматур өөрчлөгдсөн гэж үзсэн тоо.  Хамтын загварт Synchronize хийсний дараа бусдаас ч алга болно." + Environment.NewLine + Environment.NewLine + Describe(hits, 10) +
+                    (others.Count > 0 ? Environment.NewLine + Environment.NewLine + "⚠ Үүнд өөр хүний ажил орсон: " + string.Join(", ", others) + "." : "") + unsynced,
                 AllowCancellation = true,
+                // Бусдын ажил устах бол анхдагч нь алгасах.
+                DefaultButton = others.Count > 0 ? Autodesk.Revit.UI.TaskDialogResult.CommandLink2 : Autodesk.Revit.UI.TaskDialogResult.CommandLink1,
             };
-            td.AddCommandLink(Autodesk.Revit.UI.TaskDialogCommandLinkId.CommandLink1, "Устгаад үүсгэх");
+            td.AddCommandLink(Autodesk.Revit.UI.TaskDialogCommandLinkId.CommandLink1, "Өөрчлөгдсөнийг солих");
             td.AddCommandLink(Autodesk.Revit.UI.TaskDialogCommandLinkId.CommandLink2, "Тэдгээрийг алгасах", "Тэмдэглэгээ устахгүй гишүүдийг л үүсгэнэ.");
             td.AddCommandLink(Autodesk.Revit.UI.TaskDialogCommandLinkId.CommandLink3, "Болих");
             Autodesk.Revit.UI.TaskDialogResult r = td.Show();
             if (r == Autodesk.Revit.UI.TaskDialogResult.CommandLink1) return skip;
             if (r == Autodesk.Revit.UI.TaskDialogResult.CommandLink2) { foreach (Hit h in hits) skip.Add(h.Key); return skip; }
             return null;
+        }
+
+        /// <summary>
+        /// Workshared: шалгахын өмнө Reload Latest — эс бөгөөс бусдын аль хэдийн sync хийсэн шошго энэ файлд хараахан ирээгүй тул тоологдохгүй, арматурыг устгаж sync
+        /// хийхэд central-аас устдаг.  Амжилттай / workshared биш бол null, эс бөгөөс алдаа.
+        /// </summary>
+        internal static string ReloadFirst(Document doc)
+        {
+            if (!doc.IsWorkshared) return null;
+            try { doc.ReloadLatest(new ReloadLatestOptions()); return null; }
+            catch (Exception ex) { return (ex.Message ?? "").Split('\n')[0].Trim(); }
         }
 
         /// <summary>Хэрэглэгчид харуулах товч жагсаалт.</summary>
