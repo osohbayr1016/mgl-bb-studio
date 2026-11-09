@@ -30,7 +30,7 @@ namespace MglBb.Gate
         {
             string p = kv.TryGetValue("std", out string sp) ? sp : Path.Combine(outDir, "standard-learned.json");
             // Жинхэнэ ачаалалттай адил (BbStore) — компанийн тогтмол дүрэм давхарлана.
-            return BbCompanyRules.Apply(File.Exists(p) ? BbStandard.Load(p) : new BbStandard());
+            return MglBb.Infra.BbStore.Golden(BbCompanyRules.Apply(File.Exists(p) ? BbStandard.Load(p) : new BbStandard()));
         }
 
         public static string Run(UIApplication app, Document doc, string op, string rest, string outDir)
@@ -1177,6 +1177,78 @@ namespace MglBb.Gate
                         IList<Element> hosts = BbGeom.ChainHostsInView(doc, v, smp.Host);
                         sb.AppendLine("host " + smp.Host.Id.Value + " hosts " + string.Join(",", hosts.Select(h => h.Id.Value)));
                         sb.Append(BbBarChain.Diagnose(doc, v, hosts));
+                        break;
+                    }
+                case "schedlib":
+                    sb.AppendLine(BbScheduleLibrary.Build(app.Application, doc, (kv.TryGetValue("marks", out string slm) ? slm : "ДН-1-1,Б-1").Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToList()));
+                    break;
+                case "mratypes":
+                    {
+                        foreach (MultiReferenceAnnotationType t in new FilteredElementCollector(doc).OfClass(typeof(MultiReferenceAnnotationType)).Cast<MultiReferenceAnnotationType>())
+                        {
+                            string tag = "", dim = "";
+                            try { tag = doc.GetElement(t.TagTypeId)?.Name ?? ""; } catch { }
+                            try { dim = doc.GetElement(t.DimensionStyleId)?.Name ?? ""; } catch { }
+                            bool show = false;
+                            try { show = t.ShowDimensionText; } catch { }
+                            sb.AppendLine("MRA «" + t.Name + "» tag «" + tag + "» dim «" + dim + "» show " + show);
+                        }
+                        foreach (ViewSchedule vs in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().Where(v => !v.IsTemplate && v.Name.Contains("ББ.")).Take(15))
+                            sb.AppendLine("SCHED «" + vs.Name + "»");
+                        break;
+                    }
+                case "imgname":
+                    {
+                        // Нэрээр (харагдац) эсвэл «#дугаар»-аар (хуудас) зураг экспорт — «out=» хавтас руу «<file>.png» нэрээр хуулна.
+                        string dst = kv.TryGetValue("out", out string od) ? od : outDir;
+                        Directory.CreateDirectory(dst);
+                        foreach (string item in (kv.TryGetValue("items", out string its) ? its : "").Split('|'))
+                        {
+                            string[] pr = item.Split(new[] { '=' }, 2);
+                            if (pr.Length != 2) continue;
+                            string file = pr[0].Trim(), want = pr[1].Trim();
+                            View v = want.StartsWith("#")
+                                ? new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().FirstOrDefault(s => s.SheetNumber == want.Substring(1))
+                                : new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => !x.IsTemplate && x.Name == want);
+                            if (v == null) { sb.AppendLine(file + ": алга «" + want + "»"); continue; }
+                            string got = ExportImage(doc, v, outDir);
+                            string src = Directory.GetFiles(Path.Combine(outDir, "img"), got + "*.png").OrderByDescending(File.GetLastWriteTime).FirstOrDefault();
+                            if (src == null) { sb.AppendLine(file + ": экспорт " + got); continue; }
+                            File.Copy(src, Path.Combine(dst, file + ".png"), true);
+                            sb.AppendLine(file + ": " + v.Name + " → ok");
+                        }
+                        break;
+                    }
+                case "sheetdump":
+                    {
+                        // Хуудасны (дугаарын эхлэлээр) title block-оос viewport, түүврийн байрлал — мм, баруун/дээд ирмэгээс.
+                        string like = kv.TryGetValue("like", out string lk9) ? lk9 : "5-";
+                        int lim = kv.TryGetValue("limit", out string lm9) ? int.Parse(lm9) : 6;
+                        double mm = 304.8;
+                        foreach (ViewSheet sh in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>()
+                                     .Where(s => s.SheetNumber.StartsWith(like, StringComparison.Ordinal)).OrderBy(s => s.SheetNumber, StringComparer.Ordinal).Take(lim))
+                        {
+                            BoundingBoxXYZ tb = null;
+                            foreach (Element e in new FilteredElementCollector(doc, sh.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType())
+                            { tb = e.get_BoundingBox(sh); if (tb != null) break; }
+                            if (tb == null) continue;
+                            Func<BoundingBoxXYZ, string> R = b => "L" + ((b.Min.X - tb.Min.X) * mm).ToString("0") + " R" + ((tb.Max.X - b.Max.X) * mm).ToString("0") +
+                                " T" + ((tb.Max.Y - b.Max.Y) * mm).ToString("0") + " B" + ((b.Min.Y - tb.Min.Y) * mm).ToString("0") + " w" + ((b.Max.X - b.Min.X) * mm).ToString("0") + " h" + ((b.Max.Y - b.Min.Y) * mm).ToString("0");
+                            sb.AppendLine("SHEET «" + sh.SheetNumber + " " + sh.Name + "» tb " + ((tb.Max.X - tb.Min.X) * mm).ToString("0") + "×" + ((tb.Max.Y - tb.Min.Y) * mm).ToString("0"));
+                            foreach (ElementId id in sh.GetAllViewports())
+                                if (doc.GetElement(id) is Viewport vp && doc.GetElement(vp.ViewId) is View v)
+                                {
+                                    BbSheets.Rect c = BbSheets.Content(doc, vp, v);
+                                    var bb = new BoundingBoxXYZ { Min = new XYZ(c.X0, c.Y0, 0), Max = new XYZ(c.X1, c.Y1, 0) };
+                                    sb.AppendLine("  VP «" + v.Name + "» 1:" + v.Scale + " " + R(bb) + " type «" + doc.GetElement(vp.GetTypeId())?.Name + "»");
+                                }
+                            foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+                            {
+                                if (si.IsTitleblockRevisionSchedule) continue;
+                                BoundingBoxXYZ b = si.get_BoundingBox(sh);
+                                if (b != null) sb.AppendLine("  SCH «" + doc.GetElement(si.ScheduleId)?.Name + "» " + R(b));
+                            }
+                        }
                         break;
                     }
                 case "sheet":

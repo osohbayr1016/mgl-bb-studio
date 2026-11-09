@@ -96,13 +96,33 @@ namespace MglBb.Core
         }
 
         /// <summary>
-        /// Шаардлагатай анкерлах урт lan = α·l0,an·As,cal/As,ef (8.3.22): α — суналт 1.0, шахалт 0.75; ≥ 0.3·l0,an, ≥ 15d, ≥ 200 мм.
+        /// Г1.000-1Г «Барилгын нэг маягийн бүтээц» Дэвтэр 1, хүснэгт 2.13 (БД 52-105-10): анкерлах урт l0,an / d — бетоны анги В15, В20, В25, В30,
+        /// В35, В40, В45–60.  [ган][0 = суналт, 1 = шахалт][анги].  Хэрэглэгч 2026-11-09: «Анкерын уртыг альбомоор ав».
+        /// </summary>
+        static readonly double[][][] AlbumAnchor =
+        {
+            new[] { new double[] { 48, 40, 34, 31, 28, 26, 24 }, new double[] { 36, 30, 26, 23, 21, 19, 18 } },   // A240
+            new[] { new double[] { 47, 39, 34, 31, 27, 25, 24 }, new double[] { 35, 29, 26, 23, 20, 19, 18 } },   // A400
+            new[] { new double[] { 58, 48, 41, 38, 33, 31, 29 }, new double[] { 44, 36, 31, 29, 25, 23, 22 } },   // A500
+        };
+
+        /// <summary>Албомын хүснэгтийн l0,an (мм): d = 36…40 бол ×1.11 (тайлбар).</summary>
+        public static double AlbumAnchorage(int d, BbSteel s, string concrete, bool tension = true)
+        {
+            int cls = ClassNumber(concrete);
+            int col = cls <= 15 ? 0 : cls <= 20 ? 1 : cls <= 25 ? 2 : cls <= 30 ? 3 : cls <= 35 ? 4 : cls <= 40 ? 5 : 6;
+            if (cls == 0) throw new ArgumentException("Бетоны анги танигдсангүй: " + concrete);
+            double k = AlbumAnchor[(int)s][tension ? 0 : 1][col];
+            return k * d * (d >= 36 ? 1.11 : 1.0);
+        }
+
+        /// <summary>
+        /// Шаардлагатай анкерлах урт lan = l0,an·As,cal/As,ef — l0,an албомын хүснэгт 2.13-аас (суналт / шахалт); ≥ 0.3·l0,an, ≥ 15d, ≥ 200 мм (2.6.3).
         /// </summary>
         public static double Anchorage(int d, BbSteel s, string concrete, bool tension = true, double asRatio = 1)
         {
-            double l0 = BasicAnchorage(d, s, concrete);
-            double a = tension ? 1.0 : 0.75;
-            return CeilTo(Math.Max(Math.Max(a * l0 * asRatio, 0.3 * l0), Math.Max(15 * d, 200)), Round);
+            double l0 = AlbumAnchorage(d, s, concrete, tension);
+            return CeilTo(Math.Max(Math.Max(l0 * asRatio, 0.3 * l0), Math.Max(15 * d, 200)), Round);
         }
 
         /// <summary>

@@ -686,7 +686,7 @@ namespace MglBb.Generate
         /// <summary>
         /// Гишүүний түүврийг (цувралын жишээнээс хувилж) хуудасны баруун талд; багтахгүй бол тусдаа «… ТҮҮВЭР» хуудас (буцаана).  Нээлттэй Transaction дотор.
         /// </summary>
-        private static ViewSheet PlaceSchedules(Document doc, string mark, BbMemberKind kind, ViewSheet sheet, BbStandard std,
+        internal static ViewSheet PlaceSchedules(Document doc, string mark, BbMemberKind kind, ViewSheet sheet, BbStandard std,
             Dictionary<BbMemberKind, List<BbSchedules.Role>> cache, List<BbIssue> issues, List<string> notes, ref int count)
         {
             if (!cache.TryGetValue(kind, out List<BbSchedules.Role> roles))
@@ -697,6 +697,14 @@ namespace MglBb.Generate
                 // Заавал үүсгэх түүвэр (арматур, бетон, нэгдсэн, хэсгийн тодорхойлолт) цувралын хуудсанд алга бол төслийн бүх түүврээс.
                 var have = new HashSet<string>(roles.Select(x => x.Pattern), StringComparer.Ordinal);
                 roles.AddRange(BbSchedules.RolesAnywhere(doc, marks).Where(x => BbCompanyRules.IsRequiredSchedule(x.Pattern) && have.Add(x.Pattern)));
+                if (roles.Count == 0)
+                {
+                    // Төсөлд гишүүний түүврийн загвар алга (GATEWAY C) — «Түүврийн сан»-гаас (GATEWAY A СУРАЛЦ) оруулна.
+                    List<string> lib = BbScheduleLibrary.Import(doc, notes);
+                    if (lib.Count > 0)
+                        roles = BbSchedules.RolesAnywhere(doc, marks.Concat(lib).ToList())
+                            .Where(x => lib.Contains(x.TemplateMark) && (kind == BbMemberKind.Column) == x.TemplateMark.StartsWith("Б", StringComparison.Ordinal)).ToList();
+                }
                 cache[kind] = roles;
                 if (roles.Count == 0)
                     issues.Add(new BbIssue
@@ -710,7 +718,10 @@ namespace MglBb.Generate
             if (roles.Count == 0) return null;
             List<ViewSchedule> list = BbSchedules.ForMember(doc, mark, roles, issues, notes);
             if (list.Count == 0) return null;
-            if (BbSchedules.PlaceOn(doc, sheet, list, out int n)) { count += n; return null; }
+            // Багтсаныг зурагтай хуудсанд үлдээнэ (GATEWAY A: АРМАТУР, БЕТОН зурагтай хамт), багтаагүйг л дараагийн хуудсанд.
+            if (BbSchedules.PlaceOn(doc, sheet, list, out int n, out List<ViewSchedule> rest, std.Sheet, true)) { count += n; return null; }
+            count += n;
+            if (n > 0) list = rest;
             ViewSheet extra = BbSheets.ScheduleSheet(doc, mark, kind, std, issues);
             if (extra == null) return null;
             if (!BbSchedules.PlaceOn(doc, extra, list, out n))

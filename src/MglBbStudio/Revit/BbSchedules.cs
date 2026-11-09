@@ -43,10 +43,10 @@ namespace MglBb.RevitSide
                 if (si.IsTitleblockRevisionSchedule) continue;
                 if (!(doc.GetElement(si.ScheduleId) is ViewSchedule vs) || vs.IsTemplate) continue;
                 string name = vs.Name ?? "";
-                string mark = byMarkLen.FirstOrDefault(m => EndsWithToken(name, m));
+                string mark = byMarkLen.FirstOrDefault(m => TokenIndex(name, m) >= 0);   // «201.ББ.РАМ.АРМАТУР — ДАМНУРУУ ДН-1-1 АРМАТУРЧЛАЛ» (GATEWAY A)
                 if (mark == null) continue;
                 if (!FiltersMention(vs, mark)) continue;          // шүүлтүүрт тэмдэггүй (нийт түүвэр г.м.) — гишүүний түүвэр биш
-                string pattern = name.Substring(0, name.Length - mark.Length) + "{mark}";
+                string pattern = ReplaceToken(name, mark, "{mark}");
                 if (!roles.TryGetValue(pattern, out Role r))
                 {
                     r = new Role { Pattern = pattern, Template = vs, TemplateMark = mark };
@@ -83,9 +83,9 @@ namespace MglBb.RevitSide
                 .Where(v => !v.IsTemplate && !v.IsTitleblockRevisionSchedule).OrderByDescending(v => placed.Contains(v.Id.Value)))
             {
                 string name = vs.Name ?? "";
-                string mark = byMarkLen.FirstOrDefault(m => EndsWithToken(name, m));
+                string mark = byMarkLen.FirstOrDefault(m => TokenIndex(name, m) >= 0);   // «201.ББ.РАМ.АРМАТУР — ДАМНУРУУ ДН-1-1 АРМАТУРЧЛАЛ» (GATEWAY A)
                 if (mark == null || !FiltersMention(vs, mark)) continue;
-                string pattern = name.Substring(0, name.Length - mark.Length) + "{mark}";
+                string pattern = ReplaceToken(name, mark, "{mark}");
                 if (res.TryGetValue(pattern, out Role r)) { r.Sheets += placed.Contains(vs.Id.Value) ? 1 : 0; continue; }
                 res[pattern] = new Role { Pattern = pattern, Template = vs, TemplateMark = mark, Sheets = placed.Contains(vs.Id.Value) ? 1 : 0 };
             }
@@ -220,9 +220,18 @@ namespace MglBb.RevitSide
         /// Хуудасны баруун талд (дээрээс доош, багтахгүй бол зүүн тийш дараагийн багана) байрлуулна; viewport/өөр түүвэртэй давхцахгүй.
         /// Хуудас бүрт багтахгүй бол false (дуудагч тусдаа «… ТҮҮВЭР» хуудас үүсгэнэ).  Аль хэдийн тэр хуудсанд байвал алгасна.
         /// </summary>
-        public static bool PlaceOn(Document doc, ViewSheet sheet, IList<ViewSchedule> schedules, out int placed)
+        public static bool PlaceOn(Document doc, ViewSheet sheet, IList<ViewSchedule> schedules, out int placed, BbSheetStandard ss = null)
+        {
+            return PlaceOn(doc, sheet, schedules, out placed, out List<ViewSchedule> _, ss, false);
+        }
+
+        /// <summary>partial = багтсаныг үлдээж, багтаагүйг rest-д (дараагийн хуудсанд).</summary>
+        public static bool PlaceOn(Document doc, ViewSheet sheet, IList<ViewSchedule> schedules, out int placed, out List<ViewSchedule> rest, BbSheetStandard ss, bool partial)
         {
             placed = 0;
+            rest = new List<ViewSchedule>();
+            // Сурсан байрлал (GATEWAY A СУРАЛЦ г.м.) — сураагүй бол өмнөх тогтмол утга (11 / 8 / 3 мм).
+            ss = ss ?? (MglBb.Infra.BbStore.LoadStandard(out string _)?.Sheet) ?? new BbSheetStandard();
             if (schedules == null || schedules.Count == 0) return true;
             BoundingBoxXYZ tb = null;
             foreach (Element e in new FilteredElementCollector(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType())
@@ -232,7 +241,7 @@ namespace MglBb.RevitSide
             }
             double mm = 1 / 304.8;
             double x0 = tb != null ? tb.Min.X : -594 * mm, x1 = tb != null ? tb.Max.X : 0, y0 = tb != null ? tb.Min.Y : 0, y1 = tb != null ? tb.Max.Y : 420 * mm;
-            double right = x1 - 11 * mm, top = y1 - 8 * mm, bottom = y0 + 48 * mm, left = x0 + 20 * mm, gap = 3 * mm;
+            double right = x1 - ss.SchedRightMm * mm, top = y1 - ss.SchedTopMm * mm, bottom = y0 + 48 * mm, left = x0 + 20 * mm, gap = ss.SchedGapMm * mm;
             var busy = new List<BbSheets.Rect>();
             foreach (ElementId id in sheet.GetAllViewports())
                 if (doc.GetElement(id) is Viewport vp && doc.GetElement(vp.ViewId) is View v) busy.Add(BbSheets.Content(doc, vp, v));
@@ -248,6 +257,9 @@ namespace MglBb.RevitSide
             // доод хүснэгт баруун доод буланд (≈ 172 × 48 мм) — бусад хэсэгт доод зай 12 мм.
             double tbW = 172 * mm, tbH = 48 * mm, low = y0 + 12 * mm;
             var made = new List<ElementId>();
+            // Доороос өрөхөд: БЕТОН (нэг мөр) хамгийн доор, дээр нь АРМАТУР, дараа нь бусад (GATEWAY A СУРАЛЦ 5-1 … 5-12).
+            if (ss.SchedFromBottom)
+                schedules = schedules.OrderBy(v => v.Name.IndexOf("БЕТОН", StringComparison.OrdinalIgnoreCase) >= 0 ? 0 : v.Name.IndexOf("АРМАТУР", StringComparison.OrdinalIgnoreCase) >= 0 ? 1 : 2).ToList();
             foreach (ViewSchedule vs in schedules)
             {
                 if (already.Contains(vs.Id.Value)) continue;
@@ -260,14 +272,20 @@ namespace MglBb.RevitSide
                 var xs = new List<double> { right };
                 var ys = new List<double> { top };
                 foreach (BbSheets.Rect q in busy) { xs.Add(q.X0 - gap); ys.Add(q.Y0 - gap); }
+                // Доороос (хүрээний хүснэгтийн дээр) — дээд ирмэгийн нэр дэвшигчид: доод суурь + өндөр, саадын дээд ирмэг + зай + өндөр.
+                if (ss.SchedFromBottom)
+                {
+                    ys = new List<double> { y0 + ss.SchedTopMm * mm + h };
+                    foreach (BbSheets.Rect q in busy) ys.Add(q.Y1 + gap + h);
+                }
                 BbSheets.Rect? spot = null;
                 foreach (double xr in xs.Where(v => v <= right + 1e-9).OrderByDescending(v => v))
                 {
-                    foreach (double yt in ys.Where(v => v <= top + 1e-9).OrderByDescending(v => v))
+                    foreach (double yt in (ss.SchedFromBottom ? ys.Where(v => v <= top + 1e-9).OrderBy(v => v) : ys.Where(v => v <= top + 1e-9).OrderByDescending(v => v)))
                     {
                         var r = new BbSheets.Rect { X0 = xr - w, X1 = xr, Y0 = yt - h, Y1 = yt };
                         if (r.X0 < left) continue;
-                        double floor = r.X1 > x1 - tbW ? y0 + tbH : low;
+                        double floor = r.X1 > x1 - tbW ? (ss.SchedFromBottom ? y0 + ss.SchedTopMm * mm - 1e-6 : y0 + tbH) : low;
                         if (r.Y0 < floor) continue;
                         if (busy.Any(q => Overlap(q, r))) continue;
                         spot = r;
@@ -277,6 +295,14 @@ namespace MglBb.RevitSide
                 }
                 if (spot == null)
                 {
+                    if (partial)
+                    {
+                        ElementId sid = si.Id;
+                        made.Remove(sid);
+                        try { doc.Delete(sid); } catch { }
+                        rest.Add(vs);
+                        continue;
+                    }
                     foreach (ElementId id in made) { try { doc.Delete(id); } catch { } }
                     placed = 0;
                     return false;
@@ -286,7 +312,7 @@ namespace MglBb.RevitSide
                 busy.Add(spot.Value);
                 placed++;
             }
-            return true;
+            return rest.Count == 0;
         }
 
         private static bool Overlap(BbSheets.Rect a, BbSheets.Rect b)

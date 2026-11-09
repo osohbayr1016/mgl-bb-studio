@@ -228,7 +228,10 @@ namespace MglBb.BeamRebar
                           "LIRA-ийн As-ыг «LIRA санал»-д.  Revit ба LIRA-ийн загварыг баганын байрлалаар тааруулна.  Бичсэн утга хөндөгдөхгүй.",
             };
             task.Click += (s, e) => LoadTask();
-            foreach (Button b in new[] { task, lira, apply, copy }) { DockPanel.SetDock(b, Dock.Left); buttons.Children.Add(b); }
+            var album = new Button { Content = "Албом", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 8, 0),
+                ToolTip = "Г1.000-1Г албомын арматурчлалын дүрэм (анкерлах, давхцал, хомут, бөөр …)." };
+            album.Click += (s, e) => MglBb.Album.AlbumWindow.Show(new System.Windows.Interop.WindowInteropHelper(this).Handle, "дамнуруу хомут анкер давхцал");
+            foreach (Button b in new[] { task, album, lira, apply, copy }) { DockPanel.SetDock(b, Dock.Left); buttons.Children.Add(b); }
             var right = MglBb.DimLines.DimLineWindow.Buttons("Үүсгэх", Go, 0);
             right.HorizontalAlignment = HorizontalAlignment.Right;
             buttons.Children.Add(right);

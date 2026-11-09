@@ -210,9 +210,12 @@ namespace MglBb.RevitSide
                 foreach (ElementId vpId in sh.GetAllViewports())
                 {
                     if (!(doc.GetElement(vpId) is Viewport vp)) continue;
-                    if (!(doc.GetElement(vp.ViewId) is ViewSection v) || !IsDetailOrSection(v) || !Learnable(v, only)) continue;
+                    if (!(doc.GetElement(vp.ViewId) is ViewSection v) || !IsDetailOrSection(v) || !Learnable(v, only) || (only == null && NotMemberView(v.Name))) continue;
                     seen.Add(v.Id.Value);
                     rep.ViewsScanned++;
+                    // Рамын / хучилтын / ханын хуудсан дээрх огтлол — гишүүний ажлын зураг биш (GATEWAY A СУРАЛЦ: 3- хуудсын 94 огтлол
+                    // дамнурууны template-ийг «Рамын Огтлол» болгож байв).
+                    if (only == null && OtherSeries(sh.SheetNumber)) continue;
                     BbViewSample x = Classify(doc, v, learning: true);
                     if (x == null) continue;
                     x.Sheet = sh.SheetNumber ?? "";
@@ -224,7 +227,7 @@ namespace MglBb.RevitSide
             if (only != null)
                 foreach (long id in only)
                 {
-                    if (seen.Contains(id) || !(doc.GetElement(new ElementId(id)) is ViewSection v) || !IsDetailOrSection(v) || !Learnable(v, only)) continue;
+                    if (seen.Contains(id) || !(doc.GetElement(new ElementId(id)) is ViewSection v) || !IsDetailOrSection(v) || !Learnable(v, only) || (only == null && NotMemberView(v.Name))) continue;
                     rep.ViewsScanned++;
                     BbViewSample x = Classify(doc, v, learning: true);
                     if (x == null) continue;
@@ -245,6 +248,23 @@ namespace MglBb.RevitSide
             if (v.IsTemplate) return false;
             if (only != null) return only.Contains(v.Id.Value);
             return !BbAnnoStore.IsGenerated(v) && (SkipNameContains == null || !(v.Name ?? "").Contains(SkipNameContains));
+        }
+
+        /// <summary>
+        /// Гишүүний (дамнуруу / багана) ажлын зураг БИШ харагдац: хучилт, рамын огтлол — GATEWAY A СУРАЛЦ-д «-4.60 ХУЧИЛТ S1» г.м. дамнурууны огтлол
+        /// гэж ангилагдаж дамнурууны стандартыг (огтлолын масштаб 1:50, template «Рамын Огтлол», дэлгээсийн хэмжээс) эвдэж байв (2026-11-09).
+        /// </summary>
+        internal static bool OtherSeries(string sheetNumber)
+        {
+            var d = new BbSheetStandard();
+            string p = BbSheetSeries.Prefix(sheetNumber ?? "");
+            return !string.IsNullOrEmpty(p) && (p == d.FrameSheetPrefix || p == d.SlabSheetPrefix || p == d.WallSheetPrefix);
+        }
+
+        internal static bool NotMemberView(string name)
+        {
+            string n = (name ?? "").ToUpperInvariant();
+            return n.Contains("ХУЧИЛТ") || n.Contains("РАМЫН") || n.Contains(" РАМ ") || n.StartsWith("РАМ ", StringComparison.Ordinal);
         }
 
         public static BbViewSample Classify(Document doc, View v, bool learning = false)
@@ -952,6 +972,50 @@ namespace MglBb.RevitSide
 
         // ── Хуудас ──────────────────────────────────────────────────────
 
+        /// <summary>
+        /// Гишүүний хуудасны түүвэр (revision-ээс бусад): хамгийн баруун түүврийн хүрээний баруун ирмэгээс зай, дээд/доод аль талаас эхэлсэн
+        /// (хамгийн дээд түүврийн дээд зай ба хамгийн доод түүврийн доод зай — бага нь), түүвэр хоорондын хамгийн бага босоо зай.
+        /// </summary>
+        private static void LearnSchedules(Document doc, ViewSheet sh, FamilyInstance tbi, BbSamples s)
+        {
+            if (tbi == null) return;
+            BoundingBoxXYZ tb = tbi.get_BoundingBox(sh);
+            if (tb == null) return;
+            var boxes = new List<BoundingBoxXYZ>();
+            try
+            {
+                foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+                {
+                    if (si.IsTitleblockRevisionSchedule) continue;
+                    BoundingBoxXYZ b = si.get_BoundingBox(sh);
+                    if (b != null) boxes.Add(b);
+                }
+            }
+            catch { return; }
+            if (boxes.Count == 0) return;
+            double mm = 304.8;
+            // Хамгийн баруун баганын түүврүүд (GATEWAY A 5-1: БЕТОН доод буланд хүрээний хүснэгтийн дээр B39, АРМАТУР дээр нь, R3).
+            double right = boxes.Min(b => tb.Max.X - b.Max.X) * mm;
+            var col = boxes.Where(b => (tb.Max.X - b.Max.X) * mm < right + 5).ToList();
+            // Үндсэн түүвэр (АРМАТУР / БЕТОН) хаанаас эхэлсэн — нарийн «ХЭСГИЙН ТОДОРХОЙЛОЛТ» дээд буланд орж болно (GATEWAY A 5-10).
+            var main = col.Where(b => (b.Max.X - b.Min.X) * mm > 100).ToList();
+            if (main.Count > 0) col = main;
+            double fromTop = col.Min(b => tb.Max.Y - b.Max.Y) * mm;
+            double fromBottom = col.Min(b => b.Min.Y - tb.Min.Y) * mm;   // хүрээний доод ирмэгээс (булангийн хүснэгтийг оруулаад)
+            if (right < 0 || right > 200) return;
+            bool bottom = fromBottom < fromTop;
+            s.Num("sheet.SchedRightMm", right);
+            s.Num("sheet.SchedTopMm", bottom ? fromBottom : fromTop);
+            s.Bool("sheet.SchedFromBottom", bottom);
+            var ys = boxes.OrderByDescending(b => b.Max.Y).ToList();
+            for (int i = 1; i < ys.Count; i++)
+            {
+                if (Math.Abs(ys[i].Max.X - ys[i - 1].Max.X) * mm > 5) continue;   // нэг баганад
+                double g = (ys[i - 1].Min.Y - ys[i].Max.Y) * mm;
+                if (g >= 0 && g < 30) s.Num("sheet.SchedGapMm", g);
+            }
+        }
+
         private static void LearnSheets(Document doc, List<BbViewSample> used, BbSamples s)
         {
             // Хуудсан доторх цуглуулга (FilteredElementCollector(doc, sheetId)) хуудасны бүх viewport-ыг дахин зурдаг — 60 хуудсанд 14 мин (хэмжсэн).
@@ -973,6 +1037,7 @@ namespace MglBb.RevitSide
                 if (!string.IsNullOrEmpty(prefix)) s.Str("sheet." + kindField + "SheetPrefix", prefix);
                 string prm = BbSheetSeries.BrowserParams(sh);
                 if (!string.IsNullOrEmpty(prm)) s.Str("sheet." + kindField + "SheetParams", prm);
+                LearnSchedules(doc, sh, tb0, s);
                 foreach (BbViewSample v in g)
                 {
                     if (v.IsSection) s.Str("sheet.SecViewportType", v.ViewportType);

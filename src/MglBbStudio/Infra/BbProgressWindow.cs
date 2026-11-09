@@ -18,7 +18,7 @@ namespace MglBb.Infra
         private readonly TextBlock _current = new TextBlock { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold };
         private readonly TextBlock _hint = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 0, 0, 8) };
         private readonly ListBox _log = new ListBox { Height = 240, Margin = new Thickness(0, 6, 0, 0) };
-        private readonly Button _stop, _first, _excel, _close;
+        private readonly Button _stop, _first, _excel, _album, _close;
         private bool _done;
 
         public bool StopRequested { get; private set; }
@@ -46,6 +46,10 @@ namespace MglBb.Infra
             DockPanel.SetDock(buttons, Dock.Bottom);
             _first = Btn("Эхний зургийг нээх", false);
             _excel = Btn("«Асуудал – Шийдэл» нээх", false);
+            _album = Btn("Албомын дүрэм", true);
+            _album.ToolTip = "Сонгосон мөрийн (анхааруулгын) асуултаар албомын (Г1.000-1Г) заалтыг харуулна.  Мөр дээр давхар товшиж ч болно.";
+            _album.Click += (s, e) => Album();
+            _log.MouseDoubleClick += (s, e) => Album();
             _stop = Btn("Зогсоох", true);
             _close = Btn("Хаах", true);
             _first.Visibility = Visibility.Collapsed;
@@ -54,7 +58,7 @@ namespace MglBb.Infra
             _first.Click += (s, e) => OpenFirst?.Invoke(this, EventArgs.Empty);
             _excel.Click += (s, e) => OpenExcel?.Invoke(this, EventArgs.Empty);
             _close.Click += (s, e) => _w.Close();
-            foreach (Button b in new[] { _first, _excel, _stop, _close }) buttons.Children.Add(b);
+            foreach (Button b in new[] { _album, _first, _excel, _stop, _close }) buttons.Children.Add(b);
             root.Children.Add(buttons);
 
             var body = new StackPanel();
@@ -97,8 +101,15 @@ namespace MglBb.Infra
             _bar.Value = index;
         }
 
+        private void Album()
+        {
+            string q = (_log.SelectedItem as TextBlock)?.Text;
+            MglBb.Album.AlbumWindow.Show(new WindowInteropHelper(_w).Handle, q);
+        }
+
         public void Line(string text)
         {
+            text = MglBb.Core.BbAlbumRules.Cite(text);
             _log.Items.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = _w.Width - 70 });
             _log.ScrollIntoView(_log.Items[_log.Items.Count - 1]);
         }

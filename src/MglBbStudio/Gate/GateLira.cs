@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -344,7 +344,7 @@ namespace MglBb.Gate
             foreach (string mark in kv["marks"].Split(',').Select(x => x.Trim()).Where(x => x.Length > 0))
             {
                 var mine = views.Where(v => BbNames.IndexOfMark(v.Name, mark) >= 0).ToList();
-                var secs = mine.Where(v => System.Text.RegularExpressions.Regex.IsMatch(v.Name, @"\sS\d+")).OrderBy(v => v.Name).Cast<View>().ToList();
+                var secs = mine.Where(v => System.Text.RegularExpressions.Regex.IsMatch(v.Name, @"\sS\s?\d+")).OrderBy(v => v.Name).Cast<View>().ToList();
                 var elevs = mine.Where(v => !secs.Contains(v)).Cast<View>().ToList();
                 BbMemberKind kind = mark.Contains("Н") ? BbMemberKind.Beam : BbMemberKind.Column;
                 var issues = new List<BbIssue>(); var notes = new List<string>();
@@ -353,12 +353,20 @@ namespace MglBb.Gate
                     t.Start();
                     MglBb.Flows.FlowCommon.Swallow(t);
                     List<ViewSheet> sh = BbSheets.Place(doc, mark, kind, elevs, secs, std, issues, notes);
+                    if (sh.Count > 0 && kv.ContainsKey("sched"))
+                    {
+                        // Товчны урсгалын адил түүвэр (загваргүй бол «Түүврийн сан»-гаас).
+                        int nsch = 0;
+                        ViewSheet extra = MglBb.Generate.GenerateFlow.PlaceSchedules(doc, mark, kind, sh[sh.Count - 1], std, new Dictionary<BbMemberKind, List<BbSchedules.Role>>(), issues, notes, ref nsch);
+                        if (extra != null) sh.Add(extra);
+                        sb.AppendLine(mark + ": түүвэр " + nsch);
+                    }
                     t.Commit();
                     sheets.AddRange(sh);
                     sb.AppendLine(mark + ": elevations " + elevs.Count + " sections " + secs.Count + " → sheets " + string.Join(", ", sh.Select(x => x.SheetNumber + " " + x.Name)));
                 }
-                foreach (string n in notes.Take(5)) sb.AppendLine("  note " + n);
-                foreach (BbIssue i in issues.Take(5)) sb.AppendLine("  issue " + i.Problem);
+                foreach (string n in notes.Take(12)) sb.AppendLine("  note " + n);
+                foreach (BbIssue i in issues.Take(12)) sb.AppendLine("  issue " + i.Problem);
             }
             if (sheets.Count == 0) return sb.Append("no sheets").ToString();
             var opt = new PDFExportOptions { Combine = true, FileName = kv.TryGetValue("name", out string nm) ? nm : "BB-ажлын-зураг", ZoomType = ZoomType.Zoom, ZoomPercentage = 100, PaperFormat = ExportPaperFormat.Default };

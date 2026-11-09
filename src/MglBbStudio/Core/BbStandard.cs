@@ -399,6 +399,12 @@ namespace MglBb.Core
         public double SectionPitchMm = 106;
         public double LeftMarginMm = 20;
         public double GapMm = 4;
+        /// <summary>
+        /// Түүврийн байрлал (инженерийн хуудаснаас сурна): хүрээний баруун ирмэгээс <see cref="SchedRightMm"/>, дээд (эсвэл <see cref="SchedFromBottom"/>
+        /// бол доод — хүрээний хүснэгтийн дээр) ирмэгээс <see cref="SchedTopMm"/>, түүвэр хоорондын зай <see cref="SchedGapMm"/>.  Өгөгдмөл — өмнөх тогтмол утга.
+        /// </summary>
+        public double SchedRightMm = 11, SchedTopMm = 8, SchedGapMm = 3;
+        public bool SchedFromBottom = false;
 
         public Dictionary<string, object> ToJson()
         {
@@ -421,6 +427,7 @@ namespace MglBb.Core
                 if (f.FieldType == typeof(string) && v is string str) f.SetValue(s, str);
                 else if (f.FieldType == typeof(double) && v is double d) f.SetValue(s, d);
                 else if (f.FieldType == typeof(int) && v is double di) f.SetValue(s, (int)Math.Round(di));
+                else if (f.FieldType == typeof(bool) && v is bool bv) f.SetValue(s, bv);
             }
             return s;
         }

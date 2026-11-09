@@ -369,6 +369,19 @@ namespace MglBb.RevitSide
             var all = new FilteredElementCollector(doc).OfClass(typeof(MultiReferenceAnnotationType)).Cast<MultiReferenceAnnotationType>().ToList();
             MultiReferenceAnnotationType t = all.FirstOrDefault(m => m.Name == name);
             if (t != null) return t.Id;
+            // Нэр яг таарахгүй бол ойрын нэр: «… =Нийт урт 2» (GATEWAY A) ↔ «… =Нийт урт» (GATEWAY C) — өгөгдмөл (шошготой) төрөл хомут бүрт ⑰Ø8 шошго
+            // давтаж дэлгээсийг бохирдуулж байв (2026-11-09).  Сүүлийн « N» / «_…» хэсгийг хасаад тааруулна.
+            string Core(string s) => System.Text.RegularExpressions.Regex.Replace((s ?? "").Trim(), @"(\s+\d+|\s*_\S+|\s+жижиг)$", "").Trim();
+            if (!string.IsNullOrEmpty(name))
+            {
+                string want = Core(name);
+                t = all.FirstOrDefault(m => m.Name == want) ?? all.FirstOrDefault(m => Core(m.Name) == want);
+                if (t != null)
+                {
+                    rep?.Notes.Add("MRA төрөл «" + name + "» алга — ойрын «" + t.Name + "»-ийг хэрэглэв.");
+                    return t.Id;
+                }
+            }
             if (!string.IsNullOrEmpty(name)) rep?.Issues.Add(new BbIssue { Tool = "Тэмдэглэх", Member = mark, Severity = BbSeverity.Warning, Problem = "MRA төрөл «" + name + "» алга — өгөгдмөлөөр.", Proposal = "MRA төрлийг компанийн template-ээс оруулах.", Key = "anno|mra|" + name });
             return all.FirstOrDefault()?.Id ?? ElementId.InvalidElementId;
         }

@@ -148,6 +148,26 @@ namespace MglBb.Commands
         }
     }
 
+    [Transaction(TransactionMode.ReadOnly)]
+    public sealed class GoldenCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            try { Golden.GoldenRulesWindow.Open(commandData.Application.MainWindowHandle); return Result.Succeeded; }
+            catch (Exception ex) { return CommandGuard.Fail("Алтан дүрэм", ex); }
+        }
+    }
+
+    [Transaction(TransactionMode.ReadOnly)]
+    public sealed class AlbumCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            try { Album.AlbumWindow.Show(commandData.Application.MainWindowHandle); return Result.Succeeded; }
+            catch (Exception ex) { return CommandGuard.Fail("Албомын дүрэм", ex); }
+        }
+    }
+
     [Transaction(TransactionMode.Manual)]
     public sealed class DimLineCommand : IExternalCommand
     {

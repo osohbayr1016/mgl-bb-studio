@@ -97,6 +97,12 @@ namespace MglBb.RevitSide
             if (cur == null) return sheets;
             double gap = Mm(Math.Max(1, ss.GapMm));
 
+            if (kind == BbMemberKind.Column && elevs != null && elevs.Count > 0 && secs != null && secs.Count > 0)
+            {
+                ColumnBlocks(doc, tb, baseName, sheets, ss, kind, elevs, secs, vpElev, vpPart, vpSec, gap, notes, ref cur);
+                goto done;
+            }
+
             // ── Дэлгээс.  Хэмжээ = ХАРАГДАХ агуулга (crop + энэ харагдацын тэмдэглэгээ + гарчиг) — annotation crop-ын өгөгдмөл зай БИШ
             //    (ЖИШЭЭ-1-д инженер viewport-ын хүрээг давхцуулдаг; хүрээгээр байрлуулбал ДН-1 нэг хуудсанд багтдаггүй байв).
             int n = 0;
@@ -150,6 +156,7 @@ namespace MglBb.RevitSide
                 cur.Used = true;
             }
 
+            done:
             foreach (ViewSheet s in sheets)
                 issues.Add(new BbIssue
                 {
@@ -159,6 +166,81 @@ namespace MglBb.RevitSide
                     Key = "sheet|" + mark + "|" + s.Name,
                 });
             return sheets;
+        }
+
+        /// <summary>Харагдацын дэлхийн Z хүрээ (crop-оор): дэлгээс — босоо хүрээ, огтлол (хэвтээ) — огтлох өндөр.</summary>
+        private static void ZRange(View v, out double z0, out double z1)
+        {
+            z0 = z1 = 0;
+            try
+            {
+                BoundingBoxXYZ cb = v.CropBox;
+                Transform t = cb.Transform;
+                var zs = new[] { t.OfPoint(cb.Min).Z, t.OfPoint(cb.Max).Z, t.OfPoint(new XYZ(cb.Min.X, cb.Min.Y, cb.Max.Z)).Z, t.OfPoint(new XYZ(cb.Max.X, cb.Max.Y, cb.Min.Z)).Z };
+                if (v is ViewSection vs && Math.Abs(vs.ViewDirection.Z) > 0.9) { z0 = z1 = vs.Origin.Z; return; }
+                z0 = zs.Min(); z1 = zs.Max();
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Багана (GATEWAY A СУРАЛЦ 4-1): давхрын дэлгээс бүрийн БАРУУН талд тэр өндөрт хамаарах огтлолууд (дээрээс доош) — «блок»; блокуудыг
+        /// зүүнээс баруун тийш, багтахгүй бол доорх мөрөнд, хуудас дүүрвэл дараагийн хуудсанд.  Өмнө нь бүх дэлгээсийн дараа огтлолыг тавиураар
+        /// тавьж дэлгээстэй давхцдаг байв (GATEWAY C Б-Т1, 2026-11-09).
+        /// </summary>
+        private static void ColumnBlocks(Document doc, FamilySymbol tb, string baseName, List<ViewSheet> sheets, BbSheetStandard ss, BbMemberKind kind,
+            IList<View> elevs, IList<View> secs, ElementId vpElev, ElementId vpPart, ElementId vpSec, double gap, List<string> notes, ref Page cur)
+        {
+            var groups = elevs.Select(e => new KeyValuePair<View, List<View>>(e, new List<View>())).ToList();
+            foreach (View s in secs)
+            {
+                ZRange(s, out double sz, out double _);
+                int best = 0; double bd = double.MaxValue;
+                for (int i = 0; i < groups.Count; i++)
+                {
+                    ZRange(groups[i].Key, out double a, out double b);
+                    double d = sz < a ? a - sz : sz > b ? sz - b : 0;
+                    if (d < bd - 1e-9) { bd = d; best = i; }
+                }
+                groups[best].Value.Add(s);
+            }
+            double rowTop = cur.Top, rowH = 0, x = cur.X0;
+            int n = 0;
+            foreach (var g in groups)
+            {
+                // Хэмжээ хэмжихийн тулд одоогийн хуудсанд үүсгэнэ.
+                var made = new List<KeyValuePair<Viewport, View>>();
+                if (!Viewport.CanAddViewToSheet(doc, cur.Sheet.Id, g.Key.Id)) { notes.Add("«" + g.Key.Name + "» аль хэдийн хуудсанд байрласан — алгасав."); continue; }
+                made.Add(new KeyValuePair<Viewport, View>(Make(doc, cur.Sheet, g.Key, n == 0 ? vpElev : (vpPart ?? vpElev)), g.Key));
+                foreach (View s in g.Value.OrderByDescending(v => { ZRange(v, out double z, out double _); return z; }))
+                    if (Viewport.CanAddViewToSheet(doc, cur.Sheet.Id, s.Id)) made.Add(new KeyValuePair<Viewport, View>(Make(doc, cur.Sheet, s, vpSec), s));
+                Rect er = Content(doc, made[0].Key, made[0].Value);
+                var srs = made.Skip(1).Select(m => Content(doc, m.Key, m.Value)).ToList();
+                double sw = srs.Count > 0 ? srs.Max(r => r.W) : 0, sh = srs.Sum(r => r.H) + Math.Max(0, srs.Count - 1) * gap;
+                double bw = er.W + (srs.Count > 0 ? gap * 3 + sw : 0), bh = Math.Max(er.H, sh);
+                if (x + bw > cur.X1 && x > cur.X0) { x = cur.X0; rowTop -= rowH + gap * 3; rowH = 0; }
+                if (rowTop - bh < cur.Y0 && (x > cur.X0 || rowTop < cur.Top))
+                {
+                    Page next = NewSheet(doc, tb, baseName, sheets, ss, kind);
+                    if (next == null) return;
+                    cur = next;
+                    for (int i = 0; i < made.Count; i++) made[i] = new KeyValuePair<Viewport, View>(MoveTo(doc, made[i].Key, cur.Sheet), made[i].Value);
+                    er = Content(doc, made[0].Key, made[0].Value);
+                    srs = made.Skip(1).Select(m => Content(doc, m.Key, m.Value)).ToList();
+                    x = cur.X0; rowTop = cur.Top; rowH = 0;
+                }
+                Put(made[0].Key, er, x, rowTop);
+                double sy = rowTop, sx = x + er.W + gap * 3;
+                for (int i = 1; i < made.Count; i++)
+                {
+                    Put(made[i].Key, srs[i - 1], sx, sy);
+                    sy -= srs[i - 1].H + gap;
+                }
+                x += bw + gap * 4;
+                rowH = Math.Max(rowH, bh);
+                cur.Used = true;
+                n++;
+            }
         }
 
         internal static string Prefix(BbSheetStandard ss, BbMemberKind kind)
@@ -272,7 +354,8 @@ namespace MglBb.RevitSide
             if (bb != null) { x0 = bb.Min.X; x1 = bb.Max.X; y0 = bb.Min.Y; y1 = bb.Max.Y; }
             else { x0 = -Mm(594); x1 = 0; y0 = 0; y1 = Mm(420); }
             // ЖИШЭЭ-1: зүүн хүрээ ≈ 20 мм, дээд ≈ 8 мм; баруун талд хүснэгтийн зурвас ≈ 200 мм (дамнуруу), доор булангийн хүснэгт.
-            double left = Mm(Math.Max(5, ss.LeftMarginMm)), right = Mm(_reserve ? 200 : 8);
+            // Түүврийн зурвас: АРМАТУР (≈ 200) + ХЭСГИЙН ТОДОРХОЙЛОЛТ (≈ 48) зэрэгцэн — GATEWAY A СУРАЛЦ 5-1 (2026-11-09); өмнө 200 мм-т багтахгүй тусдаа хуудсанд гардаг байв.
+            double left = Mm(Math.Max(5, ss.LeftMarginMm)), right = Mm(_reserve ? (kind == BbMemberKind.Beam || kind == BbMemberKind.BeamAux ? 255 : 200) : 8);
             var sh = new Page { Sheet = s, X0 = x0 + left, X1 = x1 - right, XF0 = x0 + left, XF1 = x1 - Mm(8), Y0 = y0 + Mm(12), Top = y1 - Mm(8) };
             sh.Y = sh.Top;
             sh.X = sh.X0;

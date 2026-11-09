@@ -50,7 +50,7 @@ namespace MglBb.Tests
             c.ContinuesAbove = false;
             BbColumnRebar r = BbColumnRebarPlan.Plan(c, new BbColumnPreset { Nb = 3, Nh = 3, D = 20 });
             Assert.Near(3259, r.BarZ1, 1e-9);
-            Assert.Near(380, r.TopHook, 1e-9);   // lan 930 − шулуун (600 − 41) 559 = 371 → 380
+            Assert.Near(270, r.TopHook, 1e-9);   // lan (албом 41d) 820 − шулуун (600 − 41) 559 = 261 → 270
             Assert.Eq(8, r.Bars.Count);
 
             c.ContinuesAbove = true;

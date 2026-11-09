@@ -19,6 +19,15 @@ namespace MglBb.Infra
         public const string EmbeddedName = "MglBb.standard-default.json";
 
         /// <param name="source">«хэрэглэгчийн» / «ЖИШЭЭ-1 (өгөгдмөл)» / «кодын өгөгдмөл».</param>
+        /// <summary>«Алтан дүрэм» — хэрэглэгчийн баталсан дүрэм ХАМГИЙН СҮҮЛД (сурсан ба компанийн дүрмийг дарна).</summary>
+        public static string GoldenPath { get { return BbGoldenRules.PathIn(Paths.Root); } }
+
+        public static BbStandard Golden(BbStandard std)
+        {
+            try { BbGoldenRules.ApplyFile(std, GoldenPath); } catch { }
+            return std;
+        }
+
         public static BbStandard LoadStandard(out string source)
         {
             try
@@ -26,7 +35,7 @@ namespace MglBb.Infra
                 if (File.Exists(StandardPath))
                 {
                     source = "сурсан стандарт (" + StandardPath + ")";
-                    return BbCompanyRules.Apply(BbStandard.Load(StandardPath));
+                    return Golden(BbCompanyRules.Apply(BbStandard.Load(StandardPath)));
                 }
             }
             catch (Exception ex)
@@ -43,14 +52,14 @@ namespace MglBb.Infra
                         using (var r = new StreamReader(s))
                         {
                             source = "ЖИШЭЭ-1-ээс сурсан өгөгдмөл стандарт";
-                            return BbCompanyRules.Apply(BbStandard.FromJson(BbJson.Parse(r.ReadToEnd())));
+                            return Golden(BbCompanyRules.Apply(BbStandard.FromJson(BbJson.Parse(r.ReadToEnd()))));
                         }
                     }
                 }
             }
             catch { }
             source = "кодын өгөгдмөл";
-            return BbCompanyRules.Apply(new BbStandard());
+            return Golden(BbCompanyRules.Apply(new BbStandard()));
         }
 
         public static string OptionsPath { get { return Path.Combine(Paths.Root, "options.json"); } }

@@ -12,12 +12,13 @@ namespace MglBb.Tests
         {
             // l0,an = Rs·d / (4·η1·η2·Rbt·γb1): A500 Ø20 B25 = 435·20 / (4·2.5·1.05·0.9) = 920.6 → 930.
             Assert.Near(920.63, BbRebarCode.BasicAnchorage(20, BbSteel.A500, "B25"), 0.01);
-            Assert.Near(930, BbRebarCode.Anchorage(20, BbSteel.A500, "B25"), 1e-9);
-            Assert.Near(760, BbRebarCode.Anchorage(20, BbSteel.A400, "В25"), 1e-9);   // кирилл «В»
+            Assert.Near(820, BbRebarCode.Anchorage(20, BbSteel.A500, "B25"), 1e-9);   // албом 2.13: 41d
+            Assert.Near(680, BbRebarCode.Anchorage(20, BbSteel.A400, "В25"), 1e-9);   // кирилл «В»
             Assert.Near(910, BbRebarCode.Lap(20, BbSteel.A400, "B25"), 1e-9);
             Assert.Near(1510, BbRebarCode.Lap(20, BbSteel.A400, "B25", allInOneSection: true), 1e-9);
             // Шахалт α = 0.75: 0.75·450.8 = 338.1 → 340 (≥ 15d = 180, ≥ 200).
-            Assert.Near(340, BbRebarCode.Anchorage(12, BbSteel.A400, "B25", tension: false), 1e-9);
+            Assert.Near(320, BbRebarCode.Anchorage(12, BbSteel.A400, "B25", tension: false), 1e-9);   // 26d
+            Assert.Near(1640, BbRebarCode.Anchorage(36, BbSteel.A500, "B25"), 1e-9);   // 41d × 1.11
             // A240 η1 = 1.5: 1.2·379.2 = 455.0 → 460.
             Assert.Near(460, BbRebarCode.Lap(10, BbSteel.A240, "B25"), 1e-9);
             // d > 32 → η2 = 0.9.
@@ -78,10 +79,10 @@ namespace MglBb.Tests
             Assert.Near(9845, top[0].X1, 1e-6);
             Assert.Near(8955, top[1].X0, 1e-6);
             Assert.Near(12567, top[1].X1, 1e-6);
-            // Анкерлах 740 > шулуун 367 → хөл 380; зөвхөн гадна төгсгөлд.
-            Assert.Near(380, top[0].HookStart, 1e-9);
+            // Анкерлах (албом 41d) 660 > шулуун 367 → хөл 300; зөвхөн гадна төгсгөлд.
+            Assert.Near(300, top[0].HookStart, 1e-9);
             Assert.Near(0, top[0].HookEnd, 1e-9);
-            Assert.Near(380, top[1].HookEnd, 1e-9);
+            Assert.Near(300, top[1].HookEnd, 1e-9);
             Assert.True(top.All(b => b.Length <= 11700));
 
             List<BbBarRun> bot = r.Bars.Where(b => b.Role == BbRunRole.Bottom).OrderBy(b => b.X0).ToList();
@@ -427,7 +428,7 @@ namespace MglBb.Tests
             BbBeamRebar r = BbBeamRebarPlan.Plan(beam, BbBeamPreset.Company(600));
             Assert.Eq(1, r.Spans.Count);
             BbBarRun bot = r.Bars.Where(b => b.Role == BbRunRole.Bottom).OrderBy(b => b.X1).Last();
-            Assert.Near(7000 + 1160, bot.X1, 1e-6);   // Ø25 A500 B25 анкерлах 1160 шулуун
+            Assert.Near(7000 + 1030, bot.X1, 1e-6);   // Ø25 A500 B25 анкерлах (албом 41d) 1030 шулуун
             Assert.Near(0, bot.HookEnd, 1e-9);
             BbBarRun top = r.Bars.Where(b => b.Role == BbRunRole.Top).OrderBy(b => b.X1).Last();
             Assert.Near(0, top.HookEnd, 1e-9);

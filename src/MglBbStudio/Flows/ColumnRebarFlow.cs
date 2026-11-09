@@ -243,6 +243,11 @@ namespace MglBb.BeamRebar
             task.Click += (s, e) => LoadTask();
             DockPanel.SetDock(task, Dock.Left);
             bar.Children.Add(task);
+            var album = new Button { Content = "Албом", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 0, 0, 0),
+                ToolTip = "Г1.000-1Г албомын баганын дүрэм (хомут, завсрын арматур, холбоос, суурь …)." };
+            album.Click += (s, e) => MglBb.Album.AlbumWindow.Show(new System.Windows.Interop.WindowInteropHelper(this).Handle, "багана хомут давхцал");
+            DockPanel.SetDock(album, Dock.Left);
+            bar.Children.Add(album);
             var buttons = MglBb.DimLines.DimLineWindow.Buttons("Үүсгэх", Go, 10);
             buttons.HorizontalAlignment = HorizontalAlignment.Right;
             BbTheme.Buttons(buttons, "Үүсгэх");
