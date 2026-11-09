@@ -1179,6 +1179,48 @@ namespace MglBb.Gate
                         sb.Append(BbBarChain.Diagnose(doc, v, hosts));
                         break;
                     }
+                case "diag2":
+                    {
+                        // Түүврийн шүүлтүүр (like=) ба харагдацад (view=) харагдах тэнхлэгүүд — шалтгаан илрүүлэх.
+                        string like = kv.TryGetValue("like", out string lk7) ? lk7 : "Б-";
+                        foreach (ViewSchedule vs in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().Where(v => !v.IsTemplate && (v.Name ?? "").Contains(like)).Take(20))
+                        {
+                            ScheduleDefinition d = vs.Definition;
+                            var fs = new List<string>();
+                            for (int i = 0; i < d.GetFilterCount(); i++)
+                            {
+                                ScheduleFilter f = d.GetFilter(i);
+                                string val = f.IsStringValue ? f.GetStringValue() : f.IsDoubleValue ? f.GetDoubleValue().ToString() : f.IsIntegerValue ? f.GetIntegerValue().ToString() : "?";
+                                fs.Add((d.GetField(f.FieldId)?.GetName() ?? "?") + " " + f.FilterType + " «" + val + "»");
+                            }
+                            int rows = -1;
+                            try { rows = new FilteredElementCollector(doc, vs.Id).GetElementCount(); } catch { }
+                            sb.AppendLine("SCHED «" + vs.Name + "» rows " + rows + " cat " + d.CategoryId.Value + " filters: " + string.Join(" | ", fs));
+                        }
+                        if (kv.TryGetValue("view", out string vn7))
+                        {
+                            View v = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => x.Name == vn7);
+                            if (v == null) sb.AppendLine("no view " + vn7);
+                            else
+                            {
+                                sb.AppendLine("VIEW «" + v.Name + "» right " + v.RightDirection + " grids-in-view " + new FilteredElementCollector(doc, v.Id).OfClass(typeof(Grid)).GetElementCount() + " all-grids " + new FilteredElementCollector(doc).OfClass(typeof(Grid)).GetElementCount());
+                                try { sb.AppendLine("  grid category hidden " + v.GetCategoryHidden(new ElementId(BuiltInCategory.OST_Grids)) + " template " + doc.GetElement(v.ViewTemplateId)?.Name); } catch { }
+                                foreach (Grid g in new FilteredElementCollector(doc).OfClass(typeof(Grid)).Cast<Grid>())
+                                {
+                                    if (!(g.Curve is Line ln)) continue;
+                                    double dot = Math.Abs(ln.Direction.DotProduct(v.RightDirection));
+                                    if (dot > 0.2) continue;
+                                    bool inView = new FilteredElementCollector(doc, v.Id).OfClass(typeof(Grid)).Any(x => x.Id == g.Id);
+                                    sb.AppendLine("  GRID " + g.Name + " dot " + dot.ToString("0.000") + " inView " + inView);
+                                }
+                            }
+                        }
+                        // Арматурын Partition (like-тэй) — шүүлтүүртэй харьцуулах.
+                        foreach (string part in new FilteredElementCollector(doc).OfClass(typeof(Autodesk.Revit.DB.Structure.Rebar)).Select(r => r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "")
+                                     .Where(p => p.Contains(like)).Distinct().Take(10))
+                            sb.AppendLine("PARTITION «" + part + "»");
+                        break;
+                    }
                 case "longbeams":
                     {
                         // Хамгийн урт дамнурууны гинжүүд (алгаслын тоо, урт) — туршилтад сонгох.

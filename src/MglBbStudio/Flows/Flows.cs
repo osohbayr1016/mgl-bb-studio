@@ -703,7 +703,7 @@ namespace MglBb.Generate
                     List<string> lib = BbScheduleLibrary.Import(doc, notes);
                     if (lib.Count > 0)
                         roles = BbSchedules.RolesAnywhere(doc, marks.Concat(lib).ToList())
-                            .Where(x => lib.Contains(x.TemplateMark) && (kind == BbMemberKind.Column) == x.TemplateMark.StartsWith("Б", StringComparison.Ordinal)).ToList();
+                            .Where(x => lib.Contains(x.TemplateMark) && x.Pattern.Contains("ББ.") && (kind == BbMemberKind.Column) == x.TemplateMark.StartsWith("Б", StringComparison.Ordinal)).ToList();
                 }
                 cache[kind] = roles;
                 if (roles.Count == 0)

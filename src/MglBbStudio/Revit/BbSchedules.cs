@@ -142,6 +142,12 @@ namespace MglBb.RevitSide
         public static List<ViewSchedule> ForMember(Document doc, string mark, IList<Role> roles, List<BbIssue> issues, List<string> notes)
         {
             var res = new List<ViewSchedule>();
+            // Гишүүний арматурын бодит Partition-ууд (тэмдэгтэй) — шүүлтүүрийн утгыг үүнд тааруулна: жишээний «БАГАНА Б-1» (GATEWAY A) → энэ
+            // төслийн «БАГАНА Б-Т1 АРМАТУРЧЛАЛ».  Өмнө нь зөвхөн тэмдгийг сольж түүвэр хоосон гардаг байв (2026-11-09).
+            List<string> parts = null;
+            Func<List<string>> Parts = () => parts ?? (parts = new FilteredElementCollector(doc).OfClass(typeof(Autodesk.Revit.DB.Structure.Rebar))
+                .Select(x => { try { return x.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? ""; } catch { return ""; } })
+                .Where(x => TokenIndex(x, mark) >= 0).Distinct().ToList());
             var byName = new Dictionary<string, ViewSchedule>(StringComparer.OrdinalIgnoreCase);
             foreach (ViewSchedule v in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>())
                 if (!v.IsTemplate && !byName.ContainsKey(v.Name ?? "")) byName[v.Name ?? ""] = v;
@@ -164,6 +170,16 @@ namespace MglBb.RevitSide
                         string v = f.GetStringValue() ?? "";
                         string nv = ReplaceToken(v, r.TemplateMark, mark);
                         if (nv == v) continue;
+                        bool isPart = false;
+                        try { isPart = (d.GetField(f.FieldId)?.ParameterId?.Value ?? 0) == (long)BuiltInParameter.NUMBER_PARTITION_PARAM; } catch { }
+                        if (isPart && f.FilterType == ScheduleFilterType.Equal && !Parts().Contains(nv))
+                        {
+                            List<string> ps = Parts();
+                            string best = ps.FirstOrDefault(x => x.StartsWith(nv + " ", StringComparison.OrdinalIgnoreCase))
+                                       ?? ps.FirstOrDefault(x => x.IndexOf(nv, StringComparison.OrdinalIgnoreCase) >= 0)
+                                       ?? (ps.Count == 1 ? ps[0] : null);
+                            if (best != null) nv = best;
+                        }
                         f.SetValue(nv);
                         d.SetFilter(i, f);
                     }
