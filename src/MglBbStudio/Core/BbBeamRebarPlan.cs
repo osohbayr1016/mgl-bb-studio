@@ -186,6 +186,8 @@ namespace MglBb.Core
         /// <summary>Хажуугийн арматурын эгнээ (0 = <see cref="SidePitch"/>-аар автомат), C-хомуттай эсэх.</summary>
         public int SideRows;
         public bool SideTies = true;
+        /// <summary>Бөөрний арматур алгасал бүрт тусдаа, голын баганад зоогдож (алс нүүр хүртэл) давхцана — алгаслын дунд холбоосгүй.</summary>
+        public bool SideAnchorInColumn = true;
         /// <summary>Алгаслын дугаараар хомутын алхам (null мөр = <see cref="S1"/> / <see cref="S2"/>).</summary>
         public double?[] S1BySpan, S2BySpan;
 
@@ -516,7 +518,19 @@ namespace MglBb.Core
                 }
                 double[] y = { c + sideD / 2.0, beam.B - c - sideD / 2.0 };
                 foreach (double z in r.TieZ)
-                    AddPieces(r, BbRunRole.Side, sideD, xsS, xeS, 0, 0, z, y, 1, lap(sideD), p.MaxBarLength, botCenters);
+                {
+                    if (p.SideAnchorInColumn && last >= 2)
+                    {
+                        // Хэрэглэгч (2026-11-09, GATEWAY): бөөрний арматур алгасал бүрт тусдаа, баганад ЗООГДОНО — голын тулгуурт баганын алс нүүр хүртэл
+                        // (хамгаалах үе), хөрш алгаслынхтай баганын дотор давхцана.  Алгаслын дунд холбоосгүй (урт хэтэрвэл л алгаслын голд).
+                        for (int j = 0; j < last; j++)
+                        {
+                            double a0 = j == 0 ? xsS : sup[j].Lo + eB, a1 = j == last - 1 ? xeS : sup[j + 1].Hi - eB;
+                            AddPieces(r, BbRunRole.Side, sideD, a0, a1, 0, 0, z, y, 1, lap(sideD), p.MaxBarLength, new List<double> { r.Spans[j + spanOffset].Mid });
+                        }
+                    }
+                    else AddPieces(r, BbRunRole.Side, sideD, xsS, xeS, 0, 0, z, y, 1, lap(sideD), p.MaxBarLength, botCenters);
+                }
             }
 
             // Нэмэлт дээд — тулгуур бүр дээр.

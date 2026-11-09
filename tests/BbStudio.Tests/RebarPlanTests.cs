@@ -326,6 +326,20 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void SideBarsAnchorInColumnsNotLappedInSpan()
+        {
+            // Хэрэглэгч (GATEWAY): бөөрний арматур алгасал бүрт тусдаа, голын баганын алс нүүр хүртэл зоогдоно — алгаслын дунд холбоосгүй.
+            BbBeamRebar r = BbBeamRebarPlan.Plan(Company2(), BbBeamPreset.Company(600));
+            foreach (double z in r.TieZ)
+            {
+                List<BbBarRun> row = r.Bars.Where(b => b.Role == BbRunRole.Side && b.Z == z).OrderBy(b => b.X0).ToList();
+                Assert.Eq(2, row.Count);
+                Assert.True(row[0].X1 > 7600 - 100 && row[0].X1 <= 7600);    // 1-р алгасал голын баганы алс нүүр хүртэл
+                Assert.True(row[1].X0 < 6400 + 100 && row[1].X0 >= 6400);    // 2-р алгасал баганы нөгөө нүүрээс
+            }
+        }
+
+        [Test]
         public static void CompanyLoadPointGetsDenseStirrupsAndBentBars()
         {
             BbBeamInput beam = Company2();
