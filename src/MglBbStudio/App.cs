@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Reflection;
 using System.Windows.Media.Imaging;
@@ -57,6 +57,9 @@ namespace MglBb
                 RibbonPanel tools = application.CreateRibbonPanel(TabName, "Шүүлт");
                 Add(tools, "MglBbFilter", "Параметрээр\nшүүх", typeof(Commands.FilterCommand), "Ш",
                     "Нэрлэсэн шүүлтүүр (ангилал, ≤ 3 параметрийн нөхцөл, харагдацын төрөл) хадгалж, идэвхтэй харагдацын элементүүдийг нэг товшилтоор сонгоно эсвэл түр тусгаарлана.  Цонх нээлттэй үлдэнэ.");
+                Add(tools, "MglBbColor", "Өнгөөр\nялгах", typeof(Commands.ColorCommand), "●",
+                    "Ижил төрлийн дамнуруу, багана, хана, хучилт, суурийг байгуулалт, огтлол, 3D харагдацад нэг өнгөөр будна.  Өнгө: LIRA-ийн загвар (.fep — огтлол бүрийн өнгө), " +
+                    "Excel / CSV (нэр ↔ өнгө) эсвэл автомат; нэр, огтлолын хэмжээгээр тааруулна.  View filter-ээр («MGL Өнгө · …») — элемент өөрчлөгдөхгүй, «Өнгө арилгах»-аар авна.");
 
                 RibbonPanel watch = application.CreateRibbonPanel(TabName, "Хамтын ажил");
                 Add(watch, "MglBbDeleteLog", "Устгалтын\nтүүх", typeof(Commands.DeleteLogCommand), "У",

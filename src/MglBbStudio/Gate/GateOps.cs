@@ -449,6 +449,78 @@ namespace MglBb.Gate
                         try { b.Close(false); } catch { }
                         break;
                     }
+                case "colorize":
+                    {
+                        // «Өнгөөр ялгах»: view= (эсвэл идэвхтэй) харагдацад tsv= (LIRA / Excel / CSV) эсвэл автомат өнгө; filter бүрийн бодит элементийн тоо, img=1 зураг;
+                        // дараа нь «Өнгө арилгах».  keep=1 бүл бүгдийг хадгална (зөвхөн хуулбар дээр), эс бөгөөс БУЦААНА.
+                        var vnames = (kv.TryGetValue("view", out string vcn) ? vcn : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+                        // «*EngineeringPlan» = тэр төрлийн, template-гүй эхний харагдац.
+                        var allViews = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(v => !v.IsTemplate).ToList();
+                        List<View> vs = vnames.Count == 0 ? new List<View> { doc.ActiveView }
+                            : vnames.Select(n => n.StartsWith("*", StringComparison.Ordinal)
+                                ? allViews.Where(v => v.ViewType.ToString() == n.Substring(1) && BbColorize.Colorable(v)).OrderBy(v => v.ViewTemplateId == ElementId.InvalidElementId ? 0 : 1).FirstOrDefault()
+                                : allViews.FirstOrDefault(v => v.Name == n)).Where(v => v != null).ToList();
+                        vs = vs.Where(BbColorize.Colorable).ToList();
+                        sb.AppendLine("views " + string.Join(" | ", vs.Select(v => v.ViewType + " «" + v.Name + "»" + (v.ViewTemplateId != ElementId.InvalidElementId ? " tpl" : ""))));
+                        if (vs.Count == 0) { sb.AppendLine("no colorable view"); break; }
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        List<BbColorType> types = BbColorize.Collect(doc, BbColorize.Kinds.Select(k => k.Key));
+                        sb.AppendLine("types " + types.Count + " in " + sw.ElapsedMilliseconds + " ms");
+                        foreach (BbColorType t in types.Take(12)) sb.AppendLine("  " + t.Category + " · " + t.Target.Name + " [" + BbColorize.Mm(t.Target.SizeMm) + "] ×" + t.Target.Count);
+                        List<BbColorRow> rows = kv.TryGetValue("tsv", out string tsv) ? BbColorTable.Load(tsv) : null;
+                        if (rows != null) sb.AppendLine("rows " + rows.Count);
+                        List<BbColorGroup> groups = MglBb.Colorize.ColorFlow.Groups(types, rows, true, out List<string> preview, out int unmatched);
+                        sb.AppendLine("groups " + groups.Count + " unmatched types " + unmatched);
+                        foreach (string p in preview.Take(30)) sb.AppendLine("  | " + p);
+                        using (var g = new TransactionGroup(doc, "gate colorize"))
+                        {
+                            g.Start();
+                            BbColorize.Report rep;
+                            using (var t = new Transaction(doc, "gate color"))
+                            {
+                                t.Start();
+                                MglBb.Flows.FlowCommon.Swallow(t);
+                                rep = BbColorize.Apply(doc, vs, groups, kv.ContainsKey("tpl"));
+                                sb.AppendLine("apply commit " + t.Commit() + " filters " + rep.Filters + " views " + rep.Views + " · rules " + string.Join(",", rep.Rules.GroupBy(x => x).Select(x => x.Key + "×" + x.Count())) + " · " + string.Join(" | ", rep.Notes.Take(6)));
+                            }
+                            foreach (View v in vs)
+                            {
+                                View host = BbColorize.Host(doc, v, kv.ContainsKey("tpl"), out string _) ?? v;
+                                int shown = 0;
+                                foreach (ElementId fid in host.GetFilters())
+                                {
+                                    if (!(doc.GetElement(fid) is ParameterFilterElement pf) || !pf.Name.StartsWith(BbColorize.Prefix, StringComparison.Ordinal)) continue;
+                                    int n = new FilteredElementCollector(doc, v.Id).WherePasses(new ElementMulticategoryFilter(pf.GetCategories())).WherePasses(pf.GetElementFilter()).GetElementCount();
+                                    shown += n;
+                                    OverrideGraphicSettings o = host.GetFilterOverrides(fid);
+                                    if (shown == n) sb.AppendLine("  «" + v.Name + "» first filter «" + pf.Name + "» → " + n + " elements · surface color " + o.SurfaceForegroundPatternColor.Red + "," + o.SurfaceForegroundPatternColor.Green + "," + o.SurfaceForegroundPatternColor.Blue);
+                                }
+                                sb.AppendLine("  «" + v.Name + "» MGL filters " + host.GetFilters().Count(f => (doc.GetElement(f) as ParameterFilterElement)?.Name.StartsWith(BbColorize.Prefix, StringComparison.Ordinal) == true) + " · colored elements in view " + shown);
+                                if (kv.ContainsKey("img")) sb.AppendLine("  img " + ExportImage(doc, v, outDir));
+                            }
+                            // Дахин ажиллуулахад давхардахгүй (нэрээр шинэчилнэ).
+                            using (var t = new Transaction(doc, "gate color again"))
+                            {
+                                t.Start();
+                                MglBb.Flows.FlowCommon.Swallow(t);
+                                BbColorize.Report r2 = BbColorize.Apply(doc, vs, groups, kv.ContainsKey("tpl"));
+                                t.Commit();
+                                int total = new FilteredElementCollector(doc).OfClass(typeof(ParameterFilterElement)).Cast<ParameterFilterElement>().Count(f => f.Name.StartsWith(BbColorize.Prefix, StringComparison.Ordinal));
+                                sb.AppendLine("rerun filters " + r2.Filters + " · MGL filters in doc " + total);
+                            }
+                            using (var t = new Transaction(doc, "gate color clear"))
+                            {
+                                t.Start();
+                                var notes = new List<string>();
+                                int cleared = BbColorize.Clear(doc, vs, kv.ContainsKey("tpl"), notes);
+                                t.Commit();
+                                int left = new FilteredElementCollector(doc).OfClass(typeof(ParameterFilterElement)).Cast<ParameterFilterElement>().Count(f => f.Name.StartsWith(BbColorize.Prefix, StringComparison.Ordinal));
+                                sb.AppendLine("RESULT clear views " + cleared + " · MGL filters left in doc " + left);
+                            }
+                            if (kv.ContainsKey("keep")) g.Assimilate(); else g.RollBack();
+                        }
+                        break;
+                    }
                 case "wsgen":
                     {
                         // Бүтэн уралдаан (зөвхөн ХУУЧБАР дээр; загварыг central болгоно): A жинхэнэ Generate-ээр арматур үүсгэж sync → B шошго тавьж SYNC ХИЙХГҮЙ → A өөрчлөлтгүй дахин үүсгэж sync → B sync.

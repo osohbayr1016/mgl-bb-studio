@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
@@ -123,6 +123,17 @@ namespace MglBb.Commands
             if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
             try { return Filter.FilterFlow.Run(uidoc); }
             catch (Exception ex) { return CommandGuard.Fail("Параметрээр шүүх", ex); }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public sealed class ColorCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return Colorize.ColorFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Өнгөөр ялгах", ex); }
         }
     }
 

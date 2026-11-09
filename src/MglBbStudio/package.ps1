@@ -38,6 +38,12 @@ foreach ($y in $Years) {
   if (Test-Path (Join-Path $out 'MglBbStudio.pdb')) { Copy-Item (Join-Path $out 'MglBbStudio.pdb') $dst }
 }
 
+# «Өнгөөр ялгах»-ын LIRA уншигч (net48, тусдаа процесс) — он бүрийн хавтсанд DLL-ийн хажууд (ColorFlow нь App.AssemblyPath-ын хавтаснаас хайна).
+$Lira = Join-Path $Here '..\MglLiraSections\MglLiraSections.csproj'
+& dotnet build $Lira -c Release -v q -nologo
+if ($LASTEXITCODE -ne 0) { throw 'Бүтээлт унав: MglLiraSections' }
+foreach ($y in $Years) { Copy-Item (Join-Path $Here '..\MglLiraSections\bin\Release\MglLiraSections.exe') (Join-Path $Stage "$y") }
+
 Copy-Item (Join-Path $Here 'installer\install.ps1') $Stage
 Set-Content -Path (Join-Path $Stage 'version.txt') -Value $Version -Encoding UTF8
 $bat = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0install.ps1`"`r`npause`r`n"

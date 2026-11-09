@@ -127,6 +127,71 @@ namespace MglBb.Core
             return res;
         }
 
+        /// <summary>
+        /// Хуудас бүрийн нүдний ДЭВСГЭР өнгө (хэрэглэгч нүдийг будсан): (мөр, багана) 0-ээс → «#RRGGBB».  Зөвхөн шууд RGB-ээр өгсөн будаг (Excel-ийн «More Colors»,
+        /// стандарт өнгөний мөр); theme-ийн өнгө (палитрын дээд хэсэг) RGB-гүй тул орохгүй.  <see cref="Read"/>-ийн хуудасны дараалалтай ижил.
+        /// </summary>
+        public static List<Dictionary<long, string>> ReadFills(string path)
+        {
+            var res = new List<Dictionary<long, string>>();
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var zip = new ZipArchive(fs, ZipArchiveMode.Read))
+            {
+                var xfFill = new List<string>();
+                ZipArchiveEntry st = zip.GetEntry("xl/styles.xml");
+                if (st != null)
+                {
+                    XDocument sd = Load(st);
+                    var fills = new List<string>();
+                    XElement fe = sd.Root.Element(S + "fills");
+                    if (fe != null)
+                        foreach (XElement f in fe.Elements(S + "fill"))
+                        {
+                            XElement pf = f.Element(S + "patternFill");
+                            string rgb = (string)pf?.Element(S + "fgColor")?.Attribute("rgb");
+                            string type = (string)pf?.Attribute("patternType");
+                            fills.Add(type == "solid" && rgb != null && rgb.Length >= 6 ? "#" + rgb.Substring(rgb.Length - 6).ToUpperInvariant() : null);
+                        }
+                    XElement xfs = sd.Root.Element(S + "cellXfs");
+                    if (xfs != null)
+                        foreach (XElement xf in xfs.Elements(S + "xf"))
+                        {
+                            int fid = (int?)xf.Attribute("fillId") ?? 0;
+                            xfFill.Add(fid >= 0 && fid < fills.Count ? fills[fid] : null);
+                        }
+                }
+                XDocument wbd = Load(zip.GetEntry("xl/workbook.xml"));
+                XDocument rels = Load(zip.GetEntry("xl/_rels/workbook.xml.rels"));
+                var target = rels.Root.Elements().ToDictionary(e => (string)e.Attribute("Id"), e => (string)e.Attribute("Target"));
+                foreach (XElement sh in wbd.Root.Element(S + "sheets").Elements(S + "sheet"))
+                {
+                    var map = new Dictionary<long, string>();
+                    string rid = (string)sh.Attribute(R + "id");
+                    ZipArchiveEntry ze = null;
+                    if (rid != null && target.TryGetValue(rid, out string t)) ze = zip.GetEntry(t.StartsWith("/", StringComparison.Ordinal) ? t.TrimStart('/') : "xl/" + t);
+                    if (ze == null) continue;   // Read-тэй ижил: алга бол хуудас тоологдохгүй
+                    XElement data = Load(ze).Root.Element(S + "sheetData");
+                    if (data != null)
+                        foreach (XElement row in data.Elements(S + "row"))
+                        {
+                            int r = ((int?)row.Attribute("r") ?? 1) - 1;
+                            int col = 0;
+                            foreach (XElement c in row.Elements(S + "c"))
+                            {
+                                col = ColIndex((string)c.Attribute("r"), col);
+                                int s = (int?)c.Attribute("s") ?? 0;
+                                if (s > 0 && s < xfFill.Count && xfFill[s] != null) map[CellKey(r, col)] = xfFill[s];
+                                col++;
+                            }
+                        }
+                    res.Add(map);
+                }
+            }
+            return res;
+        }
+
+        public static long CellKey(int row, int col) { return ((long)row << 20) | (uint)col; }
+
         private static string CellText(XElement c, List<string> shared)
         {
             string t = (string)c.Attribute("t");
