@@ -298,6 +298,74 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>Туршилтын хуулбарт марк: beam=id гинжийн гишүүдэд mark=, түүний дунд тулгуурын баганын бүх давхарт (XY ±0.3 м) colmark=.</summary>
+        public static string SetMark(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            var seed = doc.GetElement(new ElementId(long.Parse(kv["beam"].TrimStart('#')))) as FamilyInstance;
+            if (seed == null) return "no beam";
+            BbBeamChain ch = BbGeom.BeamChain(doc, seed);
+            string mark = kv.TryGetValue("mark", out string m1) ? m1 : "ДН-Т1", colMark = kv.TryGetValue("colmark", out string m2) ? m2 : "Б-Т1";
+            var sup = ch.Supports.OrderBy(x => x.A).ToList();
+            BbSpan mid = sup.Count > 0 ? sup[sup.Count / 2] : new BbSpan(0, 0);
+            XYZ p = ch.Origin + ch.Axis * (mid.Mid / 304.8);
+            FamilyInstance col = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralColumns).WhereElementIsNotElementType().OfType<FamilyInstance>()
+                .Where(c => { BoundingBoxXYZ b = c.get_BoundingBox(null); return b != null && p.X > b.Min.X - 0.3 && p.X < b.Max.X + 0.3 && p.Y > b.Min.Y - 0.3 && p.Y < b.Max.Y + 0.3 && b.Max.Z <= ch.Top + 0.5 && b.Max.Z > ch.Bottom - 1; })
+                .FirstOrDefault();
+            var stack = new List<FamilyInstance>();
+            if (col != null)
+            {
+                BoundingBoxXYZ cb = col.get_BoundingBox(null);
+                XYZ cc = (cb.Min + cb.Max) / 2;
+                stack = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralColumns).WhereElementIsNotElementType().OfType<FamilyInstance>()
+                    .Where(c => { BoundingBoxXYZ b = c.get_BoundingBox(null); return b != null && Math.Abs((b.Min.X + b.Max.X) / 2 - cc.X) < 1.0 && Math.Abs((b.Min.Y + b.Max.Y) / 2 - cc.Y) < 1.0; }).ToList();
+            }
+            using (var t = new Transaction(doc, "gate setmark"))
+            {
+                t.Start();
+                foreach (FamilyInstance f in ch.Members) f.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.Set(mark);
+                foreach (FamilyInstance f in stack) f.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.Set(colMark);
+                t.Commit();
+            }
+            sb.AppendLine("beam members " + ch.Members.Count + " → " + mark + " · column stack " + stack.Count + " (seed " + (col?.Id.Value ?? 0) + ") → " + colMark);
+            return sb.ToString();
+        }
+
+        /// <summary>marks= маркийн «(MGL)» харагдацуудыг компанийн хуудсанд байрлуулж нэг PDF (out=хавтас).</summary>
+        public static string DrawPdf(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string outDir = kv["out"];
+            Directory.CreateDirectory(outDir);
+            BbStandard std = MglBb.Infra.BbStore.LoadStandard(out string _);
+            var sheets = new List<ViewSheet>();
+            var views = new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>().Where(v => !v.IsTemplate && v.Name.Contains("(MGL)")).ToList();
+            foreach (string mark in kv["marks"].Split(',').Select(x => x.Trim()).Where(x => x.Length > 0))
+            {
+                var mine = views.Where(v => BbNames.IndexOfMark(v.Name, mark) >= 0).ToList();
+                var secs = mine.Where(v => System.Text.RegularExpressions.Regex.IsMatch(v.Name, @"\sS\d+")).OrderBy(v => v.Name).Cast<View>().ToList();
+                var elevs = mine.Where(v => !secs.Contains(v)).Cast<View>().ToList();
+                BbMemberKind kind = mark.Contains("Н") ? BbMemberKind.Beam : BbMemberKind.Column;
+                var issues = new List<BbIssue>(); var notes = new List<string>();
+                using (var t = new Transaction(doc, "gate sheets " + mark))
+                {
+                    t.Start();
+                    MglBb.Flows.FlowCommon.Swallow(t);
+                    List<ViewSheet> sh = BbSheets.Place(doc, mark, kind, elevs, secs, std, issues, notes);
+                    t.Commit();
+                    sheets.AddRange(sh);
+                    sb.AppendLine(mark + ": elevations " + elevs.Count + " sections " + secs.Count + " → sheets " + string.Join(", ", sh.Select(x => x.SheetNumber + " " + x.Name)));
+                }
+                foreach (string n in notes.Take(5)) sb.AppendLine("  note " + n);
+                foreach (BbIssue i in issues.Take(5)) sb.AppendLine("  issue " + i.Problem);
+            }
+            if (sheets.Count == 0) return sb.Append("no sheets").ToString();
+            var opt = new PDFExportOptions { Combine = true, FileName = kv.TryGetValue("name", out string nm) ? nm : "BB-ажлын-зураг", ZoomType = ZoomType.Zoom, ZoomPercentage = 100, PaperFormat = ExportPaperFormat.Default };
+            bool ok = doc.Export(outDir, sheets.Select(s => s.Id).ToList(), opt);
+            sb.AppendLine("pdf " + ok + " → " + string.Join(", ", Directory.GetFiles(outDir, "*.pdf").Select(f => Path.GetFileName(f) + " " + (new FileInfo(f).Length / 1024) + " KB")));
+            return sb.ToString();
+        }
+
         private static string Rules(Document doc, ElementFilter f)
         {
             if (f is ElementLogicalFilter lf) return (f is LogicalAndFilter ? "AND(" : "OR(") + string.Join("; ", lf.GetFilters().Select(x => Rules(doc, x))) + ")";
@@ -332,7 +400,7 @@ namespace MglBb.Gate
             }
             var book = new BbRebarBook { ReplaceForeign = true };
             sb.AppendLine(LiraTaskFill.FillBeams(doc, task, beams.Select(b => new KeyValuePair<BbBeamGenItem, BbRebarRow>(b, book.Row(b.Key))).ToList()));
-            sb.AppendLine(LiraTaskFill.FillColumns(doc, task, cols.Select(c => new KeyValuePair<BbColumnGenItem, BbColumnRow>(c, book.Col(c.Mark))).ToList()));
+            sb.AppendLine(LiraTaskFill.FillColumns(doc, task, cols.Select(c => new KeyValuePair<BbColumnGenItem, BbColumnRow>(c, book.Col(c.Mark))).ToList(), book));
             foreach (BbBeamGenItem b in beams.Take(8))
             {
                 BbRebarRow r = book.Row(b.Key);

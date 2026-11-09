@@ -388,6 +388,16 @@ namespace MglBb.Core
             return nb + "×" + nh + "Ø" + s.D;
         }
 
+        /// <summary>Периметрийн ширхэг тал бүрд ≥ 100 мм алхамтай (60 мм хамгаалах үе) бөгөөд дэвтрийн хэлбэрт багтана.</summary>
+        public static bool Spaced(BbBarSpec s, double bMm, double hMm)
+        {
+            string t = ColumnBars(s, bMm, hMm);
+            if (t.Length == 0) return false;
+            int x = t.IndexOf('×'), o = t.IndexOf('Ø');
+            int nb = int.Parse(t.Substring(0, x)), nh = int.Parse(t.Substring(x + 1, o - x - 1));
+            return (bMm - 120 - s.D) / Math.Max(1, nb - 1) >= 100 && (hMm - 120 - s.D) / Math.Max(1, nh - 1) >= 100;
+        }
+
         /// <summary>LiraDaalgavar-ийн баганын жишгийн ширхэг (Core.AsScale.ColumnCounts) ба диаметр.</summary>
         public static readonly int[] ColumnCounts = { 4, 8, 12, 16, 20, 24, 28, 32, 36, 40 };
         public static readonly int[] ColumnDiameters = { 20, 22, 25, 28, 32 };
@@ -396,7 +406,9 @@ namespace MglBb.Core
         /// Даалгаваргүй давхарт LIRA-ийн нийт As (см²)-аас: жишгийн ширхэг × Ø-оос хамгийн бага хүрэлцэх талбай (тэнцүү бол Ø25-д ойр, дараа нь цөөн ширхэг).
         /// Хэт их (40Ø32-оос их) бол хоосон — инженер шийднэ.
         /// </summary>
-        public static BbBarSpec ColumnFromAs(double asCm2)
+        /// <param name="bMm">Огтлол (0 = хязгааргүй): тал бүрийн ширхэг хоорондын алхам ≥ 100 мм (60 мм-ийн хамгаалах үе + Ø-ээс) — эс бөгөөс сонгохгүй.</param>
+        /// <param name="minArea">Доод хязгаар (мм²) — компанийн анхдагч арматураас багагүй.</param>
+        public static BbBarSpec ColumnFromAs(double asCm2, double bMm = 0, double hMm = 0, double minArea = 0)
         {
             if (asCm2 <= 0) return new BbBarSpec(0, 0);
             BbBarSpec best = new BbBarSpec(0, 0);
@@ -404,7 +416,8 @@ namespace MglBb.Core
                 foreach (int n in ColumnCounts)
                 {
                     var c = new BbBarSpec(n, d);
-                    if (c.Area < asCm2 * 100 - 1e-6) continue;
+                    if (c.Area < Math.Max(asCm2 * 100, minArea) - 1e-6) continue;
+                    if (bMm > 0 && hMm > 0 && !Spaced(c, bMm, hMm)) continue;
                     if (!best.Any || c.Area < best.Area - 1 || (Math.Abs(c.Area - best.Area) <= 1 && (Math.Abs(d - 25) < Math.Abs(best.D - 25) || (Math.Abs(d - 25) == Math.Abs(best.D - 25) && n < best.N)))) best = c;
                     break;   // энэ Ø-д хамгийн бага хүрэлцэх ширхэг
                 }

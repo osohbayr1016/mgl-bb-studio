@@ -1633,6 +1633,12 @@ namespace MglBb.Gate
                 case "liradiag":
                     sb.Append(GateLira.Diag(doc, kv));
                     break;
+                case "setmark":
+                    sb.Append(GateLira.SetMark(doc, kv));
+                    break;
+                case "drawpdf":
+                    sb.Append(GateLira.DrawPdf(doc, kv));
+                    break;
                 case "rebarcompare":
                     sb.Append(GateRebar.Compare(doc, kv));
                     break;

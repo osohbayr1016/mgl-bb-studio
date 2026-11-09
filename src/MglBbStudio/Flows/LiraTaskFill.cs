@@ -71,24 +71,33 @@ namespace MglBb.BeamRebar
         }
 
         /// <summary>Баганын элемент бүрт (давхар) <see cref="BbColumnRow.ByLevel"/> — хоосон бол л.</summary>
-        public static string FillColumns(Document doc, BbLiraTask task, IList<KeyValuePair<BbColumnGenItem, BbColumnRow>> rows)
+        public static string FillColumns(Document doc, BbLiraTask task, IList<KeyValuePair<BbColumnGenItem, BbColumnRow>> rows, BbRebarBook book)
         {
             BbLiraLink link = BbLiraLink.Build(doc, task);
-            int fromTask = 0, fromAs = 0, none = 0, tooMuch = 0;
+            int fromTask = 0, fromAs = 0, none = 0, tooMuch = 0, keptDefault = 0;
             foreach (var kv in rows)
             {
                 BbBarSpec s = link.Column(kv.Key, out double asTotal);
                 BbColumnRow r = kv.Value;
                 string lv = kv.Key.Level ?? "";
                 bool viaAs = false;
-                if (!s.Any && asTotal > 0) { s = BbLiraTask.ColumnFromAs(asTotal); viaAs = true; if (!s.Any) { tooMuch++; continue; } }
+                if (!s.Any && asTotal > 0)
+                {
+                    // As-аас: компанийн анхдагчаас бага бол анхдагч хэвээр (хоосон нүд) — LIRA-ийн As зөвхөн НЭМЭГДҮҮЛНЭ.
+                    BbColumnPreset def = book.ColumnPreset(null, kv.Key.Input.B, kv.Key.Input.H);
+                    double defArea = (2 * (def.Nb + def.Nh) - 4) * BbRebarCode.Area(def.D);
+                    if (asTotal * 100 <= defArea) { keptDefault++; continue; }
+                    s = BbLiraTask.ColumnFromAs(asTotal, kv.Key.Input.B, kv.Key.Input.H, defArea);
+                    viaAs = true;
+                    if (!s.Any) { tooMuch++; continue; }
+                }
                 if (!s.Any) { none++; continue; }
                 string bars = BbLiraTask.ColumnBars(s, kv.Key.Input.B, kv.Key.Input.H);
                 if (bars.Length == 0) { tooMuch++; continue; }
                 if (viaAs) fromAs++; else fromTask++;
                 if (!r.ByLevel.ContainsKey(lv)) r.ByLevel[lv] = bars;
             }
-            return Summary(task, link) + Environment.NewLine + "Багана (давхар бүрээр): даалгавраас " + fromTask + ", LIRA-ийн As-аас " + fromAs + ", тааруулж чадаагүй " + none +
+            return Summary(task, link) + Environment.NewLine + "Багана (давхар бүрээр): даалгавраас " + fromTask + ", LIRA-ийн As-аас " + fromAs + ", анхдагч хүрэлцэнэ " + keptDefault + ", тааруулж чадаагүй " + none +
                    (tooMuch > 0 ? ", As хэт их / хэлбэрт багтаагүй " + tooMuch + " (инженер шийднэ)" : "") + ".  «Ажлын арматур» бичсэн маркад тэр нь бүх давхарт давуу.";
         }
 

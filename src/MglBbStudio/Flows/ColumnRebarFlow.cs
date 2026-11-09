@@ -305,7 +305,7 @@ namespace MglBb.BeamRebar
             {
                 Document doc = _rows.Count > 0 ? _rows[0].Item.Column.Document : null;
                 if (doc == null) return;
-                msg = LiraTaskFill.FillColumns(doc, t, _rows.Select(r => new KeyValuePair<BbColumnGenItem, BbColumnRow>(r.Item, r.Row)).ToList());
+                msg = LiraTaskFill.FillColumns(doc, t, _rows.Select(r => new KeyValuePair<BbColumnGenItem, BbColumnRow>(r.Item, r.Row)).ToList(), _book);
             }
             catch (Exception ex) { MessageBox.Show(this, "Тооцооны даалгавар: " + ex.Message, Title); return; }
             _grid.Items.Refresh();

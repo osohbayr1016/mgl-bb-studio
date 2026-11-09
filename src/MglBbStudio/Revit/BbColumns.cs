@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -103,6 +103,7 @@ namespace MglBb.RevitSide
                 if (!matched && want.Count > 0)
                     res.Issues.Add(Issue(mark, BbSeverity.Warning, "Баганын дэлгээсийн төрөл «" + want[0] + "» алга — «" + vft.Name + "»-ээр үүсгэв.", "Компанийн template-ээс оруулах.", "elev-vft"));
                 View template = BbGeom.FindTemplate(doc, ms.ElevTemplate);
+                bool tplMissing = template == null;
                 double left = BbGeom.Ft(ms.ElevCropBelowMm), right = BbGeom.Ft(ms.ElevCropAboveMm), vert = BbGeom.Ft(ms.ElevCropAlongMm);
                 double planeV = v1 - BbGeom.Ft(ms.ElevPlaneInsideMm);
                 double depth = Math.Max(BbGeom.Ft(50), planeV - v0 + BbGeom.Ft(ms.ElevFarBeyondMm));
@@ -128,6 +129,7 @@ namespace MglBb.RevitSide
                     ViewSection v = BbViews.CreateDetail(doc, vft, o, R, U, V, -hw - left, hw + right, -hh, hh, depth, res, mark);
                     if (v == null) continue;
                     BbViews.Configure(doc, v, template, ms.ElevScale, depth, BbGeom.UniqueViewName(doc, name), res, mark);
+                    if (tplMissing) UseColumnTemplate(doc, v, ms.ElevTemplate, res, mark);
                     res.Elevations.Add(v);
                 }
             }
@@ -246,6 +248,24 @@ namespace MglBb.RevitSide
         private static bool Exists(Document doc, string name)
         {
             return new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Any(v => !v.IsTemplate && v.Name == name);
+        }
+
+        /// <summary>
+        /// Сурсан дэлгээсийн template энэ төсөлд алга: view type-ийн анхдагч өөр гишүүнийх байж болно (хэмжсэн GATEWAY C BLOCK: «Хучилтын арматурчлал» —
+        /// «Арматур - ХУЧИЛТААС бусад» filter баганын бүх арматурыг нуусан).  Энэ харагдацад хүчинтэй, «Багана» нэртэй (огтлолынх биш) template; эс бөгөөс
+        /// template-гүй.
+        /// </summary>
+        private static void UseColumnTemplate(Document doc, ViewSection v, string learned, BbGenResult res, string mark)
+        {
+            View pick = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>()
+                .Where(x => x.IsTemplate && x.Name.IndexOf("Багана", StringComparison.OrdinalIgnoreCase) >= 0 && x.Name.IndexOf("ОГТЛОЛ", StringComparison.OrdinalIgnoreCase) < 0
+                            && x.Name.IndexOf("түүвэр", StringComparison.OrdinalIgnoreCase) < 0)
+                .Where(x => { try { return v.IsValidViewTemplate(x.Id); } catch { return false; } })
+                .OrderBy(x => x.Name.Length).FirstOrDefault();
+            try { v.ViewTemplateId = pick?.Id ?? ElementId.InvalidElementId; } catch { try { v.ViewTemplateId = ElementId.InvalidElementId; } catch { } }
+            if (!res.Issues.Any(i => i.Key == "gen|" + mark + "|elev-tpl"))
+                res.Issues.Add(Issue(mark, BbSeverity.Warning, "Баганын дэлгээсийн template «" + learned + "» алга — " + (pick != null ? "«" + pick.Name + "»-ээр." : "template-гүй (view type-ийн анхдагчийг хэрэглэхгүй)."),
+                    "Компанийн template-ийг төсөлд оруулах.", "elev-tpl"));
         }
 
         private static BbIssue Issue(string mark, BbSeverity sev, string problem, string proposal, string code)
