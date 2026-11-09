@@ -220,6 +220,7 @@ namespace MglBb.RevitSide
                         }
                 }
             });
+            BbRebarPosApply.Apply(doc, Partition(it), o.Notes);
             return o;
         }
     }

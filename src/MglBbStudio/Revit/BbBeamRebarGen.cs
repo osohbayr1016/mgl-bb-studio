@@ -597,6 +597,8 @@ namespace MglBb.RevitSide
                     o.Notes.AddRange(sub.Notes.Select(w => where + w));
                 }
             });
+            // Шошгоны тойрог дахь позицын дугаар (GATEWAY A «Арматур поз»).
+            BbRebarPosApply.Apply(doc, Partition(it), o.Notes);
             return o;
         }
 

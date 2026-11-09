@@ -337,7 +337,8 @@ namespace MglBb.Gate
             var sb = new StringBuilder();
             string outDir = kv["out"];
             Directory.CreateDirectory(outDir);
-            BbStandard std = MglBb.Infra.BbStore.LoadStandard(out string _);
+            // std= өгсөн бол generate / annotate-тэй ИЖИЛ стандарт (өмнө нь хэрэглэгчийнхийг уншдаг байв — алхмууд өөр стандартаар).
+            BbStandard std = kv.ContainsKey("std") ? GateOps.LoadStd(kv, outDir) : MglBb.Infra.BbStore.LoadStandard(out string _);
             var sheets = new List<ViewSheet>();
             var views = new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>().Where(v => !v.IsTemplate && v.Name.Contains("(MGL)")).ToList();
             foreach (string mark in kv["marks"].Split(',').Select(x => x.Trim()).Where(x => x.Length > 0))

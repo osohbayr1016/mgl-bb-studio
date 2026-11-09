@@ -142,17 +142,15 @@ namespace MglBb.Gate
                             BbViewSample smp = BbLearner.Classify(doc, v);
                             if (smp == null) { sb.AppendLine("  «" + v.Name + "»: ангилагдсангүй"); continue; }
                             if (kv.TryGetValue("only", out string only) && ((only == "elev" && smp.IsSection) || (only == "sec" && !smp.IsSection))) continue;
-                            BbMemberStandard m = std.For(smp.Kind);
-                            if (smp.IsSection) BbAnnotate.Section(doc, v, smp.Host, m, rep, smp.Mark);
-                            else
-                            {
-                                BbAnnotate.Elevation(doc, v, BbAnnotate.ElevationHosts(doc, v, smp), m, rep, smp.Mark);
-                            }
+                            // Товчны урсгалтай ИЖИЛ (огтлолын шошгоны үүрэг, break line) — өмнө нь BbSecTagLayout.Apply алгасагддаг тул
+                            // gate-ийн зураг хэрэглэгчийнхээс өөр (хугарал буруу) гардаг байв (2026-11-09).
+                            MglBb.Generate.GenerateFlow.AnnotateOne(doc, v, std, rep);
                             sb.AppendLine("  «" + v.Name + "» → " + smp.Kind + (smp.IsSection ? " огтлол" : " дэлгээс") + " " + Counts(doc, v));
                             if (kv.ContainsKey("img")) sb.AppendLine("     img " + ExportImage(doc, v, outDir));
                         }
                         sb.AppendLine("views " + rep.Views + " secDims " + rep.SecDims + " memberDims " + rep.SecMemberDims + " secTags " + rep.SecTags + " barChains " + rep.BarChains + " (+" + rep.BarChainRefs + " refs)" +
                             " elevTags " + rep.ElevTags + " (side " + rep.ElevSideTags + ") mras " + rep.ElevMras + " (dupes " + rep.ElevStirrupDupes + ")" + " laps " + rep.ElevLaps + " spans " + rep.ElevSpans + " in " + sw.ElapsedMilliseconds + " ms");
+                        sb.AppendLine("roleTags " + rep.RoleTags);
                         foreach (string n in rep.Notes.Take(40)) sb.AppendLine("  note " + n);
                         foreach (BbIssue i in rep.Issues.Take(40)) sb.AppendLine("  issue " + i.View + ": " + i.Problem);
                         break;
@@ -1097,6 +1095,7 @@ namespace MglBb.Gate
                         string vname = kv.TryGetValue("view", out string vn2) ? vn2 : "";
                         View v = new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<View>().FirstOrDefault(x => x.Name == vname);
                         if (v == null) { sb.AppendLine("no view"); break; }
+                        if (kv.ContainsKey("img")) sb.AppendLine("img " + ExportImage(doc, v, outDir));
                         BbFrame f = BbFrame.Of(v);
                         double sc = v.Scale;
                         Func<XYZ, string> P = p => p == null ? "-" : "(" + (BbGeom.ToMm(f.Local(p).X) / sc).ToString("0.0") + "," + (BbGeom.ToMm(f.Local(p).Y) / sc).ToString("0.0") + ")";
@@ -1138,6 +1137,15 @@ namespace MglBb.Gate
                             try { head = P(t.TagHeadPosition); } catch { }
                             string tagged = "";
                             try { tagged = string.Join(",", t.GetTaggedLocalElementIds().Select(x => x.Value)); } catch { }
+                            try
+                            {
+                                // Позицын дугаар / Partition / тоо — А блокийн «⑨ 4Ø22» хэлбэртэй харьцуулах.
+                                var rb0 = t.GetTaggedLocalElementIds().Select(x => doc.GetElement(x)).OfType<Autodesk.Revit.DB.Structure.Rebar>().FirstOrDefault();
+                                if (rb0 != null)
+                                    tagged += " [num " + (rb0.get_Parameter(BuiltInParameter.REBAR_NUMBER)?.AsString() ?? "") + " part " +
+                                              (rb0.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") + " q " + rb0.Quantity + "]";
+                            }
+                            catch { }
                             string elbow = "", end = "";
                             try
                             {
@@ -1645,6 +1653,29 @@ namespace MglBb.Gate
                 case "colrebargen":
                     sb.Append(GateRebar.Columns(doc, kv));
                     break;
+                case "params":
+                    {
+                        // Элементийн (ба төрлийн) бүх параметр утгатай — шошгоны «Арматурын дугаар», «Тоо хэмжээ» хаанаас ирдгийг харах.
+                        foreach (string ids in (kv.TryGetValue("id", out string pid) ? pid : "").Split('|'))
+                        {
+                            if (!long.TryParse(ids.Trim(), out long l)) continue;
+                            Element e = doc.GetElement(new ElementId(l));
+                            if (e == null) { sb.AppendLine(l + " none"); continue; }
+                            foreach (Element x in new[] { e, doc.GetElement(e.GetTypeId()) })
+                            {
+                                if (x == null) continue;
+                                sb.AppendLine("== " + x.Id.Value + " " + x.GetType().Name + " «" + x.Name + "»");
+                                foreach (Parameter p in x.Parameters.Cast<Parameter>().OrderBy(p => p.Definition?.Name))
+                                {
+                                    string val;
+                                    try { val = p.StorageType == StorageType.String ? p.AsString() : p.AsValueString() ?? (p.StorageType == StorageType.Integer ? p.AsInteger().ToString() : ""); } catch { val = "?"; }
+                                    string bip = p.Definition is InternalDefinition idf ? idf.BuiltInParameter.ToString() : "";
+                                    sb.AppendLine("  " + p.Definition?.Name + " [" + (p.IsShared ? "shared" : bip) + "] = " + val);
+                                }
+                            }
+                        }
+                        break;
+                    }
                 case "rebarprobe":
                     sb.Append(GateRebar.Probe(doc, kv));
                     break;

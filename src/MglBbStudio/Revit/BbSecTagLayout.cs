@@ -103,11 +103,11 @@ namespace MglBb.RevitSide
         }
 
         /// <summary>«Стандарт сурах»: инженерийн огтлолын шошгоны байрлал үүргээр (<paramref name="k"/> = «beam.» г.м.).  MRA-ийн шошгыг алгасна.</summary>
-        public static void Learn(Document doc, View view, BoundingBoxXYZ hostBox, string k, BbSamples s, ISet<long> mraTags)
+        public static void Learn(Document doc, View view, BoundingBoxXYZ hostBox, string k, BbSamples s, ISet<long> mraTags, Element host = null)
         {
             if (hostBox == null) return;
             BbFrame f = BbFrame.Of(view);
-            f.Extent(hostBox, out XYZ ha, out XYZ hb);
+            HostExtent(host, hostBox, f, out XYZ ha, out XYZ hb);
             double r0 = ha.X, r1 = hb.X;
             double sc = Math.Max(1, view.Scale);
             List<Head> heads = Heads(doc, view, f, ha.Y, hb.Y, t => !mraTags.Contains(t.Id.Value));
@@ -143,6 +143,20 @@ namespace MglBb.RevitSide
             }
         }
 
+        /// <summary>
+        /// Огтлолын хүрээн дэх гишүүний өргөн (r) — solid-оос.  Хазайсан дамнурууны (GATEWAY C, 2026-11-09) дэлхийн тэнхлэгийн bbox огтлолд хэт өргөн
+        /// буудаг тул «тэнхлэг» 18 мм зөрж, хугарал огтлолын гадна, шошго хэт хол байсан.  Өндөр (u) — bbox (босоо тэнхлэг үргэлж зөв).
+        /// </summary>
+        private static void HostExtent(Element host, BoundingBoxXYZ bb, BbFrame f, out XYZ a, out XYZ b)
+        {
+            f.Extent(bb, out a, out b);
+            if (host != null && BbBeamRebarGen.SolidExtent(host, f, out XYZ sa, out XYZ sb) && sb.X - sa.X > 1e-6)
+            {
+                a = new XYZ(sa.X, a.Y, a.Z);
+                b = new XYZ(sb.X, b.Y, b.Z);
+            }
+        }
+
         private static bool AnyRoleTag(BbMemberStandard ms)
         {
             foreach (BbBarRole r in new[] { BbBarRole.Top, BbBarRole.Bottom, BbBarRole.Side, BbBarRole.Stirrup })
@@ -167,7 +181,7 @@ namespace MglBb.RevitSide
             BoundingBoxXYZ hbx = host.get_BoundingBox(null);
             if (hbx == null) return 0;
             BbFrame f = BbFrame.Of(view);
-            f.Extent(hbx, out XYZ ha, out XYZ hb);
+            HostExtent(host, hbx, f, out XYZ ha, out XYZ hb);
             double r0 = ha.X, r1 = hb.X;
             double ft = Math.Max(1, view.Scale) * Mm;          // цаасан мм → загварын фут
             List<Head> heads = Heads(doc, view, f, ha.Y, hb.Y, t => !before.Contains(t.Id.Value));

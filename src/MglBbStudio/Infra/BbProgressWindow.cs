@@ -103,6 +103,9 @@ namespace MglBb.Infra
             _log.ScrollIntoView(_log.Items[_log.Items.Count - 1]);
         }
 
+        /// <summary>Дараагийн цонх (ажлын зураг) гарахад урдаас нь зайлуулна — жагсаалт хадгалагдана.</summary>
+        public void Minimize() { try { if (IsOpen) _w.WindowState = WindowState.Minimized; } catch { } }
+
         public void Complete(string instruction, IEnumerable<string> lines, bool canOpenFirst, bool hasExcel)
         {
             _done = true;

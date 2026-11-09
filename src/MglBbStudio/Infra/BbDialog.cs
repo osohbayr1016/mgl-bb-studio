@@ -193,6 +193,8 @@ namespace MglBb.Infra
         public bool Show(IntPtr owner)
         {
             try { if (owner != IntPtr.Zero) new WindowInteropHelper(_w).Owner = owner; } catch { }
+            // Арын ажлын (прогресс) цонхны ард нуугддаг байв («Даалгавраас зураг» → «Ажлын зураг үүсгэх», 2026-11-09) — урд нь гаргана.
+            _w.ContentRendered += (s, e) => { try { _w.Topmost = true; _w.Activate(); _w.Topmost = false; } catch { } };
             return _w.ShowDialog() == true;
         }
     }

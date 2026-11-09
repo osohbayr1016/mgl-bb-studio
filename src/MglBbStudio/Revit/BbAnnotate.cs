@@ -333,7 +333,7 @@ namespace MglBb.RevitSide
         public static ElementId TagTypeId(Document doc, string familyAndType, BbAnnoReport rep, string mark)
         {
             foreach (FamilySymbol fs in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_RebarTags).WhereElementIsElementType().OfType<FamilySymbol>())
-                if (fs.FamilyName + " : " + fs.Name == familyAndType) return fs.Id;
+                if (fs.FamilyName + " : " + fs.Name == familyAndType) return WithCount(doc, fs, rep, mark);
             if (!string.IsNullOrEmpty(familyAndType)) rep?.Issues.Add(new BbIssue { Tool = "Тэмдэглэх", Member = mark, Severity = BbSeverity.Warning, Problem = "Арматурын шошго «" + familyAndType + "» алга — өгөгдмөлөөр.", Proposal = "Шошгоны family-г ачаалах.", Key = "anno|tag|" + familyAndType });
             try
             {
@@ -342,6 +342,26 @@ namespace MglBb.RevitSide
             }
             catch { }
             return ElementId.InvalidElementId;
+        }
+
+        private const string CountFlag = "Тоо/ш+D+Алхам";
+
+        /// <summary>
+        /// «… Тоо хэмжээ⌀Диаметр» төрөл «Тоо/ш+D+Алхам» = No бол (GATEWAY C — «Ø25», GATEWAY A-д Yes «2Ø25») асуудал бичнэ.  Хуулбар төрөлд Yes
+        /// болгоход тэр төслийн (хуучин) family-д хоёр шошго давхцаж «⌀⌀25» болдог (2026-11-09 хэмжсэн) — family-г шинэчлэх нь зөв.
+        /// </summary>
+        private static ElementId WithCount(Document doc, FamilySymbol fs, BbAnnoReport rep, string mark)
+        {
+            try
+            {
+                Parameter f = fs.Name.IndexOf("Тоо хэмжээ", StringComparison.OrdinalIgnoreCase) >= 0 ? fs.LookupParameter(CountFlag) : null;
+                if (f != null && f.StorageType == StorageType.Integer && f.AsInteger() == 0)
+                    rep?.Issues.Add(new BbIssue { Tool = "Тэмдэглэх", Member = mark, Severity = BbSeverity.Warning,
+                        Problem = "Шошго «" + fs.Name + "» арматурын тоог харуулахгүй (" + CountFlag + " = No) — «2Ø25» биш «Ø25» гарна.",
+                        Proposal = "«" + fs.FamilyName + "» family-г GATEWAY A төслийн хувилбараар шинэчлэх (тэнд Yes, давхцалгүй).", Key = "anno|tagcount|" + fs.Id.Value });
+            }
+            catch { }
+            return fs.Id;
         }
 
         public static ElementId MraTypeId(Document doc, string name, BbAnnoReport rep, string mark)

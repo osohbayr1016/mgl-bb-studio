@@ -257,7 +257,7 @@ namespace MglBb.Generate
             List<Item> items = BuildItems(doc, picked, dirWas);
             List<BbFrameLevel> frameLevels = BbFramePlan.Levels(doc);
 
-            var dlg = new BbDialog("MGL ББ — Ажлын зураг гаргах", "Сонгосон гишүүдийн загварчилсан арматураас компанийн стандартаар дэлгээс ба огтлол үүсгэнэ.");
+            var dlg = new BbDialog("MGL ББ — Ажлын зураг үүсгэх", "Сонгосон гишүүдийн загварчилсан арматураас компанийн стандартаар дэлгээс ба огтлол үүсгэнэ.");
             if (items.Count > 0)
             {
                 dlg.Section("Гишүүд (" + items.Count + ")");
@@ -272,7 +272,7 @@ namespace MglBb.Generate
             }
             if (items.Count == 0 && frameBox == null)
             {
-                TaskDialog.Show("MGL ББ — Ажлын зураг гаргах", "Дамнуруу / багана / хана / хучилт сонгоогүй, рамын байгуулалт хийх түвшин ч алга.");
+                TaskDialog.Show("MGL ББ — Ажлын зураг үүсгэх", "Дамнуруу / багана / хана / хучилт сонгоогүй, рамын байгуулалт хийх түвшин ч алга.");
                 return Result.Cancelled;
             }
             dlg.Section("Юу үүсгэх");
@@ -323,7 +323,7 @@ namespace MglBb.Generate
             if (!dlg.Show(uidoc.Application.MainWindowHandle)) return Result.Cancelled;
             if (GenJobHost.Busy)
             {
-                TaskDialog.Show("MGL ББ — Ажлын зураг гаргах", "Өмнөх ажлын зураг үүсгэлт дуусаагүй байна — явцын цонхноос дуусахыг хүлээх эсвэл «Зогсоох» дарна уу.");
+                TaskDialog.Show("MGL ББ — Ажлын зураг үүсгэх", "Өмнөх ажлын зураг үүсгэлт дуусаагүй байна — явцын цонхноос дуусахыг хүлээх эсвэл «Зогсоох» дарна уу.");
                 return Result.Cancelled;
             }
             string tbPicked = tbBox != null && tbBox.SelectedIndex >= 0 ? tbs[tbBox.SelectedIndex] : null;
@@ -756,6 +756,9 @@ namespace MglBb.Generate
                     BbSecTagLayout.Apply(doc, v, smp.Host, ms, before, rep, smp.Mark, smp.Kind == BbMemberKind.BeamAux ? std.Beam : null);
                     BbBreaks.Section(doc, v, ms, rep, smp.Mark);
                 }
+                // Баганын огтлол: хөдөлгүүрийн ширхэг бүрийн шошгоны оронд цэгцтэй олон хөлтэй шошго (GATEWAY A; хэрэглэгч 2026-11-09).
+                else if (smp.Kind == BbMemberKind.Column && !ms.SecTagLong)
+                    BbColSecTags.Apply(doc, v, smp.Host, ms, rep, smp.Mark);
             }
             else BbAnnotate.Elevation(doc, v, BbAnnotate.ElevationHosts(doc, v, smp), ms, rep, smp.Mark);
         }

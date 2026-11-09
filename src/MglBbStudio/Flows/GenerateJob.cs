@@ -37,7 +37,7 @@ namespace MglBb.Generate
         {
             var h = new GenJobHost(job);
             h._ev = ExternalEvent.Create(h);
-            h._win = new BbProgressWindow("MGL ББ — Ажлын зураг гаргах (" + job.Doc.Title + ")", job.Items.Count, "Стандарт: " + source);
+            h._win = new BbProgressWindow("MGL ББ — Ажлын зураг үүсгэх (" + job.Doc.Title + ")", job.Items.Count, "Стандарт: " + source);
             h._win.OpenFirst += (s, e) => { h._openFirst = true; h._ev.Raise(); };
             h._win.OpenExcel += (s, e) => { if (h._excel != null) FlowCommon.Open(h._excel); };
             _current = h;
@@ -129,7 +129,7 @@ namespace MglBb.Generate
             else
             {
                 // Хэрэглэгч цонхыг хаасан (зогсоох хүсэлт) — дүгнэлтийг товч харуулна.
-                TaskDialog.Show("MGL ББ — Ажлын зураг гаргах", instruction + Environment.NewLine + Environment.NewLine + string.Join(Environment.NewLine, lines.Take(12)));
+                TaskDialog.Show("MGL ББ — Ажлын зураг үүсгэх", instruction + Environment.NewLine + Environment.NewLine + string.Join(Environment.NewLine, lines.Take(12)));
             }
         }
 

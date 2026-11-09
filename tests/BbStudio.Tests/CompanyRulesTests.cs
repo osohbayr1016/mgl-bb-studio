@@ -117,5 +117,27 @@ namespace MglBb.Tests
                 Assert.True(ms.SecTagsLeft);
             }
         }
+
+        [Test]
+        public static void UnlearnedSectionTagsFollowGatewayA()
+        {
+            var std = new BbStandard();
+            std.BeamAux.SecTopTagSide = "right"; std.BeamAux.SecTopTagElbowRef = "axis"; std.BeamAux.SecTopTagElbowPaperMm = 9;
+            BbCompanyRules.Apply(std);
+            // Сураагүй дамнуруу — GATEWAY A: зүүн, хугарал тэнхлэгт; хомут — хөлийн дэргэд.
+            std.Beam.RoleTag(BbBarRole.Top, out string side, out double _, out double dy);
+            Assert.Eq("left", side);
+            Assert.True(dy > 0);
+            std.Beam.RoleElbow(BbBarRole.Top, out string er, out double ed);
+            Assert.Eq("axis", er);
+            Assert.Near(1, ed, 1e-9);
+            std.Beam.RoleElbow(BbBarRole.Stirrup, out er, out ed);
+            Assert.Eq("end", er);
+            // Сурсан утга хөндөгдөхгүй.
+            std.BeamAux.RoleTag(BbBarRole.Top, out side, out double __, out double ___);
+            Assert.Eq("right", side);
+            std.BeamAux.RoleElbow(BbBarRole.Top, out er, out ed);
+            Assert.Near(9, ed, 1e-9);
+        }
     }
 }

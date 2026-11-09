@@ -55,14 +55,40 @@ namespace MglBb.Core
                 ms.SecCropBelowMm = ms.SecCropSideMm;
                 ms.SecCropAboveMm = ms.SecCropSideMm;
             }
+            // Огтлолын шошгоны байрлал сураагүй бол (шинэ компьютер, сураагүй стандарт) — GATEWAY A блокийн инженерийн огтлолоос (2026-11-09, 367 огтлол):
+            // ажлын арматур — шошгоноос хэвтээ шугам ТЭНХЛЭГ хүртэл, тэндээс ширхэг бүр рүү; хомут — хөлийн дэргэд.  Сурсан утга байвал хөндөхгүй.
+            foreach (BbMemberStandard ms in new[] { std.Beam, std.BeamAux })
+                if (ms != null && !HasRoleTags(ms)) GatewayASectionTags(ms);
             // Багана: дэлгээс, огтлолд арматурын шошго (IndependentTag) тавихгүй — хэмжээс ба MRA (multi-rebar tag) л (ББ инженерийн шаардлага 2026-10-21).
-            if (std.Column != null)
+            // 2026-11-09: инженерийн зургаас баганын шошго СУРСАН бол (GATEWAY A — «Багана мөн суралцаад хий») сурсан утга; сураагүй бол энэ дүрэм.
+            if (std.Column != null && std.EvidenceOf(BbMemberKind.Column, "BarTagType") == 0)
             {
                 std.Column.ElevTagBars = false;
                 std.Column.SecTagLong = false;
                 std.Column.SecTagStirrups = false;
             }
             return std;
+        }
+
+        public static bool HasRoleTags(BbMemberStandard ms)
+        {
+            return !string.IsNullOrEmpty(ms.SecTopTagSide) || !string.IsNullOrEmpty(ms.SecBottomTagSide) ||
+                   !string.IsNullOrEmpty(ms.SecSideTagSide) || !string.IsNullOrEmpty(ms.SecStirrupTagSide);
+        }
+
+        /// <summary>GATEWAY A блокийн дамнурууны огтлолын шошго (цаасны мм, 1:20): зүүн талд, хугарал тэнхлэг дээр.</summary>
+        public static void GatewayASectionTags(BbMemberStandard ms)
+        {
+            ms.SecTopTagSide = ms.SecBottomTagSide = ms.SecSideTagSide = ms.SecStirrupTagSide = "left";
+            ms.SecTopTagDxPaperMm = 15.5; ms.SecTopTagDyFromBarPaperMm = 7.5;
+            ms.SecBottomTagDxPaperMm = 13; ms.SecBottomTagDyFromBarPaperMm = -5.5;
+            ms.SecSideTagDxPaperMm = 16.5; ms.SecSideTagDyFromBarPaperMm = -2.5;
+            ms.SecStirrupTagDxPaperMm = 19; ms.SecStirrupTagDyFromBarPaperMm = -1.5;
+            ms.SecTopTagElbowRef = ms.SecBottomTagElbowRef = ms.SecSideTagElbowRef = "axis";
+            ms.SecStirrupTagElbowRef = "end";
+            ms.SecTopTagElbowPaperMm = 1; ms.SecBottomTagElbowPaperMm = 1; ms.SecSideTagElbowPaperMm = 6; ms.SecStirrupTagElbowPaperMm = 0;
+            if (ms.SecRoleTagPitchPaperMm <= 0) ms.SecRoleTagPitchPaperMm = 4.5;
+            if (ms.SecLeaderLandingPaperMm <= 0) ms.SecLeaderLandingPaperMm = 26;
         }
 
         /// <summary>Гишүүн бүрд ЗААВАЛ үүсгэх түүврийн нэрийн үгс: арматур, бетон, арматурын нэгдсэн түүвэр, хэсгийн тодорхойлолт.</summary>

@@ -81,6 +81,7 @@ namespace MglBb.BeamRebar
                 Finish(null);
                 if (_next >= n && !_win.StopRequested && _then != null)
                 {
+                    _win.Minimize();
                     try { _then(app); }
                     catch (Exception ex) { TaskDialog.Show(_title, "Дараагийн алхам эхэлсэнгүй: " + ex.Message); }
                 }

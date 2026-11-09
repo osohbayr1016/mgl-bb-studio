@@ -118,7 +118,7 @@ namespace MglBb.RevitSide
                     if (v.IsSection && (v.Kind == BbMemberKind.Beam || v.Kind == BbMemberKind.BeamAux))
                     {
                         LearnBreaks(doc, v, k, s);
-                        BbSecTagLayout.Learn(doc, v.View, v.Host.get_BoundingBox(null), k, s, mraTags);
+                        BbSecTagLayout.Learn(doc, v.View, v.Host.get_BoundingBox(null), k, s, mraTags, v.Host);
                     }
                     rep.Classified++;
                 }
