@@ -449,6 +449,41 @@ namespace MglBb.Gate
                         try { b.Close(false); } catch { }
                         break;
                     }
+                case "colorgrid":
+                    {
+                        // Урьдчилан харах хүснэгтийг цонхгүйгээр (дэлгэцнээс гадуур) PNG болгоно; tsv= эх; гараар засвар дуурайна (2-р мөрийн код, 3-р мөрийн ✓).
+                        List<BbColorType> types = BbColorize.Collect(doc, BbColorize.Kinds.Select(k => k.Key));
+                        List<BbColorRow> rows = kv.TryGetValue("tsv", out string tsv) ? BbColorTable.Load(tsv) : null;
+                        List<MglBb.Colorize.ColorPreviewRow> grid = MglBb.Colorize.ColorPreview.Rows(types, rows, true);
+                        int g0 = MglBb.Colorize.ColorPreview.Groups(grid).Count;
+                        if (kv.ContainsKey("edit") && grid.Count > 3)
+                        {
+                            grid[1].Hex = "12,34,200";
+                            grid[2].Use = false;
+                            MglBb.Colorize.ColorPreviewRow blank = grid.FirstOrDefault(r => !r.Use && r != grid[2]);
+                            if (blank != null) blank.Hex = "#00AA00";
+                        }
+                        List<BbColorGroup> gs = MglBb.Colorize.ColorPreview.Groups(grid);
+                        sb.AppendLine("rows " + grid.Count + " use " + grid.Count(r => r.Use) + " groups before " + g0 + " after " + gs.Count);
+                        foreach (var r in grid.Take(4)) sb.AppendLine("  " + (r.Use ? "✓" : " ") + " " + r.Hex + " manual=" + r.Manual + " " + r.TypeName + " ← " + r.Source);
+                        foreach (BbColorGroup g in gs.Where(x => x.Label == grid[1].TypeName || x.Hex == "#00AA00")) sb.AppendLine("  group «" + g.Label + "» " + g.Hex + " types " + g.Types.Count);
+                        var host = new System.Windows.Controls.StackPanel { Margin = new System.Windows.Thickness(16), Background = System.Windows.Media.Brushes.White };
+                        host.Children.Add(new System.Windows.Controls.TextBlock { Text = "Эх: " + (rows == null ? "автомат" : Path.GetFileName(tsv)) + "  ·  өнгөтэй " + grid.Count(r => r.Use) + " / " + grid.Count + " төрөл", Margin = new System.Windows.Thickness(0, 0, 0, 8) });
+                        host.Children.Add(MglBb.Colorize.ColorPreview.Grid(grid, 420));
+                        var w = new System.Windows.Window { Content = host, Width = 980, SizeToContent = System.Windows.SizeToContent.Height, Left = -12000, Top = 0, ShowInTaskbar = false, WindowStyle = System.Windows.WindowStyle.None, FontFamily = new System.Windows.Media.FontFamily("Segoe UI"), FontSize = 13 };
+                        w.Show();
+                        w.UpdateLayout();
+                        System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                        var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)host.ActualWidth + 32, (int)host.ActualHeight + 32, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                        bmp.Render(host);
+                        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+                        string png = Path.Combine(outDir, "colorgrid-" + (rows == null ? "auto" : "table") + ".png");
+                        using (var fs = File.Create(png)) enc.Save(fs);
+                        w.Close();
+                        sb.AppendLine("png " + png);
+                        break;
+                    }
                 case "colorize":
                     {
                         // «Өнгөөр ялгах»: view= (эсвэл идэвхтэй) харагдацад tsv= (LIRA / Excel / CSV) эсвэл автомат өнгө; filter бүрийн бодит элементийн тоо, img=1 зураг;
