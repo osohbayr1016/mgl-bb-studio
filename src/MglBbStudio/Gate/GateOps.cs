@@ -1179,6 +1179,16 @@ namespace MglBb.Gate
                         sb.Append(BbBarChain.Diagnose(doc, v, hosts));
                         break;
                     }
+                case "longbeams":
+                    {
+                        // Хамгийн урт дамнурууны гинжүүд (алгаслын тоо, урт) — туршилтад сонгох.
+                        int lim = kv.TryGetValue("limit", out string lb) ? int.Parse(lb) : 10;
+                        var items = BbBeamRebarGen.Collect(doc, BbBeamRebarGen.AllBeams(doc)).Where(i => i.Skip == null && !i.Aux).ToList();
+                        foreach (var it in items.OrderByDescending(i => i.Input.Length).Take(lim))
+                            sb.AppendLine("BEAM " + it.Members[0].Id.Value + " key «" + it.Key + "» len " + Math.Round(it.Input.Length) + " spans " + BbBeamRebarPlan.SpanCount(it.Input) +
+                                          " b×h " + it.Input.B + "×" + it.Input.H + " members " + it.Members.Count);
+                        break;
+                    }
                 case "schedlib":
                     sb.AppendLine(BbScheduleLibrary.Build(app.Application, doc, (kv.TryGetValue("marks", out string slm) ? slm : "ДН-1-1,Б-1").Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToList()));
                     break;

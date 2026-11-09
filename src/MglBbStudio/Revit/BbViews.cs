@@ -162,7 +162,9 @@ namespace MglBb.RevitSide
                     FamilyInstance host = HostAt(chain, BbGeom.Ft(st)) ?? chain.Members[0];
                     BoundingBoxXYZ hb = host.get_BoundingBox(null);
                     var f = new BbFrame { O = new XYZ(onAxis.X, onAxis.Y, (chain.Bottom + chain.Top) / 2), R = R, U = U, V = V };
-                    f.Extent(hb, out XYZ a, out XYZ b);
+                    // Хазайсан дамнуруу (GATEWAY C ДН-Т2): дэлхийн тэнхлэгийн bbox огтлолын хавтгайд 12 м өргөн гарч огтлол бүр бүтэн хуудас эзэлж байв —
+                    // solid-оос (2026-11-09).
+                    BbBeamRebarGen.TrueExtent(host, hb, f, out XYZ a, out XYZ b);
                     // Crop: ЭНЭ гишүүний нүүрнээс бүх талдаа ижил зай (дээд/доод = хажуугийнх — BbCompanyRules) — ББ инженерийн шаардлага 2026-10-21.
                     // Огтлолын тэмдгийн төлөө crop-ыг ТОМРУУЛАХГҮЙ: Revit тэмдгийн шугамыг crop-оор, толгойг crop-ын ирмэгээс family-ийн тогтмол
                     // зайд зурдаг (Revit 2027-д хэмжсэн: crop-ыг өөрчлөхөд тэмдэг дагадаг, толгой ирмэгээс ≈ 1057 мм / 1:50) — тэр зай бол «crop-оос».

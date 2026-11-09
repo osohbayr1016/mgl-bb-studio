@@ -312,6 +312,7 @@ namespace MglBb.Gate
             FamilyInstance col = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralColumns).WhereElementIsNotElementType().OfType<FamilyInstance>()
                 .Where(c => { BoundingBoxXYZ b = c.get_BoundingBox(null); return b != null && p.X > b.Min.X - 0.3 && p.X < b.Max.X + 0.3 && p.Y > b.Min.Y - 0.3 && p.Y < b.Max.Y + 0.3 && b.Max.Z <= ch.Top + 0.5 && b.Max.Z > ch.Bottom - 1; })
                 .FirstOrDefault();
+            if (kv.TryGetValue("col", out string cid)) col = doc.GetElement(new ElementId(long.Parse(cid.TrimStart('#')))) as FamilyInstance ?? col;
             var stack = new List<FamilyInstance>();
             if (col != null)
             {
