@@ -149,7 +149,7 @@ namespace MglBb.RevitSide
         /// <summary>Дэвтрийн мөрийн preset + элементийн cover (сонголтоор; норм зөрчих бол Plan өсгөнө).</summary>
         public static BbColumnPreset PresetFor(BbRebarBook book, BbColumnGenItem it, List<string> errors)
         {
-            BbColumnPreset p = book.ColumnPreset(book.Col(it.Mark), it.Input.B, it.Input.H, errors);
+            BbColumnPreset p = book.ColumnPreset(book.Col(it.Mark), it.Input.B, it.Input.H, errors, it.Level);
             if (book.UseHostCover && it.Cover > 0) p.Cover = it.Cover;
             return p;
         }

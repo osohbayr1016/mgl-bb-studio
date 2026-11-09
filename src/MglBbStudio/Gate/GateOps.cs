@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -1620,6 +1620,15 @@ namespace MglBb.Gate
                     }
                 case "rebargen":
                     sb.Append(GateRebar.Run(doc, kv));
+                    break;
+                case "mksmall":
+                    sb.Append(GateLira.MkSmall(doc, kv));
+                    break;
+                case "liramock":
+                    sb.Append(GateLira.LiraMock(doc, kv));
+                    break;
+                case "liratask":
+                    sb.Append(GateLira.LiraTask(doc, kv));
                     break;
                 case "rebarcompare":
                     sb.Append(GateRebar.Compare(doc, kv));

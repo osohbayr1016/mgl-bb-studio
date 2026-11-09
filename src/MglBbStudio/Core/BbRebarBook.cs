@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -87,7 +87,8 @@ namespace MglBb.Core
         /// Баганын preset: компани (<see cref="BbColumnPresets.Company"/>) эсвэл норм + мөрийн утгууд.  Ширхгийн анхдагч = тал бүр ≤ 200 мм алхамтай
         /// (Ø20).
         /// </summary>
-        public BbColumnPreset ColumnPreset(BbColumnRow row, double b, double h, List<string> errors = null)
+        /// <param name="level">Элементийн түвшний нэр — <see cref="BbColumnRow.ByLevel"/>-д (мөрийн «Ажлын арматур» хоосон үед).</param>
+        public BbColumnPreset ColumnPreset(BbColumnRow row, double b, double h, List<string> errors = null, string level = null)
         {
             BbColumnPreset p = Company ? BbColumnPresets.Company(b, h) : BbColumnPresets.Code(b, h);
             if (LearnStyle && ColStyle != null) ColStyle.Apply(p);
@@ -95,11 +96,13 @@ namespace MglBb.Core
             p.Steel = Steel;
             p.Exposure = Exposure;
             if (row == null) return p;
-            if (!string.IsNullOrWhiteSpace(row.Bars))
+            string bars = row.Bars;
+            if (string.IsNullOrWhiteSpace(bars) && level != null && row.ByLevel.TryGetValue(level, out string lvBars)) bars = lvBars;
+            if (!string.IsNullOrWhiteSpace(bars))
             {
                 int nb, nh, d;
-                if (BbColumnRow.TryParse(row.Bars, out nb, out nh, out d)) { p.Nb = nb; p.Nh = nh; p.D = d; }
-                else errors?.Add(row.Mark + ": «" + row.Bars + "» уншигдсангүй (жишээ нь 4×4Ø20).");
+                if (BbColumnRow.TryParse(bars, out nb, out nh, out d)) { p.Nb = nb; p.Nh = nh; p.D = d; }
+                else errors?.Add(row.Mark + ": «" + bars + "» уншигдсангүй (жишээ нь 4×4Ø20).");
             }
             if (row.TieD > 0) p.TieD = row.TieD;
             if (row.S > 0) p.S = row.S;
@@ -344,6 +347,11 @@ namespace MglBb.Core
         public string Mark = "";
         public bool Enabled = true;
         public string Bars = "";
+        /// <summary>
+        /// Давхар бүрийн ажлын арматур (түвшний нэр → «4×4Ø25») — «Тооцооны даалгавар»-аас (LIRA-д давхар бүрт өөр).  <see cref="Bars"/> бичигдсэн бол түүнийг
+        /// бүх давхарт (инженерийн гар оролт давуу).
+        /// </summary>
+        public Dictionary<string, string> ByLevel = new Dictionary<string, string>(StringComparer.Ordinal);
         public int TieD;
         /// <summary>Хомутын хэлбэр (<see cref="BbColumnTieLayout"/>-ийн нэр, хоосон = анхдагч).</summary>
         public string TieLayout = "";
@@ -351,16 +359,23 @@ namespace MglBb.Core
 
         public Dictionary<string, object> ToJson()
         {
-            return new Dictionary<string, object> { { "mark", Mark }, { "on", Enabled }, { "bars", Bars }, { "td", TieD }, { "s", S }, { "sd", SDense }, { "layout", TieLayout } };
+            return new Dictionary<string, object>
+            {
+                { "mark", Mark }, { "on", Enabled }, { "bars", Bars }, { "td", TieD }, { "s", S }, { "sd", SDense }, { "layout", TieLayout },
+                { "lv", ByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
+            };
         }
 
         public static BbColumnRow FromJson(object o)
         {
-            return new BbColumnRow
+            var r = new BbColumnRow
             {
                 Mark = BbJson.Str(o, "mark", ""), Enabled = BbJson.Bool(o, "on", true), Bars = BbJson.Str(o, "bars", ""),
                 TieD = (int)BbJson.Num(o, "td", 0), S = BbJson.Num(o, "s", 0), SDense = BbJson.Num(o, "sd", 0), TieLayout = BbJson.Str(o, "layout", ""),
             };
+            Dictionary<string, object> lv = BbJson.Obj(o, "lv");
+            if (lv != null) foreach (var kv in lv) if (kv.Value is string v && v.Length > 0) r.ByLevel[kv.Key] = v;
+            return r;
         }
 
         static readonly Regex Rx = new Regex(@"^\s*(\d+)\s*[xх×*]\s*(\d+)\s*[ØøΦφФфdD⌀]\s*(\d+)\s*$");

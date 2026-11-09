@@ -221,7 +221,14 @@ namespace MglBb.BeamRebar
                 ToolTip = "Сонгосон мөрийн арматур, хомутын хэлбэр, алхмыг ижил b×h-тэй бусад мөрөнд (Naviate-ийн «settings» шиг).",
             };
             copy.Click += (s, e) => CopyToSameSize();
-            foreach (Button b in new[] { lira, apply, copy }) { DockPanel.SetDock(b, Dock.Left); buttons.Children.Add(b); }
+            var task = new Button
+            {
+                Content = "Тооцооны даалгавар…", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 8, 0),
+                ToolTip = "«MGL Лира даалгавар»-ын үр дүн: инженерийн зурсан арматураар (тасралтгүй, алгаслын нэмэлт доод, тулгуурын нэмэлт дээд) ХООСОН нүдийг бөглөнө, " +
+                          "LIRA-ийн As-ыг «LIRA санал»-д.  Revit ба LIRA-ийн загварыг баганын байрлалаар тааруулна.  Бичсэн утга хөндөгдөхгүй.",
+            };
+            task.Click += (s, e) => LoadTask();
+            foreach (Button b in new[] { task, lira, apply, copy }) { DockPanel.SetDock(b, Dock.Left); buttons.Children.Add(b); }
             var right = MglBb.DimLines.DimLineWindow.Buttons("Үүсгэх", Go, 0);
             right.HorizontalAlignment = HorizontalAlignment.Right;
             buttons.Children.Add(right);
@@ -370,6 +377,24 @@ namespace MglBb.BeamRebar
             }
             _grid.Items.Refresh();
             MessageBox.Show(this, m.Count + " марк уншлаа, " + hit + " нь энэ жагсаалтад таарлаа." + (errors.Count > 0 ? Environment.NewLine + string.Join(Environment.NewLine, errors.Take(10)) : ""), Title);
+        }
+
+        void LoadTask()
+        {
+            BbLiraTask t = LiraTaskFill.Pick(this, out string err);
+            if (t == null) { if (err != null) MessageBox.Show(this, "Уншиж чадсангүй: " + err, Title); return; }
+            string msg;
+            try
+            {
+                Autodesk.Revit.DB.Document doc = _rows.Count > 0 ? _rows[0].Item.Members[0].Document : null;
+                if (doc == null) return;
+                msg = LiraTaskFill.FillBeams(doc, t, _rows.Select(r => new KeyValuePair<BbBeamGenItem, BbRebarRow>(r.Item, r.Row)).ToList());
+            }
+            catch (Exception ex) { MessageBox.Show(this, "Тооцооны даалгавар: " + ex.Message, Title); return; }
+            _grid.Items.Refresh();
+            FillSpans();
+            Preview();
+            MessageBox.Show(this, msg, Title);
         }
 
         void ApplySuggestions()

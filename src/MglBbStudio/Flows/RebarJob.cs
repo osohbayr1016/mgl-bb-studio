@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -34,6 +34,8 @@ namespace MglBb.BeamRebar
         private BbProgressWindow _win;
         private int _next;
         private bool _finished;
+        /// <summary>Бүх алхам дууссаны дараа (зогсоогоогүй бол) API контекст дотор — жишээ нь ажлын зураг үүсгэх цонх.</summary>
+        private Action<UIApplication> _then;
 
         public static bool Busy { get { return _current != null && !_current._finished; } }
 
@@ -43,9 +45,9 @@ namespace MglBb.BeamRebar
         }
 
         /// <summary>API контекст дотор (командаас) дуудна.  <paramref name="instruction"/>(хийсэн, нийт) — дүгнэлтийн гарчиг.</summary>
-        public static void Start(UIDocument uidoc, string title, List<Step> steps, Func<int, int, string> instruction, Func<List<string>> lines)
+        public static void Start(UIDocument uidoc, string title, List<Step> steps, Func<int, int, string> instruction, Func<List<string>> lines, Action<UIApplication> then = null)
         {
-            var h = new RebarJobHost(uidoc.Document, title, steps, instruction, lines);
+            var h = new RebarJobHost(uidoc.Document, title, steps, instruction, lines) { _then = then };
             h._ev = ExternalEvent.Create(h);
             h._win = new BbProgressWindow(title + " (" + uidoc.Document.Title + ")", steps.Count, "Дууссаны дараа анхааруулгын жагсаалт энд гарна.");
             _current = h;
@@ -74,7 +76,15 @@ namespace MglBb.BeamRebar
                 _win.Working(_next, n, _steps[_next].Text);
                 _ev.Raise();
             }
-            else Finish(null);
+            else
+            {
+                Finish(null);
+                if (_next >= n && !_win.StopRequested && _then != null)
+                {
+                    try { _then(app); }
+                    catch (Exception ex) { TaskDialog.Show(_title, "Дараагийн алхам эхэлсэнгүй: " + ex.Message); }
+                }
+            }
         }
 
         private void Finish(string reason)

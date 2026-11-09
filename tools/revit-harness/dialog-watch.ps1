@@ -24,6 +24,7 @@ public static class MsGateMouse {
   [DllImport("user32.dll")] public static extern bool GetCursorPos(out P p);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   public struct P { public int X; public int Y; }
 }
 "@
@@ -78,6 +79,15 @@ while (-not (Test-Path $Stop)) {
       $name = ''
       try { $name = $w.Current.Name } catch { continue }
       if ($name -match 'Unsigned Add-In|Security - ') {
+        # Дэлгэц түгжигдсэн (хэрэглэгч байхгүй) үед хулганы товшилт хүрэхгүй (2026-11-09, 15 мин гацсан) — эхлээд TaskDialog-ийн
+        # TDM_CLICK_BUTTON (WM_USER+102) «Load Once» = CommandLink2 (1002); цонх үлдвэл дараагийн давталтад хулганаар.
+        $key2 = 'sec|' + $w.Current.NativeWindowHandle
+        if (-not $seen.ContainsKey($key2)) {
+          $seen[$key2] = 1
+          [void][MsGateMouse]::PostMessage([IntPtr]$w.Current.NativeWindowHandle, 0x466, [IntPtr]1002, [IntPtr]0)
+          Write-Log "security dialog '$name' -> Load Once (TDM_CLICK_BUTTON)"
+          continue
+        }
         $hit = Invoke-Named $w '^Load Once'
         if ($hit) { Write-Log "security dialog '$name' -> $hit" }
         continue

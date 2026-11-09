@@ -146,6 +146,8 @@ namespace MglBb.BeamRebar
             }
         }
         public string Bars { get { return Row.Bars; } set { Row.Bars = value ?? ""; } }
+        /// <summary>«Тооцооны даалгавар»-аас энэ давхарт (мөрийн «Ажлын арматур» хоосон үед хэрэглэгдэнэ).</summary>
+        public string Task { get { return Row.ByLevel.TryGetValue(Item.Level ?? "", out string v) ? (string.IsNullOrWhiteSpace(Row.Bars) ? v : v + " (марк давуу)") : ""; } }
         public string Layout { get { return LayoutNames.Label(LayoutNames.Column, Row.TieLayout); } set { Row.TieLayout = LayoutNames.Key(LayoutNames.Column, value); } }
         public string Cover { get { return Item.Cover > 0 ? Item.Cover.ToString("0") : "—"; } }
         public string TieD { get { return Row.TieD > 0 ? Row.TieD.ToString() : ""; } set { int v; Row.TieD = int.TryParse(value, out v) ? v : 0; } }
@@ -230,11 +232,22 @@ namespace MglBb.BeamRebar
             DockPanel.SetDock(hint, Dock.Top);
             root.Children.Add(hint);
 
+            var bar = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+            DockPanel.SetDock(bar, Dock.Bottom);
+            var task = new Button
+            {
+                Content = "Тооцооны даалгавар…", Padding = new Thickness(10, 4, 10, 4),
+                ToolTip = "«MGL Лира даалгавар»-ын тэнхлэгийн зүсэлтэд зурсан арматураас (эсвэл LIRA-ийн As-аас) давхар бүрийн ажлын арматур — «Даалгавар» баганад.  " +
+                          "Мөрийн «Ажлын арматур» хоосон бол тэр нь хэрэглэгдэнэ.",
+            };
+            task.Click += (s, e) => LoadTask();
+            DockPanel.SetDock(task, Dock.Left);
+            bar.Children.Add(task);
             var buttons = MglBb.DimLines.DimLineWindow.Buttons("Үүсгэх", Go, 10);
             buttons.HorizontalAlignment = HorizontalAlignment.Right;
-            DockPanel.SetDock(buttons, Dock.Bottom);
             BbTheme.Buttons(buttons, "Үүсгэх");
-            root.Children.Add(buttons);
+            bar.Children.Add(buttons);
+            root.Children.Add(bar);
 
             _grid = new DataGrid
             {
@@ -249,6 +262,7 @@ namespace MglBb.BeamRebar
             Col("Анхдагч", "Default", true, 80);
             Col("Cover", "Cover", true, 55);
             Col("Ажлын арматур", "Bars", false, 110);
+            Col("Даалгавар", "Task", true, 120);
             _grid.Columns.Add(new DataGridComboBoxColumn
             {
                 Header = "Хомутын хэлбэр", Width = new DataGridLength(220), ItemsSource = LayoutNames.Column.Select(x => x[1]).ToList(),
@@ -280,6 +294,23 @@ namespace MglBb.BeamRebar
             if (r.Item.Skip != null) { _preview.Clear(r.Mark + ": " + r.Item.Skip); return; }
             try { _preview.ShowColumn(r.Item.Input, BbColumnRebarGen.PresetFor(_book, r.Item, null), r.Mark + " " + r.Level); }
             catch (Exception ex) { _preview.Clear("Зураг: " + ex.Message); }
+        }
+
+        void LoadTask()
+        {
+            BbLiraTask t = LiraTaskFill.Pick(this, out string err);
+            if (t == null) { if (err != null) MessageBox.Show(this, "Уншиж чадсангүй: " + err, Title); return; }
+            string msg;
+            try
+            {
+                Document doc = _rows.Count > 0 ? _rows[0].Item.Column.Document : null;
+                if (doc == null) return;
+                msg = LiraTaskFill.FillColumns(doc, t, _rows.Select(r => new KeyValuePair<BbColumnGenItem, BbColumnRow>(r.Item, r.Row)).ToList());
+            }
+            catch (Exception ex) { MessageBox.Show(this, "Тооцооны даалгавар: " + ex.Message, Title); return; }
+            _grid.Items.Refresh();
+            Preview();
+            MessageBox.Show(this, msg, Title);
         }
 
         void Col(string header, string path, bool ro, double w)
