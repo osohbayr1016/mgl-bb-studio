@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -53,6 +53,7 @@ namespace MglBb.BeamRebar
                 fromTask++;
                 if (string.IsNullOrWhiteSpace(r.Top) && f.Top.Length > 0) { r.Top = f.Top; cells++; }
                 if (string.IsNullOrWhiteSpace(r.Bottom) && f.Bottom.Length > 0) { r.Bottom = f.Bottom; cells++; }
+                if (string.IsNullOrWhiteSpace(r.SpanTop) && f.SpanTop.Length > 0) { r.SpanTop = f.SpanTop; cells++; }
                 int spans = BbBeamRebarPlan.SpanCount(kv.Key.Input);
                 foreach (var a in f.AddBottom)
                     if (a.Key < spans && string.IsNullOrWhiteSpace(r.Span(a.Key).AddBottom)) { r.Span(a.Key).AddBottom = a.Value; cells++; }
@@ -73,24 +74,22 @@ namespace MglBb.BeamRebar
         public static string FillColumns(Document doc, BbLiraTask task, IList<KeyValuePair<BbColumnGenItem, BbColumnRow>> rows)
         {
             BbLiraLink link = BbLiraLink.Build(doc, task);
-            int fromTask = 0, none = 0;
-            var asNotes = new List<string>();
+            int fromTask = 0, fromAs = 0, none = 0, tooMuch = 0;
             foreach (var kv in rows)
             {
                 BbBarSpec s = link.Column(kv.Key, out double asTotal);
                 BbColumnRow r = kv.Value;
                 string lv = kv.Key.Level ?? "";
-                if (!s.Any && asTotal > 0)
-                {
-                    BbBarSpec pick = BbRebarCode.PickBars(asTotal * 100, double.MaxValue, false, 16, 32);
-                    if (pick.Any) s = new BbBarSpec(Math.Max(4, pick.N + pick.N % 2), pick.D);
-                }
+                bool viaAs = false;
+                if (!s.Any && asTotal > 0) { s = BbLiraTask.ColumnFromAs(asTotal); viaAs = true; if (!s.Any) { tooMuch++; continue; } }
                 if (!s.Any) { none++; continue; }
-                fromTask++;
-                if (!r.ByLevel.ContainsKey(lv)) r.ByLevel[lv] = BbLiraTask.ColumnBars(s, kv.Key.Input.B, kv.Key.Input.H);
+                string bars = BbLiraTask.ColumnBars(s, kv.Key.Input.B, kv.Key.Input.H);
+                if (bars.Length == 0) { tooMuch++; continue; }
+                if (viaAs) fromAs++; else fromTask++;
+                if (!r.ByLevel.ContainsKey(lv)) r.ByLevel[lv] = bars;
             }
-            return Summary(task, link) + Environment.NewLine + "Багана (давхар бүрээр): " + fromTask + " · тааруулж чадаагүй " + none +
-                   ".  «Ажлын арматур» бичсэн маркад тэр нь бүх давхарт давуу.";
+            return Summary(task, link) + Environment.NewLine + "Багана (давхар бүрээр): даалгавраас " + fromTask + ", LIRA-ийн As-аас " + fromAs + ", тааруулж чадаагүй " + none +
+                   (tooMuch > 0 ? ", As хэт их / хэлбэрт багтаагүй " + tooMuch + " (инженер шийднэ)" : "") + ".  «Ажлын арматур» бичсэн маркад тэр нь бүх давхарт давуу.";
         }
 
         private static string Summary(BbLiraTask task, BbLiraLink link)

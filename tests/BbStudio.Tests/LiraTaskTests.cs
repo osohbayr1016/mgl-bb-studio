@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -57,6 +57,15 @@ namespace MglBb.Tests
             Assert.Eq("4×4Ø25", BbLiraTask.ColumnBars(new BbBarSpec(12, 25), 600, 600));
             Assert.Eq("5×7Ø25", BbLiraTask.ColumnBars(new BbBarSpec(20, 25), 500, 700));
             Assert.Eq("2×2Ø20", BbLiraTask.ColumnBars(new BbBarSpec(4, 20), 400, 400));
+        }
+
+        [Test]
+        public static void ColumnFromAsUsesStandardCountsAndFitsBook()
+        {
+            Assert.Eq("12Ø25", BbLiraTask.ColumnFromAs(55).ToString());     // 12Ø25 = 58.9 см²
+            Assert.Eq("8Ø22", BbLiraTask.ColumnFromAs(30).ToString());      // 8Ø22 = 30.4 см² — хамгийн бага хүрэлцэх
+            Assert.True(!BbLiraTask.ColumnFromAs(400).Any);                 // 40Ø32 = 321.7 см²-аас их
+            Assert.Eq("", BbLiraTask.ColumnBars(new BbBarSpec(58, 25), 900, 1200));   // тал 13 / 18 — дэвтэрт багтахгүй
         }
 
         [Test]

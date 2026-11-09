@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -54,6 +54,8 @@ namespace MglBb.Core
     public sealed class BbLiraBeamFill
     {
         public string Top = "", Bottom = "";
+        /// <summary>Голын дээд = даалгаврын дээд «Бусад» (тасралтгүй) — эс бөгөөс компанийн монтажийн Ø12 гарна (хэмжсэн GATEWAY #35176381).</summary>
+        public string SpanTop = "";
         public readonly Dictionary<int, string> AddBottom = new Dictionary<int, string>();
         public readonly Dictionary<int, string> AddTopAtSupport = new Dictionary<int, string>();   // тулгуурын дугаар (0..spans)
         public double AsTopMm2, AsBottomMm2;
@@ -242,9 +244,14 @@ namespace MglBb.Core
         /// Баганын хэрчимд (LIRA-ийн XY, Z муж) тэнхлэгийн зүсэлтийн (Kind 4) тэмдэг: тэнхлэг дээрх (≤ 0.6 м) баганын u-д (≤ 0.4 м) босоо хэрчим, Z мужийн
         /// хагасаас их давхцал.  Олон бол их талбайтай.
         /// </summary>
+        /// <remarks>
+        /// Зүсэлтийн u = LiraDaalgavar-ийн баганын БҮХ давхрын дундаж байрлал (хэмжсэн: C BLOCK-д тухайн давхрын баганаас 0.6–0.94 м зөрсөн — багана давхраар шилждэг),
+        /// тиймээс Z давхцалтай тэмдгүүдээс u-д хамгийн ойрыг (≤ 1.2 м; багана хоорондын зай ≥ 4 м).
+        /// </remarks>
         public BbBarSpec ColumnSpec(double x, double y, double z0, double z1)
         {
             BbBarSpec best = new BbBarSpec(0, 0);
+            double bestDu = double.MaxValue;
             double lo = Math.Min(z0, z1), hi = Math.Max(z0, z1);
             foreach (LiraSheet s in Sheets.Where(q => q.Kind == 4 && q.Marks.Count > 0))
             {
@@ -257,10 +264,12 @@ namespace MglBb.Core
                 {
                     LiraSpec sp = s.Spec(m.SpecId);
                     if (sp == null || sp.Step > 0) continue;
-                    if (Math.Abs((m.Xs[0] + m.Xs[1]) / 2 - u) > 0.4) continue;
+                    double du = Math.Abs((m.Xs[0] + m.Xs[1]) / 2 - u);
+                    if (du > 1.2) continue;
                     double ov = Math.Min(hi, Math.Max(m.Ys[0], m.Ys[1])) - Math.Max(lo, Math.Min(m.Ys[0], m.Ys[1]));
                     if (ov < 0.5 * (hi - lo)) continue;
-                    if (sp.Bar.Area > best.Area) best = sp.Bar;
+                    // Ойр нь давуу; ижил байрлалд (нэг баганын давхардсан тэмдэг) их талбайтай.
+                    if (du < bestDu - 0.05 || (Math.Abs(du - bestDu) <= 0.05 && sp.Bar.Area > best.Area)) { best = sp.Bar; bestDu = du; }
                 }
             }
             return best;
@@ -333,7 +342,7 @@ namespace MglBb.Core
             BbBarSpec bottom = restBottom.Any ? restBottom : MinSpec(hits.Select(h => h.Bottom));
             BbBarSpec top = restTop.Any ? restTop : new BbBarSpec(0, 0);
             if (bottom.Any) f.Bottom = bottom.ToString();
-            if (top.Any) f.Top = top.ToString();
+            if (top.Any) { f.Top = top.ToString(); f.SpanTop = top.ToString(); }
             for (int k = 0; k < spans; k++)
             {
                 BbBarSpec need = MaxSpec(within(sup[k][1], sup[k + 1][0]).Select(h => h.Bottom));
@@ -363,7 +372,10 @@ namespace MglBb.Core
             return new BbBarSpec(n, need.D).ToString();
         }
 
-        /// <summary>Баганын нийт ширхэг <paramref name="n"/> → «nb×nhØd» (периметрээр, булан орно: n = 2(nb+nh) − 4), тал бүрийг хэмжээгээр нь хуваана.</summary>
+        /// <summary>
+        /// Баганын нийт ширхэг <paramref name="s"/>.N → «nb×nhØd» (периметрээр, булан орно: n = 2(nb+nh) − 4), тал бүрийг хэмжээгээр нь хуваана.  Дэвтрийн хэлбэрт
+        /// (тал бүр 2…12) багтахгүй бол хоосон.
+        /// </summary>
         public static string ColumnBars(BbBarSpec s, double bMm, double hMm)
         {
             if (!s.Any) return "";
@@ -371,7 +383,32 @@ namespace MglBb.Core
             int sum = n / 2 + 2;
             int nb = (int)Math.Round(sum * bMm / Math.Max(1, bMm + hMm));
             nb = Math.Max(2, Math.Min(sum - 2, nb));
-            return nb + "×" + (sum - nb) + "Ø" + s.D;
+            int nh = sum - nb;
+            if (nb > 12 || nh > 12) return "";
+            return nb + "×" + nh + "Ø" + s.D;
+        }
+
+        /// <summary>LiraDaalgavar-ийн баганын жишгийн ширхэг (Core.AsScale.ColumnCounts) ба диаметр.</summary>
+        public static readonly int[] ColumnCounts = { 4, 8, 12, 16, 20, 24, 28, 32, 36, 40 };
+        public static readonly int[] ColumnDiameters = { 20, 22, 25, 28, 32 };
+
+        /// <summary>
+        /// Даалгаваргүй давхарт LIRA-ийн нийт As (см²)-аас: жишгийн ширхэг × Ø-оос хамгийн бага хүрэлцэх талбай (тэнцүү бол Ø25-д ойр, дараа нь цөөн ширхэг).
+        /// Хэт их (40Ø32-оос их) бол хоосон — инженер шийднэ.
+        /// </summary>
+        public static BbBarSpec ColumnFromAs(double asCm2)
+        {
+            if (asCm2 <= 0) return new BbBarSpec(0, 0);
+            BbBarSpec best = new BbBarSpec(0, 0);
+            foreach (int d in ColumnDiameters)
+                foreach (int n in ColumnCounts)
+                {
+                    var c = new BbBarSpec(n, d);
+                    if (c.Area < asCm2 * 100 - 1e-6) continue;
+                    if (!best.Any || c.Area < best.Area - 1 || (Math.Abs(c.Area - best.Area) <= 1 && (Math.Abs(d - 25) < Math.Abs(best.D - 25) || (Math.Abs(d - 25) == Math.Abs(best.D - 25) && n < best.N)))) best = c;
+                    break;   // энэ Ø-д хамгийн бага хүрэлцэх ширхэг
+                }
+            return best;
         }
     }
 }

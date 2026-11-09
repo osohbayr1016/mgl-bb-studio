@@ -1630,6 +1630,9 @@ namespace MglBb.Gate
                 case "liratask":
                     sb.Append(GateLira.LiraTask(doc, kv));
                     break;
+                case "liradiag":
+                    sb.Append(GateLira.Diag(doc, kv));
+                    break;
                 case "rebarcompare":
                     sb.Append(GateRebar.Compare(doc, kv));
                     break;
@@ -1801,6 +1804,8 @@ namespace MglBb.Gate
         /// <summary>Тэмдэгтэй, арматуртай framing — түвшний нэр өгвөл тэр түвшний, үгүй бол хамгийн их арматуртай.</summary>
         private static FamilyInstance SeedForMark(Document doc, string mark, string level)
         {
+            // Маркгүй загварт «#элементийн id» (BbBeamGenItem.Mark-тай ижил).
+            if (mark.StartsWith("#", StringComparison.Ordinal) && long.TryParse(mark.Substring(1), out long eid)) return doc.GetElement(new ElementId(eid)) as FamilyInstance;
             var cands = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralFraming).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>()
                 .Where(f => BbGeom.Mark(f) == mark).ToList();
             if (!string.IsNullOrEmpty(level))

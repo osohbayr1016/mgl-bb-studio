@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -235,12 +235,101 @@ namespace MglBb.Gate
                    " axes " + axes.Count + " levels " + string.Join(",", levels) + " sheets " + sheets.Count + " · shift " + dx + "," + dy + "," + dz;
         }
 
+        /// <summary>Оношилгоо: view= харагдацад арматур яагаад харагдахгүй (template, ангилал, filter, нуусан), columns=1 бол баганын даалгаврын тэмдэг.</summary>
+        public static string Diag(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            if (kv.TryGetValue("view", out string vn))
+            {
+                View v = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => !x.IsTemplate && x.Name == vn);
+                if (v == null) return "no view " + vn;
+                View tpl = doc.GetElement(v.ViewTemplateId) as View;
+                View vg = tpl ?? v;
+                var rebarCat = new ElementId(BuiltInCategory.OST_Rebar);
+                sb.AppendLine("view «" + v.Name + "» tpl «" + tpl?.Name + "» rebar category hidden " + vg.GetCategoryHidden(rebarCat) + " · detail " + v.DetailLevel);
+                foreach (ElementId fid in vg.GetFilters())
+                {
+                    var pf = doc.GetElement(fid) as ParameterFilterElement;
+                    bool cats = pf != null && pf.GetCategories().Contains(rebarCat);
+                    if (cats) sb.AppendLine("  filter «" + pf.Name + "» visible " + vg.GetFilterVisibility(fid) + " enabled " + vg.GetIsFilterEnabled(fid) + " · " + Rules(doc, pf.GetElementFilter()));
+                }
+                var hostIds = new HashSet<long>();
+                FamilyInstance host = kv.TryGetValue("host", out string hs) && long.TryParse(hs.TrimStart('#'), out long hid) ? doc.GetElement(new ElementId(hid)) as FamilyInstance : null;
+                var mine = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Rebar).WhereElementIsNotElementType().OfType<Autodesk.Revit.DB.Structure.Rebar>()
+                    .Where(r => host == null || r.GetHostId() == host.Id).ToList();
+                var visible = new HashSet<long>(new FilteredElementCollector(doc, v.Id).OfCategory(BuiltInCategory.OST_Rebar).ToElementIds().Select(x => x.Value));
+                sb.AppendLine("  host rebar " + mine.Count + " · visible in view " + mine.Count(r => visible.Contains(r.Id.Value)) + " · hidden (element) " + mine.Count(r => r.IsHidden(v)));
+                foreach (var r in mine.Take(3))
+                {
+                    string why = "";
+                    foreach (ElementId fid in vg.GetFilters())
+                        if (doc.GetElement(fid) is ParameterFilterElement pf && pf.GetCategories().Contains(rebarCat) && !vg.GetFilterVisibility(fid))
+                        {
+                            ElementFilter ef = pf.GetElementFilter();
+                            if (ef != null && ef.PassesFilter(r)) why += " hiddenBy«" + pf.Name + "»";
+                        }
+                    sb.AppendLine("   rebar " + r.Id.Value + " comments «" + r.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() + "» partition «" + r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() +
+                                  "» unobscured " + r.IsUnobscuredInView(v) + why);
+                }
+            }
+            if (kv.ContainsKey("columns"))
+            {
+                BbLiraTask task = BbLiraTask.Load(kv["dir"]);
+                BbLiraLink link = BbLiraLink.Build(doc, task);
+                sb.AppendLine("axes " + string.Join(", ", task.Axes.Take(14).Select(a => a.Name + "(" + a.X1.ToString("0.0") + "," + a.Y1.ToString("0.0") + "→" + a.X2.ToString("0.0") + "," + a.Y2.ToString("0.0") + ")")));
+                sb.AppendLine("elevation sheets " + string.Join(", ", task.Sheets.Where(x => x.Kind == 4 && x.Marks.Count > 0).Select(x => x.AxisName + "×" + x.Marks.Count)));
+                foreach (BbColumnGenItem c in BbColumnRebarGen.Collect(doc, BbColumnRebarGen.AllColumns(doc)).Take(400))
+                {
+                    XYZ p = c.Column.Location is LocationPoint lp ? lp.Point : null;
+                    BoundingBoxXYZ bb = c.Column.get_BoundingBox(null);
+                    if (p == null || bb == null) continue;
+                    double x = p.X * M - link.Dx, y = p.Y * M - link.Dy, z0 = bb.Min.Z * M - link.Dz, z1 = bb.Max.Z * M - link.Dz;
+                    LiraBar near = task.Columns.OrderBy(b => Math.Abs(b.Cx - x) + Math.Abs(b.Cy - y)).FirstOrDefault();
+                    if (near == null || Math.Abs(near.Cx - x) > 0.3 || Math.Abs(near.Cy - y) > 0.3) continue;
+                    LiraAxis ax = task.Axes.OrderBy(a => Math.Abs(a.Y2 - a.Y1) < 0.01 ? Math.Abs(y - a.Y1) : Math.Abs(x - a.X1)).First();
+                    LiraSheet sh = task.Sheets.FirstOrDefault(q => q.Kind == 4 && q.AxisName == ax.Name);
+                    LiraMark mk = sh?.Marks.Where(q => q.Xs.Length >= 2).OrderBy(q => Math.Abs((q.Xs[0] + q.Xs[1]) / 2 - (Math.Abs(ax.Y2 - ax.Y1) < 0.01 ? x : y))).FirstOrDefault();
+                    sb.AppendLine("  col «" + c.Level + "» lira " + x.ToString("0.00") + "," + y.ToString("0.00") + " z " + z0.ToString("0.0") + ".." + z1.ToString("0.0") + " · axis " + ax.Name +
+                                  " · sheet " + (sh != null) + " · nearest mark u " + (mk == null ? "-" : ((mk.Xs[0] + mk.Xs[1]) / 2).ToString("0.00") + " z " + mk.Ys[0].ToString("0.0") + ".." + mk.Ys[1].ToString("0.0")) +
+                                  " → spec " + task.ColumnSpec(x, y, z0, z1));
+                    if (sb.Length > 6000) break;
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static string Rules(Document doc, ElementFilter f)
+        {
+            if (f is ElementLogicalFilter lf) return (f is LogicalAndFilter ? "AND(" : "OR(") + string.Join("; ", lf.GetFilters().Select(x => Rules(doc, x))) + ")";
+            if (!(f is ElementParameterFilter pf)) return f?.GetType().Name ?? "-";
+            return string.Join(" & ", pf.GetRules().Select(r =>
+            {
+                ElementId pid = r.GetRuleParameter();
+                string pname = pid.Value < 0 ? ((BuiltInParameter)pid.Value).ToString() : (doc.GetElement(pid)?.Name ?? pid.Value.ToString());
+                FilterRule inner = r is FilterInverseRule inv ? inv.GetInnerRule() : r;
+                string val = inner is FilterStringRule sr ? "«" + sr.RuleString + "» " + sr.GetEvaluator().GetType().Name : inner.GetType().Name;
+                return (r is FilterInverseRule ? "NOT " : "") + pname + " " + val;
+            }));
+        }
+
         public static string LiraTask(Document doc, Dictionary<string, string> kv)
         {
             var sb = new StringBuilder();
             BbLiraTask task = BbLiraTask.Load(kv["dir"]);
-            List<BbBeamGenItem> beams = BbBeamRebarGen.Collect(doc, BbBeamRebarGen.AllBeams(doc)).Where(x => x.Skip == null).ToList();
-            List<BbColumnGenItem> cols = BbColumnRebarGen.Collect(doc, BbColumnRebarGen.AllColumns(doc)).Where(x => x.Skip == null).ToList();
+            // marks= (таслалаар) — зөвхөн тэр маркийн дамнуруу / багана (том загварт хурдан).
+            var only = new HashSet<string>((kv.TryGetValue("marks", out string ms) ? ms : "").Split(',').Select(x => x.Trim()).Where(x => x.Length > 0), StringComparer.Ordinal);
+            Func<FamilyInstance, bool> pick = e => only.Count == 0 || only.Contains(BbGeom.Mark(e)) || only.Contains("#" + e.Id.Value);
+            List<BbBeamGenItem> beams = BbBeamRebarGen.Collect(doc, BbBeamRebarGen.AllBeams(doc).Where(pick)).Where(x => x.Skip == null).ToList();
+            List<BbColumnGenItem> cols = BbColumnRebarGen.Collect(doc, BbColumnRebarGen.AllColumns(doc).Where(pick)).Where(x => x.Skip == null).ToList();
+            if (kv.ContainsKey("stats"))
+            {
+                // Тааралтын нарийвчилсан тоо: дамнурууны мөр бүрийн LIRA савааны тоо, даалгавартай эсэх.
+                BbLiraLink link = BbLiraLink.Build(doc, task);
+                int withHits = 0, withTask = 0;
+                foreach (BbBeamGenItem b in beams) { BbLiraBeamFill f = link.Beam(b); if (f.Hits > 0) withHits++; if (f.FromTask) withTask++; }
+                sb.AppendLine("STATS " + link.Describe() + " · beams " + beams.Count + " with LIRA bars " + withHits + " with task marks " + withTask + " · columns " + cols.Count +
+                              " · LIRA columns " + task.Columns.Count() + " beams " + task.Beams.Count() + " sheets with content " + task.Sheets.Count(s => s.HasContent));
+            }
             var book = new BbRebarBook { ReplaceForeign = true };
             sb.AppendLine(LiraTaskFill.FillBeams(doc, task, beams.Select(b => new KeyValuePair<BbBeamGenItem, BbRebarRow>(b, book.Row(b.Key))).ToList()));
             sb.AppendLine(LiraTaskFill.FillColumns(doc, task, cols.Select(c => new KeyValuePair<BbColumnGenItem, BbColumnRow>(c, book.Col(c.Mark))).ToList()));

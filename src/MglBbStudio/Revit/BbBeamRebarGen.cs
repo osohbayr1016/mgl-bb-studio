@@ -479,7 +479,10 @@ namespace MglBb.RevitSide
 
         public static string Partition(BbBeamGenItem it)
         {
-            return (it.Aux ? "ТУСЛАХ ДАМНУРУУ " : "ДАМНУРУУ ") + it.Mark + " АРМАТУРЧЛАЛ";
+            // Маркгүй гинж (жишээ нь GATEWAY C BLOCK): компанийн template-ийн «Арматур - Дамнуруу'с бусад» filter partition-д «ДН-» / «ДДН-» … хүлээдэг —
+            // «#id» бол арматур нуугдана (хэмжсэн 2026-11-09), тиймээс «ДН-<id>» / «ТДН-<id>».
+            string mark = string.IsNullOrEmpty(it.Chain.Mark) ? (it.Aux ? "ТДН-" : "ДН-") + it.Chain.Members[0].Id.Value : it.Mark;
+            return (it.Aux ? "ТУСЛАХ ДАМНУРУУ " : "ДАМНУРУУ ") + mark + " АРМАТУРЧЛАЛ";
         }
 
         /// <summary>Үр дүн: үүсгэсэн арматурын элементийн тоо, анхааруулга.</summary>
