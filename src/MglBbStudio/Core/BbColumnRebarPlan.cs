@@ -210,6 +210,38 @@ namespace MglBb.Core
                 while ((c.B - 2 * cc) / (nb - 1) > maxAxis + 1e-6) nb++;
                 while ((c.H - 2 * cc) / (nh - 1) > maxAxis + 1e-6) nh++;
                 if (nb != nb0 || nh != nh0) r.Warnings.Add("Ажлын арматурын алхам > " + maxAxis + " (алтан дүрэм) — " + nb0 + "×" + nh0 + " → " + nb + "×" + nh + " болгов.");
+
+                // Алтан дүрэм: μ ≥ 1 %.  Эхлээд тал бүрт саваа нэмнэ (тэнхлэг хоорондын зай ≥ 100 мм ба цэвэр зай ≥ 50 үлдэх бол — инженерүүдийн
+                // 100–165 мм-ийн хэв маяг), үгүй бол Ø-ийг дараагийн хэмжээ рүү.  Арматур зөвхөн НЭМЭГДЭНЭ.
+                double minRatio = BbRebarCode.GoldenMinColumnRatio;
+                Func<int, int, int, double> ratioOf = (a, b2, d) => (2 * (a + b2) - 4) * BbRebarCode.Area(d) / (c.B * c.H);
+                int nbR = nb, nhR = nh, dR = p.D;
+                double ratio0 = ratioOf(nb, nh, p.D);
+                for (int guard = 0; guard < 60 && ratioOf(nb, nh, p.D) < minRatio - 1e-9; guard++)
+                {
+                    double ccd = p.BarInset > 0 ? p.BarInset : p.Cover + td + p.D / 2.0;
+                    double clr = BbRebarCode.MinClearInLayer(p.D, false);
+                    Func<double, int, bool> canAdd = (len, n) => (len - 2 * ccd) / n >= 100 - 1e-6 && (len - 2 * ccd) / n - p.D >= clr - 1e-6;
+                    double sb = (c.B - 2 * ccd) / (nb - 1), sh = (c.H - 2 * ccd) / (nh - 1);
+                    if (sb >= sh && canAdd(c.B, nb)) nb++;
+                    else if (canAdd(c.H, nh)) nh++;
+                    else if (canAdd(c.B, nb)) nb++;
+                    else
+                    {
+                        int next = BbRebarCode.Diameters.FirstOrDefault(x => x > p.D);
+                        if (next == 0) break;
+                        p.D = next;
+                        if (p.TieD <= 0) td = Math.Max(td, BbRebarCode.MinStirrupDiameter(p.D, 0));
+                    }
+                }
+                if (nb != nbR || nh != nhR || p.D != dR)
+                {
+                    r.D = p.D; r.TieD = td;
+                    cc = p.BarInset > 0 ? p.BarInset : p.Cover + td + p.D / 2.0;
+                    r.Warnings.Add("μ = " + (ratio0 * 100).ToString("0.00") + " % < " + (minRatio * 100).ToString("0.#") + " % (алтан дүрэм) — " + nbR + "×" + nhR + "Ø" + dR +
+                                   " → " + nb + "×" + nh + "Ø" + p.D + " (μ = " + (ratioOf(nb, nh, p.D) * 100).ToString("0.00") + " %).");
+                }
+                if (ratioOf(nb, nh, p.D) < minRatio - 1e-9) r.Warnings.Add("μ ≥ " + (minRatio * 100).ToString("0.#") + " % (алтан дүрэм) хүрэхгүй — огтлол / Ø-ийг шалгах.");
             }
             if (cc < p.Cover + td + p.D / 2.0 - 1e-6) r.Warnings.Add("Саваа хомутын гадна гарна (нүүрээс " + cc + ").");
             double x0 = cc, x1 = c.B - cc, y0 = cc, y1 = c.H - cc;
@@ -225,7 +257,7 @@ namespace MglBb.Core
             for (int i = nb - 2; i >= 0; i--) ring.Add(new[] { Lerp(x0, x1, i, nb), y1 });
             for (int j = nh - 2; j >= 1; j--) ring.Add(new[] { x0, Lerp(y0, y1, j, nh) });
             double area = ring.Count * BbRebarCode.Area(p.D), ratio = area / (c.B * c.H);
-            if (ratio < 0.001) r.Warnings.Add("μ = " + (ratio * 100).ToString("0.00") + " % < 0.1 %.");
+            if (ratio < BbRebarCode.GoldenMinColumnRatio - 1e-9 && !p.EnforceCode) r.Warnings.Add("μ = " + (ratio * 100).ToString("0.00") + " % < " + (BbRebarCode.GoldenMinColumnRatio * 100).ToString("0.#") + " % (алтан дүрэм).");
             if (ratio > 0.04) r.Warnings.Add("μ = " + (ratio * 100).ToString("0.00") + " % > 4 %.");
 
             double codeLap = BbRebarCode.Lap(p.D, p.Steel, p.Concrete);

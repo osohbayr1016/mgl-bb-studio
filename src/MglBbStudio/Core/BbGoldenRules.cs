@@ -95,6 +95,10 @@ namespace MglBb.Core
             new[] { "Хана", "plate.WallElevScaleLong", "Урт ханын дэлгээсийн масштаб" },
             new[] { "Хана", "plate.WallRebarTemplate", "Ханын арматурчлалын template" },
             new[] { "Хана", "plate.WallMraType", "Ханын MRA төрөл" },
+            // Хэрэглэгч 2026-11-10: «энэ бол ямар бүтээц арматурчлахад алтан дүрэм» — бүх бүтээцэд, LIRA-ийн өгөгдлөөс үл хамааран.
+            new[] { "Арматур — бүх бүтээц", "rebarRule.MinClear", "Нэг үеийн саваануудын захын ирмэг хоорондын хамгийн бага зай (мм)" },
+            new[] { "Арматур — бүх бүтээц", "rebarRule.MaxAxis", "Хамгийн хол саваануудын тэнхлэг хоорондын хамгийн их зай (мм)" },
+            new[] { "Арматур — бүх бүтээц", "rebarRule.ColumnMinRatio", "Баганын ажлын арматурын хамгийн бага хувь μ = As/(b·h) (0.01 = 1 %)" },
         };
 
         public static string PathIn(string root) { return Path.Combine(root, "golden-rules.json"); }
@@ -222,6 +226,7 @@ namespace MglBb.Core
                 case "sheet": return std.Sheet;
                 case "plate": return std.Plate;
                 case "beamRebar": return _presetProbe ?? (_presetProbe = BbBeamPreset.Company(500));
+                case "rebarRule": return BbRebarRules.Current;
                 default: return null;
             }
         }

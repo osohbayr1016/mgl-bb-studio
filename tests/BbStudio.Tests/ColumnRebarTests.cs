@@ -199,5 +199,29 @@ namespace MglBb.Tests
             BbColumnRebar r = BbColumnRebarPlan.Plan(c, new BbColumnPreset { Nb = 6, Nh = 6, D = 28 });
             Assert.True(r.Warnings.Any(w => w.Contains("багтахгүй")));
         }
+
+        [Test]
+        public static void GoldenMinRatioIndependentOfLira()
+        {
+            // LIRA / даалгавар 2×2Ø16 (μ ≈ 0.22 %) — алтан дүрэм μ ≥ 1 % тул арматур нэмэгдэнэ (багасахгүй); тэнхлэг хоорондын зай ≤ 200.
+            var c = new BbColumnInput { B = 600, H = 600, Height = 3600, Joint = 600, ContinuesAbove = true };
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, new BbColumnPreset { Nb = 2, Nh = 2, D = 16 });
+            double mu = r.Bars.Count * BbRebarCode.Area(r.D) / (600.0 * 600.0);
+            Assert.True(mu >= 0.01 - 1e-9, "μ = " + mu);
+            Assert.True(r.Warnings.Any(w => w.Contains("алтан дүрэм") && w.Contains("μ")));
+            // LIRA их бол хөндөхгүй.
+            BbColumnRebar big = BbColumnRebarPlan.Plan(c, new BbColumnPreset { Nb = 6, Nh = 6, D = 28 });
+            Assert.Eq(20, big.Bars.Count);
+            Assert.Eq(28, big.D);
+            // Алтан дүрмийн түлхүүр (rebarRule.*) — батлагдсан утга хэрэглэгдэнэ.
+            var rules = new List<BbGoldenRule> { new BbGoldenRule { Key = "rebarRule.ColumnMinRatio", Value = "0.02", Approved = true } };
+            double old = BbRebarRules.Current.ColumnMinRatio;
+            try
+            {
+                Assert.Eq(1, BbGoldenRules.Apply(new BbStandard(), rules));
+                Assert.Near(0.02, BbRebarCode.GoldenMinColumnRatio, 1e-12);
+            }
+            finally { BbRebarRules.Current.ColumnMinRatio = old; }
+        }
     }
 }

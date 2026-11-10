@@ -173,9 +173,16 @@ namespace MglBb.Core
         /// Нормоос (СП 63 10.3.5: d, 25 / 30 мм; EN 1992 8.2: d, dg+5, 20 мм; ACI 318 25.2: 25–38 мм) хатуу — бетон чигжих, вибратор оруулах зай.
         /// Үе хоорондын босоо зай нормоор (<see cref="MinClear"/>) хэвээр.
         /// </summary>
-        public const double GoldenMinClear = 50, GoldenMaxAxis = 200;
+        public static double GoldenMinClear { get { return BbRebarRules.Current.MinClear; } }
+        public static double GoldenMaxAxis { get { return BbRebarRules.Current.MaxAxis; } }
 
         public static double MinClearInLayer(int d, bool top) { return Math.Max(MinClear(d, top), GoldenMinClear); }
+
+        /// <summary>
+        /// АЛТАН ДҮРЭМ (хэрэглэгч 2026-11-10): баганын ажлын арматур хөндлөн огтлолын ≥ 1 % (μ = As / (b·h)).  Хэрэглэгч «1–2 %» гэсэн — доод
+        /// хязгаар 1 % (EN 1998-1 5.4.3.2.2: 1–4 %, ACI 318 18.7.4.1: 1–6 %-тай ижил); 2 % болгох бол энэ утгыг солино.
+        /// </summary>
+        public static double GoldenMinColumnRatio { get { return BbRebarRules.Current.ColumnMinRatio; } }
 
         /// <summary>
         /// Шаардлагатай As (мм²)-д хамгийн бага талбайтай нэг эгнээний сонголт (LIRA-ийн санал): n ≥ <paramref name="minN"/>,
