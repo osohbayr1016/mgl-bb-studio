@@ -1943,6 +1943,9 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "barlayout":
+                    sb.AppendLine(GateBarLayout.Run(doc, kv, outDir));
+                    break;
                 case "aibridge":
                     {
                         // AI гүүр (BbAiBridge) — зөвхөн хувийн harness Revit-д: «aibridge:on» / «aibridge:off».
