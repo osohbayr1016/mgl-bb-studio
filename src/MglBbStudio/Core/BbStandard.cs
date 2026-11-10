@@ -530,6 +530,12 @@ namespace MglBb.Core
 
         /// <summary>MRA-ийн хэмжээсийн шугам хамгийн гадна арматураас; шугамаас шошго хүртэл (цаасан мм).</summary>
         public double MraOffsetPaperMm = 10;
+        /// <summary>Хучилтын MRA-г арматурын уртын дунд (булангийн дунд) — GATEWAY A 7-10; false = хөдөлгүүрийн байрлал (үзүүрийн ойр).</summary>
+        public bool SlabMraAtBarMid = true;
+        /// <summary>MRA-ийн хэмжээсийн шугам арматурын уртын хэдэн хувьд (0.4 = дундаас бага зэрэг наана — хөндлөн MRA-ийн шошготой давхцахгүй).</summary>
+        public double SlabMraAlong = 0.4;
+        /// <summary>Хазгай (муруй ирмэгийн) арматурт хөдөлгүүр MRA тавьж чадаагүй бол шугамыг арматурт перпендикуляр болгож дахин тавих.</summary>
+        public bool SlabMraSkewRetry = true;
         public double MraTagGapPaperMm = 4;
         /// <summary>MRA шошгоны leader-ийн хугарал (<see cref="BbMraElbow"/>): толгойноос зүүн тийш / бичвэрийн төгсгөлөөс дотогш (цаасан мм, ЖИШЭЭ-1 хучилт).</summary>
         public bool MraElbows = true;

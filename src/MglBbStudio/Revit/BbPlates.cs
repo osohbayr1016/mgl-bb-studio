@@ -319,6 +319,13 @@ namespace MglBb.RevitSide
                         RfSetMraContext ctx = RfSetMraService.Analyze(doc, view, h);
                         if (rebar && ctx.Sets.Count == 0) continue;
                         RfSetMraReport r = RfSetMraService.Render(ctx, ui, dimType);
+                        int mid = r.Made > 0 && slab ? BbPlateMraMid.Apply(doc, view, r.Created, ps) : 0;
+                        if (slab)
+                        {
+                            int skew = BbPlateMraMid.Retry(doc, view, r.Failures, ui.MraTypeId, dimType, ps, r.Created, rep.Notes);
+                            if (skew > 0) { r.Made += skew; rep.Notes.Add(mark + " «" + view.Name + "»: хазгай арматурт MRA " + skew + " нэмэв."); }
+                        }
+                        if (mid > 0) rep.Notes.Add(mark + " «" + view.Name + "»: MRA " + mid + " арматурын уртын дунд зөөв.");
                         if (r.Made > 0) rep.ElevMraElbows += BbMraElbows.Apply(doc, view, r.Created, ps);
                         made += r.Made + r.OverallMade + r.ChainsMade;
                         rep.ElevLaps += r.ChainsMade;

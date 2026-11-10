@@ -90,6 +90,7 @@ namespace MglBb.Core
             new[] { "Хучилт", "plate.SlabBottomTemplate", "Доод үеийн арматурчлалын template" },
             new[] { "Хучилт", "plate.SlabTopTemplate", "Дээд үеийн арматурчлалын template" },
             new[] { "Хучилт", "plate.SlabMraType", "Хучилтын MRA төрөл" },
+            new[] { "Хучилт", "plate.SlabMraAtBarMid", "Хучилтын MRA-г арматурын уртын дунд (булангийн дунд)" },
             new[] { "Хучилт", "plate.SlabMraDimType", "Хучилтын MRA хэмжээсийн төрөл" },
             new[] { "Хана", "plate.WallElevScaleLong", "Урт ханын дэлгээсийн масштаб" },
             new[] { "Хана", "plate.WallRebarTemplate", "Ханын арматурчлалын template" },
