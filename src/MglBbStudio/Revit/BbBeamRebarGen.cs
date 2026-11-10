@@ -782,12 +782,14 @@ namespace MglBb.RevitSide
                 bool wrap = false;
                 if (side.Length > 0 && side[0].Y != null && side[0].Y.Length >= 2)
                 {
-                    y0 = side[0].Y.Min(); y1 = side[0].Y.Max();
+                    // Хэрэглэгч (2026-11-10): C-хомутын дамнурууны ирмэгээс авах зай = үндсэн хомутынх (гадна ирмэг нь хомутын гадна ирмэгтэй
+                    // нэг шугамд) — хомутын хөлийг давхар ороож, бөөрний арматурыг дотор нь барина.
+                    y0 = ox0 + ds / 2; y1 = ox1 - ds / 2;
                     zt = z + (side[0].D + ds) / 2.0;
                     wrap = true;
                 }
                 IList<Curve> cs = Poly(new[] { P(st.X0, y0, zt), P(st.X0, y1, zt) });
-                Rebar r = wrap ? b.CreateWrapTie(bt, Host(st.X0), fr.R, cs, -XYZ.BasisZ, "C-хомут x=" + Math.Round(st.X0))
+                Rebar r = wrap ? b.CreateWrapTie(bt, Host(st.X0), fr.R, cs, -XYZ.BasisZ, "C-хомут x=" + Math.Round(st.X0), p.TieHookDeg)
                                : b.CreateTie(bt, Host(st.X0), fr.R, cs, "C-хомут x=" + Math.Round(st.X0));
                 Layout(r, st);
             }
@@ -905,9 +907,11 @@ namespace MglBb.RevitSide
         /// Бөөрний арматурыг ороох C-хомут: 135° (Seismic) дэгээ хоёр үзүүрт <paramref name="hookDir"/> зүг (доош).  Чигийг Revit-ийн үүсгэсэн
         /// дэгээний цэгээр шалгаж, буруу бол нөгөө чигээр.  Бүтэхгүй бол хуучин <see cref="CreateTie"/>.
         /// </summary>
-        public Rebar CreateWrapTie(RebarBarType bt, Element host, XYZ norm, IList<Curve> curves, XYZ hookDir, string what)
+        public Rebar CreateWrapTie(RebarBarType bt, Element host, XYZ norm, IList<Curve> curves, XYZ hookDir, string what, int deg = 135)
         {
-            RebarHookType ht = HookType(RebarStyle.StirrupTie, 135, "Seismic") ?? HookType(RebarStyle.StirrupTie, 135, null) ?? HookType(RebarStyle.Standard, 135, null);
+            if (deg != 90 && deg != 135 && deg != 180) deg = 135;
+            RebarHookType ht = HookType(RebarStyle.StirrupTie, deg, "Seismic") ?? HookType(RebarStyle.StirrupTie, deg, null) ?? HookType(RebarStyle.Standard, deg, null);
+            if (ht == null) o.Notes.Add("C-хомут: " + deg + "° дэгээний төрөл төсөлд алга — өгөгдмөлөөр.");
             if (ht != null)
             {
                 RebarStyle style = ht.Style == RebarStyle.Standard ? RebarStyle.Standard : RebarStyle.StirrupTie;

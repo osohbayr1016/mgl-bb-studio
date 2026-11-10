@@ -186,6 +186,8 @@ namespace MglBb.Core
         /// <summary>Хажуугийн арматурын эгнээ (0 = <see cref="SidePitch"/>-аар автомат), C-хомуттай эсэх.</summary>
         public int SideRows;
         public bool SideTies = true;
+        /// <summary>C-хомутын дэгээний өнцөг (135 / 90 / 180) — хэрэглэгч шийднэ (өндөр барилгад өөр байж болно; Алтан дүрэм «beamRebar.TieHookDeg»).</summary>
+        public int TieHookDeg = 135;
         /// <summary>Бөөрний арматур алгасал бүрт тусдаа, голын баганад зоогдож (алс нүүр хүртэл) давхцана — алгаслын дунд холбоосгүй.</summary>
         public bool SideAnchorInColumn = true;
         /// <summary>Алгаслын дугаараар хомутын алхам (null мөр = <see cref="S1"/> / <see cref="S2"/>).</summary>

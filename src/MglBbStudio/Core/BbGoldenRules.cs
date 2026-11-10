@@ -76,6 +76,8 @@ namespace MglBb.Core
             new[] { "Дамнуруу — эмээлний арматур", "beamRebar.BentOnSoffit", "Доод хэвтээ туслахын ёроолд, дээд хэвтээ дээд арматурын доор шүргэнэ" },
             new[] { "Дамнуруу — эмээлний арматур", "beamRebar.LoadPointStirrups", "Туслахын хоёр талд нэмэлт хомутын тоо" },
             new[] { "Дамнуруу — эмээлний арматур", "beamRebar.LoadPointPitch", "Нэмэлт хомутын алхам (мм)" },
+            new[] { "Дамнуруу — C хомут", "beamRebar.TieHookDeg", "C-хомутын дэгээний өнцөг: 135 / 90 / 180 (өндөр барилгад өөр байж болно)" },
+            new[] { "Дамнуруу — C хомут", "beamRebar.SideTies", "Бөөрний арматурыг C-хомутаар барих" },
             new[] { "Хучилт", "plate.SlabScale", "Хучилтын төлөвлөгөөний масштаб" },
             new[] { "Хучилт", "plate.SlabBottomTemplate", "Доод үеийн арматурчлалын template" },
             new[] { "Хучилт", "plate.SlabTopTemplate", "Дээд үеийн арматурчлалын template" },
@@ -100,6 +102,7 @@ namespace MglBb.Core
                 case "Дамнуруу — тэмдэглэгээ": return "beam-elev";
                 case "Дамнуруу — огтлол": return "beam-sec";
                 case "Дамнуруу — эмээлний арматур": return "beam-bent";
+                case "Дамнуруу — C хомут": return "beam-tie";
                 case "Туслах дамнуруу": return "aux-elev";
                 case "Багана": return "column";
                 case "Хуудас ба түүвэр": return "sheet";

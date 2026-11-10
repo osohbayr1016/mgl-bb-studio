@@ -48,6 +48,9 @@ namespace MglBb.Tests
             Assert.Near(60, p.BentAngle, 1e-9);
             Assert.True(BbGoldenRules.Set(new BbStandard(), "beamRebar.Bent", "0"));
             Assert.False(BbGoldenRules.Set(new BbStandard(), "beamRebar.Bent", "abc"));
+            // C-хомутын дэгээ — хэрэглэгч шийднэ.
+            Assert.Eq("135", rules.First(r => r.Key == "beamRebar.TieHookDeg").Value);
+            Assert.True(BbGoldenRules.Set(new BbStandard(), "beamRebar.TieHookDeg", "90"));
         }
     }
 }
