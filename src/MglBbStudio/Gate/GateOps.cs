@@ -1974,6 +1974,9 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "collayout":
+                    sb.AppendLine(GateColLayout.Run(doc, kv, outDir));
+                    break;
                 case "barlayout":
                     sb.AppendLine(GateBarLayout.Run(doc, kv, outDir));
                     break;
