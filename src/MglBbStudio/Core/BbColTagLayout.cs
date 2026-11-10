@@ -80,7 +80,7 @@ namespace MglBb.Core
     /// </summary>
     public static class BbColTagLayout
     {
-        public static List<BbColTag> Plan(IList<BbColBar> bars, IList<BbColStirrup> stirrups, double paper, double pitchPaperMm = 5.5, bool right = false, bool mergeRows = false)
+        public static List<BbColTag> Plan(IList<BbColBar> bars, IList<BbColStirrup> stirrups, double paper, double pitchPaperMm = 5.5, bool right = false, bool mergeRows = false, IList<double> avoidU = null)
         {
             var tags = new List<BbColTag>();
             double el = (right ? 1.7 : -1.7) * paper;   // хугарал: ширхгээс шошгоны тал руу
@@ -143,6 +143,24 @@ namespace MglBb.Core
             // Нэгтгэсэн горимд шошгоны багана огтлолын эргэн тойронд ТЭНЦҮҮ (зөвхөн доош түлхэгдэж доод хэмжээсийг давдаг байв).
             double shift = mergeRows && tags.Count > 0 ? tags.Average(t => t.HeadU) - hu.Average() : 0;
             for (int i = 0; i < tags.Count; i++) tags[i].HeadU = hu[i] + shift;
+            // Хэвтээ тэнхлэгийн шугам (ба түүний дугуй тэмдэг) дээр шошго буухгүй: ±3 мм-ээс доош түлхэж, дараагийнхыг алхмаар нь дагуулна.
+            if (avoidU != null && avoidU.Count > 0)
+            {
+                double clear = 3 * paper, pitch = pitchPaperMm * paper, prev = double.MaxValue;
+                foreach (BbColTag t in tags.OrderByDescending(t => t.HeadU).ToList())
+                {
+                    double h = Math.Min(t.HeadU, prev - pitch);
+                    for (int guard = 0; guard < avoidU.Count + 1; guard++)
+                    {
+                        double hit = double.NaN;
+                        foreach (double g in avoidU) if (Math.Abs(h - g) < clear - 1e-9) { hit = g; break; }
+                        if (double.IsNaN(hit)) break;
+                        h = hit - clear;
+                    }
+                    t.HeadU = h;
+                    prev = h;
+                }
+            }
             return tags;
         }
 
@@ -152,12 +170,12 @@ namespace MglBb.Core
         /// <paramref name="stirrupsSame"/> / <paramref name="stirrupsOther"/> = хомутын хөлийн цэг тухайн талын хөл дээр.
         /// </summary>
         public static List<BbColTag> PlanSides(IList<BbColBar> bars, IList<BbColStirrup> stirrupsSame, IList<BbColStirrup> stirrupsOther,
-            double paper, bool right, bool overflow, double uMin, double pitchPaperMm = 5.5, bool mergeRows = false)
+            double paper, bool right, bool overflow, double uMin, double pitchPaperMm = 5.5, bool mergeRows = false, IList<double> avoidU = null)
         {
-            List<BbColTag> all = Plan(bars, stirrupsSame, paper, pitchPaperMm, right, mergeRows);
+            List<BbColTag> all = Plan(bars, stirrupsSame, paper, pitchPaperMm, right, mergeRows, avoidU);
             if (!overflow || stirrupsSame.Count == 0 || bars.Count == 0 || all.Min(t => t.HeadU) >= uMin) return all;
-            List<BbColTag> res = Plan(bars, new List<BbColStirrup>(), paper, pitchPaperMm, right, mergeRows);
-            res.AddRange(Plan(new List<BbColBar>(), stirrupsOther, paper, pitchPaperMm, !right, mergeRows));
+            List<BbColTag> res = Plan(bars, new List<BbColStirrup>(), paper, pitchPaperMm, right, mergeRows, avoidU);
+            res.AddRange(Plan(new List<BbColBar>(), stirrupsOther, paper, pitchPaperMm, !right, mergeRows, avoidU));
             return res;
         }
     }

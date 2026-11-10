@@ -75,9 +75,21 @@ namespace MglBb.RevitSide
             double r0 = ha.X, r1 = hz.X;
             if (BbBeamRebarGen.SolidExtent(host, f, out XYZ sa, out XYZ sz)) { r0 = sa.X; r1 = sz.X; }
             bool right = string.Equals(ms.SecTagSide, "right", StringComparison.OrdinalIgnoreCase);
+            // Харагдацад ХЭВТЭЭ харагдах тэнхлэгүүдийн өндөр — шошго тэнхлэгийн шугам / дугуй тэмдэг дээр буудаг байв (Б-1, «㉔ ø10x100» ↔ X4).
+            var gridU = new List<double>();
+            try
+            {
+                foreach (Grid g in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Grid)).Cast<Grid>())
+                    foreach (Curve gc in g.GetCurvesInView(DatumExtentType.ViewSpecific, view))
+                    {
+                        XYZ a = loc(gc.GetEndPoint(0)), b = loc(gc.GetEndPoint(1));
+                        if (Math.Abs(a.Y - b.Y) < paper && Math.Abs(a.X - b.X) > 5 * paper) gridU.Add((a.Y + b.Y) / 2);
+                    }
+            }
+            catch { }
             // «Багтах» = шошгоны багана огтлолын доод нүүрээс (доорх хэвтээ хэмжээс рүү) 3 мм-ээс илүү буухгүй.
             List<BbColTag> plan = BbColTagLayout.PlanSides(bars, right ? stR : stL, right ? stL : stR, paper, right,
-                ms.SecStirrupOtherSideIfTight, ha.Y - 3 * paper, 5.5, ms.SecTagMergePositions);
+                ms.SecStirrupOtherSideIfTight, ha.Y - 3 * paper, 5.5, ms.SecTagMergePositions, gridU);
             // Зүүн талын хэмжээсүүдийн (350 | 620 …) цаана — шошго хэмжээстэй давхцдаг байв (v10, 2026-11-09).
             double dimLeft = r0, dimRight = r1;
             try

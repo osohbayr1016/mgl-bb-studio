@@ -57,6 +57,19 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void TagsAvoidHorizontalGridLine()
+        {
+            // 5 хомут 10 мм алхамтай; тэнхлэг u = 30 → аль ч шошго ±3-т орохгүй, алхам ≥ 5.5 хэвээр.
+            var st = new List<BbColStirrup>();
+            for (int i = 0; i < 5; i++) st.Add(new BbColStirrup { Id = i + 1, R = 0, U = 50 - i * 10 });
+            List<BbColTag> tags = BbColTagLayout.Plan(new List<BbColBar>(), st, 1, 5.5, false, false, new List<double> { 30 });
+            Assert.True(tags.All(t => System.Math.Abs(t.HeadU - 30) >= 3 - 1e-9));
+            var hu = tags.Select(t => t.HeadU).OrderBy(x => x).ToList();
+            for (int i = 1; i < hu.Count; i++) Assert.True(hu[i] - hu[i - 1] >= 5.5 - 1e-9);
+            Assert.Near(50, hu[hu.Count - 1], 1e-9);
+        }
+
+        [Test]
         public static void MraOnlyOnOuterStirrup()
         {
             // Хоёр бүс (0–3, 3–8) тус бүр гадна хомуттай (1, 2); дотор хомут 3 хоёр бүсийг дамнана; C-хомут 4 дээд бүсэд; 5 = гадна хомутгүй хэсэгт (9–10).
