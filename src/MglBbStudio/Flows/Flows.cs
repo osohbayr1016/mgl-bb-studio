@@ -297,6 +297,11 @@ namespace MglBb.Generate
                 .Select(s => s.FamilyName + " : " + s.Name).Distinct().OrderBy(s => s, StringComparer.CurrentCulture).ToList();
             System.Windows.Controls.ComboBox tbBox = tbs.Count > 0 ? dlg.Combo("Хуудасны хүрээ (title block)", tbs, Math.Max(0, tbs.IndexOf(std.Sheet.TitleBlock))) : null;
             var exist = dlg.Combo("Ижил нэртэй харагдац байвал", new[] { "Алгасах", "Шинээр (нэрийн ард дугаар)" }, 0);
+            // Хэрэглэгч (2026-11-10): баганын хуудасны байрлал сонголттой — GATEWAY A (хамт) / Жишээ-1 (тусдаа).
+            var colLayout = items.Any(i => i.Column != null)
+                ? dlg.Combo("Баганын хуудас", new[] { "Давхар бүрийн дэлгээсийн хажууд огтлол (GATEWAY A)", "Дэлгээс, огтлол тусдаа хуудсанд (Жишээ-1)" },
+                    string.Equals(std.Sheet.ColumnLayout, "separate", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+                : null;
             dlg.EndGroup();
 
             // Бусад гишүүн / түвшин / тэнхлэгт хүрэх алхмууд — хэрэглэгч шийднэ (workshared-д бусдын элементийг засвал Revit sync нэхдэг, 2026-10-28).
@@ -337,6 +342,7 @@ namespace MglBb.Generate
                         it.Beam = BbGeom.BeamChain(doc, it.Beam.Members[0], gridOrder: dir) ?? it.Beam;
             }
             std = FlowCommon.StandardFor(doc, book, optBox, out src);
+            if (colLayout != null) std.Sheet.ColumnLayout = colLayout.SelectedIndex == 1 ? "separate" : "blocks";
 
             var opt = new BbGenOptions
             {
@@ -771,7 +777,13 @@ namespace MglBb.Generate
                 else if (smp.Kind == BbMemberKind.Column && !ms.SecTagLong)
                     BbColSecTags.Apply(doc, v, smp.Host, ms, rep, smp.Mark);
             }
-            else BbAnnotate.Elevation(doc, v, BbAnnotate.ElevationHosts(doc, v, smp), ms, rep, smp.Mark);
+            else
+            {
+                IList<Element> eh = BbAnnotate.ElevationHosts(doc, v, smp);
+                BbAnnotate.Elevation(doc, v, eh, ms, rep, smp.Mark);
+                // Баганын дэлгээс: позиц бүрт нэг шошго баруун талд (Жишээ-1; хэрэглэгч 2026-11-10).
+                if (smp.Kind == BbMemberKind.Column && ms.ElevPosTags) BbColElevTags.Apply(doc, v, eh, ms, rep, smp.Mark);
+            }
         }
 
         private static string Label(string mark, Element e) { return string.IsNullOrEmpty(mark) ? "(тэмдэггүй #" + e.Id.Value + ")" : mark; }

@@ -97,7 +97,8 @@ namespace MglBb.RevitSide
             if (cur == null) return sheets;
             double gap = Mm(Math.Max(1, ss.GapMm));
 
-            if (kind == BbMemberKind.Column && elevs != null && elevs.Count > 0 && secs != null && secs.Count > 0)
+            bool colSeparate = kind == BbMemberKind.Column && string.Equals(ss.ColumnLayout, "separate", StringComparison.OrdinalIgnoreCase);
+            if (kind == BbMemberKind.Column && !colSeparate && elevs != null && elevs.Count > 0 && secs != null && secs.Count > 0)
             {
                 ColumnBlocks(doc, tb, baseName, sheets, ss, kind, elevs, secs, vpElev, vpPart, vpSec, gap, notes, ref cur);
                 goto done;
@@ -135,6 +136,12 @@ namespace MglBb.RevitSide
 
             // ── Огтлол: «тавиур» (shelf) байрлал бүсүүдэд — (1) босоо дэлгээсийн / хэвтээ дэлгээсийн БАРУУН талын чөлөө, (2) дэлгээсийн ДООР.
             //    Бүс бүрд мөр мөрөөр; аль ч бүсэд багтахгүй бол дараагийн хуудас (бүтэн бүс).
+            // Жишээ-1 (4-1 / 4-3): баганын огтлол дэлгээсээс ТУСДАА хуудсанд.
+            if (colSeparate && cur.Used && secs != null && secs.Count > 0)
+            {
+                Page next = NewSheet(doc, tb, baseName, sheets, ss, kind);
+                if (next != null) cur = next;
+            }
             List<Shelf> shelves = Shelves(cur, gap);
             foreach (View v in secs ?? new List<View>())
             {
@@ -482,7 +489,13 @@ namespace MglBb.RevitSide
             var all = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_TitleBlocks).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>().ToList();
             FamilySymbol t = all.FirstOrDefault(s => s.FamilyName + " : " + s.Name == familyAndType);
             if (t != null) return t;
-            t = all.FirstOrDefault();
+            // Сурсан хүрээ энэ төсөлд алга (ЖИШЭЭ-2: «…2021 a» байхгүй) — НҮҮР хуудасны хүрээ биш, төслийн хуудсуудад хамгийн их хэрэглэгдсэнийг
+            // (эсвэл ижил төрлийн нэртэйг) авна; өмнө нь эхнийх — нүүр хуудасны хүрээ сонгогдож байв (2026-11-10).
+            Func<FamilySymbol, bool> cover = s => (s.FamilyName + s.Name).IndexOf("Нүүр", StringComparison.OrdinalIgnoreCase) >= 0;
+            var used = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().OfType<FamilyInstance>()
+                .GroupBy(fi => fi.Symbol.Id.Value).OrderByDescending(g => g.Count()).Select(g => g.First().Symbol).Where(s => !cover(s)).ToList();
+            string typeName = (familyAndType ?? "").Split(new[] { " : " }, StringSplitOptions.None).LastOrDefault() ?? "";
+            t = all.FirstOrDefault(s => !cover(s) && typeName.Length > 0 && s.Name == typeName) ?? used.FirstOrDefault() ?? all.FirstOrDefault(s => !cover(s)) ?? all.FirstOrDefault();
             issues.Add(new BbIssue
             {
                 Tool = "Хуудсанд байрлуулах", Severity = t == null ? BbSeverity.Error : BbSeverity.Warning, Member = mark,

@@ -167,6 +167,8 @@ namespace MglBb.Core
 
         public double TagOffsetPaperMm = 4, TagGapPaperMm = 4, DimPitchPaperMm = 7.5, StirrupDimOffsetPaperMm = 23, ElevDimFirstPaperMm = 8.5;
         public bool ElevTagBars = true, ElevMra = true, ElevLaps = true, ElevSpans = true;
+        /// <summary>Баганын дэлгээс: ПОЗИЦ бүрт нэг шошго баруун талд (Жишээ-1.pdf 4-1; хэрэглэгч 2026-11-10) — хөдөлгүүрийн ширхэг бүрийн шошгоны оронд.</summary>
+        public bool ElevPosTags = false;
         /// <summary>Дэлгээс: давхцлын хэмжээсийг зөвхөн ДЭЭД үеийн арматурт (бөөр, доод үеийнхийг тавихгүй) — инженерийн дэлгээсээс сурна.</summary>
         public bool ElevLapsTopOnly = false;
         /// <summary>Дэлгээс: тэнхлэгийн гинжийн доор НИЙТ урт (эхний — сүүлийн тэнхлэг) — инженерийн дэлгээсээс сурна.</summary>
@@ -404,6 +406,10 @@ namespace MglBb.Core
         /// бол доод — хүрээний хүснэгтийн дээр) ирмэгээс <see cref="SchedTopMm"/>, түүвэр хоорондын зай <see cref="SchedGapMm"/>.  Өгөгдмөл — өмнөх тогтмол утга.
         /// </summary>
         public double SchedRightMm = 11, SchedTopMm = 8, SchedGapMm = 3;
+        /// <summary>Баганын хуудас: «blocks» — давхар бүрийн дэлгээсийн хажууд огтлол (GATEWAY A); «separate» — дэлгээс, огтлол тусдаа хуудсанд (Жишээ-1).</summary>
+        public string ColumnLayout = "blocks";
+        /// <summary>«separate» үед огтлолын хуудсанд мөрөнд хэдэн огтлол.</summary>
+        public int ColumnSectionsPerRow = 5;
         public bool SchedFromBottom = false;
 
         public Dictionary<string, object> ToJson()
