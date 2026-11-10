@@ -702,7 +702,12 @@ namespace MglBb.Generate
                 roles = BbSchedules.Roles(doc, BbSheets.Prefix(std.Sheet, kind), marks);
                 // Заавал үүсгэх түүвэр (арматур, бетон, нэгдсэн, хэсгийн тодорхойлолт) цувралын хуудсанд алга бол төслийн бүх түүврээс.
                 var have = new HashSet<string>(roles.Select(x => x.Pattern), StringComparer.Ordinal);
-                roles.AddRange(BbSchedules.RolesAnywhere(doc, marks).Where(x => BbCompanyRules.IsRequiredSchedule(x.Pattern) && have.Add(x.Pattern)));
+                // Зөвхөн байхгүй ТӨРЛИЙН (201 арматур, 204 бетон …) — хувилбар бүрийг биш (ЖИШЭЭ-2 ДН-4-т «, 26», «, 29», «/variable/» … 29 түүвэр болж байв).
+                var fams = new HashSet<string>(roles.Select(x => BbSchedules.Family(x.Pattern)), StringComparer.OrdinalIgnoreCase);
+                roles.AddRange(BbSchedules.OnePerFamily(BbSchedules.RolesAnywhere(doc, marks)
+                    .Where(x => BbCompanyRules.IsRequiredSchedule(x.Pattern) && have.Add(x.Pattern) && !fams.Contains(BbSchedules.Family(x.Pattern))
+                           // Дамнуруу / баганад зөвхөн рамын («…ББ.РАМ…») түүвэр — «601…» (хучилт / хана) орж ирж байв.
+                           && (kind == BbMemberKind.Wall || x.Pattern.IndexOf("РАМ", StringComparison.OrdinalIgnoreCase) >= 0))));
                 if (roles.Count == 0)
                 {
                     // Төсөлд гишүүний түүврийн загвар алга (GATEWAY C) — «Түүврийн сан»-гаас (GATEWAY A СУРАЛЦ) оруулна.
