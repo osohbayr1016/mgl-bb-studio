@@ -139,10 +139,13 @@ def bb_drawings_generate(
     section_mode: str = "auto",
     existing: str = "skip",
     touch_others: bool = False,
+    level: str | None = None,
 ) -> dict[str, Any]:
     """Make working drawings like «Ажлын зураг үүсгэх»: elevations, sections, dims, tags, MRA, sheets, schedules.
 
     marks: beams/columns/walls (max 30); levels: slab plans by level name; frames: frame plans by level name.
+    level: for marks repeated on many floors, draw the member on this level (default: the one with most rebar).
+    One call can take many minutes on a large model - start with 1-3 marks and tell the engineer it is running.
     section_mode: auto|all|mid|supports. existing: skip|new (same-named views).
     In a workshared model other people's elements (grids, levels, neighbour rebar) are not edited unless touch_others=true -
     ask the engineer first. Returns sheets with view ids (use bb_view_image to look at them) and open issues.
@@ -151,7 +154,7 @@ def bb_drawings_generate(
         "bb_drawings_generate",
         {
             "marks": _marks(marks), "levels": levels, "frames": frames, "sheets": sheets, "annotate": annotate,
-            "schedules": schedules, "section_mode": section_mode, "existing": existing, "touch_others": touch_others,
+            "schedules": schedules, "section_mode": section_mode, "existing": existing, "touch_others": touch_others, "level": level,
         },
         timeout=LONG,
     )

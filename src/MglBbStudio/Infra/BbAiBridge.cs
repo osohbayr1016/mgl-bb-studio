@@ -67,7 +67,16 @@ namespace MglBb.Infra
             TcpListener l = _listener;
             _listener = null;
             try { l?.Stop(); } catch { }
-            try { if (File.Exists(InfoPath)) File.Delete(InfoPath); } catch { }
+            // Өөр Revit (өөр процесс эсвэл энэ процессын өөр гүүр) дараа нь асаасан бол түүний файлыг устгахгүй — сүүлд асаасан нь хүчинтэй.
+            try
+            {
+                if (File.Exists(InfoPath) && l != null)
+                {
+                    object info = BbJson.Parse(File.ReadAllText(InfoPath));
+                    if ((int)BbJson.Num(info, "pid", -1) == Process.GetCurrentProcess().Id && (int)BbJson.Num(info, "port", -1) == Port) File.Delete(InfoPath);
+                }
+            }
+            catch { }
             _token = null;
             Log("stop");
         }

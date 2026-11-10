@@ -89,7 +89,7 @@ namespace MglBb.Ai
                 res["beams_total"] = beams.Count;
                 res["beams"] = beams.Take(limit).Select(b => (object)new Dictionary<string, object>
                 {
-                    { "key", b.Key }, { "mark", b.Mark }, { "size", b.Size }, { "aux", b.Aux }, { "spans", b.Input != null ? BbBeamRebarPlan.SpanCount(b.Input) : 0 },
+                    { "key", b.Key }, { "mark", b.Mark }, { "level", BeamLevel(doc, b) }, { "size", b.Size }, { "aux", b.Aux }, { "spans", b.Input != null ? BbBeamRebarPlan.SpanCount(b.Input) : 0 },
                     { "own_rebar", b.Own }, { "manual_rebar", b.Foreign }, { "skip", b.Skip ?? "" }, { "enabled", book.Row(b.Key).Enabled },
                 }).ToList();
             }
@@ -154,7 +154,14 @@ namespace MglBb.Ai
             return Ok(new Dictionary<string, object>
             {
                 { "dir", dir }, { "saved", save }, { "book", path }, { "summary", summary },
-                { "beams", beams.Select(b => (object)BeamRow(b, book.Row(b.Key))).ToList() },
+                // Дэвтрийн мөр маркаар (давхар бүрийн ижил марктай гинж нэг мөртэй) — нэг удаа, хэдэн гинж / аль давхарт.
+                { "beams", beams.GroupBy(b => b.Key).Select(g =>
+                    {
+                        Dictionary<string, object> row = BeamRow(g.First(), book.Row(g.Key));
+                        row["chains"] = g.Count();
+                        row["levels"] = g.Select(b => BeamLevel(doc, b)).Distinct().Select(l => (object)l).ToList();
+                        return (object)row;
+                    }).ToList() },
                 { "columns", cols.Select(c => (object)ColRow(c, book)).ToList() },
                 { "note", save ? "Дэвтэр хадгалагдлаа — инженер «Дамнурууны / Баганын арматур» цонхонд засаж болно." : "Урьдчилан харах (save=false) — дэвтэр өөрчлөгдөөгүй." },
             });
@@ -234,10 +241,12 @@ namespace MglBb.Ai
             var missing = new List<object>();
             List<FamilyInstance> members = new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>()
                 .Where(f => f.Category != null && (f.Category.Id.Value == (long)BuiltInCategory.OST_StructuralFraming || f.Category.Id.Value == (long)BuiltInCategory.OST_StructuralColumns)).ToList();
+            // level = тэр түвшний гишүүн (давхар бүрт ижил марктай гинжээс нэгийг сонгох); өгөөгүй бол хамгийн их арматуртай.
+            string onLevel = Str(a, "level");
             foreach (string mark in only)
             {
                 FamilyInstance fi = mark.StartsWith("#", StringComparison.Ordinal) && long.TryParse(mark.Substring(1), out long eid) ? doc.GetElement(new ElementId(eid)) as FamilyInstance
-                    : members.Where(f => BbGeom.Mark(f) == mark).OrderByDescending(BbGeom.RebarCount).FirstOrDefault();
+                    : members.Where(f => BbGeom.Mark(f) == mark && (string.IsNullOrEmpty(onLevel) || LevelOf(doc, f) == onLevel)).OrderByDescending(BbGeom.RebarCount).FirstOrDefault();
                 Element w = fi != null ? null : new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).FirstOrDefault(x => BbGeom.Mark(x) == mark);
                 if (fi != null) picked.Add(fi); else if (w != null) picked.Add(w); else missing.Add(mark);
             }
@@ -381,6 +390,17 @@ namespace MglBb.Ai
         }
 
         private static string ColTag(BbColumnGenItem c) { return c.Mark + " (" + c.Level + ")"; }
+
+        private static string BeamLevel(Document doc, BbBeamGenItem b)
+        {
+            FamilyInstance f = b.Members.Count > 0 ? b.Members[0] : b.Chain?.Members.FirstOrDefault();
+            return f == null ? "" : LevelOf(doc, f);
+        }
+
+        private static string LevelOf(Document doc, FamilyInstance f)
+        {
+            return (doc.GetElement(f.LevelId) as Level)?.Name ?? f.get_Parameter(BuiltInParameter.INSTANCE_REFERENCE_LEVEL_PARAM)?.AsValueString() ?? "";
+        }
 
         private static List<BbBeamGenItem> Beams(Document doc, HashSet<string> only)
         {
