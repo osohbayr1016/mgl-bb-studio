@@ -121,6 +121,16 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void ColumnSectionTagBandsCannotBeTurnedOff()
+        {
+            // Хэрэглэгчийн өөрчлөхгүй алтан дүрэм (2026-11-11): сурсан / хадгалсан стандарт false байсан ч дээд / доод бүс хэвээр.
+            var std = new BbStandard();
+            std.Column.SecTagBands = false;
+            BbCompanyRules.Apply(std);
+            Assert.True(std.Column.SecTagBands);
+        }
+
+        [Test]
         public static void UnlearnedSectionTagsFollowGatewayA()
         {
             var std = new BbStandard();

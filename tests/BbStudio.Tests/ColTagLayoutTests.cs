@@ -85,7 +85,7 @@ namespace MglBb.Tests
             foreach (double r in rs) bars.Add(new BbColBar { Id = id++, R = r, U = 50, Key = "p9" });
             var stL = new List<BbColStirrup> { new BbColStirrup { Id = 99, R = 40, U = 300, Key = "s" } };
             var stR = new List<BbColStirrup> { new BbColStirrup { Id = 99, R = 560, U = 300, Key = "s" } };
-            List<BbColTag> tags = BbColTagLayout.PlanBands(bars, stL, stR, 1, 0, 600, 0, 600, false, true);
+            List<BbColTag> tags = BbColTagLayout.PlanBands(bars, stL, stR, 1, 0, 600, 0, 600, false, true, null, false, true);
 
             var above = tags.Where(t => t.HeadU > 600).ToList();
             var aL = above.Where(t => !t.Right).OrderBy(t => t.HeadU).ToList();
@@ -118,6 +118,64 @@ namespace MglBb.Tests
             Assert.True(sr.All(t => t.Leaders.Count == 1 && double.IsNaN(t.AlignR)));
             // Хомут: ажлын арматурын шошго цөөнгүй (3 = 3) тул үндсэн (зүүн) талд.
             Assert.True(tags.Single(t => t.Stirrup).Right == false);
+        }
+
+        [Test]
+        public static void EachPositionTaggedOnceInSection()
+        {
+            // Тэгш хэмтэй 600×600: дээд ба доод эгнээ p1 p2 p2 p1; хажуу хоёр талд p3 (2 эгнээ), p4 (1 эгнээ, зөвхөн зүүнд).
+            var bars = new List<BbColBar>();
+            long id = 1;
+            double[] rs = { 50, 216, 383, 550 };
+            string[] ks = { "p1", "p2", "p2", "p1" };
+            foreach (double u in new[] { 550.0, 50 })
+                for (int i = 0; i < 4; i++) bars.Add(new BbColBar { Id = id++, R = rs[i], U = u, Key = ks[i] });
+            foreach (double u in new[] { 450.0, 380 })
+            {
+                bars.Add(new BbColBar { Id = id++, R = 50, U = u, Key = "p3" });
+                bars.Add(new BbColBar { Id = id++, R = 550, U = u, Key = "p3" });
+            }
+            bars.Add(new BbColBar { Id = id++, R = 50, U = 200, Key = "p4" });
+            List<BbColTag> tags = BbColTagLayout.PlanBands(bars, new List<BbColStirrup>(), new List<BbColStirrup>(), 1, 0, 600, 0, 600, false, true, null, true, true);
+            // Позиц бүр яг нэг шошготой.
+            var keyOf = bars.ToDictionary(b => b.Id, b => b.Key);
+            var perKey = tags.GroupBy(t => keyOf[t.Leaders[0].Id]).ToDictionary(g => g.Key, g => g.Count());
+            Assert.Eq(4, perKey.Count);
+            Assert.True(perKey.Values.All(n => n == 1));
+            // Шошго зөвхөн НЭГ позицын ширхгийг заана; p3 хамгийн олон зэрэгцээтэй (2 эгнээ) газартаа 2 хөлтэй.
+            Assert.True(tags.All(t => t.Leaders.Select(l => keyOf[l.Id]).Distinct().Count() == 1));
+            Assert.Eq(2, tags.Single(t => keyOf[t.Leaders[0].Id] == "p3").Leaders.Count);
+            // Тэнцвэр: p1 ба p2 (тэнцүү 1 ширхэгтэй бүлгүүд) өөр өөр овоонд.
+            BbColTag t1 = tags.Single(t => keyOf[t.Leaders[0].Id] == "p1"), t2 = tags.Single(t => keyOf[t.Leaders[0].Id] == "p2");
+            Assert.True(t1.Right != t2.Right || (t1.HeadU > 600) != (t2.HeadU > 600));
+        }
+
+        [Test]
+        public static void RowFanTagsAllSameBarsAndStacksDoNotShareALine()
+        {
+            // Дээд эгнээ: p1 p2 p3 p2 p1 (тэгш хэмтэй), доод эгнээ p4 ×5; хажуу зүүн: p5 p6 p5 (дээд бүс) — p5 нэг шошгонд 2 хөлтэй.
+            var bars = new List<BbColBar>();
+            long id = 1;
+            double[] rs = { 50, 175, 300, 425, 550 };
+            string[] ks = { "p1", "p2", "p3", "p2", "p1" };
+            for (int i = 0; i < 5; i++) bars.Add(new BbColBar { Id = id++, R = rs[i], U = 550, Key = ks[i] });
+            foreach (double u in new[] { 480.0, 420, 360 }) bars.Add(new BbColBar { Id = id++, R = 50, U = u, Key = u == 420 ? "p6" : "p5" });
+            foreach (double r in rs) bars.Add(new BbColBar { Id = id++, R = r, U = 50, Key = "p4" });
+            List<BbColTag> tags = BbColTagLayout.PlanBands(bars, new List<BbColStirrup>(), new List<BbColStirrup>(), 1, 0, 600, 0, 600, false, true);
+            var keyOf = bars.ToDictionary(b => b.Id, b => b.Key);
+            var above = tags.Where(t => t.HeadU > 600).ToList();
+            // Позиц бүр эгнээндээ нэг шошго, бүх ижил ширхэг рүү хөлтэй.
+            Assert.Eq(3, above.Count);
+            Assert.Eq(2, above.Single(t => keyOf[t.Leaders[0].Id] == "p1").Leaders.Count);
+            Assert.Eq(2, above.Single(t => keyOf[t.Leaders[0].Id] == "p2").Leaders.Count);
+            // Хоёр овоо хоёулаа ашиглагдсан, аль ч хоёр шошго нэг өндөрт биш (хэвтээ хөл давхцахгүй).
+            Assert.True(above.Any(t => t.Right) && above.Any(t => !t.Right));
+            Assert.Eq(3, above.Select(t => System.Math.Round(t.HeadU, 6)).Distinct().Count());
+            Assert.Eq(5, tags.Single(t => t.HeadU < 0).Leaders.Count);
+            // Хажуу: p5 бүсдээ нэг шошго (зэрэгцээ биш ч) 2 хөлтэй, p6 тусдаа.
+            var side = tags.Where(t => t.HeadU >= 0 && t.HeadU <= 600).ToList();
+            Assert.Eq(2, side.Count);
+            Assert.Eq(2, side.Single(t => keyOf[t.Leaders[0].Id] == "p5").Leaders.Count);
         }
 
         [Test]

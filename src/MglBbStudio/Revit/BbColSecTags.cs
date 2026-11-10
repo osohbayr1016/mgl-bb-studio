@@ -89,7 +89,7 @@ namespace MglBb.RevitSide
             catch { }
             // «Багтах» = шошгоны багана огтлолын доод нүүрээс (доорх хэвтээ хэмжээс рүү) 3 мм-ээс илүү буухгүй.
             List<BbColTag> plan = ms.SecTagBands
-                ? BbColTagLayout.PlanBands(bars, stL, stR, paper, r0, r1, uLo, uHi, right, ms.SecStirrupOtherSideIfTight, gridU)
+                ? BbColTagLayout.PlanBands(bars, stL, stR, paper, r0, r1, uLo, uHi, right, ms.SecStirrupOtherSideIfTight, gridU, ms.SecTagOncePerPosition, ms.SecTagAdjacentOnly)
                 : BbColTagLayout.PlanSides(bars, right ? stR : stL, right ? stL : stR, paper, right,
                     ms.SecStirrupOtherSideIfTight, ha.Y - 3 * paper, 5.5, ms.SecTagMergePositions, gridU);
             // Доод бүсийн шошгоны овооны гүн — доорх хэвтээ хэмжээсийг түүний ДООР болгоно.
