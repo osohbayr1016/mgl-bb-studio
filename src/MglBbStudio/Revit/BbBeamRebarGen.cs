@@ -773,8 +773,20 @@ namespace MglBb.RevitSide
                 double y0 = ox0 + dst + ds / 2, y1 = ox1 - dst - ds / 2;
                 if (p.TieAtCover) { y0 = ox0; y1 = ox1; }
                 if (p.TieInset > 0) { y0 = p.TieInset; y1 = it.Input.B - p.TieInset; }
-                IList<Curve> cs = Poly(new[] { P(st.X0, y0, z), P(st.X0, y1, z) });
-                Rebar r = b.CreateTie(bt, Host(st.X0), fr.R, cs, "C-хомут x=" + Math.Round(st.X0));
+                // Хэрэглэгч (2026-11-10, ЖИШЭЭ файлууд): C-хомут хоёр талын БӨӨРНИЙ арматурыг ороож, хомутын хөлөөс хөл хүртэл шулуун — хэвтээ хэсэг
+                // бөөрний арматурын ДЭЭР шүргэж, 135° дэгээ доош (бөөрийг ороох).  Өмнө нь бөөрний төвийн өндөрт 180° гогцоотой «⊂ ⊃» гардаг байв.
+                BbBarRun[] side = o.Plan.Bars.Where(bb => bb.Role == BbRunRole.Side && Math.Abs(bb.Z - z) < 1 && bb.X0 <= st.X0 + 1 && bb.X1 >= st.X0 - 1).ToArray();
+                double zt = z;
+                bool wrap = false;
+                if (side.Length > 0 && side[0].Y != null && side[0].Y.Length >= 2)
+                {
+                    y0 = side[0].Y.Min(); y1 = side[0].Y.Max();
+                    zt = z + (side[0].D + ds) / 2.0;
+                    wrap = true;
+                }
+                IList<Curve> cs = Poly(new[] { P(st.X0, y0, zt), P(st.X0, y1, zt) });
+                Rebar r = wrap ? b.CreateWrapTie(bt, Host(st.X0), fr.R, cs, -XYZ.BasisZ, "C-хомут x=" + Math.Round(st.X0))
+                               : b.CreateTie(bt, Host(st.X0), fr.R, cs, "C-хомут x=" + Math.Round(st.X0));
                 Layout(r, st);
             }
 
@@ -887,6 +899,47 @@ namespace MglBb.RevitSide
         /// <summary>
         /// C-хомут (180° дэгээтэй шулуун): жишээ шиг Stirrup/Tie хэв маягаар («C хомут» хэлбэр, ЖИШЭЭ-1 / 3) — бүтэхгүй бол Standard (Rebar Shape 93).
         /// </summary>
+        /// <summary>
+        /// Бөөрний арматурыг ороох C-хомут: 135° (Seismic) дэгээ хоёр үзүүрт <paramref name="hookDir"/> зүг (доош).  Чигийг Revit-ийн үүсгэсэн
+        /// дэгээний цэгээр шалгаж, буруу бол нөгөө чигээр.  Бүтэхгүй бол хуучин <see cref="CreateTie"/>.
+        /// </summary>
+        public Rebar CreateWrapTie(RebarBarType bt, Element host, XYZ norm, IList<Curve> curves, XYZ hookDir, string what)
+        {
+            RebarHookType ht = HookType(RebarStyle.StirrupTie, 135, "Seismic") ?? HookType(RebarStyle.StirrupTie, 135, null) ?? HookType(RebarStyle.Standard, 135, null);
+            if (ht != null)
+            {
+                RebarStyle style = ht.Style == RebarStyle.Standard ? RebarStyle.Standard : RebarStyle.StirrupTie;
+                XYZ mid = (curves[0].GetEndPoint(0) + curves[curves.Count - 1].GetEndPoint(1)) / 2;
+                foreach (bool left in new[] { true, false })
+                {
+                    Rebar r = null;
+                    try
+                    {
+                        Tries++;
+                        CreateSw.Start();
+                        r = CreateRaw(style, bt, ht, ht, host, norm, curves, left, left);
+                    }
+                    catch { r = null; }
+                    finally { CreateSw.Stop(); }
+                    if (r == null) continue;
+                    bool ok = true;
+                    try
+                    {
+                        // Дэгээний цэгүүд шулуун хэсгээс hookDir тийш байх ёстой.
+                        double s0 = mid.DotProduct(hookDir);
+                        foreach (Curve c in r.GetCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, 0))
+                            foreach (XYZ q in new[] { c.GetEndPoint(0), c.GetEndPoint(1) })
+                                if (q.DotProduct(hookDir) < s0 - 1e-3) ok = false;
+                    }
+                    catch { }
+                    if (!ok) { try { doc.Delete(r.Id); } catch { } continue; }
+                    Mark(r); o.Created++;
+                    return r;
+                }
+            }
+            return CreateTie(bt, host, norm, curves, what);
+        }
+
         public Rebar CreateTie(RebarBarType bt, Element host, XYZ norm, IList<Curve> curves, string what)
         {
             RebarHookType ht = HookType(RebarStyle.StirrupTie, 180, null) ?? HookType(RebarStyle.Standard, 180, null);

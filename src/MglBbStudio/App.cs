@@ -73,9 +73,7 @@ namespace MglBb
                     "Ижил төрлийн дамнуруу, багана, хана, хучилт, суурийг байгуулалт, огтлол, 3D харагдацад нэг өнгөөр будна.  Өнгө: LIRA-ийн загвар (.fep — огтлол бүрийн өнгө), " +
                     "Excel / CSV (нэр ↔ өнгө) эсвэл автомат; нэр, огтлолын хэмжээгээр тааруулна.  View filter-ээр («MGL Өнгө · …») — элемент өөрчлөгдөхгүй, «Өнгө арилгах»-аар авна.");
 
-                RibbonPanel watch = application.CreateRibbonPanel(TabName, "Хамтын ажил");
-                Add(watch, "MglBbDeleteLog", "Устгалтын\nтүүх", typeof(Commands.DeleteLogCommand), "У",
-                    "Загварт бүртгэгдсэн устгалт: аль элементийг хэн, хэзээ устгасан.  Delete дарахад анхааруулж, устгалтыг загварт бичнэ — Synchronize хийсний дараа хамт ажилладаг бүх хүнд «… элементийг … устгалаа» гэж мэдэгдэнэ.");
+                // «Устгалтын түүх» товч хэрэглэгчийн хүсэлтээр хасагдсан (2026-11-10) — Delete-ийн анхааруулга (BbDeleteWatch) хэвээр ажиллана.
 
                 RibbonPanel ai = application.CreateRibbonPanel(TabName, "AI");
                 Add(ai, "MglBbAiBridge", "AI\nгүүр", typeof(Commands.AiBridgeCommand), "AI",

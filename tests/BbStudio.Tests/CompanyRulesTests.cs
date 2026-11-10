@@ -139,5 +139,15 @@ namespace MglBb.Tests
             std.BeamAux.RoleElbow(BbBarRole.Top, out er, out ed);
             Assert.Near(9, ed, 1e-9);
         }
+
+        [Test]
+        public static void ElevationDepthReachesFarFace()
+        {
+            var std = new BbStandard();
+            std.Beam.ElevFarBeyondMm = -737; std.Column.ElevFarBeyondMm = 15;
+            BbCompanyRules.Apply(std);
+            Assert.Near(10, std.Beam.ElevFarBeyondMm, 1e-9);
+            Assert.Near(15, std.Column.ElevFarBeyondMm, 1e-9);
+        }
     }
 }
