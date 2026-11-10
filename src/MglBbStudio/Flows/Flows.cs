@@ -51,6 +51,16 @@ namespace MglBb.Flows
 
         public static string Mm(double mm) { return (mm / 1000).ToString("0.0", CultureInfo.InvariantCulture) + " м"; }
 
+        /// <summary>Цонхонд «Зургийн загвар» сонголт (styles\*.json байвал) — өгөгдмөл нь сүүлд сонгосон; загвар байхгүй бол null.</summary>
+        public static System.Windows.Controls.ComboBox StyleCombo(BbDialog dlg)
+        {
+            List<string> styles = BbStore.StyleNames();
+            if (styles.Count == 0) return null;
+            var names = new List<string> { BbStore.BaseStyle };
+            names.AddRange(styles);
+            return dlg.Combo("Зургийн загвар", names, Math.Max(0, names.IndexOf(BbStore.LastStyle)));
+        }
+
         /// <summary>Цонхонд «Тохиргоо (option)» сонголт — өгөгдмөл нь энэ төсөлд идэвхтэй option.</summary>
         public static System.Windows.Controls.ComboBox OptionCombo(BbDialog dlg, Document doc, out BbOptionBook book)
         {
@@ -61,9 +71,13 @@ namespace MglBb.Flows
         }
 
         /// <summary>Сурсан стандарт + сонгосон option.  Сонголт өөрчлөгдсөн бол түүнийг энэ төсөлд идэвхтэй болгож хадгална.</summary>
-        public static BbStandard StandardFor(Document doc, BbOptionBook book, System.Windows.Controls.ComboBox box, out string src)
+        public static BbStandard StandardFor(Document doc, BbOptionBook book, System.Windows.Controls.ComboBox box, out string src,
+            System.Windows.Controls.ComboBox styleBox = null)
         {
-            BbStandard std = BbStore.LoadStandard(out src);
+            // Зургийн загвар (ЖИШЭЭ-2 / GATEWAY A …) сонгосон бол тэр стандартаар — алтан дүрэм түүний дээр хэвээр.
+            string style = styleBox?.SelectedItem as string;
+            if (styleBox != null) BbStore.LastStyle = style == BbStore.BaseStyle ? "" : style;
+            BbStandard std = BbStore.LoadStyle(style, out src);
             string key = BbStore.ProjectKey(doc);
             string name = box?.SelectedItem as string ?? book.ActiveFor(key);
             if (book.ActiveFor(key) != (book.Find(name)?.Name ?? BbOptionBook.BaseName))
@@ -284,6 +298,7 @@ namespace MglBb.Generate
             var dirBox = items.Any(i => i.Beam != null)
                 ? dlg.Combo("Дамнурууны дэлгээсийн чиглэл", new[] { "Тэнхлэг өсөх эрэмбээр (FX1 → FX4, А → Б)", "Тэнхлэг буурах эрэмбээр (FX4 → FX1, Б → А)" }, dirWas < 0 ? 1 : 0)
                 : null;
+            var styleBox = FlowCommon.StyleCombo(dlg);
             var optBox = FlowCommon.OptionCombo(dlg, doc, out BbOptionBook book);
 
             // Ховор өөрчилдөг тохиргоо — эвхэгддэг хэсэгт (цонх урт болж «Эхлүүлэх» дэлгэцээс гардаг байв, 2026-10-28).
@@ -341,7 +356,7 @@ namespace MglBb.Generate
                     foreach (Item it in items.Where(i => i.Beam != null && i.Beam.Members.Count > 0))
                         it.Beam = BbGeom.BeamChain(doc, it.Beam.Members[0], gridOrder: dir) ?? it.Beam;
             }
-            std = FlowCommon.StandardFor(doc, book, optBox, out src);
+            std = FlowCommon.StandardFor(doc, book, optBox, out src, styleBox);
             if (colLayout != null) std.Sheet.ColumnLayout = colLayout.SelectedIndex == 1 ? "separate" : "blocks";
 
             var opt = new BbGenOptions
@@ -849,13 +864,14 @@ namespace MglBb.Annotate
             BbStandard std = BbStore.LoadStandard(out string src);
             var dlg = new BbDialog("MGL ББ — Стандартаар тэмдэглэх", "Дараах харагдацад компанийн стандартаар хэмжээс, арматурын шошго, хомутын MRA тавина.");
             dlg.List(views.Select(v => v.Name), Math.Min(160, 26 + 18 * views.Count));
+            var styleBox = FlowCommon.StyleCombo(dlg);
             var optBox = FlowCommon.OptionCombo(dlg, doc, out BbOptionBook book);
             // Хэрэглэгч (2026-11-10): үүсгэхэд нэг стандарт; засахдаа энд талыг сольж болно (зөвхөн энэ удаа, стандартыг өөрчлөхгүй).
             var sideBox = dlg.Combo("Баганын огтлолын шошгоны тал", new[] { "Стандартаар", "Шошго зүүн талд, хэмжээс баруун талд", "Шошго баруун талд, хэмжээс зүүн талд" }, 0);
             dlg.Note("Энэ хэрэгслийн өмнө тавьсан тэмдэглэгээ солигдоно (давхардахгүй).  Гараар тавьсан хэмжээс, шошго хөндөгдөхгүй.");
             dlg.Note("Стандарт: " + src);
             if (!dlg.Show(uidoc.Application.MainWindowHandle)) return Result.Cancelled;
-            std = FlowCommon.StandardFor(doc, book, optBox, out src);
+            std = FlowCommon.StandardFor(doc, book, optBox, out src, styleBox);
             if (sideBox.SelectedIndex > 0 && std.Column != null) std.Column.SecTagSide = sideBox.SelectedIndex == 2 ? "right" : "left";
             var rep = new BbAnnoReport();
             if (!SpareForeign(doc, views, rep)) return Result.Cancelled;

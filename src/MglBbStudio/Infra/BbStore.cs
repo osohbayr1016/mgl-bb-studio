@@ -28,6 +28,64 @@ namespace MglBb.Infra
             return std;
         }
 
+        // ── Зургийн загвар (стиль) ──────────────────────────────────────
+        // Хэрэглэгч (2026-11-11): ажлын зургийг «ЖИШЭЭ-2 шиг» эсвэл «GATEWAY A блок шиг» үүсгэх СОНГОЛТ.  Загвар = тухайн жишээ файлаас сурсан
+        // БҮТЭН стандарт, styles\<нэр>.json.  standard.json-ийг орлоно (өөрчлөхгүй); компанийн дүрэм ба АЛТАН ДҮРЭМ загвар бүрийн дээр
+        // хэвээр хамгийн сүүлд үйлчилнэ — алтан дүрэмд нөлөөлөхгүй.
+
+        public const string BaseStyle = "Үндсэн (сурсан стандарт)";
+
+        public static string StylesDir { get { return Path.Combine(Paths.Root, "styles"); } }
+
+        static string LastStyleFile { get { return Path.Combine(Paths.Root, "gen-style.txt"); } }
+
+        public static List<string> StyleNames()
+        {
+            var names = new List<string>();
+            try
+            {
+                if (Directory.Exists(StylesDir))
+                    foreach (string f in Directory.GetFiles(StylesDir, "*.json")) names.Add(Path.GetFileNameWithoutExtension(f));
+            }
+            catch { }
+            names.Sort(StringComparer.CurrentCulture);
+            return names;
+        }
+
+        /// <summary>Сүүлд сонгосон загвар (байхгүй / устсан бол үндсэн).</summary>
+        public static string LastStyle
+        {
+            get
+            {
+                try
+                {
+                    string s = File.Exists(LastStyleFile) ? File.ReadAllText(LastStyleFile).Trim() : "";
+                    return s.Length > 0 && File.Exists(Path.Combine(StylesDir, s + ".json")) ? s : BaseStyle;
+                }
+                catch { return BaseStyle; }
+            }
+            set { try { File.WriteAllText(LastStyleFile, value ?? "", new System.Text.UTF8Encoding(false)); } catch { } }
+        }
+
+        /// <summary>Загварын стандарт (+ компанийн дүрэм + алтан дүрэм); үндсэн / олдоогүй / уншигдаагүй бол <see cref="LoadStandard"/>.</summary>
+        public static BbStandard LoadStyle(string style, out string source)
+        {
+            if (!string.IsNullOrWhiteSpace(style) && style != BaseStyle)
+            {
+                string p = Path.Combine(StylesDir, style.Trim() + ".json");
+                try
+                {
+                    if (File.Exists(p))
+                    {
+                        source = "загвар «" + style.Trim() + "» (" + p + ")";
+                        return Golden(BbCompanyRules.Apply(BbStandard.Load(p)));
+                    }
+                }
+                catch { }
+            }
+            return LoadStandard(out source);
+        }
+
         public static BbStandard LoadStandard(out string source)
         {
             try
