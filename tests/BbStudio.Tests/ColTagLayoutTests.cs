@@ -172,23 +172,29 @@ namespace MglBb.Tests
             Assert.True(above.Any(t => t.Right) && above.Any(t => !t.Right));
             Assert.Eq(3, above.Select(t => System.Math.Round(t.HeadU, 6)).Distinct().Count());
             Assert.Eq(5, tags.Single(t => t.HeadU < 0).Leaders.Count);
-            // Хажуу: p5 бүсдээ нэг шошго (зэрэгцээ биш ч) 2 хөлтэй, p6 тусдаа.
+            // Хажуу (зөвхөн зүүн талд ширхэгтэй): p5 дээд бүсдээ нэг шошго 2 хөлтэй, p6 тусдаа — хоёулаа зүүн талд.
             var side = tags.Where(t => t.HeadU >= 0 && t.HeadU <= 600).ToList();
             Assert.Eq(2, side.Count);
-            // Хоёр талд ижил позиц байвал ХОЁУЛАА шошготой.
+            Assert.Eq(2, side.Single(t => keyOf[t.Leaders[0].Id] == "p5").Leaders.Count);
+            Assert.True(side.All(t => !t.Right));
+            // Хоёр талд ижил дугаар (Б-1 «3-3»: ㉗, ⑨): бүсдээ НЭГ шошго, хоёр талын ширхэг рүү хөлтэй, үндсэн (энд зүүн) талд.
             var both = new List<BbColBar>(bars);
             long nid = 1000;
             foreach (double u in new[] { 480.0, 420, 360 }) both.Add(new BbColBar { Id = nid++, R = 550, U = u, Key = u == 420 ? "p6" : "p5" });
+            foreach (BbColBar x in both) if (!keyOf.ContainsKey(x.Id)) keyOf[x.Id] = x.Key;
             List<BbColTag> t2 = BbColTagLayout.PlanBands(both, new List<BbColStirrup>(), new List<BbColStirrup>(), 1, 0, 600, 0, 600, false, true);
             var s2 = t2.Where(t => t.HeadU >= 0 && t.HeadU <= 600).ToList();
-            Assert.Eq(2, s2.Count(t => !t.Right));
-            Assert.Eq(2, s2.Count(t => t.Right));
-            // Талын ижил дугаартай ширхэг дээд / доод хагаст тарсан ч НЭГ шошготой.
-            var spread = new List<BbColBar>(bars);
-            foreach (double u in new[] { 200.0, 140 }) spread.Add(new BbColBar { Id = nid++, R = 50, U = u, Key = "p5" });
-            List<BbColTag> t3 = BbColTagLayout.PlanBands(spread, new List<BbColStirrup>(), new List<BbColStirrup>(), 1, 0, 600, 0, 600, false, true);
-            Assert.Eq(4, t3.Single(t => t.HeadU >= 0 && t.HeadU <= 600 && keyOf[t.Leaders[0].Id] == "p5").Leaders.Count);
-            Assert.Eq(2, side.Single(t => keyOf[t.Leaders[0].Id] == "p5").Leaders.Count);
+            Assert.Eq(2, s2.Count);
+            BbColTag p5 = s2.Single(t => keyOf[t.Leaders[0].Id] == "p5");
+            Assert.Eq(4, p5.Leaders.Count);
+            Assert.True(p5.Leaders.Any(l => l.EndR < 300) && p5.Leaders.Any(l => l.EndR > 300));
+            Assert.Eq(2, s2.Single(t => keyOf[t.Leaders[0].Id] == "p6").Leaders.Count);
+            // Доод бүсэд мөн ижил дугаар байвал тэр бүсдээ ТУСДАА шошготой (дээд / доод бүс).
+            var low = new List<BbColBar>(both);
+            foreach (double r in new[] { 50.0, 550 }) low.Add(new BbColBar { Id = nid++, R = r, U = 160, Key = "p5" });
+            foreach (BbColBar x in low) if (!keyOf.ContainsKey(x.Id)) keyOf[x.Id] = x.Key;
+            List<BbColTag> t3 = BbColTagLayout.PlanBands(low, new List<BbColStirrup>(), new List<BbColStirrup>(), 1, 0, 600, 0, 600, false, true);
+            Assert.Eq(2, t3.Count(t => t.HeadU >= 0 && t.HeadU <= 600 && keyOf[t.Leaders[0].Id] == "p5"));
         }
 
         [Test]

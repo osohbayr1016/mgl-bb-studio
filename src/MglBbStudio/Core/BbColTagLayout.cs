@@ -230,7 +230,28 @@ namespace MglBb.Core
             if (rows.Count > 2)
             {
                 double uTop = rows[0].Average(x => x.U), uBot = rows[rows.Count - 1].Average(x => x.U), uMid = (uTop + uBot) / 2;
-                foreach (bool sr in new[] { right, !right })
+                if (!adjacentOnly)
+                {
+                    // Үндсэн (хэрэглэгч 2026-11-11, Б-1 «3-3»: хоёр талд ㉗, ⑨ ижил): хажуугийн ширхгийг ДЭЭД / ДООД бүсээр бүсчилж, бүс бүрд
+                    // дугаар бүр НЭГ шошготой — хөл нь тэр бүсийн ХОЁР талын бүх ижил ширхэг рүү (дээд / доод эгнээний шошготой адил цэгцтэй).
+                    // Хоёр талд байвал үндсэн талд; зөвхөн нэг талд байвал тэр талдаа.
+                    var faceBars = new List<KeyValuePair<bool, BbColBar>>();
+                    for (int i = 1; i < rows.Count - 1; i++)
+                        foreach (bool sr in new[] { false, true })
+                        {
+                            List<BbColBar> mine = rows[i].Where(x => sr ? x.R > centre : x.R <= centre).ToList();
+                            if (mine.Count == 0) continue;
+                            faceBars.Add(new KeyValuePair<bool, BbColBar>(sr, sr ? mine.OrderByDescending(x => x.R).First() : mine.OrderBy(x => x.R).First()));
+                        }
+                    foreach (bool upper in new[] { true, false })
+                        foreach (var g in faceBars.Where(f => (f.Value.U >= uMid) == upper).GroupBy(f => f.Value.Key ?? "", StringComparer.Ordinal))
+                        {
+                            bool onMain = g.Any(f => f.Key == right), onOther = g.Any(f => f.Key != right);
+                            bool tagMain = onMain || !onOther;
+                            cands.Add(new KeyValuePair<int, List<BbColBar>>(4 + (tagMain ? 0 : 2) + (upper ? 0 : 1), g.Select(f => f.Value).ToList()));
+                        }
+                }
+                else foreach (bool sr in new[] { right, !right })
                 {
                     // Тал тус бүрийн ширхэг дээрээс доош (эгнээнд нэг: нүүрэнд хамгийн ойр нь).
                     var col = new List<BbColBar>();
