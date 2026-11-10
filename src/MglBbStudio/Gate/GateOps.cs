@@ -1388,7 +1388,7 @@ namespace MglBb.Gate
                         sb.AppendLine("  түүвэр " + g.Schedules);
                         foreach (ViewSheet sh in g.CreatedSheets)
                         {
-                            sb.AppendLine("  sheet " + sh.SheetNumber + " «" + sh.Name + "» viewports " + sh.GetAllViewports().Count + " schedules " + new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Count(x => !x.IsTitleblockRevisionSchedule));
+                            sb.AppendLine("  sheet " + sh.SheetNumber + " «" + sh.Name + "» viewports " + sh.GetAllViewports().Count + " schedules " + new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Count(x => x.OwnerViewId == sh.Id && !x.IsTitleblockRevisionSchedule));   // харагдацаар хайвал хуудсыг дахин зурдаг
                             foreach (string pn in new[] { "* Type Designator", "* Classification", "Drawn By" }) sb.AppendLine("     " + pn + " = " + (sh.LookupParameter(pn)?.AsString() ?? "-"));
                             if (kv.ContainsKey("img")) sb.AppendLine("     img " + ExportImage(doc, sh, outDir));
                         }

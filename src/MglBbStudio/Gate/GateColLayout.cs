@@ -51,7 +51,13 @@ namespace MglBb.Gate
             };
             var pts = new List<double[]>();   // x, y, d
             int ties = 0, innerPairs = 0;
-            foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, it.Column).Where(x => !BbBeamRebarGen.IsOwn(x)))
+            // Хостоос үл хамааран байрлалаар — дунд өндрийг дайрсан саваа доод давхрын баганад хостлогдсон байдаг (GATEWAY A Б-1 S5: 800×800 7×7
+            // Ø25 атал хостоор 3×3 гарч байв, 2026-11-10).  Баганын хүрээ + 300 мм, багана / дамнурууны хосттой.
+            BoundingBoxXYZ cb = it.Column.get_BoundingBox(null);
+            IEnumerable<Rebar> near = cb == null ? BbBeamRebarGen.RebarsOf(doc, it.Column)
+                : new FilteredElementCollector(doc).OfClass(typeof(Rebar)).WherePasses(new BoundingBoxIntersectsFilter(new Outline(cb.Min - new XYZ(1, 1, 0), cb.Max + new XYZ(1, 1, 0)))).Cast<Rebar>()
+                    .Where(x => (doc.GetElement(x.GetHostId())?.Category?.Id.Value ?? 0) == (long)BuiltInCategory.OST_StructuralColumns);
+            foreach (Rebar r in near.Where(x => !BbBeamRebarGen.IsOwn(x)))
             {
                 var bt = doc.GetElement(r.GetTypeId()) as RebarBarType;
                 if (bt == null) continue;
@@ -77,10 +83,16 @@ namespace MglBb.Gate
                     IList<Curve> cs;
                     try { cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, i); } catch { continue; }
                     // Хамгийн урт босоо хэрчмийн (x, y).
+                    // Баганын ДУНД ӨНДРИЙГ дайрсан босоо хэрчим л — давхрын залгаасын бүсэд доод ба шинэ саваа зэрэгцэж давхар тоологдож байв
+                    // (GATEWAY A 600×600: 32 «саваа», 9×9; 2026-11-10).
+                    double zMid = it.Input.Height / 2;
                     var vert = cs.OfType<Line>().Select(c => new[] { loc(c.GetEndPoint(0)), loc(c.GetEndPoint(1)) })
-                                 .Where(s => Math.Abs(s[1][2] - s[0][2]) > 300 && Math.Abs(s[1][0] - s[0][0]) < 5 && Math.Abs(s[1][1] - s[0][1]) < 5)
+                                 .Where(s => Math.Abs(s[1][2] - s[0][2]) > 300 && Math.Abs(s[1][0] - s[0][0]) < 5 && Math.Abs(s[1][1] - s[0][1]) < 5
+                                             && Math.Min(s[0][2], s[1][2]) <= zMid && Math.Max(s[0][2], s[1][2]) >= zMid)
                                  .OrderByDescending(s => Math.Abs(s[1][2] - s[0][2])).FirstOrDefault();
                     if (vert == null) continue;
+                    // Огтлол дотор л (хөрш багана, ханын саваа хасна).
+                    if (vert[0][0] < -30 || vert[0][0] > B + 30 || vert[0][1] < -30 || vert[0][1] > H + 30) continue;
                     pts.Add(new[] { vert[0][0], vert[0][1], d });
                 }
             }
