@@ -137,7 +137,9 @@ namespace MglBb.RevitSide
                 {
                     // Компанийн загвар: давхар хомутыг нэг болгож, өөр байрлалын ижил дугаартай арматурыг тусад нь шошголно (хөдөлгүүрийн ОРОЛТ).
                     if (!ctx.IsColumn) BbElevMra.FitToView(ctx);
+                    else BbElevMra.CropStirrups(ctx);
                     rep.ElevStirrupDupes += BbElevMra.DedupeStirrups(ctx);
+                    if (ms.ElevMraOuterOnly) rep.ElevStirrupDupes += BbElevMra.OuterOnly(ctx);
                     if (ms.ElevTagEachBar) BbElevMra.SplitBarGroups(ctx);
                     RfElevReport r = RfElevationService.Render(ctx, ui);
                     int mras = r.Mras;

@@ -223,6 +223,10 @@ namespace MglBb.Core
         public string SecTagSide = "";
         /// <summary>Ажлын арматур + хомутын шошго огтлолын өндөрт багтахгүй бол хомутын шошгыг ЭСРЭГ талд (хэмжээсийн цаана).</summary>
         public bool SecStirrupOtherSideIfTight = true;
+        /// <summary>Дэлгээс: хомутын MRA зөвхөн хамгийн том гадна хомутад (дотор хомут / C-хомутад тавихгүй) — баганад (хэрэглэгч 2026-11-10).</summary>
+        public bool ElevMraOuterOnly = false;
+        /// <summary>Баганын огтлол: ижил позицын ширхгүүд эгнээ харгалзахгүй НЭГ шошготой (хэрэглэгч 2026-11-10); false = эгнээ бүрт.</summary>
+        public bool SecTagMergePositions = true;
         public bool ElevColumnLeft = true;
         public bool SingleTagPerSet = true, MultiLeaderPerSet = true;
         /// <summary>Огтлол: multi-leader-ийн leader-үүдийг нэгтгэх (хөдөлгүүрийн «Merge leader»).</summary>
@@ -301,6 +305,7 @@ namespace MglBb.Core
                 SecAtMidspan = false,
                 SecRightSide = false,
                 SecTagSide = "left",
+                ElevMraOuterOnly = true,
                 // ЖИШЭЭ-1 «БАГАНА Б-5 АРМАТУРЧЛАЛ /+4.93-+21.43/»: хэсэг ≈ 17–20 м (1:50-д ≈ 380 мм), огтлол «Б-5 S1» баганаас ≈ 230 мм зай.
                 ElevMaxPartPaperMm = 380,
                 ElevCropAlongMm = 800,

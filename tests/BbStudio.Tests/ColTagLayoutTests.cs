@@ -29,6 +29,50 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void SamePositionMergesAcrossRows()
+        {
+            // Дээд ба доод эгнээ ижил позиц (pos|1), дунд эгнээ өөр → 2 шошго; pos|1-ийн шошго 8 хөлтэй, толгой дундаж өндөрт ойр.
+            var bars = new List<BbColBar>();
+            long id = 1;
+            foreach (double r in new[] { 50.0, 216, 383, 550 }) bars.Add(new BbColBar { Id = id++, R = r, U = 550, Key = "pos|1" });
+            foreach (double r in new[] { 50.0, 550 }) bars.Add(new BbColBar { Id = id++, R = r, U = 320, Key = "pos|2" });
+            foreach (double r in new[] { 50.0, 216, 383, 550 }) bars.Add(new BbColBar { Id = id++, R = r, U = 50, Key = "pos|1" });
+            List<BbColTag> tags = BbColTagLayout.Plan(bars, new List<BbColStirrup>(), 1, 5.5, false, true);
+            Assert.Eq(2, tags.Count);
+            BbColTag one = tags.First(t => t.Leaders.Count == 8);
+            Assert.Near(300, one.HeadU, 12);
+            Assert.True(System.Math.Abs(tags[0].HeadU - tags[1].HeadU) >= 5.5 - 1e-9);
+            // Ижил позицын 3 хомут → нэг шошго 3 хөлтэй; позицгүй хомут тусдаа.
+            var st = new List<BbColStirrup>
+            {
+                new BbColStirrup { Id = 91, R = 40, U = 500, Key = "pos|8" }, new BbColStirrup { Id = 92, R = 40, U = 300, Key = "pos|8" },
+                new BbColStirrup { Id = 93, R = 40, U = 100, Key = "pos|8" }, new BbColStirrup { Id = 94, R = 40, U = 200 },
+            };
+            List<BbColTag> sm = BbColTagLayout.Plan(new List<BbColBar>(), st, 1, 5.5, false, true);
+            Assert.Eq(2, sm.Count);
+            Assert.Eq(3, sm.Max(t => t.Leaders.Count));
+            Assert.Eq(4, BbColTagLayout.Plan(new List<BbColBar>(), st, 1, 5.5).Count);
+            // mergeRows = false → хуучин: эгнээ бүрт.
+            Assert.Eq(3, BbColTagLayout.Plan(bars, new List<BbColStirrup>(), 1, 5.5).Count);
+        }
+
+        [Test]
+        public static void MraOnlyOnOuterStirrup()
+        {
+            // Хоёр бүс (0–3, 3–8) тус бүр гадна хомуттай (1, 2); дотор хомут 3 хоёр бүсийг дамнана; C-хомут 4 дээд бүсэд; 5 = гадна хомутгүй хэсэгт (9–10).
+            var sets = new List<BbStirrupSpan>
+            {
+                new BbStirrupSpan { Id = 1, U0 = 0, U1 = 3, Size = 100 },
+                new BbStirrupSpan { Id = 2, U0 = 3, U1 = 8, Size = 100 },
+                new BbStirrupSpan { Id = 3, U0 = 0, U1 = 8, Size = 40 },
+                new BbStirrupSpan { Id = 4, U0 = 3, U1 = 8, Size = 5 },
+                new BbStirrupSpan { Id = 5, U0 = 9, U1 = 10, Size = 40 },
+            };
+            HashSet<long> drop = BbStirrupOuter.Drop(sets);
+            Assert.True(drop.SetEquals(new long[] { 3, 4 }));
+        }
+
+        [Test]
         public static void StirrupTagsGoToOtherSideOnlyWhenTight()
         {
             // 100 өндөр огтлол, 8 эгнээ өөр позицтой + 4 хомут: 12 шошго × 5.5 = 66 → uMin = 60-д багтахгүй → хомут баруун талд.

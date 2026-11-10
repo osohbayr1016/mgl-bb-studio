@@ -59,6 +59,27 @@ namespace MglBb.RevitSide
             c.Input.GridU.RemoveAll(g => g < ca.X - margin || g > cb.X + margin);
         }
 
+        /// <summary>
+        /// Багана: голын цэг нь crop-оос гадна (дээд / доод хэсгийн) хомутын олонлогийг хасна — MRA нь баганын үзүүрээс гадна, хуудасны ирмэгээр
+        /// таслагдаж гардаг байв (ЖИШЭЭ-2 Б-1, 2026-11-10).  Багана олон хэсэгт хуваагдсан тул хэсэг бүр өөрийн хомутыг л тэмдэглэнэ.
+        /// </summary>
+        public static int CropStirrups(RfElevContext c)
+        {
+            try
+            {
+                if (!c.View.CropBoxActive || !Corners(c, c.View.CropBox, out RfV2 ca, out RfV2 cb)) return 0;
+                double margin = RfTol.PaperMmToModelFt(2, c.View.Scale > 0 ? c.View.Scale : 50);
+                double cu0 = ca.X + margin, cu1 = cb.X - margin;
+                if (cu1 <= cu0) return 0;
+                int all = c.Input.Stirrups.Count;
+                int outside = c.Input.Stirrups.Count(s => (s.U0 + s.U1) / 2 < cu0 || (s.U0 + s.U1) / 2 > cu1);
+                // Хамгаалалт: тэнхлэг буруу таарсан бол (бүгд «гадна») юу ч хасахгүй.
+                if (outside == 0 || outside == all) return 0;
+                return c.Input.Stirrups.RemoveAll(s => (s.U0 + s.U1) / 2 < cu0 || (s.U0 + s.U1) / 2 > cu1);
+            }
+            catch { return 0; }
+        }
+
         private static bool Corners(RfElevContext c, BoundingBoxXYZ bb, out RfV2 min, out RfV2 max)
         {
             Transform t = bb.Transform ?? Transform.Identity;
@@ -95,6 +116,41 @@ namespace MglBb.RevitSide
             foreach (List<RfElevStirrup> g in groups)
                 c.Input.Stirrups.Add(g.OrderByDescending(s => Depth(c, s.Id)).ThenBy(s => s.Id).First());
             return dropped;
+        }
+
+        /// <summary>MRA зөвхөн хамгийн том гадна хомутад (<see cref="BbStirrupOuter"/>) — хэмжээ = олонлогийн хүрээний хамгийн бага хоёр талын үржвэр
+        /// (гишүүний дагуух урт тал нь хасагдана).</summary>
+        public static int OuterOnly(RfElevContext c)
+        {
+            var sets = new List<BbStirrupSpan>();
+            foreach (RfElevStirrup s in c.Input.Stirrups)
+            {
+                double size = 0;
+                try
+                {
+                    if (c.Rebars.TryGetValue(s.Id, out Rebar rb))
+                    {
+                        // Нэг ширхгийн төв шугамын хүрээ — олонлогийн тархалт (дагуу чиглэл) орохгүй.
+                        double x0 = double.MaxValue, y0 = double.MaxValue, z0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue, z1 = double.MinValue;
+                        foreach (Curve cv in rb.GetCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0))
+                            foreach (XYZ q in cv.Tessellate())
+                            {
+                                x0 = Math.Min(x0, q.X); y0 = Math.Min(y0, q.Y); z0 = Math.Min(z0, q.Z);
+                                x1 = Math.Max(x1, q.X); y1 = Math.Max(y1, q.Y); z1 = Math.Max(z1, q.Z);
+                            }
+                        if (x1 >= x0)
+                        {
+                            double[] d = new[] { x1 - x0, y1 - y0, z1 - z0 }.OrderByDescending(v => v).ToArray();
+                            // Хавтгай хомут: хоёр том тал; C-хомут (шулуун) = нэг тал × диаметр орчим → жижиг.
+                            size = d[0] * Math.Max(d[1], BbGeom.Ft(10));
+                        }
+                    }
+                }
+                catch { }
+                sets.Add(new BbStirrupSpan { Id = s.Id, U0 = Math.Min(s.U0, s.U1), U1 = Math.Max(s.U0, s.U1), Size = size });
+            }
+            HashSet<long> drop = BbStirrupOuter.Drop(sets);
+            return drop.Count == 0 ? 0 : c.Input.Stirrups.RemoveAll(s => drop.Contains(s.Id));
         }
 
         private static bool SameBar(RfElevContext c, long a, long b)

@@ -60,6 +60,8 @@ namespace MglBb.Core
             new[] { "Багана", "column.MraType", "Multi-rebar (MRA) төрөл" },
             new[] { "Багана", "column.SecTagSide", "Огтлолын шошгоны тал: left = шошго зүүн, хэмжээс баруун доод; right = эсрэгээр" },
             new[] { "Багана", "column.SecStirrupOtherSideIfTight", "Огтлолд шошго багтахгүй бол хомутын шошго эсрэг талд" },
+            new[] { "Багана", "column.SecTagMergePositions", "Огтлолд ижил позицын ширхгүүд эгнээ харгалзахгүй нэг шошготой" },
+            new[] { "Багана", "column.ElevMraOuterOnly", "Дэлгээсэд хомутын MRA зөвхөн хамгийн том гадна хомутад" },
             new[] { "Багана", "column.ElevPosTags", "Дэлгээсэд позиц бүрт нэг шошго баруун талд (Жишээ-1)" },
             new[] { "Багана", "column.ElevMaxPartPaperMm", "Дэлгээсийн хэсгийн хамгийн их өндөр (цаасны мм)" },
             new[] { "Хуудас ба түүвэр", "sheet.ColumnLayout", "Баганын хуудас: blocks = давхар бүрээр хамт (GATEWAY A), separate = дэлгээс/огтлол тусдаа (Жишээ-1)" },

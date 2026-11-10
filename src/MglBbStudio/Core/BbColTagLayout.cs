@@ -13,11 +13,48 @@ namespace MglBb.Core
         public string Key = "";
     }
 
+    /// <summary>Дэлгээсийн хомутын олонлог: гишүүний дагуух муж ба хөндлөн огтлол дахь хэмжээ (талбай).</summary>
+    public sealed class BbStirrupSpan
+    {
+        public long Id;
+        public double U0, U1, Size;
+    }
+
+    /// <summary>
+    /// Баганын дэлгээс (хэрэглэгч 2026-11-10): MRA-г хомут бүрт биш, ХАМГИЙН ТОМ ГАДНА хомутад л.  Олонлогийн мужийн талаас илүүг
+    /// өөрөөс нь том (≥ 5 %) хомутын олонлогууд хамарч байвал хасна — дотор хомут / C-хомут унана, гадна хомут бүс бүрдээ үлдэнэ.
+    /// </summary>
+    public static class BbStirrupOuter
+    {
+        public static HashSet<long> Drop(IList<BbStirrupSpan> sets)
+        {
+            var drop = new HashSet<long>();
+            foreach (BbStirrupSpan s in sets)
+            {
+                double len = s.U1 - s.U0;
+                if (len <= 0) continue;
+                // Том олонлогуудын мужийн НЭГДЭЛ s-ийн мужид хэдийг хамарч байна.
+                var iv = sets.Where(t => t.Id != s.Id && t.Size > s.Size * 1.05)
+                    .Select(t => new[] { Math.Max(t.U0, s.U0), Math.Min(t.U1, s.U1) }).Where(x => x[1] > x[0]).OrderBy(x => x[0]).ToList();
+                double covered = 0, at = s.U0;
+                foreach (double[] x in iv)
+                {
+                    double a = Math.Max(x[0], at);
+                    if (x[1] > a) { covered += x[1] - a; at = x[1]; }
+                }
+                if (covered >= 0.5 * len) drop.Add(s.Id);
+            }
+            return drop;
+        }
+    }
+
     /// <summary>Хомут: шошгоны хөл тавих цэг (зүүн хөлийн дунд).</summary>
     public sealed class BbColStirrup
     {
         public long Id;
         public double R, U;
+        /// <summary>Позицын түлхүүр — нэгтгэх горимд ижил түлхүүртэй хомутууд НЭГ шошготой (хоосон = тус тусдаа).</summary>
+        public string Key = "";
     }
 
     public sealed class BbColTagLeader
@@ -43,7 +80,7 @@ namespace MglBb.Core
     /// </summary>
     public static class BbColTagLayout
     {
-        public static List<BbColTag> Plan(IList<BbColBar> bars, IList<BbColStirrup> stirrups, double paper, double pitchPaperMm = 5.5, bool right = false)
+        public static List<BbColTag> Plan(IList<BbColBar> bars, IList<BbColStirrup> stirrups, double paper, double pitchPaperMm = 5.5, bool right = false, bool mergeRows = false)
         {
             var tags = new List<BbColTag>();
             double el = (right ? 1.7 : -1.7) * paper;   // хугарал: ширхгээс шошгоны тал руу
@@ -69,16 +106,43 @@ namespace MglBb.Core
                         tags.Add(t);
                     }
                 }
+                // Ижил позицын шошгыг эгнээ харгалзахгүй НЭГ болгоно (хэрэглэгч 2026-11-10: 25 мөр → 10) — толгой нь ширхгүүдийн дундаж өндөрт.
+                if (mergeRows)
+                {
+                    var merged = new List<BbColTag>();
+                    var keyOf = bars.GroupBy(b => b.Id).ToDictionary(g => g.Key, g => g.First().Key ?? "");
+                    foreach (var g in tags.GroupBy(t => keyOf[t.Leaders[0].Id], StringComparer.Ordinal))
+                    {
+                        List<BbColTag> parts = g.ToList();
+                        if (parts.Count == 1) { merged.Add(parts[0]); continue; }
+                        var t = new BbColTag { Right = right };
+                        foreach (BbColTag q in parts) t.Leaders.AddRange(q.Leaders);
+                        t.HeadU = t.Leaders.Average(l => l.EndU);
+                        merged.Add(t);
+                    }
+                    tags = merged;
+                }
             }
+            var stByKey = new Dictionary<string, BbColTag>(StringComparer.Ordinal);
             foreach (BbColStirrup s in stirrups)
             {
+                // Нэгтгэх горим: ижил позицын хомутууд нэг шошгонд (9 × «⑧ ø10x100» → 1), толгой нь хөлүүдийн дундаж өндөрт.
+                if (mergeRows && !string.IsNullOrEmpty(s.Key) && stByKey.TryGetValue(s.Key, out BbColTag same))
+                {
+                    same.Leaders.Add(new BbColTagLeader { Id = s.Id, EndR = s.R, EndU = s.U, ElbowR = s.R + el });
+                    same.HeadU = same.Leaders.Average(l => l.EndU);
+                    continue;
+                }
                 var t = new BbColTag { Stirrup = true, HeadU = s.U, Right = right };
                 t.Leaders.Add(new BbColTagLeader { Id = s.Id, EndR = s.R, EndU = s.U, ElbowR = s.R + el });
                 tags.Add(t);
+                if (mergeRows && !string.IsNullOrEmpty(s.Key)) stByKey[s.Key] = t;
             }
             // Давхцалгүй: дээрээс доош алхамаар (дээд эгнээ хэвээр, доошлуулна).
             double[] hu = BbTagRoles.Separate(tags.Select(t => t.HeadU).ToList(), pitchPaperMm * paper);
-            for (int i = 0; i < tags.Count; i++) tags[i].HeadU = hu[i];
+            // Нэгтгэсэн горимд шошгоны багана огтлолын эргэн тойронд ТЭНЦҮҮ (зөвхөн доош түлхэгдэж доод хэмжээсийг давдаг байв).
+            double shift = mergeRows && tags.Count > 0 ? tags.Average(t => t.HeadU) - hu.Average() : 0;
+            for (int i = 0; i < tags.Count; i++) tags[i].HeadU = hu[i] + shift;
             return tags;
         }
 
@@ -88,12 +152,12 @@ namespace MglBb.Core
         /// <paramref name="stirrupsSame"/> / <paramref name="stirrupsOther"/> = хомутын хөлийн цэг тухайн талын хөл дээр.
         /// </summary>
         public static List<BbColTag> PlanSides(IList<BbColBar> bars, IList<BbColStirrup> stirrupsSame, IList<BbColStirrup> stirrupsOther,
-            double paper, bool right, bool overflow, double uMin, double pitchPaperMm = 5.5)
+            double paper, bool right, bool overflow, double uMin, double pitchPaperMm = 5.5, bool mergeRows = false)
         {
-            List<BbColTag> all = Plan(bars, stirrupsSame, paper, pitchPaperMm, right);
+            List<BbColTag> all = Plan(bars, stirrupsSame, paper, pitchPaperMm, right, mergeRows);
             if (!overflow || stirrupsSame.Count == 0 || bars.Count == 0 || all.Min(t => t.HeadU) >= uMin) return all;
-            List<BbColTag> res = Plan(bars, new List<BbColStirrup>(), paper, pitchPaperMm, right);
-            res.AddRange(Plan(new List<BbColBar>(), stirrupsOther, paper, pitchPaperMm, !right));
+            List<BbColTag> res = Plan(bars, new List<BbColStirrup>(), paper, pitchPaperMm, right, mergeRows);
+            res.AddRange(Plan(new List<BbColBar>(), stirrupsOther, paper, pitchPaperMm, !right, mergeRows));
             return res;
         }
     }

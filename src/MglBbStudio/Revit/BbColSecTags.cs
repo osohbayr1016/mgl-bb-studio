@@ -63,8 +63,10 @@ namespace MglBb.RevitSide
                 double minR = pts.Min(p => p.X), maxR = pts.Max(p => p.X), u0 = pts.Min(p => p.Y), u1 = pts.Max(p => p.Y);
                 var left = pts.Where(p => p.X <= minR + paper).ToList();
                 var rgt = pts.Where(p => p.X >= maxR - paper).ToList();
-                stL.Add(new BbColStirrup { Id = s.Id, R = minR, U = left.Count > 0 ? (left.Min(p => p.Y) + left.Max(p => p.Y)) / 2 : (u0 + u1) / 2 });
-                stR.Add(new BbColStirrup { Id = s.Id, R = maxR, U = rgt.Count > 0 ? (rgt.Min(p => p.Y) + rgt.Max(p => p.Y)) / 2 : (u0 + u1) / 2 });
+                ctx.Rebars.TryGetValue(s.Id, out Rebar srb);
+                string sk = PosKey(srb);
+                stL.Add(new BbColStirrup { Id = s.Id, Key = sk, R = minR, U = left.Count > 0 ? (left.Min(p => p.Y) + left.Max(p => p.Y)) / 2 : (u0 + u1) / 2 });
+                stR.Add(new BbColStirrup { Id = s.Id, Key = sk, R = maxR, U = rgt.Count > 0 ? (rgt.Min(p => p.Y) + rgt.Max(p => p.Y)) / 2 : (u0 + u1) / 2 });
             }
 
             BoundingBoxXYZ hb = host.get_BoundingBox(null);
@@ -75,7 +77,7 @@ namespace MglBb.RevitSide
             bool right = string.Equals(ms.SecTagSide, "right", StringComparison.OrdinalIgnoreCase);
             // «Багтах» = шошгоны багана огтлолын доод нүүрээс (доорх хэвтээ хэмжээс рүү) 3 мм-ээс илүү буухгүй.
             List<BbColTag> plan = BbColTagLayout.PlanSides(bars, right ? stR : stL, right ? stL : stR, paper, right,
-                ms.SecStirrupOtherSideIfTight, ha.Y - 3 * paper);
+                ms.SecStirrupOtherSideIfTight, ha.Y - 3 * paper, 5.5, ms.SecTagMergePositions);
             // Зүүн талын хэмжээсүүдийн (350 | 620 …) цаана — шошго хэмжээстэй давхцдаг байв (v10, 2026-11-09).
             double dimLeft = r0, dimRight = r1;
             try
@@ -186,6 +188,20 @@ namespace MglBb.RevitSide
             }
             if (rep != null) rep.SecTags += made;
             return made;
+        }
+
+        /// <summary>Хомутын позицын түлхүүр («Арматур поз»); позицгүй бол хоосон (нэгтгэхгүй).</summary>
+        private static string PosKey(Rebar rb)
+        {
+            if (rb == null) return "";
+            try
+            {
+                Parameter p = rb.LookupParameter(BbRebarPos.Param);
+                string v = p == null ? "" : p.StorageType == StorageType.String ? p.AsString() : p.AsValueString();
+                if (!string.IsNullOrWhiteSpace(v)) return "pos|" + v.Trim();
+            }
+            catch { }
+            return "";
         }
 
         /// <summary>Позиц («Арматур поз») байвал түүгээр, эс бол төрөл + хэлбэрээр.</summary>
