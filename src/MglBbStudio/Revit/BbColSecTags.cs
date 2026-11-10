@@ -72,8 +72,8 @@ namespace MglBb.RevitSide
             BoundingBoxXYZ hb = host.get_BoundingBox(null);
             if (hb == null) return 0;
             f.Extent(hb, out XYZ ha, out XYZ hz);
-            double r0 = ha.X, r1 = hz.X;
-            if (BbBeamRebarGen.SolidExtent(host, f, out XYZ sa, out XYZ sz)) { r0 = sa.X; r1 = sz.X; }
+            double r0 = ha.X, r1 = hz.X, uLo = ha.Y, uHi = hz.Y;
+            if (BbBeamRebarGen.SolidExtent(host, f, out XYZ sa, out XYZ sz)) { r0 = sa.X; r1 = sz.X; uLo = sa.Y; uHi = sz.Y; }
             bool right = string.Equals(ms.SecTagSide, "right", StringComparison.OrdinalIgnoreCase);
             // Харагдацад ХЭВТЭЭ харагдах тэнхлэгүүдийн өндөр — шошго тэнхлэгийн шугам / дугуй тэмдэг дээр буудаг байв (Б-1, «㉔ ø10x100» ↔ X4).
             var gridU = new List<double>();
@@ -88,8 +88,12 @@ namespace MglBb.RevitSide
             }
             catch { }
             // «Багтах» = шошгоны багана огтлолын доод нүүрээс (доорх хэвтээ хэмжээс рүү) 3 мм-ээс илүү буухгүй.
-            List<BbColTag> plan = BbColTagLayout.PlanSides(bars, right ? stR : stL, right ? stL : stR, paper, right,
-                ms.SecStirrupOtherSideIfTight, ha.Y - 3 * paper, 5.5, ms.SecTagMergePositions, gridU);
+            List<BbColTag> plan = ms.SecTagBands
+                ? BbColTagLayout.PlanBands(bars, stL, stR, paper, r0, r1, uLo, uHi, right, ms.SecStirrupOtherSideIfTight, gridU)
+                : BbColTagLayout.PlanSides(bars, right ? stR : stL, right ? stL : stR, paper, right,
+                    ms.SecStirrupOtherSideIfTight, ha.Y - 3 * paper, 5.5, ms.SecTagMergePositions, gridU);
+            // Доод бүсийн шошгоны овооны гүн — доорх хэвтээ хэмжээсийг түүний ДООР болгоно.
+            double bandDepth = plan.Where(t => !double.IsNaN(t.AlignR) && t.HeadU < uLo).Select(t => uLo - t.HeadU).DefaultIfEmpty(0).Max();
             // Зүүн талын хэмжээсүүдийн (350 | 620 …) цаана — шошго хэмжээстэй давхцдаг байв (v10, 2026-11-09).
             double dimLeft = r0, dimRight = r1;
             try
@@ -116,6 +120,33 @@ namespace MglBb.RevitSide
                 FailureHandlingOptions fho = tr.GetFailureHandlingOptions();
                 fho.SetFailuresPreprocessor(new BbSwallowWarnings());
                 tr.SetFailureHandlingOptions(fho);
+                if (bandDepth > 0)
+                {
+                    try
+                    {
+                        var below = new List<Dimension>();
+                        double nearest = double.MinValue;
+                        foreach (Dimension d in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Dimension)).Cast<Dimension>())
+                        {
+                            if (!(d.Curve is Line dl) || Math.Abs(dl.Direction.DotProduct(f.R)) < 0.9) continue;
+                            BoundingBoxXYZ db = d.get_BoundingBox(view);
+                            if (db == null) continue;
+                            f.Extent(db, out XYZ da, out XYZ dz);
+                            // Хэмжээсийн ШУГАМЫН өндрөөр (bbox биш — ажлын арматурын гинжийн туслах шугам огтлолын дотор ширхэг хүртэл хүрдэг).
+                            double lineU = f.Local(dl.Origin).Y;
+                            if (lineU > uLo - paper || uLo - lineU > 60 * paper || dz.X < r0 - 10 * paper || da.X > r1 + 10 * paper) continue;
+                            below.Add(d);
+                            nearest = Math.Max(nearest, lineU + 3 * paper);   // бичвэр шугамын дээр ≈ 3 мм
+                        }
+                        double limit = uLo - bandDepth - 3.5 * paper;
+                        if (below.Count > 0 && nearest > limit)
+                        {
+                            ElementTransformUtils.MoveElements(doc, below.Select(d => d.Id).ToList(), f.U * (limit - nearest));
+                            doc.Regenerate();
+                        }
+                    }
+                    catch { }
+                }
                 var created = new List<KeyValuePair<IndependentTag, BbColTag>>();
                 foreach (BbColTag t in plan)
                 {
@@ -149,7 +180,7 @@ namespace MglBb.RevitSide
                     try
                     {
                         tag.LeaderEndCondition = LeaderEndCondition.Free;
-                        tag.TagHeadPosition = f.World(t.Right ? edgeR + 10 * paper : edgeL - 10 * paper, t.HeadU, 0);
+                        tag.TagHeadPosition = f.World(t.Right ? Edge(t, edgeL, edgeR) + 10 * paper : Edge(t, edgeL, edgeR) - 10 * paper, t.HeadU, 0);
                     }
                     catch { }
                     created.Add(new KeyValuePair<IndependentTag, BbColTag>(tag, t));
@@ -179,8 +210,8 @@ namespace MglBb.RevitSide
                     {
                         XYZ hd = loc(tag.TagHeadPosition);
                         double headR = t.Right
-                            ? edgeR - (leftOff.TryGetValue(tag.Id.Value, out double ol) ? ol : -6 * paper)
-                            : edgeL - (rightOff.TryGetValue(tag.Id.Value, out double o) ? o : 6 * paper);
+                            ? Edge(t, edgeL, edgeR) - (leftOff.TryGetValue(tag.Id.Value, out double ol) ? ol : -6 * paper)
+                            : Edge(t, edgeL, edgeR) - (rightOff.TryGetValue(tag.Id.Value, out double o) ? o : 6 * paper);
                         tag.TagHeadPosition = f.World(headR, t.HeadU, hd.Z);
                         tag.HasLeader = true;
                         tag.LeaderEndCondition = LeaderEndCondition.Free;
@@ -200,6 +231,12 @@ namespace MglBb.RevitSide
             }
             if (rep != null) rep.SecTags += made;
             return made;
+        }
+
+        /// <summary>Шошгоны бичвэрийн тэгшлэх ирмэг: бүсийн шошго өөрийн <see cref="BbColTag.AlignR"/>, хажуугийнх хэмжээсийн цаана.</summary>
+        private static double Edge(BbColTag t, double edgeL, double edgeR)
+        {
+            return !double.IsNaN(t.AlignR) ? t.AlignR : t.Right ? edgeR : edgeL;
         }
 
         /// <summary>Хомутын позицын түлхүүр («Арматур поз»); позицгүй бол хоосон (нэгтгэхгүй).</summary>

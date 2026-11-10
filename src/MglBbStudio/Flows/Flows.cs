@@ -735,17 +735,30 @@ namespace MglBb.Generate
             if (n > 0) list = rest;
             ViewSheet extra = BbSheets.ScheduleSheet(doc, mark, kind, std, issues);
             if (extra == null) return null;
-            if (!BbSchedules.PlaceOn(doc, extra, list, out n))
+            // Багтсаныг шууд; хуудаснаас ӨНДӨР түүврийг (18–27 давхрын баганын «АРМАТУР», «НЭГДСЭН») хэсэгчлэн хувааж зэрэгцүүлнэ.
+            BbSchedules.PlaceOn(doc, extra, list, out n, out List<ViewSchedule> tall, std.Sheet, true);
+            var failed = new List<ViewSchedule>();
+            foreach (ViewSchedule vs in tall)
             {
-                // Хуудаснаас өндөр түүвэр (27 давхрын баганын «НЭГДСЭН» г.м.) — хоосон хуудас үлдээхгүй.
-                try { doc.Delete(extra.Id); } catch { }
+                if (BbSchedules.PlaceSplit(doc, extra, vs, std.Sheet, notes)) { n++; continue; }
+                // Энэ хуудсанд зай үлдээгүй — түүврийн ДАРААГИЙН хуудсанд.
+                ViewSheet more = BbSheets.ScheduleSheet(doc, mark, kind, std, issues);
+                if (more != null && BbSchedules.PlaceSplit(doc, more, vs, std.Sheet, notes)) { n++; continue; }
+                if (more != null) { try { doc.Delete(more.Id); } catch { } }
+                failed.Add(vs);
+            }
+            if (failed.Count > 0)
                 issues.Add(new BbIssue
                 {
                     Tool = "Хуудсанд байрлуулах", Severity = BbSeverity.Warning, Member = mark,
-                    Problem = "Түүвэр (" + string.Join(", ", list.Select(x => "«" + x.Name + "»")) + ") хуудасны өндрөөс урт — байрлуулсангүй.",
-                    Proposal = "Түүврийг Revit-ийн «Split Schedule»-ээр хувааж гараар байрлуулах.",
+                    Problem = "Түүвэр (" + string.Join(", ", failed.Select(x => "«" + x.Name + "»")) + ") хувааж ч хуудсанд багтсангүй — байрлуулсангүй.",
+                    Proposal = "Түүврийг Revit-ийн «Split Schedule»-ээр хувааж өөр хуудсанд гараар байрлуулах.",
                     Key = "sched-tall|" + mark,
                 });
+            if (n == 0)
+            {
+                // Юу ч байрлаагүй — хоосон хуудас үлдээхгүй.
+                try { doc.Delete(extra.Id); } catch { }
                 return null;
             }
             count += n;

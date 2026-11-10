@@ -492,6 +492,111 @@ namespace MglBb.RevitSide
             return rest.Count == 0;
         }
 
+        /// <summary>
+        /// Хуудасны өндрөөс УРТ түүврийг (18 давхрын баганын «201 АРМАТУР» г.м.) Revit-ийн «Split Schedule»-ээр тэнцүү хэсгүүдэд хувааж
+        /// зүүнээс баруун тийш зэрэгцүүлэн байрлуулна (хэрэглэгч 2026-11-11: «Багана дээр түүвэр хийгдээгүй»).  Нээлттэй Transaction ДОТОР,
+        /// түүврийн (зураггүй) хуудсанд.  false = энэ хуудсанд багтсангүй (юу ч үлдээхгүй).
+        /// </summary>
+        public static bool PlaceSplit(Document doc, ViewSheet sheet, ViewSchedule vs, BbSheetStandard ss, List<string> notes)
+        {
+            double mm = 1 / 304.8;
+            BoundingBoxXYZ tb = null;
+            foreach (Element e in new FilteredElementCollector(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType())
+            {
+                tb = e.get_BoundingBox(sheet);
+                if (tb != null) break;
+            }
+            double x0 = tb != null ? tb.Min.X : -594 * mm, x1 = tb != null ? tb.Max.X : 0, y0 = tb != null ? tb.Min.Y : 0, y1 = tb != null ? tb.Max.Y : 420 * mm;
+            double gap = Math.Max(3, ss != null ? ss.SchedGapMm : 3) * mm;
+            double left = x0 + 25 * mm, right = x1 - 10 * mm, top = y1 - 15 * mm, floor = y0 + 54 * mm;   // доод хүснэгтийн (48 мм) дээр
+            double avail = top - floor;
+            if (avail <= 20 * mm) return false;
+            // Өмнө нь байрлуулсан түүврийн (Point-оор зөөсөн) хүрээ Regenerate хүртэл хуучин байрлалаа өгдөг — хэсгүүд давхцаж байв.
+            doc.Regenerate();
+            var busy = new List<BbSheets.Rect>();
+            foreach (ElementId id in sheet.GetAllViewports())
+                if (doc.GetElement(id) is Viewport vp && doc.GetElement(vp.ViewId) is View v) busy.Add(BbSheets.Content(doc, vp, v));
+            foreach (ScheduleSheetInstance q in new FilteredElementCollector(doc, sheet.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+            {
+                if (q.IsTitleblockRevisionSchedule) continue;
+                BoundingBoxXYZ b = q.get_BoundingBox(sheet);
+                if (b != null) busy.Add(new BbSheets.Rect { X0 = b.Min.X, Y0 = b.Min.Y, X1 = b.Max.X, Y1 = b.Max.Y });
+            }
+            var made = new List<ScheduleSheetInstance>();
+            Action undo = () =>
+            {
+                foreach (ScheduleSheetInstance q in made) { try { doc.Delete(q.Id); } catch { } }
+                made.Clear();
+                Unsplit(vs);
+            };
+            try
+            {
+                // Бүтэн өндөр.
+                Unsplit(vs);
+                ScheduleSheetInstance whole = ScheduleSheetInstance.Create(doc, sheet.Id, vs.Id, new XYZ(left, top, 0));
+                doc.Regenerate();
+                BoundingBoxXYZ wb = whole.get_BoundingBox(sheet);
+                doc.Delete(whole.Id);
+                if (wb == null) return false;
+                double h = wb.Max.Y - wb.Min.Y;
+                int n = Math.Max(2, (int)Math.Ceiling(h / (avail * 0.9)));
+                for (; n <= 12; n++)
+                {
+                    undo();
+                    vs.Split(n);
+                    doc.Regenerate();
+                    int segs = vs.GetSegmentCount();
+                    for (int i = 0; i < segs; i++) made.Add(ScheduleSheetInstance.Create(doc, sheet.Id, vs.Id, new XYZ(left, top, 0), i));
+                    doc.Regenerate();
+                    var boxes = made.Select(q => q.get_BoundingBox(sheet)).ToList();
+                    if (boxes.Any(b => b == null)) { undo(); return false; }
+                    if (boxes.Any(b => b.Max.Y - b.Min.Y > avail + mm)) continue;   // толгой давтагддаг тул хэсэг өндөр гарч болно — нэмж хуваана
+                    double cursor = left;
+                    var spots = new List<BbSheets.Rect>();
+                    bool fits = true;
+                    foreach (BoundingBoxXYZ b in boxes)
+                    {
+                        double w = b.Max.X - b.Min.X, hh = b.Max.Y - b.Min.Y;
+                        BbSheets.Rect r;
+                        for (int guard = 0; ; guard++)
+                        {
+                            r = new BbSheets.Rect { X0 = cursor, X1 = cursor + w, Y0 = top - hh, Y1 = top };
+                            BbSheets.Rect rr = r;
+                            List<BbSheets.Rect> hit = busy.Where(q => Overlap(q, rr)).ToList();
+                            if (hit.Count == 0 || guard > 20) break;
+                            cursor = hit.Max(q => q.X1) + gap;
+                        }
+                        if (r.X1 > right) { fits = false; break; }
+                        spots.Add(r);
+                        cursor = r.X1 + gap;
+                    }
+                    if (!fits) { undo(); return false; }
+                    for (int i = 0; i < made.Count; i++)
+                    {
+                        XYZ p = made[i].Point;
+                        made[i].Point = new XYZ(p.X + (spots[i].X0 - boxes[i].Min.X), p.Y + (spots[i].Y1 - boxes[i].Max.Y), p.Z);
+                    }
+                    doc.Regenerate();
+                    notes?.Add("Түүвэр «" + vs.Name + "» хуудасны өндрөөс урт — " + made.Count + " хэсэгт хувааж «" + sheet.SheetNumber + "» хуудсанд зэрэгцүүлэв.");
+                    return true;
+                }
+                undo();
+                return false;
+            }
+            catch (Exception ex)
+            {
+                undo();
+                notes?.Add("Түүвэр «" + vs.Name + "»-ийг хувааж чадсангүй: " + (ex.Message ?? "").Split('\n')[0]);
+                return false;
+            }
+        }
+
+        /// <summary>Хуваалтыг арилгана (Revit API-д «DeleteSplit» байхгүй — хэсгүүдийг нийлүүлнэ).</summary>
+        private static void Unsplit(ViewSchedule vs)
+        {
+            try { for (int guard = 0; guard < 50 && vs.IsSplit() && vs.GetSegmentCount() > 1; guard++) vs.MergeSegments(0, 1); } catch { }
+        }
+
         private static bool Overlap(BbSheets.Rect a, BbSheets.Rect b)
         {
             return a.X0 < b.X1 && b.X0 < a.X1 && a.Y0 < b.Y1 && b.Y0 < a.Y1;

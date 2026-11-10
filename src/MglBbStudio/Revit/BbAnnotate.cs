@@ -79,6 +79,7 @@ namespace MglBb.RevitSide
                     FailureHandlingOptions fho = t.GetFailureHandlingOptions();
                     fho.SetFailuresPreprocessor(new BbSwallowWarnings());
                     t.SetFailureHandlingOptions(fho);
+                    BbBarChain.FitPaperMm = Math.Max(0, ms.SecBarChainMinPaperMm);
                     int made = BbBarChain.Extend(doc, view, host, hosts, ctx, rep, mark);
                     if (made > 0) t.Commit(); else t.RollBack();
                 }
@@ -133,6 +134,7 @@ namespace MglBb.RevitSide
                 bool any = false;
                 var done = new List<RfElevContext>();
                 var plans = new Dictionary<RfElevContext, RfElevPlan>();
+                var colCreated = new List<ElementId>();
                 foreach (RfElevContext ctx in Contexts(doc, view, hosts, ui))
                 {
                     // Компанийн загвар: давхар хомутыг нэг болгож, өөр байрлалын ижил дугаартай арматурыг тусад нь шошголно (хөдөлгүүрийн ОРОЛТ).
@@ -163,6 +165,7 @@ namespace MglBb.RevitSide
                     foreach (string f in r.Failures.Take(3)) rep.Issues.Add(Issue(mark, view, BbSeverity.Warning, f, "Шошго/MRA-г гараар нөхөх.", "elev-fail|" + f.GetHashCode()));
                     foreach (string n in r.Notes.Take(2)) rep.Notes.Add(mark + " «" + view.Name + "»: " + n);
                     if (r.Created.Count > 0) any = true;
+                    if (ctx.IsColumn) colCreated.AddRange(r.Created);
                 }
                 // Хомутын эгнээнд бүс хоорондын / баганын нүүрээс хомут хүртэлх хэмжээс — гинжийн БҮХ гишүүнээр нэг удаа (гишүүн хоорондын баганад ч).
                 if (any) rep.ElevSpans += BbElevStirrupDims.Place(doc, view, done, ms, ui.DimTypeId, rep, mark, before);
@@ -171,6 +174,8 @@ namespace MglBb.RevitSide
                 if (any && mainHost != null) rep.ElevSpans += BbElevTopChain.Place(doc, view, done, mainHost, ms, ui.DimTypeId, rep, mark, plans);
                 // Дээд шошгыг давхцал/гинжийн туслах шугам дайрвал арматурын дагуу зөөнө (гинж шошгоны дараа зурагддаг).
                 if (any && mainHost != null) BbElevLeaders.AvoidWitness(doc, view, done.First(c => c.Host.Id == mainHost.Id));
+                // Багана: хэмжээс баруун талд, MRA зүүн талд баганад ойр (хэрэглэгч 2026-11-11).
+                if (colCreated.Count > 0) BbColElevSides.Apply(doc, view, hosts, colCreated, ms, rep, mark);
                 BbElevStirrupDims.Restore(doc, view);
                 if (any)
                 {

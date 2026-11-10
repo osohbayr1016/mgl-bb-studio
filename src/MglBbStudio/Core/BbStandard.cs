@@ -211,6 +211,8 @@ namespace MglBb.Core
         public bool SecDims = true, SecTagLong = true, SecTagStirrups = true, SecMemberDims = true, SecGroupTags = true;
         /// <summary>«нүүр | хомут | АЖЛЫН АРМАТУР БҮРИЙН ТӨВ | хомут | нүүр» (ЖИШЭЭ-1-ийн огтлол бүрд) — хөдөлгүүрийн «нүүр | хомут | хомут | нүүр» гинжийг өргөтгөнө.</summary>
         public bool SecBarChain = true;
+        /// <summary>Ажлын арматурын гинжийн хамгийн бага завсар (цаасан мм) — үүнээс бага бол багтахгүй гэж үзэж хомутын гинж хэвээр (0 = шалгахгүй).</summary>
+        public double SecBarChainMinPaperMm = 3.5;
         public string StirrupRef = "outer";    // outer | inner | center
         public double SecDimOffsetPaperMm = 9, SecStepPaperMm = 7, SecTagOutPaperMm = 8;
         public bool SecAllSides = false;
@@ -223,8 +225,20 @@ namespace MglBb.Core
         public string SecTagSide = "";
         /// <summary>Ажлын арматур + хомутын шошго огтлолын өндөрт багтахгүй бол хомутын шошгыг ЭСРЭГ талд (хэмжээсийн цаана).</summary>
         public bool SecStirrupOtherSideIfTight = true;
+        /// <summary>Баганын огтлол: дээд / доод эгнээний шошго огтлолын дээр / доор овоолж, хажуугийн ширхэг өөрийн талд (Жишээ-1.pdf 4-3; хэрэглэгч 2026-11-11).</summary>
+        public bool SecTagBands = false;
         /// <summary>Дэлгээс: хомутын MRA зөвхөн хамгийн том гадна хомутад (дотор хомут / C-хомутад тавихгүй) — баганад (хэрэглэгч 2026-11-10).</summary>
         public bool ElevMraOuterOnly = false;
+        /// <summary>
+        /// Баганын дэлгээс (хэрэглэгч 2026-11-11): бүх хэмжээс БАРУУН талд (түвшний толгойн цаана), хомутын MRA ЗҮҮН талд баганаас
+        /// <see cref="ElevMraGapPaperMm"/> зайд.  false = хөдөлгүүрийн нэг талын байрлал (<see cref="ElevColumnLeft"/>).
+        /// </summary>
+        public bool ElevDimsRightMraLeft = false;
+        public double ElevMraGapPaperMm = 4;
+        /// <summary>Баганын дэлгээсийн түвшний гинж / нийт уртын тал: «right» (үндсэн, хэрэглэгч 2026-11-11) | «left» (MRA-ийн шошгоны цаана).  Зөрүүлгийн хэмжээс үргэлж баруун талд.</summary>
+        public string ElevDimSide = "right";
+        /// <summary>Баруун талын хэмжээсийн эхний эгнээ баганын нүүрээс хамгийн багадаа (позицын шошгоны цаана), цаасан мм.</summary>
+        public double ElevDimRightClearPaperMm = 30;
         /// <summary>Баганын огтлол: ижил позицын ширхгүүд эгнээ харгалзахгүй НЭГ шошготой (хэрэглэгч 2026-11-10); false = эгнээ бүрт.</summary>
         public bool SecTagMergePositions = true;
         public bool ElevColumnLeft = true;
@@ -304,8 +318,10 @@ namespace MglBb.Core
                 SecScale = 25,
                 SecAtMidspan = false,
                 SecRightSide = false,
-                SecTagSide = "left",
+                SecTagSide = "right",
+                SecTagBands = true,
                 ElevMraOuterOnly = true,
+                ElevDimsRightMraLeft = true,
                 // ЖИШЭЭ-1 «БАГАНА Б-5 АРМАТУРЧЛАЛ /+4.93-+21.43/»: хэсэг ≈ 17–20 м (1:50-д ≈ 380 мм), огтлол «Б-5 S1» баганаас ≈ 230 мм зай.
                 ElevMaxPartPaperMm = 380,
                 ElevCropAlongMm = 800,

@@ -31,18 +31,27 @@ namespace MglBb.Tests
         [Test]
         public static void SamePositionMergesAcrossRows()
         {
-            // Дээд ба доод эгнээ ижил позиц (pos|1), дунд эгнээ өөр → 2 шошго; pos|1-ийн шошго 8 хөлтэй, толгой дундаж өндөрт ойр.
+            // Дээд ба доод эгнээ ижил позиц (pos|1) → бүс бүрд нэг шошго (4 хөл, өөрийн эгнээнд); дунд эгнээ (pos|2) зүүн талын ширхэгт л хөлтэй.
             var bars = new List<BbColBar>();
             long id = 1;
             foreach (double r in new[] { 50.0, 216, 383, 550 }) bars.Add(new BbColBar { Id = id++, R = r, U = 550, Key = "pos|1" });
             foreach (double r in new[] { 50.0, 550 }) bars.Add(new BbColBar { Id = id++, R = r, U = 320, Key = "pos|2" });
             foreach (double r in new[] { 50.0, 216, 383, 550 }) bars.Add(new BbColBar { Id = id++, R = r, U = 50, Key = "pos|1" });
             List<BbColTag> tags = BbColTagLayout.Plan(bars, new List<BbColStirrup>(), 1, 5.5, false, true);
-            Assert.Eq(2, tags.Count);
-            BbColTag one = tags.First(t => t.Leaders.Count == 8);
-            Assert.Near(300, one.HeadU, 12);
-            Assert.True(System.Math.Abs(tags[0].HeadU - tags[1].HeadU) >= 5.5 - 1e-9);
-            // Ижил позицын 3 хомут → нэг шошго 3 хөлтэй; позицгүй хомут тусдаа.
+            Assert.Eq(3, tags.Count);
+            Assert.Eq(2, tags.Count(t => t.Leaders.Count == 4));
+            Assert.True(tags.Where(t => t.Leaders.Count == 4).All(t => t.Leaders.Select(l => l.EndU).Distinct().Count() == 1));
+            BbColTag mid = tags.First(t => t.Leaders.Count == 1);
+            Assert.Near(50, mid.Leaders[0].EndR, 1e-9);
+            // Нэг бүсэд ижил позиц хоёр эгнээнд → олон ширхэгтэй эгнээ нь л шошготой.
+            var two = new List<BbColBar>();
+            foreach (double r in new[] { 50.0, 216, 383, 550 }) two.Add(new BbColBar { Id = id++, R = r, U = 550, Key = "pos|1" });
+            foreach (double r in new[] { 50.0, 550 }) two.Add(new BbColBar { Id = id++, R = r, U = 480, Key = "pos|1" });
+            foreach (double r in new[] { 50.0, 550 }) two.Add(new BbColBar { Id = id++, R = r, U = 50, Key = "pos|3" });
+            List<BbColTag> tz = BbColTagLayout.Plan(two, new List<BbColStirrup>(), 1, 5.5, false, true);
+            Assert.Eq(2, tz.Count);
+            Assert.Eq(4, tz.First(t => t.Leaders[0].EndU > 300).Leaders.Count);
+            // Ижил позицын 3 хомут → нэг шошго НЭГ хөлтэй; позицгүй хомут тусдаа.
             var st = new List<BbColStirrup>
             {
                 new BbColStirrup { Id = 91, R = 40, U = 500, Key = "pos|8" }, new BbColStirrup { Id = 92, R = 40, U = 300, Key = "pos|8" },
@@ -50,10 +59,45 @@ namespace MglBb.Tests
             };
             List<BbColTag> sm = BbColTagLayout.Plan(new List<BbColBar>(), st, 1, 5.5, false, true);
             Assert.Eq(2, sm.Count);
-            Assert.Eq(3, sm.Max(t => t.Leaders.Count));
+            Assert.Eq(1, sm.Max(t => t.Leaders.Count));
             Assert.Eq(4, BbColTagLayout.Plan(new List<BbColBar>(), st, 1, 5.5).Count);
             // mergeRows = false → хуучин: эгнээ бүрт.
             Assert.Eq(3, BbColTagLayout.Plan(bars, new List<BbColStirrup>(), 1, 5.5).Count);
+        }
+
+        [Test]
+        public static void BandsStackAboveBelowAndSidesOnOwnSide()
+        {
+            // 600×600 (цаас = 1): дээд эгнээ pos1 (зүүн 2), pos2 (баруун 2); доод эгнээ pos1 (4); хажуу: зүүн pos3, баруун pos4 (өөр) ба
+            // нэг эгнээнд хоёр талд pos5 (ижил) → үндсэн (зүүн) талд л.  Нэг хомут.
+            var bars = new List<BbColBar>();
+            long id = 1;
+            foreach (double r in new[] { 50.0, 216 }) bars.Add(new BbColBar { Id = id++, R = r, U = 550, Key = "p1" });
+            foreach (double r in new[] { 383.0, 550 }) bars.Add(new BbColBar { Id = id++, R = r, U = 550, Key = "p2" });
+            bars.Add(new BbColBar { Id = id++, R = 50, U = 400, Key = "p3" });
+            bars.Add(new BbColBar { Id = id++, R = 550, U = 400, Key = "p4" });
+            bars.Add(new BbColBar { Id = id++, R = 50, U = 200, Key = "p5" });
+            bars.Add(new BbColBar { Id = id++, R = 550, U = 200, Key = "p5" });
+            foreach (double r in new[] { 50.0, 216, 383, 550 }) bars.Add(new BbColBar { Id = id++, R = r, U = 50, Key = "p1" });
+            var stL = new List<BbColStirrup> { new BbColStirrup { Id = 99, R = 40, U = 300, Key = "s" } };
+            var stR = new List<BbColStirrup> { new BbColStirrup { Id = 99, R = 560, U = 300, Key = "s" } };
+            List<BbColTag> tags = BbColTagLayout.PlanBands(bars, stL, stR, 1, 0, 600, 0, 600, false, true);
+            // Дээр: p1 зүүн овоо (тэгшлэх ирмэг 0), p2 баруун овоо (600); доор: p1 зүүн овоо (дундаж 300 → зүүн).
+            var above = tags.Where(t => t.HeadU > 600).ToList();
+            Assert.Eq(2, above.Count);
+            Assert.True(above.Any(t => !t.Right && t.AlignR == 0 && t.Leaders.Count == 2) && above.Any(t => t.Right && t.AlignR == 600 && t.Leaders.Count == 2));
+            Assert.Near(606.5, above[0].HeadU, 1e-9);
+            var below = tags.Where(t => t.HeadU < 0).ToList();
+            Assert.Eq(1, below.Count);
+            Assert.Eq(4, below[0].Leaders.Count);
+            // Зүүн овооны хөлийн хугарал ширхгийн зүүн талд, огтлолын дотор.
+            Assert.True(above.First(t => !t.Right).Leaders.All(l => l.ElbowR < l.EndR && l.ElbowR >= 1));
+            // Хажуу: p3 зүүнд, p4 баруунд, p5 зөвхөн зүүнд (нэг хөл); хомут зүүнд.
+            var side = tags.Where(t => t.HeadU >= 0 && t.HeadU <= 600).ToList();
+            Assert.Eq(4, side.Count);
+            Assert.Eq(1, side.Count(t => t.Right));
+            Assert.True(side.Where(t => !t.Stirrup).All(t => t.Leaders.Count == 1 && double.IsNaN(t.AlignR)));
+            Assert.True(side.Single(t => t.Stirrup).Right == false);
         }
 
         [Test]

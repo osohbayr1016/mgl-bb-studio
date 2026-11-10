@@ -23,6 +23,12 @@ namespace MglBb.RevitSide
             public double Dia;        // фут
         }
 
+        /// <summary>
+        /// Ажлын арматурын гинж «багтах» хязгаар (цаасан мм; 0 = шалгахгүй): гинжийн аль нэг завсар үүнээс бага бол бичвэрүүд давхцана —
+        /// тэр гинж ХОМУТЫН гинж хэвээр үлдэнэ (хэрэглэгчийн алтан дүрэм 2026-11-11: ажлын арматурын хэмжээс багтахгүй бол хомутын хэмжээс).
+        /// </summary>
+        public static double FitPaperMm = 0;
+
         public static int Extend(Document doc, ViewSection view, Element host, IList<Element> hosts, RfSectionContext ctx, BbAnnoReport rep, string mark)
         {
             RfSectionStoreData data = RfSectionStore.Read(view);
@@ -204,6 +210,19 @@ namespace MglBb.RevitSide
             // Булангийн (захын) хоёрыг хасна — хомутын ирмэгтэй хэт ойр (инженерийн зураг: дотор ширхгүүд л).
             if (row.Count <= 2) return null;
             row = row.Skip(1).Take(row.Count - 2).ToList();
+            if (FitPaperMm > 0)
+            {
+                // Гинжийн цэгүүд: одоогийн лавлагаанууд (нүүр, хомут) + дотор ширхгүүдийн төв — хамгийн бага ДОТООД завсар (нүүр–хомутын 40 биш).
+                List<double> pts = row.Select(b => f.World(b.R, b.U, 0).DotProduct(dir)).OrderBy(x => x).ToList();
+                double gap = double.MaxValue;
+                for (int i = 1; i < pts.Count; i++) gap = Math.Min(gap, pts[i] - pts[i - 1]);
+                double need = FitPaperMm * Math.Max(1, view.Scale) / 304.8;
+                if (pts.Count > 1 && gap < need)
+                {
+                    rep.Notes.Add(mark + " «" + view.Name + "»: ажлын арматурын хэмжээс багтахгүй (завсар " + Math.Round(gap * 304.8) + " мм) — хомутын гинж хэвээр.");
+                    return null;
+                }
+            }
 
             var items = new List<KeyValuePair<double, Reference>>();
             for (int i = 0; i < refs.Count; i++) items.Add(new KeyValuePair<double, Reference>(ts[i], refs[i]));
