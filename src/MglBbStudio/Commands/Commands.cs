@@ -244,4 +244,36 @@ namespace MglBb.Commands
             catch (Exception ex) { return CommandGuard.Fail("Устгалтын түүх", ex); }
         }
     }
+
+    /// <summary>«AI гүүр» — Claude ББ-ийн хэрэгслийг дуудах локал гүүрийг асаах / унтраах (<see cref="BbAiBridge"/>).</summary>
+    [Transaction(TransactionMode.Manual)]
+    public sealed class AiBridgeCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try
+            {
+                if (BbAiBridge.Running)
+                {
+                    BbAiBridge.Stop();
+                    TaskDialog.Show("MGL ББ — AI гүүр", "AI гүүр унтарлаа — Claude ББ-ийн хэрэгслийг дуудахгүй.");
+                    return Result.Succeeded;
+                }
+                BbAiBridge.Start();
+                var td = new TaskDialog("MGL ББ — AI гүүр")
+                {
+                    MainInstruction = "AI гүүр асаалттай — 127.0.0.1:" + BbAiBridge.Port,
+                    MainContent = "Claude (Code / Desktop) «bb-studio» MCP сервероор энэ Revit-ийн ББ хэрэгслийг дуудна: төлөв, гишүүд, LIRA даалгавар, " +
+                                  "арматур, ажлын зураг, зураг харах, «Асуудал – Шийдэл».\n\n" +
+                                  "• Таны бичсэн утга, батлагдсан алтан дүрэм хөндөгдөхгүй.\n• Бусдын шошго устах гишүүнийг алгасна.\n• Synchronize хийхгүй.\n" +
+                                  "• Алхам бүр тусдаа — Ctrl+Z-оор буцаана.\n\nУнтраах: энэ товчийг дахин дарна (Revit хаахад ч унтарна).",
+                    ExpandedContent = "Токен: " + BbAiBridge.InfoPath + "\nБүртгэл: " + BbAiBridge.LogPath,
+                };
+                td.Show();
+                return Result.Succeeded;
+            }
+            catch (Exception ex) { return CommandGuard.Fail("AI гүүр", ex); }
+        }
+    }
 }

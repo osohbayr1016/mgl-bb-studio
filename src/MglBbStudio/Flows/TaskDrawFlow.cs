@@ -46,20 +46,7 @@ namespace MglBb.BeamRebar
             List<BbBeamGenItem> beams = BbBeamRebarGen.Collect(doc, sel.Where(IsBeam));
             List<BbColumnGenItem> cols = BbColumnRebarGen.Collect(doc, sel.Where(IsColumn));
             if (beams.Count + cols.Count == 0) { TaskDialog.Show(Title, "Төмөр бетон дамнуруу, багана олдсонгүй."); return Result.Cancelled; }
-            string path = Path.Combine(Paths.Root, "rebar", BbRebarBook.SafeName(doc.Title) + ".json");
-            BbRebarBook book;
-            try { book = BbRebarBook.Load(path); } catch { book = new BbRebarBook(); }
-            // Өмнөх жишээ файл (загварын гар арматур)-аас сурсан хэв маяг — «Дамнурууны / Баганын арматур»-тай ижил дүрэм.
-            if (beams.Count > 0)
-            {
-                BbRebarStyle learned = BbRebarLearn.FromModel(doc, beams);
-                if (!learned.Empty && (book.Style == null || learned.Chains >= book.Style.Chains)) book.Style = learned;
-            }
-            if (cols.Count > 0)
-            {
-                BbColumnStyle learned = BbRebarLearn.FromColumns(doc, cols);
-                if (!learned.Empty && (book.ColStyle == null || learned.Columns >= book.ColStyle.Columns)) book.ColStyle = learned;
-            }
+            BbRebarBook book = PrepareBook(doc, beams, cols, out string path);
             var lines = new List<string>();
             if (beams.Count > 0) lines.Add(LiraTaskFill.FillBeams(doc, task, beams.Select(b => new KeyValuePair<BbBeamGenItem, BbRebarRow>(b, book.Row(b.Key))).ToList()));
             if (cols.Count > 0) lines.Add(LiraTaskFill.FillColumns(doc, task, cols.Select(c => new KeyValuePair<BbColumnGenItem, BbColumnRow>(c, book.Col(c.Mark))).ToList(), book));
@@ -126,7 +113,31 @@ namespace MglBb.BeamRebar
             return Result.Succeeded;
         }
 
-        private static string Step(Document doc, string name, string tag, Func<Document, BbBeamRebarGen.Outcome> gen, ref int made, ref int failed, ref int kept, List<string> notes)
+        /// <summary>
+        /// Төслийн арматурын дэвтэр (<c>%APPDATA%\MGL\BbStudio\rebar\&lt;төсөл&gt;.json</c>) + өмнөх жишээ файлаас сурсан хэв маяг — «Дамнурууны /
+        /// Баганын арматур»-тай ижил дүрэм.  AI гүүр (<see cref="MglBb.Ai.BbAiTools"/>) ч үүнийг дууддаг.
+        /// </summary>
+        internal static BbRebarBook PrepareBook(Document doc, List<BbBeamGenItem> beams, List<BbColumnGenItem> cols, out string path)
+        {
+            path = BookPath(doc);
+            BbRebarBook book;
+            try { book = BbRebarBook.Load(path); } catch { book = new BbRebarBook(); }
+            if (beams.Count > 0)
+            {
+                BbRebarStyle learned = BbRebarLearn.FromModel(doc, beams);
+                if (!learned.Empty && (book.Style == null || learned.Chains >= book.Style.Chains)) book.Style = learned;
+            }
+            if (cols.Count > 0)
+            {
+                BbColumnStyle learned = BbRebarLearn.FromColumns(doc, cols);
+                if (!learned.Empty && (book.ColStyle == null || learned.Columns >= book.ColStyle.Columns)) book.ColStyle = learned;
+            }
+            return book;
+        }
+
+        internal static string BookPath(Document doc) { return Path.Combine(Paths.Root, "rebar", BbRebarBook.SafeName(doc.Title) + ".json"); }
+
+        internal static string Step(Document doc, string name, string tag, Func<Document, BbBeamRebarGen.Outcome> gen, ref int made, ref int failed, ref int kept, List<string> notes)
         {
             using (var t = new Transaction(doc, name))
             {

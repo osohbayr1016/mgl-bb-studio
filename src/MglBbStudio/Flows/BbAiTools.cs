@@ -1,0 +1,447 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
+using MglBb.BeamRebar;
+using MglBb.Core;
+using MglBb.Generate;
+using MglBb.Infra;
+using MglBb.RevitSide;
+
+namespace MglBb.Ai
+{
+    /// <summary>
+    /// AI гүүрийн (<see cref="BbAiBridge"/>) typed хэрэгслүүд — бүгд ribbon-ы товчнуудын АЖИЛЛАЖ, gate-д туршигдсан кодыг дууддаг, шинэ үүсгэх логикгүй.
+    /// Агентын дүрэм кодонд суусан:
+    /// <list type="number">
+    /// <item>Инженерийн бичсэн утгыг дарахгүй — даалгавар зөвхөн ХООСОН нүдийг бөглөнө (<see cref="LiraTaskFill"/>).</item>
+    /// <item>Арматур дахин үүсгэхэд бусдын шошго, хэмжээс, MRA устах гишүүнийг АЛГАСНА (<see cref="BbDeleteImpact.Scan"/>) — агент давж чадахгүй.</item>
+    /// <item>Synchronize хийхгүй; workshared загварт ажлын зураг бусдын элементийг (тэнхлэг, түвшин, хөрш арматур) засахгүй — <c>touch_others</c>-оор л.</item>
+    /// <item>Гишүүн бүр тусдаа Revit-ийн гүйлгээ → Ctrl+Z-оор буцаана.</item>
+    /// </list>
+    /// Буцаах утга нь JSON (<c>{"ok":true, …}</c> эсвэл <c>{"ok":false,"error":…}</c>).
+    /// </summary>
+    internal static class BbAiTools
+    {
+        private const int MaxRebarMembers = 60, MaxDrawMembers = 30;
+
+        public static string Run(UIApplication app, string name, Dictionary<string, object> a)
+        {
+            UIDocument ud = app.ActiveUIDocument;
+            Document doc = ud?.Document;
+            if (name == "bb_ping") return Ok(new Dictionary<string, object> { { "document", doc?.Title ?? "" } });
+            if (doc == null) return BbAiHttp.Error("Revit-д төсөл нээгээгүй байна.");
+            if (doc.IsFamilyDocument) return BbAiHttp.Error("Family файлд ажиллахгүй — төслийн файл нээнэ үү.");
+            if (doc.IsReadOnly && name != "bb_status" && name != "bb_members" && name != "bb_issues") return BbAiHttp.Error("Загвар зөвхөн уншихаар нээгдсэн.");
+            bool busy = RebarJobHost.Busy || GenJobHost.Busy;
+            switch (name)
+            {
+                case "bb_status": return Status(doc, busy);
+                case "bb_members": return Members(doc, a);
+                case "bb_issues": return Issues(doc, a);
+                case "bb_view_image": return ViewImage(doc, a);
+            }
+            if (busy) return BbAiHttp.Error("ББ-ийн өөр ажил (явцын цонх) дуусаагүй байна — дуусахыг хүлээнэ үү.");
+            switch (name)
+            {
+                case "bb_lira_task_load": return TaskLoad(doc, a);
+                case "bb_rebar_fill": return RebarFill(doc, a);
+                case "bb_rebar_generate": return RebarGenerate(doc, a);
+                case "bb_drawings_generate": return Drawings(doc, a);
+                default: return BbAiHttp.Error("Үл мэдэгдэх хэрэгсэл «" + name + "».");
+            }
+        }
+
+        // ───────────────────────────── төлөв, гишүүд
+
+        private static string Status(Document doc, bool busy)
+        {
+            BbStore.LoadForProject(doc, out string src, out string optName);
+            var tasks = new List<object>();
+            foreach (DirectoryInfo d in TaskDirs().Take(10))
+                tasks.Add(new Dictionary<string, object>
+                {
+                    { "dir", d.FullName }, { "name", d.Name }, { "modified", File.GetLastWriteTime(Path.Combine(d.FullName, "model.snap")).ToString("yyyy-MM-dd HH:mm") },
+                    { "engineer_task", File.Exists(Path.Combine(d.FullName, "project.json")) },
+                });
+            return Ok(new Dictionary<string, object>
+            {
+                { "document", doc.Title }, { "path", doc.PathName ?? "" }, { "workshared", doc.IsWorkshared }, { "read_only", doc.IsReadOnly },
+                { "busy", busy }, { "standard", src }, { "option", optName ?? "" }, { "golden_rules", File.Exists(BbStore.GoldenPath) },
+                { "rebar_book", File.Exists(TaskDrawFlow.BookPath(doc)) ? TaskDrawFlow.BookPath(doc) : "" },
+                { "lira_tasks", tasks },
+                { "levels", new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().OrderBy(l => l.Elevation).Select(l => (object)l.Name).ToList() },
+            });
+        }
+
+        private static string Members(Document doc, Dictionary<string, object> a)
+        {
+            string kind = (Str(a, "kind") ?? "all").ToLowerInvariant();
+            HashSet<string> only = Marks(a);
+            int limit = Int(a, "limit", 300);
+            BbRebarBook book = LoadBook(doc);
+            var res = new Dictionary<string, object>();
+            if (kind == "all" || kind == "beam")
+            {
+                List<BbBeamGenItem> beams = Beams(doc, only);
+                res["beams_total"] = beams.Count;
+                res["beams"] = beams.Take(limit).Select(b => (object)new Dictionary<string, object>
+                {
+                    { "key", b.Key }, { "mark", b.Mark }, { "size", b.Size }, { "aux", b.Aux }, { "spans", b.Input != null ? BbBeamRebarPlan.SpanCount(b.Input) : 0 },
+                    { "own_rebar", b.Own }, { "manual_rebar", b.Foreign }, { "skip", b.Skip ?? "" }, { "enabled", book.Row(b.Key).Enabled },
+                }).ToList();
+            }
+            if (kind == "all" || kind == "column")
+            {
+                List<BbColumnGenItem> cols = Columns(doc, only);
+                res["columns_total"] = cols.Count;
+                res["columns"] = cols.Take(limit).Select(c => (object)new Dictionary<string, object>
+                {
+                    { "mark", c.Mark }, { "level", c.Level }, { "size", c.Size }, { "own_rebar", c.Own }, { "manual_rebar", c.Foreign }, { "skip", c.Skip ?? "" },
+                    { "enabled", book.Col(c.Mark).Enabled },
+                }).ToList();
+            }
+            return Ok(res);
+        }
+
+        // ───────────────────────────── LIRA даалгавар
+
+        private static string TaskLoad(Document doc, Dictionary<string, object> a)
+        {
+            BbLiraTask task = LoadTask(a, out string dir, out string err);
+            if (task == null) return BbAiHttp.Error(err);
+            HashSet<string> only = Marks(a);
+            BbLiraLink link = BbLiraLink.Build(doc, task);
+            List<BbBeamGenItem> beams = Beams(doc, only).Where(x => x.Skip == null).ToList();
+            List<BbColumnGenItem> cols = Columns(doc, only).Where(x => x.Skip == null).ToList();
+            var noLira = new List<object>();
+            int withHits = 0, withTask = 0, colTask = 0;
+            foreach (BbBeamGenItem b in beams)
+            {
+                BbLiraBeamFill f = link.Beam(b);
+                if (f.Hits > 0) withHits++; else if (noLira.Count < 40) noLira.Add(b.Key);
+                if (f.FromTask) withTask++;
+            }
+            foreach (BbColumnGenItem c in cols) if (link.Column(c, out double _).N > 0) colTask++;
+            return Ok(new Dictionary<string, object>
+            {
+                { "dir", dir }, { "match", link.Describe() }, { "match_good", link.Good },
+                { "shift_m", new List<object> { Math.Round(link.Dx, 3), Math.Round(link.Dy, 3), Math.Round(link.Dz, 3) } },
+                { "columns_matched", link.MatchedColumns }, { "columns_in_revit", link.RevitColumns },
+                { "beams", beams.Count }, { "beams_with_lira_bars", withHits }, { "beams_with_engineer_task", withTask }, { "beams_without_lira", noLira },
+                { "columns", cols.Count }, { "columns_with_task", colTask },
+                { "lira_beams", task.Beams.Count() }, { "lira_columns", task.Columns.Count() },
+                { "note", "Revit ба LIRA-ийн загварыг зөвхөн шилжилтээр тааруулна (эргэлтгүй).  match_good=false бол арматур үүсгэхээс өмнө инженерт хэл." },
+            });
+        }
+
+        private static string RebarFill(Document doc, Dictionary<string, object> a)
+        {
+            BbLiraTask task = LoadTask(a, out string dir, out string err);
+            if (task == null) return BbAiHttp.Error(err);
+            HashSet<string> only = Marks(a);
+            List<BbBeamGenItem> beams = Beams(doc, only).Where(x => x.Skip == null).ToList();
+            List<BbColumnGenItem> cols = Columns(doc, only).Where(x => x.Skip == null).ToList();
+            if (beams.Count + cols.Count == 0) return BbAiHttp.Error("Төмөр бетон дамнуруу, багана олдсонгүй" + (only.Count > 0 ? " (marks: " + string.Join(", ", only) + ")" : "") + ".");
+            BbRebarBook book = TaskDrawFlow.PrepareBook(doc, beams, cols, out string path);
+            var summary = new List<object>();
+            if (beams.Count > 0) summary.Add(LiraTaskFill.FillBeams(doc, task, beams.Select(b => new KeyValuePair<BbBeamGenItem, BbRebarRow>(b, book.Row(b.Key))).ToList()));
+            if (cols.Count > 0) summary.Add(LiraTaskFill.FillColumns(doc, task, cols.Select(c => new KeyValuePair<BbColumnGenItem, BbColumnRow>(c, book.Col(c.Mark))).ToList(), book));
+            bool save = Bool(a, "save", false);
+            if (save) book.Save(path);
+            return Ok(new Dictionary<string, object>
+            {
+                { "dir", dir }, { "saved", save }, { "book", path }, { "summary", summary },
+                { "beams", beams.Select(b => (object)BeamRow(b, book.Row(b.Key))).ToList() },
+                { "columns", cols.Select(c => (object)ColRow(c, book)).ToList() },
+                { "note", save ? "Дэвтэр хадгалагдлаа — инженер «Дамнурууны / Баганын арматур» цонхонд засаж болно." : "Урьдчилан харах (save=false) — дэвтэр өөрчлөгдөөгүй." },
+            });
+        }
+
+        private static string RebarGenerate(Document doc, Dictionary<string, object> a)
+        {
+            HashSet<string> only = Marks(a);
+            bool all = Bool(a, "all", false);
+            if (only.Count == 0 && !all) return BbAiHttp.Error("marks (жишээ нь [\"ДН-1\",\"Б-2\"]) эсвэл all=true заана уу.");
+            List<BbBeamGenItem> beams = Beams(doc, only);
+            List<BbColumnGenItem> cols = Columns(doc, only);
+            if (beams.Count + cols.Count == 0) return BbAiHttp.Error("Төмөр бетон дамнуруу, багана олдсонгүй.");
+            if (!all && beams.Count + cols.Count > MaxRebarMembers)
+                return BbAiHttp.Error((beams.Count + cols.Count) + " гишүүн — нэг удаад " + MaxRebarMembers + " хүртэл (хэсэгчлэн дуудна уу, эсвэл all=true).");
+            BbRebarBook book = TaskDrawFlow.PrepareBook(doc, beams.Where(x => x.Skip == null).ToList(), cols.Where(x => x.Skip == null).ToList(), out string path);
+            var summary = new List<object>();
+            if (Bool(a, "fill", true))
+            {
+                BbLiraTask task = LoadTask(a, out string dir, out string err);
+                if (task != null)
+                {
+                    var bs = beams.Where(x => x.Skip == null).ToList();
+                    var cs = cols.Where(x => x.Skip == null).ToList();
+                    if (bs.Count > 0) summary.Add(LiraTaskFill.FillBeams(doc, task, bs.Select(b => new KeyValuePair<BbBeamGenItem, BbRebarRow>(b, book.Row(b.Key))).ToList()));
+                    if (cs.Count > 0) summary.Add(LiraTaskFill.FillColumns(doc, task, cs.Select(c => new KeyValuePair<BbColumnGenItem, BbColumnRow>(c, book.Col(c.Mark))).ToList(), book));
+                    summary.Add("даалгавар: " + dir);
+                }
+                else summary.Add("даалгаваргүй (" + err + ") — дэвтрийн утга, компанийн / сурсан анхдагчаар.");
+            }
+            try { book.Save(path); } catch (Exception ex) { summary.Add("дэвтэр хадгалагдсангүй: " + ex.Message); }
+
+            var skipped = new List<object>();
+            var notes = new List<string>();
+            // Бусдын тэмдэглэгээ устах эсэх — загвар өөрчлөгдөхгүй (RollBack).  Устах бол алгасна; агент давж чадахгүй.
+            List<BbDeleteImpact.Hit> hits = BbDeleteImpact.Scan(doc, beams.Where(x => x.Skip == null && !(x.Foreign > 0 && !book.ReplaceForeign))
+                .Select(x => new KeyValuePair<string, List<ElementId>>(x.Key, BbBeamRebarGen.DeleteSet(doc, x, book)))
+                .Concat(cols.Where(x => x.Skip == null && !(x.Foreign > 0 && !book.ReplaceForeign))
+                .Select(x => new KeyValuePair<string, List<ElementId>>(ColTag(x), BbColumnRebarGen.DeleteSet(doc, x, book.ReplaceForeign)))));
+            var spared = new HashSet<string>(hits.Select(h => h.Key), StringComparer.Ordinal);
+            var done = new List<object>();
+            int made = 0, failed = 0, kept = 0;
+            foreach (BbBeamGenItem it in beams)
+            {
+                string why = it.Skip != null ? it.Skip : !book.Row(it.Key).Enabled ? "дэвтэрт унтраалттай" : it.Foreign > 0 && !book.ReplaceForeign ? "гараар тавьсан арматуртай" : null;
+                if (why == null && spared.Contains(it.Key)) why = "дахин үүсгэвэл бусдын шошго / хэмжээс устана: " + BbDeleteImpact.Describe(hits.Where(h => h.Key == it.Key).ToList(), 3);
+                if (why != null) { skipped.Add(it.Key + ": " + why); continue; }
+                BbBeamGenItem x = it;
+                done.Add(TaskDrawFlow.Step(doc, "MGL ББ AI: арматур " + x.Key, x.Key, d => BbBeamRebarGen.Generate(d, x, book, notes), ref made, ref failed, ref kept, notes));
+            }
+            foreach (BbColumnGenItem it in cols)
+            {
+                string tag = ColTag(it);
+                string why = it.Skip != null ? it.Skip : !book.Col(it.Mark).Enabled ? "дэвтэрт унтраалттай" : it.Foreign > 0 && !book.ReplaceForeign ? "гараар тавьсан арматуртай" : null;
+                if (why == null && spared.Contains(tag)) why = "дахин үүсгэвэл бусдын шошго / хэмжээс устана: " + BbDeleteImpact.Describe(hits.Where(h => h.Key == tag).ToList(), 3);
+                if (why != null) { skipped.Add(tag + ": " + why); continue; }
+                BbColumnGenItem x = it;
+                done.Add(TaskDrawFlow.Step(doc, "MGL ББ AI: арматур " + x.Mark, tag, d => BbColumnRebarGen.Generate(d, x, BbColumnRebarGen.PresetFor(book, x, notes), book.ReplaceForeign), ref made, ref failed, ref kept, notes));
+            }
+            return Ok(new Dictionary<string, object>
+            {
+                { "created", made }, { "kept_unchanged", kept }, { "failed", failed }, { "members", done }, { "skipped", skipped },
+                { "summary", summary }, { "notes", notes.Distinct().Take(120).Select(n => (object)n).ToList() },
+                { "undo", "Гишүүн бүр тусдаа гүйлгээ «MGL ББ AI: арматур …» — Ctrl+Z-оор буцаана." },
+            });
+        }
+
+        // ───────────────────────────── ажлын зураг
+
+        private static string Drawings(Document doc, Dictionary<string, object> a)
+        {
+            HashSet<string> only = Marks(a);
+            List<string> levels = List(a, "levels"), frames = List(a, "frames");
+            if (only.Count + levels.Count + frames.Count == 0) return BbAiHttp.Error("marks (дамнуруу, багана, хана), levels (хучилт) эсвэл frames (рамын байгуулалт) заана уу.");
+            if (only.Count > MaxDrawMembers) return BbAiHttp.Error(only.Count + " марк — нэг удаад " + MaxDrawMembers + " хүртэл.");
+            var picked = new List<Element>();
+            var missing = new List<object>();
+            List<FamilyInstance> members = new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>()
+                .Where(f => f.Category != null && (f.Category.Id.Value == (long)BuiltInCategory.OST_StructuralFraming || f.Category.Id.Value == (long)BuiltInCategory.OST_StructuralColumns)).ToList();
+            foreach (string mark in only)
+            {
+                FamilyInstance fi = mark.StartsWith("#", StringComparison.Ordinal) && long.TryParse(mark.Substring(1), out long eid) ? doc.GetElement(new ElementId(eid)) as FamilyInstance
+                    : members.Where(f => BbGeom.Mark(f) == mark).OrderByDescending(BbGeom.RebarCount).FirstOrDefault();
+                Element w = fi != null ? null : new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).FirstOrDefault(x => BbGeom.Mark(x) == mark);
+                if (fi != null) picked.Add(fi); else if (w != null) picked.Add(w); else missing.Add(mark);
+            }
+            foreach (string lname in levels)
+            {
+                Floor fl = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>()
+                    .Where(x => (doc.GetElement(x.LevelId) as Level)?.Name == lname).OrderByDescending(BbGeom.RebarCount).FirstOrDefault();
+                if (fl != null) picked.Add(fl); else missing.Add("хучилт «" + lname + "»");
+            }
+            List<GenerateFlow.Item> items = GenerateFlow.BuildItems(doc, picked, GenerateFlow.GridDirection.Load());
+            foreach (string fname in frames)
+            {
+                Level flv = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().FirstOrDefault(x => x.Name == fname);
+                if (flv == null) { missing.Add("түвшин «" + fname + "»"); continue; }
+                BbFrameLevel fl = BbFramePlan.Of(doc, flv);
+                items.Add(new GenerateFlow.Item { Mark = fl.LevelText, Frame = fl, Text = GenerateFlow.FrameText(fl) });
+            }
+            if (items.Count == 0) return BbAiHttp.Error("Зураг хийх гишүүн олдсонгүй: " + string.Join(", ", missing.Select(m => m.ToString())));
+
+            BbStandard std = BbStore.LoadForProject(doc, out string src, out string optName);
+            GenerateFlow.Choices ch = GenerateFlow.Choices.Load();
+            var opt = new BbGenOptions
+            {
+                SectionMode = Pick(Str(a, "section_mode"), new[] { "auto", "all", "mid", "supports" }, "auto"),
+                Existing = Str(a, "existing") == "new" ? "new" : "skip",
+                HideForeignRebar = ch.HideForeignRebar, ForeignMarks = ch.ForeignMarks, NeighbourMiddle = ch.NeighbourMiddle, Datums = ch.Datums,
+            };
+            bool touchOthers = Bool(a, "touch_others", false);
+            if (doc.IsWorkshared && !touchOthers)
+            {
+                // Бусдын элемент (тэнхлэг, түвшин, хөрш арматур, өмнөх дэлгээс) — засахгүй (sync нэхэхгүй).
+                if (opt.ForeignMarks == "all") opt.ForeignMarks = "new";
+                opt.NeighbourMiddle = false; opt.Datums = false;
+            }
+            bool annotate = Bool(a, "annotate", true), onSheet = Bool(a, "sheets", true), schedules = Bool(a, "schedules", true);
+            GenerateFlow.GenRun g = GenerateFlow.Execute(doc, items, std, opt, annotate, onSheet, schedules);
+            string excel = BbStore.WriteIssues(doc, g.Issues, out string xerr);
+            return Ok(new Dictionary<string, object>
+            {
+                { "items", items.Select(i => (object)i.Text).ToList() }, { "missing", missing },
+                { "elevations", g.Elevs }, { "sections", g.Secs }, { "skipped_existing", g.Skipped }, { "sheets_created", g.Sheets }, { "schedules", g.Schedules },
+                { "annotation", new Dictionary<string, object> { { "section_dims", g.Rep.SecDims }, { "bar_chains", g.Rep.BarChains }, { "tags", g.Rep.SecTags + g.Rep.ElevTags }, { "mra", g.Rep.ElevMras } } },
+                { "sheets", g.CreatedSheets.Where(s => s.IsValidObject).Select(s => (object)new Dictionary<string, object>
+                    {
+                        { "id", s.Id.Value }, { "number", s.SheetNumber }, { "name", s.Name },
+                        { "views", s.GetAllViewports().Select(vp => doc.GetElement(vp) as Viewport).Where(vp => vp != null)
+                            .Select(vp => doc.GetElement(vp.ViewId) as View).Where(v => v != null)
+                            .Select(v => (object)new Dictionary<string, object> { { "id", v.Id.Value }, { "name", v.Name } }).ToList() },
+                    }).ToList() },
+                { "first_view", g.First != null && g.First.IsValidObject ? (object)g.First.Id.Value : null },
+                { "issues", g.Issues.Where(i => i.Severity != BbSeverity.Info).Take(60).Select(i => (object)IssueObj(i)).ToList() },
+                { "issues_open", g.Issues.Count(i => i.Severity != BbSeverity.Info) },
+                { "excel", excel ?? "" }, { "excel_error", xerr ?? "" }, { "notes", g.Notes.Take(40).Select(n => (object)n).ToList() },
+                { "standard", src }, { "option", optName ?? "" }, { "workshared_safe", doc.IsWorkshared && !touchOthers },
+                { "undo", "Нэг TransactionGroup «MGL ББ: ажлын зураг» — Ctrl+Z нэг удаа." },
+            });
+        }
+
+        private static string ViewImage(Document doc, Dictionary<string, object> a)
+        {
+            View v = null;
+            long id = (long)Num(a, "view_id", -1);
+            if (id > 0) v = doc.GetElement(new ElementId(id)) as View;
+            string sn = Str(a, "sheet_number");
+            if (v == null && !string.IsNullOrEmpty(sn)) v = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().FirstOrDefault(s => s.SheetNumber == sn);
+            string vn = Str(a, "view_name");
+            if (v == null && !string.IsNullOrEmpty(vn)) v = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => !x.IsTemplate && x.Name == vn);
+            if (v == null) return BbAiHttp.Error("Харагдац олдсонгүй (view_id, sheet_number эсвэл view_name).");
+            if (v.IsTemplate || !v.CanBePrinted) return BbAiHttp.Error("«" + v.Name + "» зураг болгож болохгүй харагдац.");
+            string dir = Path.Combine(Paths.Root, "ai", "img");
+            Directory.CreateDirectory(dir);
+            string stem = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "_" + v.Id.Value;
+            var opt = new ImageExportOptions
+            {
+                ExportRange = ExportRange.SetOfViews,
+                FilePath = Path.Combine(dir, stem),
+                FitDirection = FitDirectionType.Horizontal,
+                PixelSize = Math.Max(600, Math.Min(6000, Int(a, "pixels", 2400))),
+                HLRandWFViewsFileType = ImageFileType.PNG,
+                ShadowViewsFileType = ImageFileType.PNG,
+                ImageResolution = ImageResolution.DPI_150,
+                ZoomType = ZoomFitType.FitToPage,
+            };
+            opt.SetViewsAndSheets(new List<ElementId> { v.Id });
+            doc.ExportImage(opt);
+            // Revit файлын нэрэнд харагдацын нэрийг залгадаг — үүссэнийг хайна.
+            string file = Directory.GetFiles(dir, stem + "*.png").OrderByDescending(File.GetLastWriteTime).FirstOrDefault();
+            if (file == null) return BbAiHttp.Error("Зураг үүссэнгүй.");
+            return Ok(new Dictionary<string, object>
+            {
+                { "path", file }, { "view_id", v.Id.Value }, { "name", v.Name }, { "type", v.ViewType.ToString() }, { "scale", v.Scale },
+                { "sheet_number", (v as ViewSheet)?.SheetNumber ?? "" },
+            });
+        }
+
+        private static string Issues(Document doc, Dictionary<string, object> a)
+        {
+            string path = BbStore.IssuesPath(doc);
+            if (!File.Exists(path)) return Ok(new Dictionary<string, object> { { "excel", path }, { "issues", new List<object>() }, { "open", 0 } });
+            bool openOnly = Bool(a, "open_only", true);
+            List<KeyValuePair<string, BbIssue>> rows = BbIssueBook.Load(path);
+            var list = rows.Select(r => r.Value).Where(i => !openOnly || (i.Status != "Шийдсэн" && i.Status != "Хамаагүй")).ToList();
+            return Ok(new Dictionary<string, object>
+            {
+                { "excel", path }, { "total", rows.Count }, { "open", list.Count },
+                { "issues", list.Take(Int(a, "limit", 100)).Select(i => (object)IssueObj(i)).ToList() },
+            });
+        }
+
+        // ───────────────────────────── туслах
+
+        private static Dictionary<string, object> IssueObj(BbIssue i)
+        {
+            return new Dictionary<string, object>
+            {
+                { "severity", BbIssueBook.SeverityText(i.Severity) }, { "tool", i.Tool }, { "member", i.Member }, { "view", i.View }, { "sheet", i.Sheet },
+                { "problem", i.Problem }, { "proposal", i.Proposal }, { "status", i.Status }, { "decision", i.Decision }, { "view_id", i.ViewId }, { "element_id", i.ElementId },
+            };
+        }
+
+        private static Dictionary<string, object> BeamRow(BbBeamGenItem b, BbRebarRow r)
+        {
+            return new Dictionary<string, object>
+            {
+                { "key", b.Key }, { "size", b.Size }, { "top", r.Top }, { "bottom", r.Bottom }, { "span_top", r.SpanTop },
+                { "as_top_cm2", Math.Round(r.AsTop / 100, 2) }, { "as_bottom_cm2", Math.Round(r.AsBottom / 100, 2) },
+                { "spans", r.Spans.OrderBy(s => s.Index).Where(s => s.AddBottom.Length + s.AddTop.Length + s.AddTopEnd.Length > 0)
+                    .Select(s => (object)new Dictionary<string, object> { { "span", s.Index + 1 }, { "add_bottom", s.AddBottom }, { "add_top", s.AddTop }, { "add_top_end", s.AddTopEnd } }).ToList() },
+            };
+        }
+
+        private static Dictionary<string, object> ColRow(BbColumnGenItem c, BbRebarBook book)
+        {
+            BbColumnRow r = book.Col(c.Mark);
+            BbColumnPreset p = BbColumnRebarGen.PresetFor(book, c, null);
+            return new Dictionary<string, object>
+            {
+                { "mark", c.Mark }, { "level", c.Level }, { "size", c.Size }, { "task", r.ByLevel.TryGetValue(c.Level ?? "", out string v) ? v : "" },
+                { "bars", p.Nb + "×" + p.Nh + "Ø" + p.D },
+            };
+        }
+
+        private static string ColTag(BbColumnGenItem c) { return c.Mark + " (" + c.Level + ")"; }
+
+        private static List<BbBeamGenItem> Beams(Document doc, HashSet<string> only)
+        {
+            Func<FamilyInstance, bool> pick = e => only.Count == 0 || only.Contains(BbGeom.Mark(e)) || only.Contains("#" + e.Id.Value);
+            List<BbBeamGenItem> items = BbBeamRebarGen.Collect(doc, BbBeamRebarGen.AllBeams(doc).Where(pick));
+            return items;
+        }
+
+        private static List<BbColumnGenItem> Columns(Document doc, HashSet<string> only)
+        {
+            Func<FamilyInstance, bool> pick = e => only.Count == 0 || only.Contains(BbGeom.Mark(e)) || only.Contains("#" + e.Id.Value);
+            return BbColumnRebarGen.Collect(doc, BbColumnRebarGen.AllColumns(doc).Where(pick));
+        }
+
+        private static BbRebarBook LoadBook(Document doc)
+        {
+            try { return BbRebarBook.Load(TaskDrawFlow.BookPath(doc)); } catch { return new BbRebarBook(); }
+        }
+
+        private static IEnumerable<DirectoryInfo> TaskDirs()
+        {
+            string root = BbLiraTask.Root;
+            if (!Directory.Exists(root)) return Enumerable.Empty<DirectoryInfo>();
+            return new DirectoryInfo(root).GetDirectories().Where(d => File.Exists(Path.Combine(d.FullName, "model.snap")))
+                .OrderByDescending(d => File.GetLastWriteTime(Path.Combine(d.FullName, "model.snap")));
+        }
+
+        /// <summary>dir (хавтас, project.json эсвэл model.snap) — өгөөгүй бол хамгийн сүүлд шинэчлэгдсэн «MGL Лира даалгавар».</summary>
+        private static BbLiraTask LoadTask(Dictionary<string, object> a, out string dir, out string error)
+        {
+            error = null;
+            dir = Str(a, "dir");
+            if (string.IsNullOrEmpty(dir)) dir = TaskDirs().FirstOrDefault()?.FullName;
+            if (string.IsNullOrEmpty(dir)) { error = "«MGL Лира даалгавар»-ын хавтас олдсонгүй (" + BbLiraTask.Root + ")."; return null; }
+            try { return BbLiraTask.Load(dir); }
+            catch (Exception ex) { error = "Даалгавар уншиж чадсангүй (" + dir + "): " + ex.Message; return null; }
+        }
+
+        private static string Ok(Dictionary<string, object> d)
+        {
+            var r = new Dictionary<string, object> { { "ok", true } };
+            foreach (var kv in d) r[kv.Key] = kv.Value;
+            return BbJson.Write(r, false);
+        }
+
+        private static object Get(Dictionary<string, object> a, string k) { return a != null && a.TryGetValue(k, out object v) ? v : null; }
+        private static string Str(Dictionary<string, object> a, string k) { object v = Get(a, k); return v == null ? null : Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture); }
+        private static double Num(Dictionary<string, object> a, string k, double def) { object v = Get(a, k); try { return v == null ? def : Convert.ToDouble(v, System.Globalization.CultureInfo.InvariantCulture); } catch { return def; } }
+        private static int Int(Dictionary<string, object> a, string k, int def) { return (int)Math.Round(Num(a, k, def)); }
+        private static bool Bool(Dictionary<string, object> a, string k, bool def) { object v = Get(a, k); return v is bool b ? b : v is string s ? s == "true" || s == "1" : def; }
+        private static string Pick(string v, string[] allowed, string def) { return v != null && allowed.Contains(v) ? v : def; }
+
+        /// <summary>Жагсаалт эсвэл таслалаар тусгаарласан мөр.</summary>
+        private static List<string> List(Dictionary<string, object> a, string k)
+        {
+            object v = Get(a, k);
+            IEnumerable<string> raw = v is List<object> l ? l.Select(x => Convert.ToString(x, System.Globalization.CultureInfo.InvariantCulture))
+                : v is string s ? s.Split(',') : Enumerable.Empty<string>();
+            return raw.Select(x => (x ?? "").Trim()).Where(x => x.Length > 0).Distinct().ToList();
+        }
+
+        private static HashSet<string> Marks(Dictionary<string, object> a) { return new HashSet<string>(List(a, "marks"), StringComparer.Ordinal); }
+    }
+}

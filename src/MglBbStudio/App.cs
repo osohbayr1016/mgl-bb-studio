@@ -77,6 +77,11 @@ namespace MglBb
                 Add(watch, "MglBbDeleteLog", "Устгалтын\nтүүх", typeof(Commands.DeleteLogCommand), "У",
                     "Загварт бүртгэгдсэн устгалт: аль элементийг хэн, хэзээ устгасан.  Delete дарахад анхааруулж, устгалтыг загварт бичнэ — Synchronize хийсний дараа хамт ажилладаг бүх хүнд «… элементийг … устгалаа» гэж мэдэгдэнэ.");
 
+                RibbonPanel ai = application.CreateRibbonPanel(TabName, "AI");
+                Add(ai, "MglBbAiBridge", "AI\nгүүр", typeof(Commands.AiBridgeCommand), "AI",
+                    "Claude (Code / Desktop) ББ-ийн хэрэгслийг ярианы командаар дуудах локал гүүрийг асаана / унтраана (анхдагчаар унтраалттай, зөвхөн энэ компьютер, токентой).  " +
+                    "«C блокийн ДН-1…ДН-9-д LIRA-ийн даалгавраар арматур тавиад зургийг нь гарга» — агент алхмуудыг дараалуулж тайлагнана; таны утга, алтан дүрэм хөндөгдөхгүй.");
+
                 RibbonPanel learn = application.CreateRibbonPanel(TabName, "Стандарт");
                 Add(learn, "MglBbLearn", "Стандарт\nсурах", typeof(Commands.LearnCommand), "С",
                     "Энэ төслийн аль хэдийн зурсан дамнуруу, багана, хана, хучилтын ажлын зургаас (дэлгээс, огтлол, хуудас, түүвэр) зургийн стандартыг уншиж хадгална.");
@@ -100,7 +105,11 @@ namespace MglBb
             return Result.Succeeded;
         }
 
-        public Result OnShutdown(UIControlledApplication application) { return Result.Succeeded; }
+        public Result OnShutdown(UIControlledApplication application)
+        {
+            try { if (BbAiBridge.Running) BbAiBridge.Stop(); } catch { }
+            return Result.Succeeded;
+        }
 
         private static void Add(RibbonPanel panel, string name, string text, Type command, string glyph, string tooltip)
         {

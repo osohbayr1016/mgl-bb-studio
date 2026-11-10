@@ -1943,6 +1943,13 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "aibridge":
+                    {
+                        // AI гүүр (BbAiBridge) — зөвхөн хувийн harness Revit-д: «aibridge:on» / «aibridge:off».
+                        if (kv.ContainsKey("_0") && kv["_0"] == "off") { MglBb.Infra.BbAiBridge.Stop(); sb.AppendLine("bridge off"); }
+                        else { MglBb.Infra.BbAiBridge.Start(); sb.AppendLine("bridge on port " + MglBb.Infra.BbAiBridge.Port + " info " + MglBb.Infra.BbAiBridge.InfoPath); }
+                        break;
+                    }
                 case "img":
                     {
                         foreach (string id in (kv.TryGetValue("views", out string vs) ? vs : "").Split(','))

@@ -373,7 +373,7 @@ namespace MglBb.Generate
         }
 
         /// <summary>Дамнурууны дэлгээсийн чиглэлийн сүүлийн сонголт (+1 өсөх, −1 буурах) — хэрэглэгчийн компьютерт, дараагийн удаа үүнээр нээгдэнэ.</summary>
-        private static class GridDirection
+        internal static class GridDirection
         {
             static string File { get { return System.IO.Path.Combine(Paths.Root, "elev-direction.txt"); } }
 
@@ -391,7 +391,7 @@ namespace MglBb.Generate
         }
 
         /// <summary>«Бусад гишүүн, түвшин, тэнхлэг»-ийн сүүлийн сонголт — хэрэглэгчийн компьютерт (key=value), дараагийн удаа үүнээр нээгдэнэ.</summary>
-        private sealed class Choices
+        internal sealed class Choices
         {
             public bool HideForeignRebar = true, NeighbourMiddle = true, Datums = true;
             public string ForeignMarks = "all";

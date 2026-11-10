@@ -1,0 +1,174 @@
+"""MGL BB Studio MCP server (stdio).
+
+Claude <-> this server <-> BB Studio "AI bridge" (127.0.0.1, token) inside Revit.
+The bridge is OFF until the engineer presses «AI гүүр» on the «MGL ББ» ribbon tab.
+Token and port are read from %APPDATA%\\MGL\\BbStudio\\ai-bridge.json on every call
+(Revit issues a new token each time the bridge starts).
+
+Only the named tools below exist - there is no arbitrary code execution.
+"""
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from mcp.server.fastmcp import FastMCP, Image
+
+INFO = Path(os.environ.get("APPDATA", "")) / "MGL" / "BbStudio" / "ai-bridge.json"
+LONG = 60 * 60 + 60  # rebar + drawings on a large model can take ~30 min
+
+mcp = FastMCP(
+    "bb-studio",
+    instructions=(
+        "Tools for MGL BB Studio (Revit structural reinforcement drawings). "
+        "Typical flow: bb_status -> bb_lira_task_load -> bb_rebar_fill (preview) -> "
+        "bb_rebar_generate -> bb_drawings_generate -> bb_view_image / bb_issues to check the result. "
+        "Rules: never claim numbers the tools did not return; engineer-entered values and approved golden "
+        "rules are never overwritten; members whose regeneration would delete other people's annotations "
+        "are skipped - report them, do not try to work around it; never ask to Synchronize. "
+        "Ask the engineer before generating on more than a handful of members, and before touch_others=true. "
+        "Reply to the engineer in Mongolian."
+    ),
+)
+
+
+class BridgeError(RuntimeError):
+    pass
+
+
+def _info() -> dict[str, Any]:
+    if not INFO.exists():
+        raise BridgeError(
+            "ББ-ийн AI гүүр унтраалттай. Revit-ийн «MGL ББ» таб → «AI гүүр» товчийг дарна уу."
+        )
+    return json.loads(INFO.read_text(encoding="utf-8-sig"))
+
+
+def _call(name: str, args: dict[str, Any], timeout: float = 120) -> dict[str, Any]:
+    info = _info()
+    body = json.dumps({"name": name, "args": {k: v for k, v in args.items() if v is not None}}, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{int(info['port'])}/tool",
+        data=body,
+        method="POST",
+        headers={"Authorization": f"Bearer {info['token']}", "Content-Type": "application/json; charset=utf-8"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            data = json.loads(e.read().decode("utf-8"))
+        except Exception:
+            raise BridgeError(f"HTTP {e.code}") from None
+    except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
+        raise BridgeError(
+            f"Revit-ийн AI гүүртэй холбогдсонгүй ({e}). Revit нээлттэй, «AI гүүр» асаалттай эсэхийг шалгана уу."
+        ) from None
+    if not data.get("ok", False):
+        raise BridgeError(data.get("error", "алдаа"))
+    data.pop("ok", None)
+    return data
+
+
+def _marks(marks: list[str] | str | None) -> list[str] | None:
+    if marks is None:
+        return None
+    if isinstance(marks, str):
+        marks = [m for m in marks.split(",")]
+    return [m.strip() for m in marks if m and m.strip()]
+
+
+@mcp.tool()
+def bb_status() -> dict[str, Any]:
+    """Open Revit project, whether BB Studio is busy, standard/option in use, LIRA task folders (newest first), levels."""
+    return _call("bb_status", {})
+
+
+@mcp.tool()
+def bb_members(kind: str = "all", marks: list[str] | None = None, limit: int = 300) -> dict[str, Any]:
+    """RC beams (chains) and columns (per level) BB Studio can reinforce.
+
+    kind: "all" | "beam" | "column". marks: filter, e.g. ["ДН-1","Б-2"]; unmarked members are "#<elementId>".
+    Each row says how much rebar BB made (own_rebar), manual rebar (manual_rebar) and why it would be skipped.
+    """
+    return _call("bb_members", {"kind": kind, "marks": _marks(marks), "limit": limit}, timeout=600)
+
+
+@mcp.tool()
+def bb_lira_task_load(dir: str | None = None, marks: list[str] | None = None) -> dict[str, Any]:
+    """Read a «MGL Лира даалгавар» task and match LIRA to Revit (shift only, no rotation). Read-only.
+
+    dir: task folder / project.json / model.snap; default = newest task. If match_good is false, tell the engineer before generating.
+    """
+    return _call("bb_lira_task_load", {"dir": dir, "marks": _marks(marks)}, timeout=600)
+
+
+@mcp.tool()
+def bb_rebar_fill(dir: str | None = None, marks: list[str] | None = None, save: bool = False) -> dict[str, Any]:
+    """Fill the EMPTY cells of the project's rebar book from the LIRA task (engineer values are kept).
+
+    save=false (default) is a preview and changes nothing. Show the engineer the result before save=true.
+    """
+    return _call("bb_rebar_fill", {"dir": dir, "marks": _marks(marks), "save": save}, timeout=900)
+
+
+@mcp.tool()
+def bb_rebar_generate(marks: list[str] | None = None, all: bool = False, fill: bool = True, dir: str | None = None) -> dict[str, Any]:
+    """Create beam/column rebar in Revit, exactly like the «Даалгавраас зураг» button.
+
+    marks: members to reinforce (max 60 per call) or all=true. fill: first fill empty book cells from the LIRA task.
+    Unchanged bars are kept; members with manual rebar or whose regeneration would delete annotations are skipped and listed.
+    Each member is its own undo step.
+    """
+    return _call("bb_rebar_generate", {"marks": _marks(marks), "all": all, "fill": fill, "dir": dir}, timeout=LONG)
+
+
+@mcp.tool()
+def bb_drawings_generate(
+    marks: list[str] | None = None,
+    levels: list[str] | None = None,
+    frames: list[str] | None = None,
+    sheets: bool = True,
+    annotate: bool = True,
+    schedules: bool = True,
+    section_mode: str = "auto",
+    existing: str = "skip",
+    touch_others: bool = False,
+) -> dict[str, Any]:
+    """Make working drawings like «Ажлын зураг үүсгэх»: elevations, sections, dims, tags, MRA, sheets, schedules.
+
+    marks: beams/columns/walls (max 30); levels: slab plans by level name; frames: frame plans by level name.
+    section_mode: auto|all|mid|supports. existing: skip|new (same-named views).
+    In a workshared model other people's elements (grids, levels, neighbour rebar) are not edited unless touch_others=true -
+    ask the engineer first. Returns sheets with view ids (use bb_view_image to look at them) and open issues.
+    """
+    return _call(
+        "bb_drawings_generate",
+        {
+            "marks": _marks(marks), "levels": levels, "frames": frames, "sheets": sheets, "annotate": annotate,
+            "schedules": schedules, "section_mode": section_mode, "existing": existing, "touch_others": touch_others,
+        },
+        timeout=LONG,
+    )
+
+
+@mcp.tool()
+def bb_view_image(view_id: int | None = None, sheet_number: str | None = None, view_name: str | None = None, pixels: int = 2400) -> Image:
+    """PNG of a view or sheet, to check the drawing visually (overlapping tags, missing dims, MRA placement)."""
+    r = _call("bb_view_image", {"view_id": view_id, "sheet_number": sheet_number, "view_name": view_name, "pixels": pixels}, timeout=600)
+    return Image(path=r["path"])
+
+
+@mcp.tool()
+def bb_issues(open_only: bool = True, limit: int = 100) -> dict[str, Any]:
+    """Rows of the project's «Асуудал – Шийдэл» Excel (what BB Studio could not do and its proposal)."""
+    return _call("bb_issues", {"open_only": open_only, "limit": limit})
+
+
+if __name__ == "__main__":
+    mcp.run()
