@@ -109,23 +109,24 @@ def bb_lira_task_load(dir: str | None = None, marks: list[str] | None = None) ->
 
 
 @mcp.tool()
-def bb_rebar_fill(dir: str | None = None, marks: list[str] | None = None, save: bool = False) -> dict[str, Any]:
+def bb_rebar_fill(dir: str | None = None, marks: list[str] | None = None, save: bool = False, style: str | None = None) -> dict[str, Any]:
     """Fill the EMPTY cells of the project's rebar book from the LIRA task (engineer values are kept).
 
     save=false (default) is a preview and changes nothing. Show the engineer the result before save=true.
+    style: approved bar-layout style for this project - "GATEWAY A" (default), "ЖИШЭЭ-1" or "Энгийн каркас".
     """
-    return _call("bb_rebar_fill", {"dir": dir, "marks": _marks(marks), "save": save}, timeout=900)
+    return _call("bb_rebar_fill", {"dir": dir, "marks": _marks(marks), "save": save, "style": style}, timeout=900)
 
 
 @mcp.tool()
-def bb_rebar_generate(marks: list[str] | None = None, all: bool = False, fill: bool = True, dir: str | None = None) -> dict[str, Any]:
+def bb_rebar_generate(marks: list[str] | None = None, all: bool = False, fill: bool = True, dir: str | None = None, style: str | None = None) -> dict[str, Any]:
     """Create beam/column rebar in Revit, exactly like the «Даалгавраас зураг» button.
 
     marks: members to reinforce (max 60 per call) or all=true. fill: first fill empty book cells from the LIRA task.
     Unchanged bars are kept; members with manual rebar or whose regeneration would delete annotations are skipped and listed.
-    Each member is its own undo step.
+    Each member is its own undo step. style: approved bar-layout style (see bb_rebar_fill); saved in the project book.
     """
-    return _call("bb_rebar_generate", {"marks": _marks(marks), "all": all, "fill": fill, "dir": dir}, timeout=LONG)
+    return _call("bb_rebar_generate", {"marks": _marks(marks), "all": all, "fill": fill, "dir": dir, "style": style}, timeout=LONG)
 
 
 @mcp.tool()

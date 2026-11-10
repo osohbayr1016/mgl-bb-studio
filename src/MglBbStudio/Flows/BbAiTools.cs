@@ -146,6 +146,8 @@ namespace MglBb.Ai
             List<BbColumnGenItem> cols = Columns(doc, only).Where(x => x.Skip == null).ToList();
             if (beams.Count + cols.Count == 0) return BbAiHttp.Error("Төмөр бетон дамнуруу, багана олдсонгүй" + (only.Count > 0 ? " (marks: " + string.Join(", ", only) + ")" : "") + ".");
             BbRebarBook book = TaskDrawFlow.PrepareBook(doc, beams, cols, out string path);
+            string styleErr = ApplyStyleArg(a, book);
+            if (styleErr != null) return BbAiHttp.Error(styleErr);
             var summary = new List<object>();
             if (beams.Count > 0) summary.Add(LiraTaskFill.FillBeams(doc, task, beams.Select(b => new KeyValuePair<BbBeamGenItem, BbRebarRow>(b, book.Row(b.Key))).ToList()));
             if (cols.Count > 0) summary.Add(LiraTaskFill.FillColumns(doc, task, cols.Select(c => new KeyValuePair<BbColumnGenItem, BbColumnRow>(c, book.Col(c.Mark))).ToList(), book));
@@ -178,7 +180,9 @@ namespace MglBb.Ai
             if (!all && beams.Count + cols.Count > MaxRebarMembers)
                 return BbAiHttp.Error((beams.Count + cols.Count) + " гишүүн — нэг удаад " + MaxRebarMembers + " хүртэл (хэсэгчлэн дуудна уу, эсвэл all=true).");
             BbRebarBook book = TaskDrawFlow.PrepareBook(doc, beams.Where(x => x.Skip == null).ToList(), cols.Where(x => x.Skip == null).ToList(), out string path);
-            var summary = new List<object>();
+            string styleErr2 = ApplyStyleArg(a, book);
+            if (styleErr2 != null) return BbAiHttp.Error(styleErr2);
+            var summary = new List<object> { "хэв маяг: " + (BbBarLayoutStyle.Find(book.BarStyle)?.Name ?? "батлагдаагүй") };
             if (Bool(a, "fill", true))
             {
                 BbLiraTask task = LoadTask(a, out string dir, out string err);
@@ -392,6 +396,18 @@ namespace MglBb.Ai
         }
 
         private static string ColTag(BbColumnGenItem c) { return c.Mark + " (" + c.Level + ")"; }
+
+        /// <summary>style= (батлагдсан хэв маягийн нэр) — төслийн дэвтэрт хадгална.  Үл мэдэгдэх нэр бол алдааны текст.</summary>
+        private static string ApplyStyleArg(Dictionary<string, object> a, BbRebarBook book)
+        {
+            string s = Str(a, "style");
+            if (string.IsNullOrWhiteSpace(s)) return null;
+            BbBarLayoutStyle.Find(null);
+            if (!BbBarLayoutStyle.Approved.ContainsKey(s.Trim()))
+                return "Хэв маяг «" + s + "» алга — батлагдсан: " + string.Join(", ", BbBarLayoutStyle.Approved.Keys) + ".";
+            book.BarStyle = s.Trim();
+            return null;
+        }
 
         private static string BeamLevel(Document doc, BbBeamGenItem b)
         {
