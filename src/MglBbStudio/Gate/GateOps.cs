@@ -1943,6 +1943,37 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "schedlist":
+                    {
+                        // Түүврүүд (like= нэрэнд): шүүлтүүрийн мөр, аль хуудсанд байрласан.
+                        string like = kv.TryGetValue("like", out string lk9) ? lk9 : "";
+                        var onSheet = new Dictionary<long, List<string>>();
+                        foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+                        {
+                            if (si.IsTitleblockRevisionSchedule) continue;
+                            if (!onSheet.TryGetValue(si.ScheduleId.Value, out List<string> l)) onSheet[si.ScheduleId.Value] = l = new List<string>();
+                            l.Add((doc.GetElement(si.OwnerViewId) as ViewSheet)?.SheetNumber ?? "?");
+                        }
+                        foreach (ViewSchedule vs in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
+                                     .Where(v => !v.IsTemplate && !v.IsTitleblockRevisionSchedule && (v.Name ?? "").IndexOf(like, StringComparison.OrdinalIgnoreCase) >= 0)
+                                     .OrderBy(v => v.Name, StringComparer.Ordinal).Take(kv.TryGetValue("lim", out string lm9) ? int.Parse(lm9) : 60))
+                        {
+                            var fl = new List<string>();
+                            try
+                            {
+                                ScheduleDefinition d = vs.Definition;
+                                for (int i = 0; i < d.GetFilterCount(); i++)
+                                {
+                                    ScheduleFilter f = d.GetFilter(i);
+                                    fl.Add(d.GetField(f.FieldId).GetName() + " " + f.FilterType + " " + (f.IsStringValue ? f.GetStringValue() : f.IsDoubleValue ? f.GetDoubleValue().ToString("0.##") : ""));
+                                }
+                            }
+                            catch { }
+                            sb.AppendLine(vs.Name + " | cat " + (Category.GetCategory(doc, vs.Definition.CategoryId)?.Name ?? "-") + " | sheets " +
+                                (onSheet.TryGetValue(vs.Id.Value, out List<string> sh) ? string.Join(",", sh.Take(6)) + (sh.Count > 6 ? " +" + (sh.Count - 6) : "") : "-") + " | " + string.Join(" ; ", fl));
+                        }
+                        break;
+                    }
                 case "barlayout":
                     sb.AppendLine(GateBarLayout.Run(doc, kv, outDir));
                     break;

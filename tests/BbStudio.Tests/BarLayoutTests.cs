@@ -64,5 +64,50 @@ namespace MglBb.Tests
             Assert.Eq(0, s.EndTopAnchored);
             Assert.Eq(2, s.EndTopStopped);
         }
+
+        private static BbFaceLayers F(params int[] nd)
+        {
+            var f = new BbFaceLayers();
+            for (int i = 0; i + 1 < nd.Length; i += 2) { f.Count.Add(nd[i]); f.D.Add(nd[i + 1]); }
+            return f;
+        }
+
+        private static BbChainLayout Chain(double b, double h, BbFaceLayers topMid, BbFaceLayers topSup, BbFaceLayers botMid)
+        {
+            var c = new BbChainLayout { B = b, H = h, Spans = 1 };
+            c.TopMid.Add(topMid); c.TopSup.Add(topSup); c.TopSup.Add(topSup); c.BotMid.Add(botMid);
+            return c;
+        }
+
+        [Test]
+        public static void StyleLearnsCountPerWidthNotDiameter()
+        {
+            var chains = new List<BbChainLayout>
+            {
+                // b=400: 4 үе бүрт, дээд тасралтгүй монтаж Ø12.
+                Chain(400, 700, F(4, 12), F(4, 28), F(4, 25)), Chain(400, 700, F(4, 12), F(4, 25), F(4, 22)), Chain(400, 700, F(4, 12), F(4, 28, 2, 28), F(4, 25)),
+                // b=600: 6, тулгуурт ихэвчлэн 2-р үе +2.
+                Chain(600, 800, F(6, 12), F(6, 28, 2, 28), F(6, 28)), Chain(600, 800, F(6, 12), F(6, 25, 2, 25), F(6, 25, 2, 25)), Chain(600, 800, F(6, 12), F(6, 28), F(6, 28)),
+                // b=600 нам (h 500): дээд тасралтгүй үндсэн Ø28.
+                Chain(600, 500, F(6, 28), F(6, 28), F(6, 25)), Chain(600, 500, F(6, 28), F(6, 28), F(6, 25)), Chain(600, 500, F(6, 25), F(6, 28), F(6, 25)),
+                // ганц гинж — хасна.
+                Chain(300, 500, F(2, 12), F(3, 20), F(3, 20)),
+            };
+            BbBarLayoutStyle st = BbBarLayoutStyle.Learn("ЖИШЭЭ-1", chains);
+            Assert.Eq(3, st.Rows.Count);
+            BbBarLayoutRow r400 = st.For(400, 700);
+            Assert.Eq(4, r400.PerLayer);
+            Assert.False(r400.TopContMain);
+            BbBarLayoutRow r600 = st.For(610, 800);
+            Assert.Eq(6, r600.PerLayer);
+            Assert.Eq(2, r600.TopSecondN);
+            Assert.True(r600.TopSecondShare > 0.6);
+            Assert.True(st.For(600, 500).TopContMain, "нам дамнуруу — дээд тасралтгүй үндсэн");
+            Assert.True(st.For(300, 500) == null || st.For(300, 500).B != 300, "ганц гинжээс сурахгүй");
+            // JSON буцаалт.
+            BbBarLayoutStyle back = BbBarLayoutStyle.FromJson(BbJson.Parse(BbJson.Write(st.ToJson())));
+            Assert.Eq(st.Rows.Count, back.Rows.Count);
+            Assert.Eq(6, back.For(600, 800).PerLayer);
+        }
     }
 }

@@ -31,6 +31,7 @@ namespace MglBb.Gate
             List<BbBeamGenItem> items = all.Where(x => x.Skip == null && (x.Foreign > 0 || only > 0) && x.Members.Count > 0).Take(max).ToList();
             string path = Path.Combine(outDir, "barlayout-" + string.Concat(doc.Title.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch)) + ".jsonl");
             int n = 0, errors = 0, bars = 0;
+            var measured = new List<BbChainLayout>();
             using (var w = new StreamWriter(path, false, new UTF8Encoding(false)))
                 foreach (BbBeamGenItem it in items)
                 {
@@ -42,6 +43,7 @@ namespace MglBb.Gate
                         if (lb.Count < 4 && only == 0) continue;
                         BbChainLayout c = BbBarLayout.Measure(it.Key, it.Input.B, it.Input.H, it.Input.Length, it.Input.Supports, lb);
                         c.File = doc.Title;
+                        if (!it.Aux) measured.Add(c);
                         FamilyInstance f = it.Members[0];
                         c.Level = (doc.GetElement(f.LevelId) as Level)?.Name ?? f.get_Parameter(BuiltInParameter.INSTANCE_REFERENCE_LEVEL_PARAM)?.AsValueString() ?? "";
                         Dictionary<string, object> j = BbBarLayout.ToJson(c);
@@ -58,7 +60,12 @@ namespace MglBb.Gate
                     }
                     catch { errors++; }
                 }
-            return "barlayout " + doc.Title + ": " + census + "гар арматуртай гинж " + items.Count + ", хэмжсэн " + n + ", уртааш саваа " + bars + ", алдаа " + errors + " · " + sw.ElapsedMilliseconds / 1000 + " с → " + path;
+            // Сурсан бүтэц (тоо, үе, монтаж/үндсэн — Ø биш) — батлуулах хүснэгтэд.
+            BbBarLayoutStyle style = BbBarLayoutStyle.Learn(kv.TryGetValue("style", out string sn) ? sn : doc.Title, measured);
+            string spath = Path.Combine(outDir, "barlayout-style-" + string.Concat(doc.Title.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch)) + ".json");
+            File.WriteAllText(spath, BbJson.Write(style.ToJson()), new UTF8Encoding(false));
+            string rows = string.Join(Environment.NewLine, style.Rows.Select(r => "  " + r.Text));
+            return rows + Environment.NewLine + "barlayout " + doc.Title + ": " + census + "гар арматуртай гинж " + items.Count + ", хэмжсэн " + n + ", уртааш саваа " + bars + ", алдаа " + errors + " · " + sw.ElapsedMilliseconds / 1000 + " с → " + path;
         }
 
         /// <summary>Гинжийн гар уртааш арматур (савааны байрлал бүр): хамгийн урт хэвтээ хэрчим + үзүүрийн босоо хөл.  Хажуугийн (дунд өндрийн) ба муруйг хасна.</summary>
