@@ -138,7 +138,8 @@ namespace MglBb.RevitSide
                 {
                     // Инженер шиг: позиц бүрийг дор хаяж нэг огтлолд — хамгийн цөөн огтлол (ЖИШЭЭ-1 5-4 ДН-4: 9; өмнө нь ижил гарын үсгийг л хасаж 13 гардаг байв).
                     BbRebarSig sig = BbRebarSig.Of(doc, chain);
-                    List<double> keep = BbLayoutMath.CoverStations(stations, st => sig.KeysAt(st));
+                    List<double> keep = BbLayoutMath.CoverStations(stations, st => sig.KeysAt(st),
+                        st => spans.FindIndex(sp => st >= sp.A - 1 && st <= sp.B + 1));
                     if (keep.Count == 0 && stations.Count > 0) keep.Add(stations[0]);
                     res.SkippedDuplicates += stations.Count - keep.Count;
                     stations = keep;

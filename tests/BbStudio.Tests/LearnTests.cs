@@ -114,5 +114,18 @@ namespace MglBb.Tests
             var pick = BbLayoutMath.CoverStations(st, x => at[x]);
             Assert.Eq("0,20,40", string.Join(",", pick));
         }
+
+        [Test]
+        public static void CoverStationsKeepsOnePerSpan()
+        {
+            // 3 алгасал, бүгд ижил позиц (A) — хамралт л бол 1, алгасал бүрт нэг бол 3.
+            var st = new System.Collections.Generic.List<double> { 100, 500, 1100, 1500, 2100, 2500 };
+            var pick = BbLayoutMath.CoverStations(st, x => new[] { "A" }, x => (int)(x / 1000));
+            Assert.Eq(3, pick.Count);
+            // Шинэ позицтой нэмэлт цэг (B) — 4 болно.
+            var pick2 = BbLayoutMath.CoverStations(st, x => x == 1500 ? new[] { "A", "B" } : new[] { "A" }, x => (int)(x / 1000));
+            Assert.True(pick2.Contains(1500));
+            Assert.Eq(3, pick2.Count);
+        }
     }
 }

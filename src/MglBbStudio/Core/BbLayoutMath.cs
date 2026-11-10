@@ -59,11 +59,20 @@ namespace MglBb.Core
         /// удаа харуулах хамгийн цөөн цэг — шунахай (хамгийн олон шинэ позицтой нь; тэнцвэл эрт нь).  Буцаах нь дамнурууны дагуух дарааллаар.
         /// Хоосон (арматургүй) цэг сонгогдохгүй.
         /// </summary>
-        public static List<double> CoverStations(IList<double> stations, Func<double, ICollection<string>> keysAt)
+        public static List<double> CoverStations(IList<double> stations, Func<double, ICollection<string>> keysAt, Func<double, int> spanOf = null)
         {
             var keys = stations.Select(s => new HashSet<string>(keysAt(s) ?? new string[0], StringComparer.Ordinal)).ToList();
             var left = new HashSet<string>(keys.SelectMany(k => k), StringComparer.Ordinal);
             var pick = new List<int>();
+            // Алгасал бүрт дор хаяж нэг огтлол (GATEWAY A 5-1 ДН-1-1: 8 огтлол; хамралт л бол 3 гарч байв — эцсийн туршилт 2026-11-10):
+            // алгасал бүрээс тэр үед хамгийн олон шинэ позицтой (тэнцвэл олон позицтой) нэг цэг.
+            if (spanOf != null)
+                foreach (var g in Enumerable.Range(0, stations.Count).Where(i => keys[i].Count > 0).GroupBy(i => spanOf(stations[i])).Where(g => g.Key >= 0).OrderBy(g => g.Key))
+                {
+                    int best = g.OrderByDescending(i => keys[i].Count(k => left.Contains(k))).ThenByDescending(i => keys[i].Count).First();
+                    pick.Add(best);
+                    left.ExceptWith(keys[best]);
+                }
             while (left.Count > 0)
             {
                 int best = -1, gain = 0;
