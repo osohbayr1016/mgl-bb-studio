@@ -230,7 +230,6 @@ namespace MglBb.Core
             if (rows.Count > 2)
             {
                 double uTop = rows[0].Average(x => x.U), uBot = rows[rows.Count - 1].Average(x => x.U), uMid = (uTop + uBot) / 2;
-                var keysMain = new HashSet<string>(StringComparer.Ordinal);
                 foreach (bool sr in new[] { right, !right })
                 {
                     // Тал тус бүрийн ширхэг дээрээс доош (эгнээнд нэг: нүүрэнд хамгийн ойр нь).
@@ -241,9 +240,11 @@ namespace MglBb.Core
                         if (mine.Count == 0) continue;
                         col.Add(sr ? mine.OrderByDescending(x => x.R).First() : mine.OrderBy(x => x.R).First());
                     }
-                    foreach (bool upper in new[] { true, false })
+                    // Үндсэн: талын ИЖИЛ ДУГААРТАЙ бүх ширхэг НЭГ шошгонд, өөр дугаартай нь тус тусдаа (хэрэглэгч 2026-11-11: «адил дугаартай бол
+                    // нэгтгэж шошготой, өөр төрлүүд нь тавь») — дээд / доод хагасаар хуваахгүй.  adjacentOnly горимд хагас бүрд, зэрэгцээгээр.
+                    foreach (bool upper in adjacentOnly ? new[] { true, false } : new[] { true })
                     {
-                        List<BbColBar> zone = col.Where(x => (x.U >= uMid) == upper).ToList();
+                        List<BbColBar> zone = adjacentOnly ? col.Where(x => (x.U >= uMid) == upper).ToList() : col.ToList();
                         if (!upper) zone.Reverse();   // доод бүсэд доороос (захаас) эхэлнэ
                         // Бүсийн ижил позицын ширхгүүд нэг шошгонд (захын эгнээнийхтэй адил); adjacentOnly бол зөвхөн зэрэгцээ эгнээнийх.
                         List<List<BbColBar>> groups = adjacentOnly
@@ -252,8 +253,8 @@ namespace MglBb.Core
                         foreach (List<BbColBar> run in groups)
                         {
                             string key = run[0].Key ?? "";
-                            if (sr == right) keysMain.Add(key);
-                            else if (!once && keysMain.Contains(key)) continue;   // үндсэн талд аль хэдийн шошголсон
+                            // Хоёр тал ТУС ТУСДАА шошготой — нэг талд шошголсон гээд нөгөө талын ижил ширхгийг орхихгүй
+                            // (хэрэглэгч 2026-11-11: «баруун талын арматур дээр тавьчхаад зүүн талд байхгүй хэсэг байна»).
                             cands.Add(new KeyValuePair<int, List<BbColBar>>(4 + (sr == right ? 0 : 2) + (upper ? 0 : 1), run));
                         }
                     }

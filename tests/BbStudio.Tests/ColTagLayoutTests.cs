@@ -112,9 +112,9 @@ namespace MglBb.Tests
             Assert.Eq(3, sl.Count);
             Assert.Eq(1, sl.Count(t => t.Leaders.Count == 2));
             Assert.Near(400, sl.First(t => t.Leaders.Count == 2).HeadU, 12);
-            // Баруун тал: p5 зүүнд шошголсон тул алгасна; p7 (2 эгнээ бүс дамнасан → бүс бүрд нэг), p8.
+            // Баруун тал: p5 зүүнд шошголсон ч энд МӨН шошготой; p7 (2 эгнээ бүс дамнасан → бүс бүрд нэг), p8.
             var sr = side.Where(t => t.Right).ToList();
-            Assert.Eq(3, sr.Count);
+            Assert.Eq(4, sr.Count);
             Assert.True(sr.All(t => t.Leaders.Count == 1 && double.IsNaN(t.AlignR)));
             // Хомут: ажлын арматурын шошго цөөнгүй (3 = 3) тул үндсэн (зүүн) талд.
             Assert.True(tags.Single(t => t.Stirrup).Right == false);
@@ -175,6 +175,19 @@ namespace MglBb.Tests
             // Хажуу: p5 бүсдээ нэг шошго (зэрэгцээ биш ч) 2 хөлтэй, p6 тусдаа.
             var side = tags.Where(t => t.HeadU >= 0 && t.HeadU <= 600).ToList();
             Assert.Eq(2, side.Count);
+            // Хоёр талд ижил позиц байвал ХОЁУЛАА шошготой.
+            var both = new List<BbColBar>(bars);
+            long nid = 1000;
+            foreach (double u in new[] { 480.0, 420, 360 }) both.Add(new BbColBar { Id = nid++, R = 550, U = u, Key = u == 420 ? "p6" : "p5" });
+            List<BbColTag> t2 = BbColTagLayout.PlanBands(both, new List<BbColStirrup>(), new List<BbColStirrup>(), 1, 0, 600, 0, 600, false, true);
+            var s2 = t2.Where(t => t.HeadU >= 0 && t.HeadU <= 600).ToList();
+            Assert.Eq(2, s2.Count(t => !t.Right));
+            Assert.Eq(2, s2.Count(t => t.Right));
+            // Талын ижил дугаартай ширхэг дээд / доод хагаст тарсан ч НЭГ шошготой.
+            var spread = new List<BbColBar>(bars);
+            foreach (double u in new[] { 200.0, 140 }) spread.Add(new BbColBar { Id = nid++, R = 50, U = u, Key = "p5" });
+            List<BbColTag> t3 = BbColTagLayout.PlanBands(spread, new List<BbColStirrup>(), new List<BbColStirrup>(), 1, 0, 600, 0, 600, false, true);
+            Assert.Eq(4, t3.Single(t => t.HeadU >= 0 && t.HeadU <= 600 && keyOf[t.Leaders[0].Id] == "p5").Leaders.Count);
             Assert.Eq(2, side.Single(t => keyOf[t.Leaders[0].Id] == "p5").Leaders.Count);
         }
 
