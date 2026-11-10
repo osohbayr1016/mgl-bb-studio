@@ -105,6 +105,15 @@ namespace MglBb.RevitSide
             return string.Join(";", acc.Select(kv => kv.Key + "×" + kv.Value));
         }
 
+        /// <summary>Цэг дээрх позицуудын түлхүүр (тоо ширхэггүй) — огтлолын хамралтад (<see cref="MglBb.Core.BbLayoutMath.CoverStations"/>).</summary>
+        public HashSet<string> KeysAt(double stationMm)
+        {
+            var res = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Item i in _items)
+                if (stationMm >= i.Lo && stationMm <= i.Hi) res.Add(i.Key);
+            return res;
+        }
+
         public int Count { get { return _items.Count; } }
     }
 }

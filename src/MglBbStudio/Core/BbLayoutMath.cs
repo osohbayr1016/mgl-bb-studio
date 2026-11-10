@@ -54,6 +54,32 @@ namespace MglBb.Core
         /// алгасал × <paramref name="supportRatio"/>).  <paramref name="minGapMm"/>-ээс ойр хоёр огтлолыг нэгтгэнэ.  Эрэмбэтэй.
         /// Консол (нэг тал нь тулгуургүй) алгасалд чөлөөт үзүүрийн огтлол тавихгүй — зөвхөн тулгуурын ойролцоо.
         /// </summary>
+        /// <summary>
+        /// Инженерийн огтлол сонгох арга (ЖИШЭЭ-1 5-4 ДН-4: 22 позицыг 9 огтлолоор): нэр дэвшигч цэг бүрийн позицуудаас БҮХ позицыг дор хаяж нэг
+        /// удаа харуулах хамгийн цөөн цэг — шунахай (хамгийн олон шинэ позицтой нь; тэнцвэл эрт нь).  Буцаах нь дамнурууны дагуух дарааллаар.
+        /// Хоосон (арматургүй) цэг сонгогдохгүй.
+        /// </summary>
+        public static List<double> CoverStations(IList<double> stations, Func<double, ICollection<string>> keysAt)
+        {
+            var keys = stations.Select(s => new HashSet<string>(keysAt(s) ?? new string[0], StringComparer.Ordinal)).ToList();
+            var left = new HashSet<string>(keys.SelectMany(k => k), StringComparer.Ordinal);
+            var pick = new List<int>();
+            while (left.Count > 0)
+            {
+                int best = -1, gain = 0;
+                for (int i = 0; i < stations.Count; i++)
+                {
+                    if (pick.Contains(i)) continue;
+                    int g = keys[i].Count(k => left.Contains(k));
+                    if (g > gain) { gain = g; best = i; }
+                }
+                if (best < 0) break;
+                pick.Add(best);
+                left.ExceptWith(keys[best]);
+            }
+            return pick.OrderBy(i => stations[i]).Select(i => stations[i]).ToList();
+        }
+
         public static List<double> SectionStations(BbSpan member, IList<BbSpan> spans, IEnumerable<BbSpan> supports, double supportOffsetMm,
             double supportRatio, bool atSupports, bool atMid, double minGapMm, bool rightOnlyLast = false)
         {
@@ -93,24 +119,27 @@ namespace MglBb.Core
             if (maxLenMm <= 0 || extent.Length <= maxLenMm) { parts.Add(extent); return parts; }
             int n = (int)Math.Ceiling(extent.Length / maxLenMm);
             var cuts = new List<double>();
-            var mids = (supports ?? Enumerable.Empty<BbSpan>()).Select(s => s.Mid).Where(m => m > extent.A && m < extent.B).OrderBy(m => m).ToList();
+            var halves = new List<double>();
+            var sups = (supports ?? Enumerable.Empty<BbSpan>()).Where(s => s.Mid > extent.A && s.Mid < extent.B).OrderBy(s => s.Mid).ToList();
             for (int i = 1; i < n; i++)
             {
                 double ideal = extent.A + extent.Length * i / n;
-                double best = ideal;
-                if (mids.Count > 0)
+                double best = ideal, half = overlapMm / 2;
+                if (sups.Count > 0)
                 {
-                    double near = mids.OrderBy(m => Math.Abs(m - ideal)).First();
-                    // тулгуур ойролцоо (хэсгийн урт 25 %-аас ихгүй зөрвөл) — тулгуураар хуваана
-                    if (Math.Abs(near - ideal) < extent.Length / n * 0.25) best = near;
+                    BbSpan near = sups.OrderBy(s => Math.Abs(s.Mid - ideal)).First();
+                    // тулгуур ойролцоо (хэсгийн урт 25 %-аас ихгүй зөрвөл) — тулгуураар хуваана; хоёр хэсэгт тулгуур БҮТЭН + 100 мм харагдана
+                    // (ЖИШЭЭ-1 5-4 ДН-4: Y4 багана хоёр хэсэгт; өмнө нь 2 м давхцал хэсэг бүрийг уртасгаж 3 хэсэг болгодог байв).
+                    if (Math.Abs(near.Mid - ideal) < extent.Length / n * 0.25) { best = near.Mid; half = near.Length / 2 + 100; }
                 }
                 cuts.Add(best);
+                halves.Add(half);
             }
             double a = extent.A;
-            foreach (double c in cuts)
+            for (int k = 0; k < cuts.Count; k++)
             {
-                parts.Add(new BbSpan(a, Math.Min(extent.B, c + overlapMm / 2)));
-                a = Math.Max(extent.A, c - overlapMm / 2);
+                parts.Add(new BbSpan(a, Math.Min(extent.B, cuts[k] + halves[k])));
+                a = Math.Max(extent.A, cuts[k] - halves[k]);
             }
             parts.Add(new BbSpan(a, extent.B));
             return parts;

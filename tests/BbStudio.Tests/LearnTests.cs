@@ -94,9 +94,25 @@ namespace MglBb.Tests
             var sup = new[] { new BbSpan(0, 1000), new BbSpan(8000, 9000), new BbSpan(16000, 17000), new BbSpan(24050, 24950), new BbSpan(32500, 33500), new BbSpan(49000, 50000) };
             var parts = BbLayoutMath.SplitParts(ext, sup, 28000, 2000);
             Assert.Eq(2, parts.Count);
-            // хуваах цэг = тулгуурын (24050..24950) голд, 2 м давхцалтай
-            Assert.Near(24500 + 1000, parts[0].B, 1e-6);
-            Assert.Near(24500 - 1000, parts[1].A, 1e-6);
+            // хуваах цэг = тулгуурын (24050..24950) голд; хоёр хэсэгт тулгуур бүтэн + 100 мм (450 + 100)
+            Assert.Near(24500 + 550, parts[0].B, 1e-6);
+            Assert.Near(24500 - 550, parts[1].A, 1e-6);
+            // тулгуургүй газар хуваавал өмнөх шиг 2 м давхцал
+            var free = BbLayoutMath.SplitParts(new BbSpan(0, 50000), new BbSpan[0], 28000, 2000);
+            Assert.Near(25000 + 1000, free[0].B, 1e-6);
+        }
+
+        [Test]
+        public static void CoverStationsShowsEveryPositionOnce()
+        {
+            // 5 нэр дэвшигч: A,B | B | A,C | C | D — хамгийн цөөн: (A,B), (A,C), D → 3; дараалал хэвээр.
+            var at = new System.Collections.Generic.Dictionary<double, string[]>
+            {
+                { 0, new[] { "A", "B" } }, { 10, new[] { "B" } }, { 20, new[] { "A", "C" } }, { 30, new[] { "C" } }, { 40, new[] { "D" } }, { 50, new string[0] },
+            };
+            var st = new System.Collections.Generic.List<double> { 0, 10, 20, 30, 40, 50 };
+            var pick = BbLayoutMath.CoverStations(st, x => at[x]);
+            Assert.Eq("0,20,40", string.Join(",", pick));
         }
     }
 }

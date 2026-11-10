@@ -89,7 +89,8 @@ namespace MglBb.RevitSide
                 double planeV = chain.Near - BbGeom.Ft(ms.ElevPlaneInsideMm);
                 double depth = Math.Max(BbGeom.Ft(50), planeV - chain.Far + BbGeom.Ft(ms.ElevFarBeyondMm));
                 var extent = new BbSpan(BbGeom.ToMm(chain.S0 - along), BbGeom.ToMm(chain.S1 + along));
-                double maxLenMm = Math.Min(ms.ElevMaxPartPaperMm, 480) * Math.Max(1, ms.ElevScale);   // A2-ын өргөнд (566 мм − тэмдэглэгээ)
+                // A2-ын өргөнд: ЖИШЭЭ-1 5-4 ДН-4 хэсэг ≈ 524 мм, GATEWAY A 5-1 ≈ 500–575 мм цаасанд — 480 хязгаар 50.8 м дамнурууг 3 хэсэг болгож байв.
+                double maxLenMm = Math.Min(ms.ElevMaxPartPaperMm, 530) * Math.Max(1, ms.ElevScale);
                 List<BbSpan> parts = BbLayoutMath.SplitParts(extent, chain.Supports, maxLenMm, ms.ElevOverlapMm);
                 if (parts.Count > 1) res.Notes.Add(mark + ": дэлгээс " + parts.Count + " хэсэгт (урт " + (extent.Length / 1000).ToString("0.0", CultureInfo.InvariantCulture) + " м, 1:" + ms.ElevScale + ")");
                 for (int i = 0; i < parts.Count; i++)
@@ -132,17 +133,11 @@ namespace MglBb.RevitSide
                     rightOnlyLast: opt.SectionMode == "auto");
                 if (opt.SectionMode == "auto" && ms.SecSkipDuplicates)
                 {
+                    // Инженер шиг: позиц бүрийг дор хаяж нэг огтлолд — хамгийн цөөн огтлол (ЖИШЭЭ-1 5-4 ДН-4: 9; өмнө нь ижил гарын үсгийг л хасаж 13 гардаг байв).
                     BbRebarSig sig = BbRebarSig.Of(doc, chain);
-                    var seen = new HashSet<string>(StringComparer.Ordinal);
-                    var keep = new List<double>();
-                    foreach (double st in stations)
-                    {
-                        string g = sig.At(st);
-                        if (g.Length == 0) continue;
-                        if (seen.Add(g)) keep.Add(st);
-                        else res.SkippedDuplicates++;
-                    }
+                    List<double> keep = BbLayoutMath.CoverStations(stations, st => sig.KeysAt(st));
                     if (keep.Count == 0 && stations.Count > 0) keep.Add(stations[0]);
+                    res.SkippedDuplicates += stations.Count - keep.Count;
                     stations = keep;
                 }
                 res.Stations.AddRange(stations);
