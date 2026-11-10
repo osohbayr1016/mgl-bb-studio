@@ -297,7 +297,9 @@ namespace MglBb.Ai
                             .Select(v => (object)new Dictionary<string, object> { { "id", v.Id.Value }, { "name", v.Name } }).ToList() },
                     }).ToList() },
                 { "first_view", g.First != null && g.First.IsValidObject ? (object)g.First.Id.Value : null },
-                { "issues", g.Issues.Where(i => i.Severity != BbSeverity.Info).Take(60).Select(i => (object)IssueObj(i)).ToList() },
+                // Ижил асуудал харагдац бүрээр давтагддаг (жишээ нь шошгоны family) — нэг удаа, хэдэн удаа гарсныг дагуулна.
+                { "issues", g.Issues.Where(i => i.Severity != BbSeverity.Info).GroupBy(i => i.Member + "|" + i.Problem).Take(60)
+                    .Select(gr => { Dictionary<string, object> o = IssueObj(gr.First()); o["times"] = gr.Count(); return (object)o; }).ToList() },
                 { "issues_open", g.Issues.Count(i => i.Severity != BbSeverity.Info) },
                 { "excel", excel ?? "" }, { "excel_error", xerr ?? "" }, { "notes", g.Notes.Take(40).Select(n => (object)n).ToList() },
                 { "standard", src }, { "option", optName ?? "" }, { "workshared_safe", doc.IsWorkshared && !touchOthers },
@@ -348,7 +350,7 @@ namespace MglBb.Ai
             if (!File.Exists(path)) return Ok(new Dictionary<string, object> { { "excel", path }, { "issues", new List<object>() }, { "open", 0 } });
             bool openOnly = Bool(a, "open_only", true);
             List<KeyValuePair<string, BbIssue>> rows = BbIssueBook.Load(path);
-            var list = rows.Select(r => r.Value).Where(i => !openOnly || (i.Status != "Шийдсэн" && i.Status != "Хамаагүй")).ToList();
+            var list = rows.Select(r => r.Value).Where(i => !openOnly || (i.Severity != BbSeverity.Info && i.Status != "Шийдсэн" && i.Status != "Хамаагүй")).ToList();
             return Ok(new Dictionary<string, object>
             {
                 { "excel", path }, { "total", rows.Count }, { "open", list.Count },

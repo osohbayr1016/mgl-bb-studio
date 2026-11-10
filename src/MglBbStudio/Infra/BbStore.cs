@@ -115,8 +115,24 @@ namespace MglBb.Infra
             string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             string title = Safe(string.IsNullOrEmpty(doc?.Title) ? "Төсөл" : doc.Title);
             string dir = Path.Combine(docs, "MGL ББ", title);
+            // Windows Defender «Controlled Folder Access» Revit-ийг Documents-д бичихийг хориглодог (2026-11-10 хэмжсэн: Revit 2024, 2027 —
+            // Excel огт бичигдээгүй).  Бичиж чадахгүй бол хамгаалалтгүй %APPDATA%\MGL\BbStudio\issues\<төсөл>\.
+            if (!CanWrite(dir)) dir = Path.Combine(Paths.Root, "issues", title);
             try { Directory.CreateDirectory(dir); } catch { }
             return Path.Combine(dir, "Асуудал-шийдэл.xlsx");
+        }
+
+        private static bool CanWrite(string dir)
+        {
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string probe = Path.Combine(dir, ".mgl-write-test");
+                File.WriteAllText(probe, "");
+                File.Delete(probe);
+                return true;
+            }
+            catch { return false; }
         }
 
         /// <summary>Шинэ асуудлуудыг төслийн Excel-д нэгтгэнэ (инженерийн «Шийдэл / Төлөв / Тайлбар» хэвээр).  Буцаах: файлын зам (бичиж чадаагүй бол null + шалтгаан).</summary>
