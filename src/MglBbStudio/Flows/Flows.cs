@@ -114,7 +114,8 @@ namespace MglBb.Learn
         public static Result Run(UIDocument uidoc)
         {
             Document doc = uidoc.Document;
-            BbStandard current = BbStore.LoadStandard(out string src);
+            // Сурахын суурь = standard.json өөрөө (алтан загвар биш) — сурсан утга алтан загвартай холилдож хадгалагдахгүй.
+            BbStandard current = BbStore.LoadLearned(out string src);
             // Зөвхөн хэрэглэгчийн ЗААСАН харагдацаас сурна (ББ инженерийн шаардлага 2026-10-21) — Project Browser / хуудсан дээр сонгосныг урьдчилан чагтална.
             var sheetOf = new Dictionary<long, string>();
             foreach (Viewport vp in new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>())

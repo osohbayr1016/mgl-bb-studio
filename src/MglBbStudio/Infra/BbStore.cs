@@ -86,7 +86,46 @@ namespace MglBb.Infra
             return LoadStandard(out source);
         }
 
+        // ── Алтан загвар ────────────────────────────────────────────────
+        // Хэрэглэгч (2026-11-11): «ЖИШЭЭ-2 загварыг алтан дүрэм болго, ажлын зургийг үүгээр үүсгэдэг байх».  golden-style.txt-д нэрлэсэн
+        // загвар (styles\<нэр>.json) нь ҮНДСЭН стандарт болно: standard.json-д дараа нь юу ч сурсан өөрчлөгдөхгүй.  Файл байхгүй / загвар
+        // устсан бол хуучин шигээ standard.json.  «Зургийн загвар» сонголтоор нэг удаад өөр загвар сонгож болно.
+
+        public static string GoldenStylePath { get { return Path.Combine(Paths.Root, "golden-style.txt"); } }
+
+        /// <summary>Алтан (түгжсэн үндсэн) загварын нэр; тохируулаагүй эсвэл файл нь алга бол хоосон.</summary>
+        public static string GoldenStyle
+        {
+            get
+            {
+                try
+                {
+                    string s = File.Exists(GoldenStylePath) ? File.ReadAllText(GoldenStylePath).Trim().Trim('﻿') : "";
+                    return s.Length > 0 && File.Exists(Path.Combine(StylesDir, s + ".json")) ? s : "";
+                }
+                catch { return ""; }
+            }
+        }
+
         public static BbStandard LoadStandard(out string source)
+        {
+            string gs = GoldenStyle;
+            if (gs.Length > 0)
+            {
+                try
+                {
+                    string p = Path.Combine(StylesDir, gs + ".json");
+                    BbStandard s = Golden(BbCompanyRules.Apply(BbStandard.Load(p)));
+                    source = "алтан загвар «" + gs + "» (" + p + ")";
+                    return s;
+                }
+                catch { }
+            }
+            return LoadLearned(out source);
+        }
+
+        /// <summary>standard.json (сурсан стандарт) — алтан загварыг үл харгалзана.  «Стандарт сурах»-ын суурь.</summary>
+        public static BbStandard LoadLearned(out string source)
         {
             try
             {
