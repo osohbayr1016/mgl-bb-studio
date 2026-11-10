@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using MglBb.Core;
 
@@ -108,6 +109,40 @@ namespace MglBb.Tests
             BbBarLayoutStyle back = BbBarLayoutStyle.FromJson(BbJson.Parse(BbJson.Write(st.ToJson())));
             Assert.Eq(st.Rows.Count, back.Rows.Count);
             Assert.Eq(6, back.For(600, 800).PerLayer);
+        }
+
+        [Test]
+        public static void ApprovedStyleSetsPresetCountsAndContinuity()
+        {
+            var j1 = new BbBarLayoutStyle { Name = "ЖИШЭЭ-1" };
+            j1.Rows.Add(new BbBarLayoutRow { B = 400, Low = false, PerLayer = 4, TopContMain = true, TopContD = 28 });
+            j1.Rows.Add(new BbBarLayoutRow { B = 600, Low = false, PerLayer = 6, TopContMain = false, TopContD = 12 });
+            var ga = new BbBarLayoutStyle { Name = "GATEWAY A" };
+            ga.Rows.Add(new BbBarLayoutRow { B = 400, Low = false, PerLayer = 4, TopContMain = false, TopContD = 12 });
+            ga.Rows.Add(new BbBarLayoutRow { B = 600, Low = true, PerLayer = 6, TopContMain = true, TopContD = 28 });
+            Action old = BbBarLayoutStyle.Loader;
+            BbBarLayoutStyle.Loader = null;
+            BbBarLayoutStyle.Approved.Clear();
+            BbBarLayoutStyle.Approved[j1.Name] = j1;
+            BbBarLayoutStyle.Approved[ga.Name] = ga;
+            try
+            {
+                var book = new BbRebarBook { BarStyle = "ЖИШЭЭ-1" };
+                BbBeamPreset p = book.Preset(new BbRebarRow { Mark = "ДН-1" }, 400, null, 700);
+                Assert.Eq(4, p.Top.N);
+                Assert.False(p.SupportTop, "ЖИШЭЭ-1 b=400: дээд тасралтгүй үндсэн");
+                Assert.Eq(4, p.MaxPerLayer);
+                book.BarStyle = "";   // анхдагч GATEWAY A
+                Assert.True(book.Preset(new BbRebarRow { Mark = "ДН-1" }, 400, null, 700).SupportTop, "GATEWAY A b=400: монтаж");
+                Assert.False(book.Preset(new BbRebarRow { Mark = "ДН-2" }, 600, null, 500).SupportTop, "нам дамнуруу: тасралтгүй үндсэн");
+                // Бичсэн утга давуу.
+                Assert.Eq(8, book.Preset(new BbRebarRow { Mark = "ДН-3", Top = "8Ø25" }, 600, null, 500).Top.N);
+                // Батлагдсан JSON буцаалт.
+                object j = BbJson.Parse(BbJson.Write(BbBarLayoutStyle.ApprovedJson("2026-11-10")));
+                BbBarLayoutStyle.LoadApproved(j);
+                Assert.Eq(2, BbBarLayoutStyle.Approved.Count);
+            }
+            finally { BbBarLayoutStyle.Approved.Clear(); BbBarLayoutStyle.Loader = old; }
         }
     }
 }

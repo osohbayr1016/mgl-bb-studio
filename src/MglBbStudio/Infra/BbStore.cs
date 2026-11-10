@@ -110,6 +110,14 @@ namespace MglBb.Infra
             std.Save(StandardPath);
         }
 
+        /// <summary>Батлагдсан дамнурууны үеийн хэв маягууд (хэрэглэгч 2026-11-10 баталсан).</summary>
+        public static string BarLayoutPath { get { return Path.Combine(Paths.Root, "bar-layout-approved.json"); } }
+
+        public static void LoadBarLayouts()
+        {
+            if (File.Exists(BarLayoutPath)) BbBarLayoutStyle.LoadApproved(BbJson.Parse(File.ReadAllText(BarLayoutPath)));
+        }
+
         public static string IssuesPath(Document doc)
         {
             string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);

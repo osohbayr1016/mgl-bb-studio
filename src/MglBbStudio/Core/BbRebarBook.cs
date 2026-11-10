@@ -167,12 +167,16 @@ namespace MglBb.Core
         public BbRebarStyle Style;
         public BbColumnStyle ColStyle;
         public bool LearnStyle = true;
+        /// <summary>Батлагдсан дамнурууны үеийн хэв маяг («GATEWAY A», «ЖИШЭЭ-1», «Энгийн каркас»); хоосон = <see cref="BbBarLayoutStyle.DefaultName"/>.</summary>
+        public string BarStyle = "";
 
         /// <param name="h">Өндөр (хомутын Ø огтлолоор), <paramref name="dirDeg"/> = гинжийн чиглэл (дээд хамгаалах үе) — сурсан хэв маягт.</param>
         public BbBeamPreset Preset(BbRebarRow row, double b, List<string> errors = null, double h = 0, double dirDeg = 0)
         {
             BbBeamPreset p = Company ? BbBeamPreset.Company(b) : BbBeamPreset.Ordinary(b);
             if (LearnStyle && Style != null) Style.Apply(p, b, h, dirDeg);
+            // Батлагдсан үеийн бүтэц (хэрэглэгч 2026-11-10) — төслийн сонгосон хэв маяг, сонгоогүй бол GATEWAY A.  Бичсэн утга дараа нь давуу.
+            BbBarLayoutStyle.Find(BarStyle)?.Apply(p, b, h);
             p.Concrete = Concrete;
             p.Steel = Steel;
             p.TieHookDeg = TieHookDeg == 90 || TieHookDeg == 180 ? TieHookDeg : 135;
@@ -231,7 +235,7 @@ namespace MglBb.Core
             return new Dictionary<string, object>
             {
                 { "company", Company }, { "concrete", Concrete }, { "steel", Steel.ToString() }, { "exposure", Exposure.ToString() },
-                { "replace", ReplaceForeign }, { "hostCover", UseHostCover }, { "tieHook", (double)TieHookDeg }, { "learn", LearnStyle }, { "style", Style?.ToJson() }, { "colStyle", ColStyle?.ToJson() }, { "rows", Rows.Select(r => (object)r.ToJson()).ToList() },
+                { "replace", ReplaceForeign }, { "hostCover", UseHostCover }, { "tieHook", (double)TieHookDeg }, { "learn", LearnStyle }, { "barStyle", BarStyle }, { "style", Style?.ToJson() }, { "colStyle", ColStyle?.ToJson() }, { "rows", Rows.Select(r => (object)r.ToJson()).ToList() },
                 { "cols", Cols.Select(r => (object)r.ToJson()).ToList() },
             };
         }
@@ -241,7 +245,7 @@ namespace MglBb.Core
             var b = new BbRebarBook
             {
                 Company = BbJson.Bool(o, "company", true), Concrete = BbJson.Str(o, "concrete", "B25"), ReplaceForeign = BbJson.Bool(o, "replace", false),
-                UseHostCover = BbJson.Bool(o, "hostCover", true), TieHookDeg = (int)BbJson.Num(o, "tieHook", 135), LearnStyle = BbJson.Bool(o, "learn", true),
+                UseHostCover = BbJson.Bool(o, "hostCover", true), TieHookDeg = (int)BbJson.Num(o, "tieHook", 135), LearnStyle = BbJson.Bool(o, "learn", true), BarStyle = BbJson.Str(o, "barStyle", ""),
             };
             BbSteel st;
             if (Enum.TryParse(BbJson.Str(o, "steel", "A500"), out st)) b.Steel = st;

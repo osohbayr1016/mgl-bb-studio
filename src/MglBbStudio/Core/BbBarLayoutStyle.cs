@@ -85,6 +85,53 @@ namespace MglBb.Core
             return Rows.OrderBy(r => r.Low == low ? 0 : 1).ThenBy(r => Math.Abs(r.B - b)).FirstOrDefault(r => Math.Abs(r.B - b) <= 100);
         }
 
+        // ───────── батлагдсан хэв маягууд (хэрэглэгч 2026-11-10 баталсан) — %APPDATA%\MGL\BbStudio\bar-layout-approved.json-оос BbStore ачаална.
+
+        /// <summary>Анхдагч хэв маяг — GATEWAY A СУРАЛЦ үндсэн стандарт (2026-11-09).</summary>
+        public const string DefaultName = "GATEWAY A";
+        public static readonly Dictionary<string, BbBarLayoutStyle> Approved = new Dictionary<string, BbBarLayoutStyle>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Батлагдсан файлыг ачаалах (Infra-аас App/Gate эхлэхэд онооно; IO нь анх хэрэг болоход л, нэг удаа).</summary>
+        public static Action Loader;
+        static bool _loaded;
+
+        public static BbBarLayoutStyle Find(string name)
+        {
+            if (!_loaded && Loader != null) { _loaded = true; try { Loader(); } catch { } }
+            if (!string.IsNullOrWhiteSpace(name) && Approved.TryGetValue(name.Trim(), out BbBarLayoutStyle s)) return s;
+            return Approved.TryGetValue(DefaultName, out BbBarLayoutStyle d) ? d : null;
+        }
+
+        /// <summary>
+        /// Батлагдсан дүрмийг анхдагч preset-д (дэвтрийн бичсэн утгаас ӨМНӨ — бичсэн утга давуу): үе бүрийн тоо (дээд, доод, голын монтаж),
+        /// дээд тасралтгүй үндсэн бол <see cref="BbBeamPreset.SupportTop"/> = false, үеийн хязгаар <see cref="BbBeamPreset.MaxPerLayer"/>.
+        /// </summary>
+        public void Apply(BbBeamPreset p, double b, double h)
+        {
+            BbBarLayoutRow r = For(b, h);
+            if (r == null || r.PerLayer <= 0) return;
+            if (p.Top.Any) p.Top = new BbBarSpec(r.PerLayer, p.Top.D);
+            if (p.Bottom.Any) p.Bottom = new BbBarSpec(r.PerLayer, p.Bottom.D);
+            if (p.SpanTop.Any) p.SpanTop = new BbBarSpec(r.PerLayer, p.SpanTop.D);
+            if (r.TopContMain) p.SupportTop = false;
+            p.MaxPerLayer = r.PerLayer;
+        }
+
+        public static Dictionary<string, object> ApprovedJson(string approvedOn)
+        {
+            return new Dictionary<string, object> { { "approved", approvedOn }, { "styles", Approved.Values.Select(s => (object)s.ToJson()).ToList() } };
+        }
+
+        public static void LoadApproved(object json)
+        {
+            Approved.Clear();
+            foreach (object s in BbJson.Arr(json, "styles") ?? new List<object>())
+            {
+                BbBarLayoutStyle st = FromJson(s);
+                if (!string.IsNullOrWhiteSpace(st.Name)) Approved[st.Name] = st;
+            }
+        }
+
         private static int Mode(IEnumerable<int> xs)
         {
             return xs.GroupBy(x => x).OrderByDescending(g => g.Count()).ThenByDescending(g => g.Key).First().Key;

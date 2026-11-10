@@ -21,6 +21,7 @@ namespace MglBb.Gate
             Document doc = app.ActiveUIDocument?.Document;
             if (doc == null) return "no active document";
             Directory.CreateDirectory(outDir);
+            BbBarLayoutStyle.Loader = MglBb.Infra.BbStore.LoadBarLayouts;
             string cmd = (args ?? "").Trim();
             string op = cmd.Split(':')[0];
             string rest = cmd.Length > op.Length ? cmd.Substring(op.Length + 1) : "";

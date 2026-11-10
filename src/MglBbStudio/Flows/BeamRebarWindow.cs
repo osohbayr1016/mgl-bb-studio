@@ -194,6 +194,23 @@ namespace MglBb.BeamRebar
             tieHook.SelectedItem = (book.TieHookDeg == 90 ? 90 : book.TieHookDeg == 180 ? 180 : 135) + "°";
             tieHook.SelectionChanged += (s, e) => { _book.TieHookDeg = int.Parse(((string)tieHook.SelectedItem).TrimEnd('°')); Preview(); };
             opts.Children.Add(tieHook);
+            // Батлагдсан үеийн хэв маяг (2026-11-10): үе бүрийн тоо, дээд тасралтгүй үндсэн / монтаж — инженерийн жишээ файлаас хэмжсэн.
+            BbBarLayoutStyle.Find(null);   // файлыг ачаална
+            if (BbBarLayoutStyle.Approved.Count > 0)
+            {
+                opts.Children.Add(Label("  Хэв маяг:"));
+                var barStyle = new ComboBox
+                {
+                    MinWidth = 120, Margin = new Thickness(4, 2, 0, 2), VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = "Үндсэн арматурын бүтэц (батлагдсан): өргөн бүрт нэг үеийн тоо, нам дамнуруунд дээд тасралтгүй үндсэн, бусад үед монтаж.  " +
+                              "Даалгавар / дэвтэрт бичсэн тоо давуу.  Төсөл бүрт хадгалагдана.",
+                };
+                foreach (string n in BbBarLayoutStyle.Approved.Keys.OrderBy(k => k == BbBarLayoutStyle.DefaultName ? 0 : 1).ThenBy(k => k, StringComparer.CurrentCulture)) barStyle.Items.Add(n);
+                string cur = BbBarLayoutStyle.Find(book.BarStyle)?.Name;
+                barStyle.SelectedItem = cur != null && barStyle.Items.Contains(cur) ? cur : barStyle.Items[0];
+                barStyle.SelectionChanged += (s, e) => { _book.BarStyle = (string)barStyle.SelectedItem; Preview(); };
+                opts.Children.Add(barStyle);
+            }
             root.Children.Add(BbTheme.Card("Систем ба материал", opts, Dock.Top));
 
             if (book.Style != null && !book.Style.Empty)

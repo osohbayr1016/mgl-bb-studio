@@ -151,6 +151,8 @@ namespace MglBb.Core
         public bool AddPerSide;
         /// <summary>Нэмэлт арматур үргэлж 2-р эгнээнд.</summary>
         public bool AddSecondRow;
+        /// <summary>Нэг үеийн хамгийн их саваа (батлагдсан дүрэм: b &lt; 450 → 4, бусад → 6; 0 = зөвхөн нормын цэвэр зай).  Үндсэн нь үүнээс их бол анхааруулна.</summary>
+        public int MaxPerLayer;
 
         /// <summary>Хажуугийн арматур (0 = байхгүй): h ≥ <see cref="SideMinH"/>, эгнээ = (дээд…доод зай) / <see cref="SidePitch"/>.</summary>
         public int SideD;
@@ -283,6 +285,8 @@ namespace MglBb.Core
     public sealed class BbBeamRebar
     {
         public List<BbBarRun> Bars = new List<BbBarRun>();
+        /// <summary>Preset-ийн <see cref="BbBeamPreset.MaxPerLayer"/> (анхааруулгад).</summary>
+        public int MaxPerLayer;
         public List<BbStirrupSet> Stirrups = new List<BbStirrupSet>();
         /// <summary>Хажуугийн арматурын C-хомут (эгнээ бүрд, <see cref="TieZ"/> өндрүүдэд).</summary>
         public List<BbStirrupSet> Ties = new List<BbStirrupSet>();
@@ -460,6 +464,7 @@ namespace MglBb.Core
                 addBot[i] = p.AddBottomBySpan != null && i < p.AddBottomBySpan.Length && p.AddBottomBySpan[i].HasValue ? p.AddBottomBySpan[i].Value : p.AddBottom;
 
             // Огтлолын эгнээ: нэмэлт нь үндсэнтэй нэг эгнээнд багтвал завсарт нь, үгүй бол 2-р эгнээ.
+            r.MaxPerLayer = p.MaxPerLayer;
             Row top = MakeRow(p.Top, addTop, w, c, true, p.AddSecondRow, r);
             Row bot = MakeRow(p.Bottom, addBot, w, c, false, p.AddSecondRow || p.AddBottomRowGap > 0, r);
 
@@ -758,6 +763,8 @@ namespace MglBb.Core
             int dAdd = adds.Where(a => a.Any).Select(a => a.D).DefaultIfEmpty(0).Max();
             string side = top ? "Дээд" : "Доод";
             if (!BbRebarCode.Fits(main.N, main.D, w, top)) r.Warnings.Add(side + " " + main + " нэг эгнээнд багтахгүй.");
+            else if (r.MaxPerLayer > 0 && main.N > r.MaxPerLayer)
+                r.Warnings.Add(side + " " + main + ": батлагдсан дүрмээр нэг үед " + r.MaxPerLayer + " — илүү " + (main.N - r.MaxPerLayer) + " ширхгийг нэмэлт (2-р үе) болгон бичнэ үү.");
             // Үндсэн арматур нэмэлтээс үл хамааран өөрийн жигд байрлалтай (хэрэглэгч: нэмэлт доод үндсэний дунд орж эвдэж байсан).
             row.Main = Spread(main.N, w, c, main.D);
             if (nAdd == 0) return row;

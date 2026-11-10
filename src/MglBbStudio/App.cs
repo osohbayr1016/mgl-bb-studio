@@ -20,6 +20,7 @@ namespace MglBb
         public Result OnStartup(UIControlledApplication application)
         {
             Ui = application;
+            Core.BbBarLayoutStyle.Loader = BbStore.LoadBarLayouts;   // зөвхөн оноолт — файлыг анх хэрэг болоход уншина
             AssemblyPath = Assembly.GetExecutingAssembly().Location;
             try
             {
