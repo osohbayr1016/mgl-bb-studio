@@ -46,6 +46,17 @@ namespace MglBb.Gate
                     if (tie) { st++; if (hid) stHid++; } else { lg++; if (hid) lgHid++; }
                 }
                 sb.AppendLine("   rebar in view: stirrups " + st + " (hidden " + stHid + "), longitudinal " + lg + " (hidden " + lgHid + ")");
+                // Харагдацад үнэхээр харагдах арматурын presentation горим (хомут / уртааш).
+                var modes = new Dictionary<string, int>();
+                foreach (Rebar r in new FilteredElementCollector(doc, v.Id).OfClass(typeof(Rebar)).Cast<Rebar>())
+                {
+                    bool tie = (doc.GetElement(r.GetShapeId()) as RebarShape)?.RebarStyle == RebarStyle.StirrupTie;
+                    string m;
+                    try { m = r.NumberOfBarPositions > 1 ? r.GetPresentationMode(v).ToString() : "single"; } catch { m = "?"; }
+                    string k = (tie ? "stirrup " : "long ") + m;
+                    modes[k] = modes.TryGetValue(k, out int c) ? c + 1 : 1;
+                }
+                sb.AppendLine("   visible rebar by presentation: " + string.Join(", ", modes.OrderBy(x => x.Key).Select(x => x.Key + "=" + x.Value)));
             }
             return sb.ToString();
         }

@@ -113,8 +113,9 @@ namespace MglBb.Tests
             foreach (BbMemberStandard ms in new[] { std.Beam, std.BeamAux, std.Column })
             {
                 Assert.Eq("inner", ms.StirrupRef);
-                // Багана: ажлын арматурын хэмжээс (хэрэглэгчийн алтан дүрэм 2026-11-11); дамнуруунд хомутын гинж хэвээр.
-                Assert.Eq(ms == std.Column, ms.SecBarChain);
+                // Багана: ажлын арматурын хэмжээс хоёр чиглэлд; дамнуруу: зөвхөн босоо (хэрэглэгч 2026-11-10), хэвтээ нь хомутын гинж.
+                Assert.True(ms.SecBarChain);
+                Assert.Eq(ms == std.Column ? "both" : "vertical", ms.SecBarChainAxes);
                 Assert.True(ms.SecTagsLeft);
             }
         }

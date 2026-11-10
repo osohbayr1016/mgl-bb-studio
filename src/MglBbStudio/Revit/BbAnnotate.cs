@@ -80,6 +80,7 @@ namespace MglBb.RevitSide
                     fho.SetFailuresPreprocessor(new BbSwallowWarnings());
                     t.SetFailureHandlingOptions(fho);
                     BbBarChain.FitPaperMm = Math.Max(0, ms.SecBarChainMinPaperMm);
+                    BbBarChain.Axes = string.IsNullOrEmpty(ms.SecBarChainAxes) ? "both" : ms.SecBarChainAxes;
                     int made = BbBarChain.Extend(doc, view, host, hosts, ctx, rep, mark);
                     if (made > 0) t.Commit(); else t.RollBack();
                 }

@@ -68,6 +68,11 @@ namespace MglBb.Core
             // Баганын огтлол (хэрэглэгчийн алтан дүрэм 2026-11-11, Жишээ-1.pdf 4-3): ЗҮҮН талд ажлын арматурын хэмжээс
             // (нүүр | хомут | ширхэг бүрийн төв | хомут | нүүр); багтахгүй бол хомутын хэмжээс.  Шошго бүсчилж, үндсэн тал нь баруун.
             if (std.Column != null) { std.Column.SecBarChain = true; std.Column.SecTagSide = "right"; }
+            // Дамнурууны огтлол (хэрэглэгч 2026-11-10): ажлын арматурын төвийн гинж ЗӨВХӨН БОСОО чиглэлд (өндрийн дагуу, зүүн/баруун талд);
+            // дээд/доод (хэвтээ) нь хомутын гинж хэвээр.
+            foreach (BbMemberStandard b in new[] { std.Beam, std.BeamAux })
+                if (b != null) { b.SecBarChain = true; b.SecBarChainAxes = "vertical"; }
+            if (std.Column != null) std.Column.SecBarChainAxes = "both";
             // Багана: дэлгээс, огтлолд арматурын шошго (IndependentTag) тавихгүй — хэмжээс ба MRA (multi-rebar tag) л (ББ инженерийн шаардлага 2026-10-21).
             // 2026-11-09: инженерийн зургаас баганын шошго СУРСАН бол (GATEWAY A — «Багана мөн суралцаад хий») сурсан утга; сураагүй бол энэ дүрэм.
             if (std.Column != null && std.EvidenceOf(BbMemberKind.Column, "BarTagType") == 0)

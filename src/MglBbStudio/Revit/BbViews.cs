@@ -90,7 +90,9 @@ namespace MglBb.RevitSide
                 double depth = Math.Max(BbGeom.Ft(50), planeV - chain.Far + BbGeom.Ft(ms.ElevFarBeyondMm));
                 var extent = new BbSpan(BbGeom.ToMm(chain.S0 - along), BbGeom.ToMm(chain.S1 + along));
                 // A2-ын өргөнд: ЖИШЭЭ-1 5-4 ДН-4 хэсэг ≈ 524 мм, GATEWAY A 5-1 ≈ 500–575 мм цаасанд — 480 хязгаар 50.8 м дамнурууг 3 хэсэг болгож байв.
-                double maxLenMm = Math.Min(ms.ElevMaxPartPaperMm, 530) * Math.Max(1, ms.ElevScale);
+                // Сурсан ElevMaxPartPaperMm (469.5) нь сурсан дэлгээсүүдийн уртын 90 % — богино дамнуруунууд давамгайлдаг тул хязгаар биш; инженерүүд
+                // хуудасны бүтэн өргөнийг (≈ 520–575 мм) ашигладаг тул доод нь 520.
+                double maxLenMm = Math.Min(Math.Max(ms.ElevMaxPartPaperMm, 520), 530) * Math.Max(1, ms.ElevScale);
                 List<BbSpan> parts = BbLayoutMath.SplitParts(extent, chain.Supports, maxLenMm, ms.ElevOverlapMm);
                 if (parts.Count > 1) res.Notes.Add(mark + ": дэлгээс " + parts.Count + " хэсэгт (урт " + (extent.Length / 1000).ToString("0.0", CultureInfo.InvariantCulture) + " м, 1:" + ms.ElevScale + ")");
                 for (int i = 0; i < parts.Count; i++)
@@ -113,6 +115,7 @@ namespace MglBb.RevitSide
                     Configure(doc, v, template, ms.ElevScale, depth, BbGeom.UniqueViewName(doc, name), res, mark);
                     int hidden = opt.HideForeignRebar ? HideForeignRebar(doc, v, chain.Members.Select(m => m.Id.Value)) : 0;
                     if (hidden > 0) res.Notes.Add("«" + v.Name + "»: энэ дамнуруунд хамааралгүй " + hidden + " арматурыг нуув.");
+                    StirrupsFirstLast(doc, v, chain.Members);
                     res.Elevations.Add(v);
                 }
             }
@@ -174,6 +177,29 @@ namespace MglBb.RevitSide
                     res.Issues.Add(Issue(mark, BbSeverity.Warning, "Огтлолын байрлал олдсонгүй (тулгуур/арматур танигдсангүй).", "Огтлолыг гараар тавих эсвэл «алгасал бүрд» горимоор дахин.", "sec-none"));
             }
             return res;
+        }
+
+        /// <summary>
+        /// Дэлгээсэд гишүүний хомутын олонлогийг (≥ 4 ширхэг) «First/Last» — инженерийн GATEWAY A дэлгээсүүдэд хэмжсэн (2026-11-10: ДН-1-1 10/20,
+        /// Copy 1 13/19, ДН-1-10 14/14 хомутын олонлог FirstLast; жижиг 3@50 нэмэлт хомут All).  Бүх хомутыг зурвал 1:50-д цул тууз болж уртааш
+        /// арматур, шошго уншигдахгүй байв (бие даасан хяналт).  Бүсийг MRA «100x24» харуулна.
+        /// </summary>
+        private static void StirrupsFirstLast(Document doc, View v, IEnumerable<FamilyInstance> members)
+        {
+            foreach (FamilyInstance m in members)
+                foreach (Autodesk.Revit.DB.Structure.Rebar r in BbBeamRebarGen.RebarsOf(doc, m))
+                {
+                    try
+                    {
+                        var shape = doc.GetElement(r.GetShapeId()) as Autodesk.Revit.DB.Structure.RebarShape;
+                        if (shape == null || shape.RebarStyle != Autodesk.Revit.DB.Structure.RebarStyle.StirrupTie) continue;
+                        if (r.NumberOfBarPositions < 4) continue;
+                        if (!r.CanApplyPresentationMode(v)) continue;
+                        if (r.GetPresentationMode(v) == Autodesk.Revit.DB.Structure.RebarPresentationMode.All)
+                            r.SetPresentationMode(v, Autodesk.Revit.DB.Structure.RebarPresentationMode.FirstLast);
+                    }
+                    catch { /* нэг олонлогийн алдаа дэлгээсийг зогсоохгүй */ }
+                }
         }
 
         private static FamilyInstance HostAt(BbBeamChain chain, double stFt)

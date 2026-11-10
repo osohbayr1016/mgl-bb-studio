@@ -211,6 +211,8 @@ namespace MglBb.Core
         public bool SecDims = true, SecTagLong = true, SecTagStirrups = true, SecMemberDims = true, SecGroupTags = true;
         /// <summary>«нүүр | хомут | АЖЛЫН АРМАТУР БҮРИЙН ТӨВ | хомут | нүүр» (ЖИШЭЭ-1-ийн огтлол бүрд) — хөдөлгүүрийн «нүүр | хомут | хомут | нүүр» гинжийг өргөтгөнө.</summary>
         public bool SecBarChain = true;
+        /// <summary>Ажлын арматурын гинжийн чиглэл: both | vertical (өндрийн дагуу, зүүн/баруун талд) | horizontal (дээд/доод).</summary>
+        public string SecBarChainAxes = "both";
         /// <summary>Ажлын арматурын гинжийн хамгийн бага завсар (цаасан мм) — үүнээс бага бол багтахгүй гэж үзэж хомутын гинж хэвээр (0 = шалгахгүй).</summary>
         public double SecBarChainMinPaperMm = 3.5;
         public string StirrupRef = "outer";    // outer | inner | center

@@ -90,7 +90,9 @@ namespace MglBb.RevitSide
             string baseName = BaseName(ss, kind, mark);
             string elevVp = kind == BbMemberKind.Frame && !string.IsNullOrEmpty(ss.FrameViewportType) ? ss.FrameViewportType : ss.ElevViewportType;
             ElementId vpElev = ViewportType(doc, string.IsNullOrEmpty(elevVp) ? "Гарчиг - Доогуур зураас" : elevVp);
-            ElementId vpPart = ViewportType(doc, ss.ElevPartViewportType);
+            // Сурсан төрөл энэ төсөлд алга бол гарчиггүй «Хоосон» (GATEWAY A 5-1: 2-р хэсэг «"Хоосон"»; ЖИШЭЭ-2-т сурсан төрөл байхгүй тул
+            // хэсэг бүр «… Copy 1» гарчигтай гарч байв — бие даасан хяналт 2026-11-10).
+            ElementId vpPart = ViewportType(doc, ss.ElevPartViewportType) ?? EmptyTitleViewportType(doc);
             ElementId vpSec = ViewportType(doc, ss.SecViewportType);
 
             Page cur = NewSheet(doc, tb, baseName, sheets, ss, kind);
@@ -473,6 +475,14 @@ namespace MglBb.RevitSide
         {
             if (vp == null || type == null || type == ElementId.InvalidElementId) return;
             try { vp.ChangeTypeId(type); } catch { }
+        }
+
+        private static ElementId EmptyTitleViewportType(Document doc)
+        {
+            ElementType t = new FilteredElementCollector(doc).OfClass(typeof(ElementType)).Cast<ElementType>()
+                .Where(e => e.FamilyName == "Viewport" && (e.Name ?? "").IndexOf("Хоосон", StringComparison.OrdinalIgnoreCase) >= 0)
+                .OrderBy(e => e.Name.Length).FirstOrDefault();
+            return t?.Id;
         }
 
         private static ElementId ViewportType(Document doc, string name)

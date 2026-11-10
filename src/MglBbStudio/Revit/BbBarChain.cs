@@ -28,6 +28,8 @@ namespace MglBb.RevitSide
         /// тэр гинж ХОМУТЫН гинж хэвээр үлдэнэ (хэрэглэгчийн алтан дүрэм 2026-11-11: ажлын арматурын хэмжээс багтахгүй бол хомутын хэмжээс).
         /// </summary>
         public static double FitPaperMm = 0;
+        /// <summary>both | vertical | horizontal — <see cref="Core.BbMemberStandard.SecBarChainAxes"/> (дамнуруу: vertical).</summary>
+        public static string Axes = "both";
 
         public static int Extend(Document doc, ViewSection view, Element host, IList<Element> hosts, RfSectionContext ctx, BbAnnoReport rep, string mark)
         {
@@ -170,6 +172,8 @@ namespace MglBb.RevitSide
             XYZ dir = line.Direction.Normalize();
             bool horiz = Math.Abs(dir.DotProduct(f.R)) > 0.99, vert = Math.Abs(dir.DotProduct(f.U)) > 0.99;
             if (!horiz && !vert) return null;
+            if (Axes == "vertical" && horiz) return null;   // хэвтээ гинж — хомутынх хэвээр
+            if (Axes == "horizontal" && vert) return null;
             // Одоо байгаа лавлагааны байрлал (шугамын дагуу t) — сегментийн утгаар.
             var refs = new List<Reference>();
             foreach (Reference r in d.References) refs.Add(r);
