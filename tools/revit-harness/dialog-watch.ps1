@@ -2,9 +2,10 @@
 # Copy of release-gate\room-plan\dialog-watch.ps1 with one difference, measured 2026-10-19 (Revit 2027.2):
 # the "Security - Unsigned Add-In" command links expose NO UIA pattern (no Invoke, no LegacyIAccessible), so the
 # room-plan watcher could not answer it and the gate waited forever.  Fallback: bring that dialog to the front and
-# click "Load Once" at its UIA rectangle (cursor restored).  "Load Once" - the test DLL is never trusted permanently.
+# click "Always Load" at its UIA rectangle (cursor restored).  User decision 2026-11-10: answer "Always Load" so development
+# never waits for a person (the add-ins are our own builds).
 #
-#   * Revit asks "Security - Unsigned Add-In" for the unsigned test add-in -> answers "Load Once" (only for that dialog).
+#   * Revit asks "Security - Unsigned Add-In" for the unsigned add-in -> answers "Always Load" (only for that dialog).
 #   * Every other new window of that process is only LOGGED (name + buttons) so a stuck run can be diagnosed.
 #   * Exits when Revit exits or when the STOP file appears.
 #
@@ -84,11 +85,12 @@ while (-not (Test-Path $Stop)) {
         $key2 = 'sec|' + $w.Current.NativeWindowHandle
         if (-not $seen.ContainsKey($key2)) {
           $seen[$key2] = 1
-          [void][MsGateMouse]::PostMessage([IntPtr]$w.Current.NativeWindowHandle, 0x466, [IntPtr]1002, [IntPtr]0)
-          Write-Log "security dialog '$name' -> Load Once (TDM_CLICK_BUTTON)"
+          # TDM_CLICK_BUTTON: CommandLink1 (1001) = Always Load, 1002 = Load Once, 1003 = Do Not Load.
+          [void][MsGateMouse]::PostMessage([IntPtr]$w.Current.NativeWindowHandle, 0x466, [IntPtr]1001, [IntPtr]0)
+          Write-Log "security dialog '$name' -> Always Load (TDM_CLICK_BUTTON)"
           continue
         }
-        $hit = Invoke-Named $w '^Load Once'
+        $hit = Invoke-Named $w '^Always Load'
         if ($hit) { Write-Log "security dialog '$name' -> $hit" }
         continue
       }
