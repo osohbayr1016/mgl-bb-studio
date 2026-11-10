@@ -663,8 +663,10 @@ namespace MglBb.Generate
                                 List<ViewSheet> sh = BbSheets.Place(doc, string.IsNullOrEmpty(it.Mark) ? "?" : it.Mark, kind, r.Elevations.Cast<View>().ToList(), r.Sections.Cast<View>().ToList(), std, issues, notes);
                                 if (sh.Count > 0 && schedules && !string.IsNullOrEmpty(it.Mark))
                                 {
-                                    ViewSheet extra = PlaceSchedules(doc, it.Mark, kind, sh[sh.Count - 1], std, roleCache, issues, notes, ref g.Schedules);
+                                    var more = new List<ViewSheet>();
+                                    ViewSheet extra = PlaceSchedules(doc, it.Mark, kind, sh[sh.Count - 1], std, roleCache, issues, notes, ref g.Schedules, more);
                                     if (extra != null) sh.Add(extra);
+                                    sh.AddRange(more.Where(x => x != null && x.IsValidObject));
                                 }
                                 t.Commit();
                                 g.Sheets += sh.Count;
@@ -693,7 +695,7 @@ namespace MglBb.Generate
         /// Гишүүний түүврийг (цувралын жишээнээс хувилж) хуудасны баруун талд; багтахгүй бол тусдаа «… ТҮҮВЭР» хуудас (буцаана).  Нээлттэй Transaction дотор.
         /// </summary>
         internal static ViewSheet PlaceSchedules(Document doc, string mark, BbMemberKind kind, ViewSheet sheet, BbStandard std,
-            Dictionary<BbMemberKind, List<BbSchedules.Role>> cache, List<BbIssue> issues, List<string> notes, ref int count)
+            Dictionary<BbMemberKind, List<BbSchedules.Role>> cache, List<BbIssue> issues, List<string> notes, ref int count, List<ViewSheet> moreSheets = null)
         {
             if (!cache.TryGetValue(kind, out List<BbSchedules.Role> roles))
             {
@@ -743,7 +745,7 @@ namespace MglBb.Generate
                 if (BbSchedules.PlaceSplit(doc, extra, vs, std.Sheet, notes)) { n++; continue; }
                 // Энэ хуудсанд зай үлдээгүй — түүврийн ДАРААГИЙН хуудсанд.
                 ViewSheet more = BbSheets.ScheduleSheet(doc, mark, kind, std, issues);
-                if (more != null && BbSchedules.PlaceSplit(doc, more, vs, std.Sheet, notes)) { n++; continue; }
+                if (more != null && BbSchedules.PlaceSplit(doc, more, vs, std.Sheet, notes)) { n++; moreSheets?.Add(more); continue; }
                 if (more != null) { try { doc.Delete(more.Id); } catch { } }
                 failed.Add(vs);
             }

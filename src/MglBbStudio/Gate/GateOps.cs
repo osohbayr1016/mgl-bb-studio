@@ -145,6 +145,14 @@ namespace MglBb.Gate
                             // Товчны урсгалтай ИЖИЛ (огтлолын шошгоны үүрэг, break line) — өмнө нь BbSecTagLayout.Apply алгасагддаг тул
                             // gate-ийн зураг хэрэглэгчийнхээс өөр (хугарал буруу) гардаг байв (2026-11-09).
                             MglBb.Generate.GenerateFlow.AnnotateOne(doc, v, std, rep);
+                            // Товчны урсгал тэмдэглэсний ДАРАА түвшин / тэнхлэгийг тайрдаг (opt.Datums) — datums=1 бол gate ч мөн.
+                            if (kv.ContainsKey("datums"))
+                                using (var td = new Transaction(doc, "gate datums"))
+                                {
+                                    td.Start();
+                                    BbDatums.Trim(doc, v);
+                                    td.Commit();
+                                }
                             sb.AppendLine("  «" + v.Name + "» → " + smp.Kind + (smp.IsSection ? " огтлол" : " дэлгээс") + " " + Counts(doc, v));
                             if (kv.ContainsKey("img")) sb.AppendLine("     img " + ExportImage(doc, v, outDir));
                         }

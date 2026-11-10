@@ -358,8 +358,10 @@ namespace MglBb.Gate
                     {
                         // Товчны урсгалын адил түүвэр (загваргүй бол «Түүврийн сан»-гаас).
                         int nsch = 0;
-                        ViewSheet extra = MglBb.Generate.GenerateFlow.PlaceSchedules(doc, mark, kind, sh[sh.Count - 1], std, new Dictionary<BbMemberKind, List<BbSchedules.Role>>(), issues, notes, ref nsch);
+                        var more = new List<ViewSheet>();
+                        ViewSheet extra = MglBb.Generate.GenerateFlow.PlaceSchedules(doc, mark, kind, sh[sh.Count - 1], std, new Dictionary<BbMemberKind, List<BbSchedules.Role>>(), issues, notes, ref nsch, more);
                         if (extra != null) sh.Add(extra);
+                        sh.AddRange(more.Where(x => x != null && x.IsValidObject));
                         sb.AppendLine(mark + ": түүвэр " + nsch);
                     }
                     t.Commit();

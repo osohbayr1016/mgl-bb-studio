@@ -196,56 +196,76 @@ namespace MglBb.Core
                 else rows.Add(new List<BbColBar> { b });
             }
             // ── Дээд / доод бүс ──
+            // Хөл огтлолцохгүй байх дүрэм (хэрэглэгч 2026-11-11: «шошгын зураасыг өөр арматурын шошгын зураастай давхардуулж болохгүй»):
+            //  · эгнээг голоор нь хоёр хагаст хуваана — зүүн хагасын ширхэг зүүн овоонд, баруун хагасынх баруун овоонд;
+            //  · позиц бүр хагастаа НЭГ шошготой, хөл нь ЗЭРЭГЦЭЭ (хооронд нь өөр позиц ороогүй) ширхгүүд рүү л — бусад ижил ширхэг хөлгүй;
+            //  · захын ширхэгтэй шошго доод түвшинд, бүх ташуу хөл ПАРАЛЛЕЛЬ (хавчихгүй) — овооны бичвэр хамгийн захын хугарлаас гадна тэгшилнэ.
             for (int pass = 0; pass < 2 && rows.Count > 0; pass++)
             {
                 bool top = pass == 0;
                 if (!top && rows.Count < 2) break;
-                List<BbColBar> row = top ? rows[0] : rows[rows.Count - 1];
-                // Овоо: позицын ширхгүүдийн дундаж аль хагаст байна; яг голд (тэгш хэмтэй) бол цөөн шошготой овоонд — хоёр тал тэнцвэртэй.
-                var sideOf = new Dictionary<string, bool>(StringComparer.Ordinal);
-                var all = row.GroupBy(x => x.Key ?? "", StringComparer.Ordinal).ToList();
-                double tolC = 2 * paper;
-                foreach (var g in all.Where(g => Math.Abs(g.Average(x => x.R) - centre) > tolC)) sideOf[g.Key] = g.Average(x => x.R) > centre;
-                foreach (var g in all.Where(g => !sideOf.ContainsKey(g.Key)).OrderBy(g => g.Min(x => x.R)))
-                    sideOf[g.Key] = sideOf.Values.Count(v => v) < sideOf.Values.Count(v => !v);
+                List<BbColBar> row = (top ? rows[0] : rows[rows.Count - 1]).OrderBy(x => x.R).ToList();
                 foreach (bool stackRight in new[] { false, true })
                 {
-                    var groups = all
-                        .Where(g => sideOf[g.Key] == stackRight)
-                        // Захын ширхэгтэй позиц доод (огтлолд ойр) түвшинд — дотор позицын ташуу хөл түүний хэвтээ шугамыг огтлохгүй.
-                        .OrderBy(g => stackRight ? g.Min(b => r1 - b.R) : g.Min(b => b.R - r0)).ToList();
-                    for (int i = 0; i < groups.Count; i++)
+                    // Овооны талаас дотогш дараалсан ширхгүүд.
+                    List<BbColBar> half = row.Where(x => stackRight ? x.R > centre : x.R <= centre).ToList();
+                    if (stackRight) half.Reverse();
+                    List<List<BbColBar>> runs = Runs(half);
+                    var stack = new List<BbColTag>();
+                    for (int i = 0; i < runs.Count; i++)
                     {
                         double h = (6.5 + 5 * i) * paper;
-                        var t = new BbColTag { Right = stackRight, AlignR = stackRight ? r1 : r0, HeadU = top ? u1 + h : u0 - h };
-                        foreach (BbColBar b in groups[i].OrderBy(b => b.R))
+                        var t = new BbColTag { Right = stackRight, HeadU = top ? u1 + h : u0 - h };
+                        foreach (BbColBar x in runs[i])
                         {
-                            double e = b.R + (stackRight ? 0.7 : -0.7) * Math.Abs(t.HeadU - b.U);
-                            e = stackRight ? Math.Min(e, r1 - paper) : Math.Max(e, r0 + paper);
-                            t.Leaders.Add(new BbColTagLeader { Id = b.Id, EndR = b.R, EndU = b.U, ElbowR = e });
+                            double e = x.R + (stackRight ? 0.7 : -0.7) * Math.Abs(t.HeadU - x.U);
+                            t.Leaders.Add(new BbColTagLeader { Id = x.Id, EndR = x.R, EndU = x.U, ElbowR = e });
                         }
-                        tags.Add(t);
+                        stack.Add(t);
                     }
+                    if (stack.Count == 0) continue;
+                    double align = stackRight
+                        ? Math.Max(r1, stack.Max(q => q.Leaders.Max(l => l.ElbowR)) + paper)
+                        : Math.Min(r0, stack.Min(q => q.Leaders.Min(l => l.ElbowR)) - paper);
+                    foreach (BbColTag q in stack) q.AlignR = align;
+                    tags.AddRange(stack);
                 }
             }
             // ── Хажуугийн эгнээ ──
+            // Тал бүрд дээд / доод БҮСЭД позиц бүр нэг шошготой: дараалсан (зэрэгцээ) эгнээний ижил позицын ширхгүүд нэг шошгонд, шошго
+            // тэдгээрийн дунд өндөрт (хэрэглэгч 2026-11-11: «бусад ижил арматурыг бүсчлээд нэг шошгоор»).  Хоёр талд ижил бол үндсэн талд л.
             var sideL = new List<BbColTag>();
             var sideR = new List<BbColTag>();
-            for (int i = 1; i < rows.Count - 1; i++)
+            if (rows.Count > 2)
             {
-                double u = rows[i].Average(x => x.U);
-                var onL = rows[i].Where(b => b.R <= centre).ToList();
-                var onR = rows[i].Where(b => b.R > centre).ToList();
+                double uTop = rows[0].Average(x => x.U), uBot = rows[rows.Count - 1].Average(x => x.U), uMid = (uTop + uBot) / 2;
+                var keysBySide = new Dictionary<bool, HashSet<string>>();
                 foreach (bool sr in new[] { right, !right })
                 {
-                    List<BbColBar> mine = sr ? onR : onL, other = sr ? onL : onR;
-                    foreach (var g in mine.GroupBy(b => b.Key ?? "", StringComparer.Ordinal))
+                    // Тал тус бүрийн ширхгийг дээрээс доош (эгнээнд нэг: нүүрэнд хамгийн ойр нь).
+                    var col = new List<BbColBar>();
+                    for (int i = 1; i < rows.Count - 1; i++)
                     {
-                        if (sr != right && other.Any(b => (b.Key ?? "") == g.Key)) continue;   // үндсэн талд аль хэдийн шошголсон
-                        var t = new BbColTag { Right = sr, HeadU = u };
-                        foreach (BbColBar b in g.OrderBy(b => b.R))
-                            t.Leaders.Add(new BbColTagLeader { Id = b.Id, EndR = b.R, EndU = b.U, ElbowR = b.R + (sr ? 1.7 : -1.7) * paper });
-                        (sr ? sideR : sideL).Add(t);
+                        List<BbColBar> mine = rows[i].Where(x => sr ? x.R > centre : x.R <= centre).ToList();
+                        if (mine.Count == 0) continue;
+                        col.Add(sr ? mine.OrderByDescending(x => x.R).First() : mine.OrderBy(x => x.R).First());
+                    }
+                    var seen = new HashSet<string>(StringComparer.Ordinal);
+                    keysBySide[sr] = seen;
+                    foreach (bool upper in new[] { true, false })
+                    {
+                        List<BbColBar> zone = col.Where(x => (x.U >= uMid) == upper).ToList();
+                        if (!upper) zone.Reverse();   // доод бүсэд доороос (захаас) эхэлнэ
+                        foreach (List<BbColBar> run in Runs(zone))
+                        {
+                            string key = run[0].Key ?? "";
+                            seen.Add(key);
+                            if (sr != right && keysBySide[right].Contains(key)) continue;   // үндсэн талд аль хэдийн шошголсон
+                            var t = new BbColTag { Right = sr, HeadU = run.Average(x => x.U) };
+                            foreach (BbColBar x in run.OrderByDescending(x => x.U))
+                                t.Leaders.Add(new BbColTagLeader { Id = x.Id, EndR = x.R, EndU = x.U, ElbowR = x.R + (sr ? 1.7 : -1.7) * paper });
+                            (sr ? sideR : sideL).Add(t);
+                        }
                     }
                 }
             }
@@ -267,7 +287,8 @@ namespace MglBb.Core
             List<BbColTag> mineSide = right ? sideR : sideL, otherSide = right ? sideL : sideR;
             List<BbColTag> st = stirrupTags(right);
             bool tight = (mineSide.Count + st.Count) * pitch > (u1 - u0) + 6 * paper;
-            if (overflow && tight && st.Count > 0 && mineSide.Count > 0) otherSide.AddRange(stirrupTags(!right));
+            // Хомутын шошго ажлын арматурын шошго цөөн талд — хэвтээ хөл нь нөгөө шошгоны сэнстэй огтлолцох магадлал бага.
+            if (overflow && st.Count > 0 && mineSide.Count > 0 && (tight || otherSide.Count < mineSide.Count)) otherSide.AddRange(stirrupTags(!right));
             else mineSide.AddRange(st);
             foreach (List<BbColTag> side in new[] { sideL, sideR })
             {
@@ -295,6 +316,27 @@ namespace MglBb.Core
                 tags.AddRange(side);
             }
             return tags;
+        }
+
+        /// <summary>
+        /// Дараалсан жагсаалтаас позиц бүрийн ЭХНИЙ (захад хамгийн ойр) тасралтгүй бүлгийг авна: «1,1,2,1,3,3» → [1,1], [2], [3,3] —
+        /// хоёр дахь «1» (дунд нь «2» орсон) хөлгүй үлдэнэ.  Бүлгүүд жагсаалтын дарааллаараа, хооронд нь сүлжилдэхгүй тул хөл огтлолцохгүй.
+        /// </summary>
+        internal static List<List<BbColBar>> Runs(IList<BbColBar> ordered)
+        {
+            var runs = new List<List<BbColBar>>();
+            var done = new HashSet<string>(StringComparer.Ordinal);
+            string open = null;
+            foreach (BbColBar x in ordered)
+            {
+                string k = x.Key ?? "";
+                if (open != null && k == open) { runs[runs.Count - 1].Add(x); continue; }
+                open = null;
+                if (!done.Add(k)) continue;
+                runs.Add(new List<BbColBar> { x });
+                open = k;
+            }
+            return runs;
         }
 
         /// <summary>

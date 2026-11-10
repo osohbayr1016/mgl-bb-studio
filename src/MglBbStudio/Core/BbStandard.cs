@@ -240,7 +240,7 @@ namespace MglBb.Core
         /// <summary>Баганын дэлгээсийн түвшний гинж / нийт уртын тал: «right» (үндсэн, хэрэглэгч 2026-11-11) | «left» (MRA-ийн шошгоны цаана).  Зөрүүлгийн хэмжээс үргэлж баруун талд.</summary>
         public string ElevDimSide = "right";
         /// <summary>Баруун талын хэмжээсийн эхний эгнээ баганын нүүрээс хамгийн багадаа (позицын шошгоны цаана), цаасан мм.</summary>
-        public double ElevDimRightClearPaperMm = 30;
+        public double ElevDimRightClearPaperMm = 26;
         /// <summary>Баганын огтлол: ижил позицын ширхгүүд эгнээ харгалзахгүй НЭГ шошготой (хэрэглэгч 2026-11-10); false = эгнээ бүрт.</summary>
         public bool SecTagMergePositions = true;
         public bool ElevColumnLeft = true;

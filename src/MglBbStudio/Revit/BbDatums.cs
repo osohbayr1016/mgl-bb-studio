@@ -13,6 +13,45 @@ namespace MglBb.RevitSide
     /// </summary>
     internal static class BbDatums
     {
+        /// <summary>
+        /// Харагдац бүрийн ТҮВШНИЙ толгойн (баруун үзүүрийн) хүссэн байрлал — харагдацын баруун чиглэл дэх координат (p · RightDirection).
+        /// Баганын дэлгээсэд хэмжээсүүд баганад ойр, түвшний толгой тэдгээрийн ЦААНА байхын тулд (хэрэглэгч 2026-11-11: «хэмжээ хэт хол»).
+        /// <see cref="Trim"/> crop-ын ирмэгийн оронд үүнийг хэрэглээд бичлэгийг арилгана.
+        /// </summary>
+        private static readonly Dictionary<long, double> LevelHeadR = new Dictionary<long, double>();
+
+        /// <summary>
+        /// Түвшний толгойг <paramref name="targetR"/>-д.  Шугам аль хэдийн энэ харагдацын (view-specific) бол шууд зөөнө; загварын хэмжээтэй
+        /// бол зөвхөн тэмдэглэж, дараа нь <see cref="Trim"/> (хэрэглэгчийн «түвшин, тэнхлэгийг тайрах» сонголт) хэрэглэнэ.  Нээлттэй Transaction дотор.
+        /// </summary>
+        public static int SetLevelHeads(Document doc, View v, double targetR)
+        {
+            LevelHeadR[v.Id.Value] = targetR;
+            XYZ rt = v.RightDirection;
+            int n = 0;
+            foreach (Level d in new FilteredElementCollector(doc, v.Id).OfClass(typeof(Level)).Cast<Level>())
+            {
+                try
+                {
+                    if (d.GetDatumExtentTypeInView(DatumEnds.End0, v) != DatumExtentType.ViewSpecific
+                        || d.GetDatumExtentTypeInView(DatumEnds.End1, v) != DatumExtentType.ViewSpecific) continue;
+                    IList<Curve> cs = d.GetCurvesInView(DatumExtentType.ViewSpecific, v);
+                    if (cs == null || cs.Count != 1 || !(cs[0] is Line ln)) continue;
+                    XYZ a = ln.GetEndPoint(0), b = ln.GetEndPoint(1);
+                    if (Math.Abs((b - a).Normalize().DotProduct(rt)) < 0.999) continue;
+                    bool aRight = a.DotProduct(rt) > b.DotProduct(rt);
+                    XYZ far = aRight ? a : b;
+                    double delta = targetR - far.DotProduct(rt);
+                    if (Math.Abs(delta) < 1e-4) continue;
+                    XYZ moved = far + rt * delta;
+                    d.SetCurveInView(DatumExtentType.ViewSpecific, v, aRight ? Line.CreateBound(moved, b) : Line.CreateBound(a, moved));
+                    n++;
+                }
+                catch { }
+            }
+            return n;
+        }
+
         public static int Trim(Document doc, View v)
         {
             if (v == null || !v.CropBoxActive) return 0;
@@ -46,6 +85,15 @@ namespace MglBb.RevitSide
                     double nb = aLow ? hi + (b1 ? bubble : edge) : lo - (b1 ? bubble : edge);
                     XYZ qa = horiz ? new XYZ(na, a.Y, a.Z) : new XYZ(a.X, na, a.Z);
                     XYZ qb = horiz ? new XYZ(nb, b.Y, b.Z) : new XYZ(b.X, nb, b.Z);
+                    // Түвшний толгойн хүссэн байрлал (баганын дэлгээс) — баруун үзүүрийг crop-ын ирмэгийн оронд тэнд.
+                    if (horiz && d is Level && LevelHeadR.TryGetValue(v.Id.Value, out double headR))
+                    {
+                        XYZ rt = v.RightDirection;
+                        XYZ wa = t.OfPoint(qa), wb = t.OfPoint(qb);
+                        if (wa.DotProduct(rt) > wb.DotProduct(rt)) qa = inv.OfPoint(wa + rt * (headR - wa.DotProduct(rt)));
+                        else qb = inv.OfPoint(wb + rt * (headR - wb.DotProduct(rt)));
+                        na = horiz ? qa.X : qa.Y; nb = horiz ? qb.X : qb.Y;
+                    }
                     if (Math.Abs(na - pa) < 1e-4 && Math.Abs(nb - pb) < 1e-4) continue;
                     d.SetDatumExtentType(DatumEnds.End0, v, DatumExtentType.ViewSpecific);
                     d.SetDatumExtentType(DatumEnds.End1, v, DatumExtentType.ViewSpecific);
@@ -54,6 +102,7 @@ namespace MglBb.RevitSide
                 }
                 catch { }
             }
+            LevelHeadR.Remove(v.Id.Value);
             return n;
         }
 

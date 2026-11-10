@@ -86,19 +86,9 @@ namespace MglBb.RevitSide
                 }
                 return rows;
             };
-            // Баруун талын саад: түвшний толгой, позицын шошго (дараа нь тавигдана: баруун нүүрээс ≈ 30 мм хүртэл).
+            // Хэмжээс баганад ОЙР: позицын шошгоны (баруун нүүрээс ≈ 26 мм хүртэл) яг цаана; түвшний толгойг хэмжээсийн цаана гаргана
+            // (хэрэглэгч 2026-11-11: «дэлгээс дээр хэмжээ хэт хол байна» — өмнө нь хэмжээс түвшний толгойн цаана 70–85 мм-т байв).
             double clear = right + Math.Max(0, ms.ElevDimRightClearPaperMm) * paper;
-            try
-            {
-                foreach (Level lv in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Level)).Cast<Level>())
-                {
-                    BoundingBoxXYZ bb = lv.get_BoundingBox(view);
-                    if (bb == null) continue;
-                    f.Extent(bb, out XYZ a, out XYZ b);
-                    if (b.X > right && b.X - right < 90 * paper) clear = Math.Max(clear, b.X);
-                }
-            }
-            catch { }
             double pitch = Math.Max(4, ms.DimPitchPaperMm) * paper;
             int moved = 0, dropped = 0;
             Action<DimRow, double> moveTo = (x, target) =>
@@ -134,6 +124,13 @@ namespace MglBb.RevitSide
             for (int i = 0; i < spanRows.Count; i++)
                 foreach (DimRow x in spanRows[i])
                     moveTo(x, spanLeft ? baseL - i * pitch : clear + 4 * paper + (lapRows.Count + i) * pitch);
+            int rightRows = lapRows.Count + (spanLeft ? 0 : spanRows.Count);
+            if (rightRows > 0)
+            {
+                // BbDatums нь харагдацын баруун чиглэл дэх ҮНЭМЛЭХҮЙ координат (p · RightDirection) авна — хүрээний (f) локал r биш.
+                double headLocal = clear + 4 * paper + (rightRows - 1) * pitch + 8 * paper;
+                try { BbDatums.SetLevelHeads(doc, view, f.World(headLocal, 0, 0).DotProduct(view.RightDirection)); } catch { }
+            }
             if (moved + dropped > 0) doc.Regenerate();
             Note(rep, mark, view, movedMra, moved, dropped);
         }
