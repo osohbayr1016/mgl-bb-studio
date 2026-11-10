@@ -37,6 +37,18 @@ namespace MglBb.RevitSide
             foreach (RfElevTagPlan p in r.Plan.Tags) widths[p.BarId] = p.Width;
             var mraTags = new HashSet<long>(new FilteredElementCollector(c.Doc, c.View.Id).OfClass(typeof(MultiReferenceAnnotation)).Cast<MultiReferenceAnnotation>().Select(m => m.TagId.Value));
 
+            // Харагдацын crop-ын тэнхлэгийн дагуух муж (view координат) — олон хэсэгт дамжих арматурын шошгоны зураас өөр хэсэг рүү (crop-оос гадна)
+            // заагаад дамнурууг налуугаар туулж байв (бие даасан хяналт 2026-11-10, ДН-4 Copy 1/2).
+            double cropLo = double.MinValue, cropHi = double.MaxValue;
+            try
+            {
+                BoundingBoxXYZ cb = c.View.CropBox;
+                Transform ct = cb.Transform ?? Transform.Identity;
+                double xa = c.Frame.ToView(RfConv.V(ct.OfPoint(cb.Min))).X, xb = c.Frame.ToView(RfConv.V(ct.OfPoint(cb.Max))).X;
+                cropLo = Math.Min(xa, xb) + ft(6); cropHi = Math.Max(xa, xb) - ft(6);
+                if (cropHi <= cropLo) { cropLo = double.MinValue; cropHi = double.MaxValue; }
+            }
+            catch { }
             var moves = new List<Move>();
             foreach (IndependentTag t in r.Created.Select(id => c.Doc.GetElement(id)).OfType<IndependentTag>())
             {
@@ -55,6 +67,10 @@ namespace MglBb.RevitSide
                     mv.Lo = Math.Min(a.X, b.X); mv.Hi = Math.Max(a.X, b.X);
                     if (end.X > mv.Lo && end.X < mv.Hi && Math.Abs(end.Y - (a.Y + b.Y) / 2) < ft(8)) mv.End = new RfV2(end.X, (a.Y + b.Y) / 2);
                 }
+                // Харагдацад харагдах хэсэгт л.
+                mv.Lo = Math.Max(mv.Lo, cropLo); mv.Hi = Math.Min(mv.Hi, cropHi);
+                if (mv.Lo < mv.Hi && (mv.End.X < mv.Lo || mv.End.X > mv.Hi))
+                    mv.End = new RfV2(Math.Min(Math.Max(mv.End.X, mv.Lo), mv.Hi), mv.End.Y);
                 moves.Add(mv);
             }
             if (moves.Count == 0) return 0;

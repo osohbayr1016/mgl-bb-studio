@@ -18,6 +18,7 @@ namespace MglBb.RevitSide
         private static double Mm(double mm) { return mm / 304.8; }
 
         [ThreadStatic] private static bool _reserve;
+        [ThreadStatic] private static bool _narrow;
 
         /// <summary>
         /// Эхлээд ЖИШЭЭ-1 шиг баруун талд хүснэгтийн (түүвэр) зурвастай; нэг хуудсанд багтахгүй бол буцааж БҮТЭН өргөнөөр (хуудас цөөн).
@@ -35,23 +36,26 @@ namespace MglBb.RevitSide
                 Number(doc, res, secs);
                 return res;
             }
-            using (var st = new SubTransaction(doc))
-            {
-                st.Start();
-                _reserve = true;
-                var i1 = new List<BbIssue>();
-                var n1 = new List<string>();
-                res = PlaceOnce(doc, mark, kind, elevs, secs, std, i1, n1);
-                if (res.Count <= 1)
+            foreach (bool narrow in new[] { true, false })
+                using (var st = new SubTransaction(doc))
                 {
-                    st.Commit();
-                    issues.AddRange(i1);
-                    notes.AddRange(n1);
-                    Number(doc, res, secs);
-                    return res;
+                    st.Start();
+                    _reserve = true;
+                    _narrow = narrow;
+                    var i1 = new List<BbIssue>();
+                    var n1 = new List<string>();
+                    res = PlaceOnce(doc, mark, kind, elevs, secs, std, i1, n1);
+                    _narrow = false;
+                    if (res.Count <= 1)
+                    {
+                        st.Commit();
+                        issues.AddRange(i1);
+                        notes.AddRange(n1);
+                        Number(doc, res, secs);
+                        return res;
+                    }
+                    st.RollBack();
                 }
-                st.RollBack();
-            }
             _reserve = false;
             res = PlaceOnce(doc, mark, kind, elevs, secs, std, issues, notes);
             if (res.Count > 0) notes.Add(mark + ": хүснэгтийн (түүвэр) зурвасгүйгээр бүтэн өргөнөөр байрлуулав — түүврийг зайтай хэсэгт/дараагийн хуудсанд.");
@@ -364,7 +368,10 @@ namespace MglBb.RevitSide
             else { x0 = -Mm(594); x1 = 0; y0 = 0; y1 = Mm(420); }
             // ЖИШЭЭ-1: зүүн хүрээ ≈ 20 мм, дээд ≈ 8 мм; баруун талд хүснэгтийн зурвас ≈ 200 мм (дамнуруу), доор булангийн хүснэгт.
             // Түүврийн зурвас: АРМАТУР (≈ 200) + ХЭСГИЙН ТОДОРХОЙЛОЛТ (≈ 48) зэрэгцэн — GATEWAY A СУРАЛЦ 5-1 (2026-11-09); өмнө 200 мм-т багтахгүй тусдаа хуудсанд гардаг байв.
-            double left = Mm(Math.Max(5, ss.LeftMarginMm)), right = Mm(_reserve ? (kind == BbMemberKind.Beam || kind == BbMemberKind.BeamAux ? 255 : 200) : 8);
+            // Эхний оролдлого: ЖИШЭЭ-1 5-4 шиг зөвхөн АРМАТУРЫН түүврийн зурвас (≈ 200), ХЭСГИЙН ТОДОРХОЙЛОЛТ чөлөөт буланд (зүүн доор); багтахгүй бол
+            // GATEWAY A шиг 255 (хоёулаа зэрэгцээ), дараа нь бүтэн өргөн.
+            double strip = kind == BbMemberKind.Beam || kind == BbMemberKind.BeamAux ? (_narrow ? 200 : 255) : 200;
+            double left = Mm(Math.Max(5, ss.LeftMarginMm)), right = Mm(_reserve ? strip : 8);
             var sh = new Page { Sheet = s, X0 = x0 + left, X1 = x1 - right, XF0 = x0 + left, XF1 = x1 - Mm(8), Y0 = y0 + Mm(12), Top = y1 - Mm(8) };
             sh.Y = sh.Top;
             sh.X = sh.X0;
