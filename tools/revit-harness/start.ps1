@@ -45,6 +45,9 @@ $watch = Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -PassThru 
   '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $here 'dialog-watch.ps1') + '"'),
   '-RevitPid', $revit.Id, '-Log', ('"' + (Join-Path $Run 'dialogs.log') + '"'), '-Stop', ('"' + $stop + '"'))
 Set-Content -Path (Join-Path $Run 'pids.txt') -Value "$($revit.Id) $($watch.Id)"
+# Always Load watcher for EVERY Revit (single instance via mutex; exits at once if already running) - user decision 2026-11-10.
+$alw = Join-Path (Split-Path -Parent $here) 'always-load-watch.ps1'
+if (Test-Path $alw) { Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $alw + '"')) | Out-Null }
 $deadline = (Get-Date).AddMinutes(6)
 while ((Get-Date) -lt $deadline) {
   Start-Sleep -Seconds 2
