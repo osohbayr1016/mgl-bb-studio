@@ -68,6 +68,14 @@ namespace MglBb.Core
             new[] { "Хуудас ба түүвэр", "sheet.SchedRightMm", "Түүвэр: хүрээний баруун ирмэгээс (мм)" },
             new[] { "Хуудас ба түүвэр", "sheet.SchedTopMm", "Түүвэр: дээд / доод ирмэгээс (мм)" },
             new[] { "Хуудас ба түүвэр", "sheet.SchedFromBottom", "Түүвэр доороос (хүрээний хүснэгтийн дээр) эхэлнэ" },
+            new[] { "Дамнуруу — эмээлний арматур", "beamRebar.Bent", "Эмээлний (муруй) арматур, туслах дамнуруу тулсан цэг бүрт (жишээ 4Ø16; 0 = тавихгүй)" },
+            new[] { "Дамнуруу — эмээлний арматур", "beamRebar.BentAngle", "Налуу хэсгийн өнцөг (°)" },
+            new[] { "Дамнуруу — эмээлний арматур", "beamRebar.BentTop", "Дээд хэвтээ хэсгийн урт хоёр талд (мм)" },
+            new[] { "Дамнуруу — эмээлний арматур", "beamRebar.BentFlatExtra", "Доод хэвтээ = туслахын өргөн + энэ утга (мм)" },
+            new[] { "Дамнуруу — эмээлний арматур", "beamRebar.BentInset", "Огтлолд хажуу нүүрээс (мм)" },
+            new[] { "Дамнуруу — эмээлний арматур", "beamRebar.BentOnSoffit", "Доод хэвтээ туслахын ёроолд, дээд хэвтээ дээд арматурын доор шүргэнэ" },
+            new[] { "Дамнуруу — эмээлний арматур", "beamRebar.LoadPointStirrups", "Туслахын хоёр талд нэмэлт хомутын тоо" },
+            new[] { "Дамнуруу — эмээлний арматур", "beamRebar.LoadPointPitch", "Нэмэлт хомутын алхам (мм)" },
             new[] { "Хучилт", "plate.SlabScale", "Хучилтын төлөвлөгөөний масштаб" },
             new[] { "Хучилт", "plate.SlabBottomTemplate", "Доод үеийн арматурчлалын template" },
             new[] { "Хучилт", "plate.SlabTopTemplate", "Дээд үеийн арматурчлалын template" },
@@ -91,6 +99,7 @@ namespace MglBb.Core
                 case "Дамнуруу — дэлгээс": return "beam-elev";
                 case "Дамнуруу — тэмдэглэгээ": return "beam-elev";
                 case "Дамнуруу — огтлол": return "beam-sec";
+                case "Дамнуруу — эмээлний арматур": return "beam-bent";
                 case "Туслах дамнуруу": return "aux-elev";
                 case "Багана": return "column";
                 case "Хуудас ба түүвэр": return "sheet";
@@ -172,6 +181,25 @@ namespace MglBb.Core
             return Apply(std, Load(path, std).Where(r => r.Approved));
         }
 
+        /// <summary>«beamRebar.*» — арматур үүсгэх preset-ийн жишиг утга (Company preset, b = 500).</summary>
+        static BbBeamPreset _presetProbe;
+
+        /// <summary>Баталсан «beamRebar.*» дүрмийг дамнурууны preset-д давхарлана (арматур үүсгэх бүрт).</summary>
+        public static int ApplyPreset(BbBeamPreset p, IEnumerable<BbGoldenRule> rules)
+        {
+            int n = 0;
+            if (p == null || rules == null) return 0;
+            foreach (BbGoldenRule r in rules.Where(x => x.Approved && x.Key.StartsWith("beamRebar.", StringComparison.Ordinal)))
+                if (SetOn(p, r.Key.Substring("beamRebar.".Length), r.Value)) n++;
+            return n;
+        }
+
+        public static int ApplyPresetFile(BbBeamPreset p, string path)
+        {
+            if (!File.Exists(path)) return 0;
+            return ApplyPreset(p, Load(path, new BbStandard()).Where(r => r.Approved));
+        }
+
         static object Target(BbStandard std, string scope)
         {
             switch (scope)
@@ -181,6 +209,7 @@ namespace MglBb.Core
                 case "column": return std.Column;
                 case "sheet": return std.Sheet;
                 case "plate": return std.Plate;
+                case "beamRebar": return _presetProbe ?? (_presetProbe = BbBeamPreset.Company(500));
                 default: return null;
             }
         }
@@ -192,19 +221,32 @@ namespace MglBb.Core
             FieldInfo f = t?.GetType().GetField(key.Substring(dot + 1));
             if (f == null) return null;
             object v = f.GetValue(t);
+            if (v is BbBarSpec bs) return bs.Any ? bs.ToString() : "0";
             return v is double d ? d.ToString(CultureInfo.InvariantCulture) : v is bool b ? (b ? "true" : "false") : v?.ToString() ?? "";
         }
 
         public static bool Set(BbStandard std, string key, string value)
         {
             int dot = key.IndexOf('.');
+            if (dot > 0 && key.Substring(0, dot) == "beamRebar") return SetOn(BbBeamPreset.Company(500), key.Substring(dot + 1), value);   // зөвхөн хэлбэр шалгах
             object t = dot > 0 ? Target(std, key.Substring(0, dot)) : null;
-            FieldInfo f = t?.GetType().GetField(key.Substring(dot + 1));
+            return SetOn(t, dot > 0 ? key.Substring(dot + 1) : key, value);
+        }
+
+        static bool SetOn(object t, string field, string value)
+        {
+            FieldInfo f = t?.GetType().GetField(field);
             if (f == null) return false;
             value = (value ?? "").Trim();
             try
             {
-                if (f.FieldType == typeof(string)) f.SetValue(t, value);
+                if (f.FieldType == typeof(BbBarSpec))
+                {
+                    if (value == "0" || value.Length == 0) f.SetValue(t, new BbBarSpec(0, 0));
+                    else if (BbBarSpecs.TryParse(value, out BbBarSpec bs)) f.SetValue(t, bs);
+                    else return false;
+                }
+                else if (f.FieldType == typeof(string)) f.SetValue(t, value);
                 else if (f.FieldType == typeof(bool)) f.SetValue(t, value == "true" || value == "1" || value.Equals("тийм", StringComparison.OrdinalIgnoreCase));
                 else if (f.FieldType == typeof(int)) f.SetValue(t, (int)Math.Round(double.Parse(value.Replace(',', '.'), CultureInfo.InvariantCulture)));
                 else if (f.FieldType == typeof(double)) f.SetValue(t, double.Parse(value.Replace(',', '.'), CultureInfo.InvariantCulture));

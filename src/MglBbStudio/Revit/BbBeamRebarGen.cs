@@ -521,6 +521,8 @@ namespace MglBb.RevitSide
         {
             BbBeamPreset p = book.Preset(book.Row(it.Key), it.Input.B, errors, first, count, it.Input.H, Direction(it));
             if (book.UseHostCover) ApplyHostCover(it, p);
+            // Алтан дүрэм (эмээлний арматур г.м.) — хэрэглэгчийн баталсан утга хамгийн сүүлд.
+            try { BbGoldenRules.ApplyPresetFile(p, MglBb.Infra.BbStore.GoldenPath); } catch { }
             return p;
         }
 

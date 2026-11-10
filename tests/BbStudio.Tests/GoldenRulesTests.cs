@@ -29,5 +29,25 @@ namespace MglBb.Tests
             Assert.Near(15, learned.Sheet.SchedRightMm, 1e-9);
             Assert.Eq(30, learned.Beam.ElevScale);   // батлаагүй — сурсан хэвээр
         }
+
+        [Test]
+        public static void SaddleBarRuleOverridesPreset()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "mglbb-tests", "golden-bent.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            var rules = BbGoldenRules.Load(path + ".none", new BbStandard());
+            BbGoldenRule bent = rules.First(r => r.Key == "beamRebar.Bent");
+            Assert.Eq("4Ø16", bent.Value);              // компанийн анхдагч
+            bent.Approved = true; bent.Value = "6Ø18";
+            BbGoldenRule ang = rules.First(r => r.Key == "beamRebar.BentAngle");
+            ang.Approved = true; ang.Value = "60";
+            BbGoldenRules.Save(path, rules);
+            BbBeamPreset p = BbBeamPreset.Company(400);
+            Assert.Eq(2, BbGoldenRules.ApplyPresetFile(p, path));
+            Assert.Eq("6Ø18", p.Bent.ToString());
+            Assert.Near(60, p.BentAngle, 1e-9);
+            Assert.True(BbGoldenRules.Set(new BbStandard(), "beamRebar.Bent", "0"));
+            Assert.False(BbGoldenRules.Set(new BbStandard(), "beamRebar.Bent", "abc"));
+        }
     }
 }
