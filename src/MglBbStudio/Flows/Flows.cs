@@ -767,7 +767,12 @@ namespace MglBb.Generate
             {
                 bool beam = smp.Kind == BbMemberKind.Beam || smp.Kind == BbMemberKind.BeamAux;
                 HashSet<long> before = beam ? BbAnnoStore.Owned(doc, v) : null;
-                BbAnnotate.Section(doc, v, smp.Host, ms, rep, smp.Mark);
+                // Баганын огтлол: босоо хэмжээс шошгоны ЭСРЭГ талд (хэрэглэгч 2026-11-10: хэмжээс баруун доод, шошго зүүн; сонголтоор эсрэгээр).
+                bool keepSide = ms.SecRightSide;
+                bool colSide = smp.Kind == BbMemberKind.Column && !ms.SecTagLong && !string.IsNullOrEmpty(ms.SecTagSide);
+                if (colSide) ms.SecRightSide = !string.Equals(ms.SecTagSide, "right", StringComparison.OrdinalIgnoreCase);
+                try { BbAnnotate.Section(doc, v, smp.Host, ms, rep, smp.Mark); }
+                finally { ms.SecRightSide = keepSide; }
                 if (beam)
                 {
                     BbSecTagLayout.Apply(doc, v, smp.Host, ms, before, rep, smp.Mark, smp.Kind == BbMemberKind.BeamAux ? std.Beam : null);
@@ -825,10 +830,13 @@ namespace MglBb.Annotate
             var dlg = new BbDialog("MGL ББ — Стандартаар тэмдэглэх", "Дараах харагдацад компанийн стандартаар хэмжээс, арматурын шошго, хомутын MRA тавина.");
             dlg.List(views.Select(v => v.Name), Math.Min(160, 26 + 18 * views.Count));
             var optBox = FlowCommon.OptionCombo(dlg, doc, out BbOptionBook book);
+            // Хэрэглэгч (2026-11-10): үүсгэхэд нэг стандарт; засахдаа энд талыг сольж болно (зөвхөн энэ удаа, стандартыг өөрчлөхгүй).
+            var sideBox = dlg.Combo("Баганын огтлолын шошгоны тал", new[] { "Стандартаар", "Шошго зүүн талд, хэмжээс баруун талд", "Шошго баруун талд, хэмжээс зүүн талд" }, 0);
             dlg.Note("Энэ хэрэгслийн өмнө тавьсан тэмдэглэгээ солигдоно (давхардахгүй).  Гараар тавьсан хэмжээс, шошго хөндөгдөхгүй.");
             dlg.Note("Стандарт: " + src);
             if (!dlg.Show(uidoc.Application.MainWindowHandle)) return Result.Cancelled;
             std = FlowCommon.StandardFor(doc, book, optBox, out src);
+            if (sideBox.SelectedIndex > 0 && std.Column != null) std.Column.SecTagSide = sideBox.SelectedIndex == 2 ? "right" : "left";
             var rep = new BbAnnoReport();
             if (!SpareForeign(doc, views, rep)) return Result.Cancelled;
 

@@ -216,6 +216,13 @@ namespace MglBb.Core
         public bool SecAllSides = false;
         /// <summary>Босоо гинж баруун талд (дамнуруу) — баганын огтлолд зүүн талд.</summary>
         public bool SecRightSide = true;
+        /// <summary>
+        /// Баганын огтлолын цэгцтэй шошгоны тал (хэрэглэгч 2026-11-10): «left» = шошго зүүн, босоо хэмжээс баруун (үндсэн); «right» = эсрэгээр;
+        /// хоосон = хуучин (шошго зүүн, хэмжээс <see cref="SecRightSide"/>-аар).  Хэвтээ хэмжээс үргэлж доор.
+        /// </summary>
+        public string SecTagSide = "";
+        /// <summary>Ажлын арматур + хомутын шошго огтлолын өндөрт багтахгүй бол хомутын шошгыг ЭСРЭГ талд (хэмжээсийн цаана).</summary>
+        public bool SecStirrupOtherSideIfTight = true;
         public bool ElevColumnLeft = true;
         public bool SingleTagPerSet = true, MultiLeaderPerSet = true;
         /// <summary>Огтлол: multi-leader-ийн leader-үүдийг нэгтгэх (хөдөлгүүрийн «Merge leader»).</summary>
@@ -293,6 +300,7 @@ namespace MglBb.Core
                 SecScale = 25,
                 SecAtMidspan = false,
                 SecRightSide = false,
+                SecTagSide = "left",
                 // ЖИШЭЭ-1 «БАГАНА Б-5 АРМАТУРЧЛАЛ /+4.93-+21.43/»: хэсэг ≈ 17–20 м (1:50-д ≈ 380 мм), огтлол «Б-5 S1» баганаас ≈ 230 мм зай.
                 ElevMaxPartPaperMm = 380,
                 ElevCropAlongMm = 800,

@@ -63,6 +63,8 @@ namespace MglBb.Core
             // л харж эмээлний (муруй) арматур, дотор эгнээ алга болж байв (2026-11-10).
             foreach (BbMemberStandard ms in new[] { std.Beam, std.BeamAux, std.Column })
                 if (ms != null && ms.ElevFarBeyondMm < 10) ms.ElevFarBeyondMm = 10;
+            // Баганын огтлол: шошго зүүн талд, босоо хэмжээс баруун талд (хэрэглэгч 2026-11-10) — стандартад тал заагаагүй бол.
+            if (std.Column != null && string.IsNullOrEmpty(std.Column.SecTagSide)) std.Column.SecTagSide = "left";
             // Багана: дэлгээс, огтлолд арматурын шошго (IndependentTag) тавихгүй — хэмжээс ба MRA (multi-rebar tag) л (ББ инженерийн шаардлага 2026-10-21).
             // 2026-11-09: инженерийн зургаас баганын шошго СУРСАН бол (GATEWAY A — «Багана мөн суралцаад хий») сурсан утга; сураагүй бол энэ дүрэм.
             if (std.Column != null && std.EvidenceOf(BbMemberKind.Column, "BarTagType") == 0)

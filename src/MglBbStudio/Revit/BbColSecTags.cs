@@ -53,26 +53,31 @@ namespace MglBb.RevitSide
                 ctx.Rebars.TryGetValue(b.Id, out Rebar rb);
                 bars.Add(new BbColBar { Id = b.Id, R = l.X, U = l.Y, Key = KeyOf(rb, b) });
             }
-            var stirrups = new List<BbColStirrup>();
+            // Хомутын хөлийн цэг тал бүрд: тухайн талын хамгийн захын цэгүүдийн (≤ 1 мм цаас) дунд өндөр.
+            var stL = new List<BbColStirrup>();
+            var stR = new List<BbColStirrup>();
             foreach (RfBarSample s in ctx.Input.Stirrups.GroupBy(s => s.Id).Select(g => g.First()))
             {
                 if (s.Points.Count == 0) continue;
                 List<XYZ> pts = s.Points.Select(p => loc(X(p))).ToList();
-                double minR = pts.Min(p => p.X), u0 = pts.Min(p => p.Y), u1 = pts.Max(p => p.Y);
-                // Зүүн хөл: хамгийн зүүн цэгүүдийн (≤ 1 мм цаас) дундаж өндөр; хомут нарийн (C-хомут) бол дунд цэг.
+                double minR = pts.Min(p => p.X), maxR = pts.Max(p => p.X), u0 = pts.Min(p => p.Y), u1 = pts.Max(p => p.Y);
                 var left = pts.Where(p => p.X <= minR + paper).ToList();
-                double u = left.Count > 0 ? (left.Min(p => p.Y) + left.Max(p => p.Y)) / 2 : (u0 + u1) / 2;
-                stirrups.Add(new BbColStirrup { Id = s.Id, R = minR, U = u });
+                var rgt = pts.Where(p => p.X >= maxR - paper).ToList();
+                stL.Add(new BbColStirrup { Id = s.Id, R = minR, U = left.Count > 0 ? (left.Min(p => p.Y) + left.Max(p => p.Y)) / 2 : (u0 + u1) / 2 });
+                stR.Add(new BbColStirrup { Id = s.Id, R = maxR, U = rgt.Count > 0 ? (rgt.Min(p => p.Y) + rgt.Max(p => p.Y)) / 2 : (u0 + u1) / 2 });
             }
-            List<BbColTag> plan = BbColTagLayout.Plan(bars, stirrups, paper);
 
             BoundingBoxXYZ hb = host.get_BoundingBox(null);
             if (hb == null) return 0;
             f.Extent(hb, out XYZ ha, out XYZ hz);
-            double r0 = ha.X;
-            if (BbBeamRebarGen.SolidExtent(host, f, out XYZ sa, out XYZ _)) r0 = sa.X;
+            double r0 = ha.X, r1 = hz.X;
+            if (BbBeamRebarGen.SolidExtent(host, f, out XYZ sa, out XYZ sz)) { r0 = sa.X; r1 = sz.X; }
+            bool right = string.Equals(ms.SecTagSide, "right", StringComparison.OrdinalIgnoreCase);
+            // «Багтах» = шошгоны багана огтлолын доод нүүрээс (доорх хэвтээ хэмжээс рүү) 3 мм-ээс илүү буухгүй.
+            List<BbColTag> plan = BbColTagLayout.PlanSides(bars, right ? stR : stL, right ? stL : stR, paper, right,
+                ms.SecStirrupOtherSideIfTight, ha.Y - 3 * paper);
             // Зүүн талын хэмжээсүүдийн (350 | 620 …) цаана — шошго хэмжээстэй давхцдаг байв (v10, 2026-11-09).
-            double dimLeft = r0;
+            double dimLeft = r0, dimRight = r1;
             try
             {
                 foreach (Dimension d in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Dimension)).Cast<Dimension>())
@@ -80,11 +85,13 @@ namespace MglBb.RevitSide
                     BoundingBoxXYZ db = d.get_BoundingBox(view);
                     if (db == null) continue;
                     f.Extent(db, out XYZ da, out XYZ dz);
-                    if (dz.X <= r0 + paper && dz.Y >= ha.Y - 5 * paper && da.Y <= hz.Y + 5 * paper && r0 - da.X < 60 * paper) dimLeft = Math.Min(dimLeft, da.X);
+                    bool beside = dz.Y >= ha.Y - 5 * paper && da.Y <= hz.Y + 5 * paper;
+                    if (beside && dz.X <= r0 + paper && r0 - da.X < 60 * paper) dimLeft = Math.Min(dimLeft, da.X);
+                    if (beside && da.X >= r1 - paper && dz.X - r1 < 60 * paper) dimRight = Math.Max(dimRight, dz.X);
                 }
             }
             catch { }
-            double edge = dimLeft - 2.5 * paper;   // шошгоны баруун ирмэг
+            double edgeL = dimLeft - 2.5 * paper, edgeR = dimRight + 2.5 * paper;   // шошгоны дотор ирмэг
 
             ElementId mainType = BbAnnotate.TagTypeId(doc, ms.BarTagType, rep, mark);
             ElementId stType = BbAnnotate.TagTypeId(doc, string.IsNullOrEmpty(ms.StirrupTagType) ? ms.BarTagType : ms.StirrupTagType, rep, mark);
@@ -128,7 +135,7 @@ namespace MglBb.RevitSide
                     try
                     {
                         tag.LeaderEndCondition = LeaderEndCondition.Free;
-                        tag.TagHeadPosition = f.World(edge - 10 * paper, t.HeadU, 0);
+                        tag.TagHeadPosition = f.World(t.Right ? edgeR + 10 * paper : edgeL - 10 * paper, t.HeadU, 0);
                     }
                     catch { }
                     created.Add(new KeyValuePair<IndependentTag, BbColTag>(tag, t));
@@ -137,6 +144,7 @@ namespace MglBb.RevitSide
                 foreach (var kv in created) { try { kv.Key.HasLeader = false; } catch { } }
                 doc.Regenerate();
                 var rightOff = new Dictionary<long, double>();
+                var leftOff = new Dictionary<long, double>();
                 foreach (var kv in created)
                 {
                     try
@@ -145,6 +153,7 @@ namespace MglBb.RevitSide
                         if (tb == null) continue;
                         f.Extent(tb, out XYZ ta, out XYZ tz);
                         rightOff[kv.Key.Id.Value] = tz.X - loc(kv.Key.TagHeadPosition).X;
+                        leftOff[kv.Key.Id.Value] = ta.X - loc(kv.Key.TagHeadPosition).X;
                     }
                     catch { }
                 }
@@ -155,8 +164,10 @@ namespace MglBb.RevitSide
                     try
                     {
                         XYZ hd = loc(tag.TagHeadPosition);
-                        double off = rightOff.TryGetValue(tag.Id.Value, out double o) ? o : 6 * paper;
-                        tag.TagHeadPosition = f.World(edge - off, t.HeadU, hd.Z);
+                        double headR = t.Right
+                            ? edgeR - (leftOff.TryGetValue(tag.Id.Value, out double ol) ? ol : -6 * paper)
+                            : edgeL - (rightOff.TryGetValue(tag.Id.Value, out double o) ? o : 6 * paper);
+                        tag.TagHeadPosition = f.World(headR, t.HeadU, hd.Z);
                         tag.HasLeader = true;
                         tag.LeaderEndCondition = LeaderEndCondition.Free;
                         foreach (Reference rf in tag.GetTaggedReferences())

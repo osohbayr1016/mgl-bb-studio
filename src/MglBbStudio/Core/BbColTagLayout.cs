@@ -29,6 +29,8 @@ namespace MglBb.Core
     public sealed class BbColTag
     {
         public bool Stirrup;
+        /// <summary>Шошго баруун талд (хөлийн хугарал ширхгийн баруун талд).</summary>
+        public bool Right;
         public double HeadU;
         public readonly List<BbColTagLeader> Leaders = new List<BbColTagLeader>();
     }
@@ -41,9 +43,10 @@ namespace MglBb.Core
     /// </summary>
     public static class BbColTagLayout
     {
-        public static List<BbColTag> Plan(IList<BbColBar> bars, IList<BbColStirrup> stirrups, double paper, double pitchPaperMm = 5.5)
+        public static List<BbColTag> Plan(IList<BbColBar> bars, IList<BbColStirrup> stirrups, double paper, double pitchPaperMm = 5.5, bool right = false)
         {
             var tags = new List<BbColTag>();
+            double el = (right ? 1.7 : -1.7) * paper;   // хугарал: ширхгээс шошгоны тал руу
             if (bars.Count > 0)
             {
                 double rowTol = 6 * paper;   // ≈ 150 мм (1:25) — нэг эгнээ
@@ -58,25 +61,40 @@ namespace MglBb.Core
                 {
                     double u = rows[i].Average(x => x.U);
                     double off = rows.Count == 1 ? 4.2 : i == 0 ? 4.2 : i == rows.Count - 1 ? -4.2 : 3;
-                    foreach (var g in rows[i].GroupBy(b => b.Key ?? "", StringComparer.Ordinal).OrderBy(g => g.Min(b => b.R)))
+                    foreach (var g in rows[i].GroupBy(b => b.Key ?? "", StringComparer.Ordinal).OrderBy(g => right ? -g.Max(b => b.R) : g.Min(b => b.R)))
                     {
-                        var t = new BbColTag { HeadU = u + off * paper };
+                        var t = new BbColTag { HeadU = u + off * paper, Right = right };
                         foreach (BbColBar b in g.OrderBy(b => b.R))
-                            t.Leaders.Add(new BbColTagLeader { Id = b.Id, EndR = b.R, EndU = b.U, ElbowR = b.R - 1.7 * paper });
+                            t.Leaders.Add(new BbColTagLeader { Id = b.Id, EndR = b.R, EndU = b.U, ElbowR = b.R + el });
                         tags.Add(t);
                     }
                 }
             }
             foreach (BbColStirrup s in stirrups)
             {
-                var t = new BbColTag { Stirrup = true, HeadU = s.U };
-                t.Leaders.Add(new BbColTagLeader { Id = s.Id, EndR = s.R, EndU = s.U, ElbowR = s.R - 1.7 * paper });
+                var t = new BbColTag { Stirrup = true, HeadU = s.U, Right = right };
+                t.Leaders.Add(new BbColTagLeader { Id = s.Id, EndR = s.R, EndU = s.U, ElbowR = s.R + el });
                 tags.Add(t);
             }
             // Давхцалгүй: дээрээс доош алхамаар (дээд эгнээ хэвээр, доошлуулна).
             double[] hu = BbTagRoles.Separate(tags.Select(t => t.HeadU).ToList(), pitchPaperMm * paper);
             for (int i = 0; i < tags.Count; i++) tags[i].HeadU = hu[i];
             return tags;
+        }
+
+        /// <summary>
+        /// Талын дүрэм (хэрэглэгч 2026-11-10): бүх шошго <paramref name="right"/> талд; ажлын арматур + хомутын шошго багтахгүй
+        /// (хамгийн доод шошго <paramref name="uMin"/>-аас доош) бөгөөд <paramref name="overflow"/> бол хомутын шошго ЭСРЭГ талд.
+        /// <paramref name="stirrupsSame"/> / <paramref name="stirrupsOther"/> = хомутын хөлийн цэг тухайн талын хөл дээр.
+        /// </summary>
+        public static List<BbColTag> PlanSides(IList<BbColBar> bars, IList<BbColStirrup> stirrupsSame, IList<BbColStirrup> stirrupsOther,
+            double paper, bool right, bool overflow, double uMin, double pitchPaperMm = 5.5)
+        {
+            List<BbColTag> all = Plan(bars, stirrupsSame, paper, pitchPaperMm, right);
+            if (!overflow || stirrupsSame.Count == 0 || bars.Count == 0 || all.Min(t => t.HeadU) >= uMin) return all;
+            List<BbColTag> res = Plan(bars, new List<BbColStirrup>(), paper, pitchPaperMm, right);
+            res.AddRange(Plan(new List<BbColBar>(), stirrupsOther, paper, pitchPaperMm, !right));
+            return res;
         }
     }
 }
