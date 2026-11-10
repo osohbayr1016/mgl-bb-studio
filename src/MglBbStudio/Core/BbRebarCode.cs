@@ -165,8 +165,17 @@ namespace MglBb.Core
         /// <summary><paramref name="w"/> өргөнд <paramref name="n"/> ширхэг Ø<paramref name="d"/> нэг эгнээнд багтах уу.</summary>
         public static bool Fits(int n, int d, double w, bool top)
         {
-            return n <= 1 || n * d + (n - 1) * MinClear(d, top) <= w + 1e-6;
+            return n <= 1 || n * d + (n - 1) * MinClearInLayer(d, top) <= w + 1e-6;
         }
+
+        /// <summary>
+        /// АЛТАН ДҮРЭМ (хэрэглэгч 2026-11-10, бүх бүтээцэд): нэг үеийн саваануудын захын ирмэг хооронд ≥ 50 мм, хамгийн хол тэнхлэг хооронд ≤ 200 мм.
+        /// Нормоос (СП 63 10.3.5: d, 25 / 30 мм; EN 1992 8.2: d, dg+5, 20 мм; ACI 318 25.2: 25–38 мм) хатуу — бетон чигжих, вибратор оруулах зай.
+        /// Үе хоорондын босоо зай нормоор (<see cref="MinClear"/>) хэвээр.
+        /// </summary>
+        public const double GoldenMinClear = 50, GoldenMaxAxis = 200;
+
+        public static double MinClearInLayer(int d, bool top) { return Math.Max(MinClear(d, top), GoldenMinClear); }
 
         /// <summary>
         /// Шаардлагатай As (мм²)-д хамгийн бага талбайтай нэг эгнээний сонголт (LIRA-ийн санал): n ≥ <paramref name="minN"/>,

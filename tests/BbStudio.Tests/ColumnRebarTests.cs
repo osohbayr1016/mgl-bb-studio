@@ -51,7 +51,7 @@ namespace MglBb.Tests
             BbColumnRebar r = BbColumnRebarPlan.Plan(c, new BbColumnPreset { Nb = 3, Nh = 3, D = 20 });
             Assert.Near(3259, r.BarZ1, 1e-9);
             Assert.Near(270, r.TopHook, 1e-9);   // lan (албом 41d) 820 − шулуун (600 − 41) 559 = 261 → 270
-            Assert.Eq(8, r.Bars.Count);
+            Assert.Eq(12, r.Bars.Count);   // алтан дүрэм: 3×3 → 4×4 (тэнхлэг хоорондын зай ≤ 200)
 
             c.ContinuesAbove = true;
             c.AboveB = 400;
@@ -188,8 +188,8 @@ namespace MglBb.Tests
             var c = new BbColumnInput { B = 1200, H = 600, Height = 3600, Joint = 600, ContinuesAbove = true };
             BbColumnRebar r = BbColumnRebarPlan.Plan(c, new BbColumnPreset { Nb = 2, Nh = 2, D = 25 });
             double maxX = r.Bars.Select(b => b.X).Distinct().OrderBy(x => x).Zip(r.Bars.Select(b => b.X).Distinct().OrderBy(x => x).Skip(1), (a, b) => b - a).Max();
-            Assert.True(maxX <= 400 + 1e-6, "алхам " + maxX);
-            Assert.True(r.Warnings.Any(w => w.Contains("> 400")));
+            Assert.True(maxX <= 200 + 1e-6, "алхам " + maxX + " (алтан дүрэм ≤ 200)");
+            Assert.True(r.Warnings.Any(w => w.Contains("> 200")));
         }
 
         [Test]

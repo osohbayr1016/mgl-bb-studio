@@ -42,12 +42,11 @@ namespace MglBb.Tests
         [Test]
         public static void PickBarsFindsSmallestAreaThatFits()
         {
-            // 300 өргөн, хамгаалах 25 + хомут 8 → w = 234; As = 900: 8Ø12 багтахгүй, 6Ø14 = 923.6 хамгийн бага.
+            // 300 өргөн, хамгаалах 25 + хомут 8 → w = 234; As = 900.  Алтан дүрэм (цэвэр зай ≥ 50): 6Ø14 багтахгүй, 3Ø20 = 942 хамгийн бага.
             BbBarSpec s = BbRebarCode.PickBars(900, 234, false);
-            Assert.Eq(6, s.N);
-            Assert.Eq(14, s.D);
-            Assert.Eq("6Ø14", s.ToString());
-            Assert.True(BbRebarCode.Fits(6, 14, 234, true), "6·14 + 5·30 = 234 яг багтана");
+            Assert.Eq("3Ø20", s.ToString());
+            Assert.False(BbRebarCode.Fits(6, 14, 234, true), "6·14 + 5·50 > 234");
+            Assert.True(BbRebarCode.Fits(3, 20, 234, false), "3·20 + 2·50 = 160 ≤ 234");
             Assert.False(BbRebarCode.PickBars(5000, 100, false).Any);
         }
 
@@ -91,7 +90,8 @@ namespace MglBb.Tests
             Assert.Near(5955, bot[1].X0, 1e-6);
             Assert.Near(31 + 8, bot[0].Z, 1e-9);
             Assert.Near(600 - 31 - 8, top[0].Z, 1e-9);
-            Assert.Eq(0, r.Warnings.Count, string.Join("; ", r.Warnings));
+            // Алтан дүрэм: 2Ø16 (w = 238) → 3Ø16 — зөвхөн тэр анхааруулга.
+            Assert.True(r.Warnings.All(w => w.Contains("алтан дүрэм")), string.Join("; ", r.Warnings));
         }
 
         [Test]
@@ -119,13 +119,12 @@ namespace MglBb.Tests
             p.AddTopBySupport = new BbBarSpec?[] { null, new BbBarSpec(2, 20), null };   // LIRA: дунд тулгуур дээр их
             BbBeamRebar r = BbBeamRebarPlan.Plan(TwoSpans(), p);
 
-            // 2Ø16 + 2Ø20 нэг эгнээнд (w = 238): үндсэн булангуудад, нэмэлт завсарт.
+            // Алтан дүрэм (2026-11-10): w = 238-д 2Ø16-ийн тэнхлэг хоорондын зай > 200 → 3Ø16; завсарт цэвэр зай < 50 тул нэмэлт 2-р эгнээнд.
             BbBarRun main = r.Bars.First(b => b.Role == BbRunRole.Top);
-            Assert.Eq(2, main.N);
+            Assert.Eq(3, main.N);
             List<BbBarRun> add = r.Bars.Where(b => b.Role == BbRunRole.AddTop).OrderBy(b => b.X0).ToList();
             Assert.Eq(3, add.Count);
-            Assert.True(add.All(b => b.Layer == 1));
-            Assert.True(add.All(b => b.Y.All(y => y > main.Y.Min() && y < main.Y.Max())));
+            Assert.True(add.All(b => b.Layer == 2));
 
             // Захын тулгуур: 25 + d/2 (хөлтэй) … 400 + ¼·5800; дунд: нүүрээс ⅓·5800.
             Assert.Near(25 + 8, add[0].X0, 1e-6);
@@ -153,10 +152,9 @@ namespace MglBb.Tests
             double[] y1 = r.Bars.First(b => b.Role == BbRunRole.Bottom).Y;
             Assert.Eq(y0.Length, y1.Length);
             for (int i = 0; i < y0.Length; i++) Assert.Near(y0[i], y1[i], 1e-6);
+            // Алтан дүрэм: завсарт цэвэр зай < 50 мм тул нэмэлт 2-р эгнээнд — үндсэний байрлал хэвээр.
             BbBarRun add = r.Bars.First(b => b.Role == BbRunRole.AddBottom);
-            Assert.Eq(1, add.Layer);
-            Assert.Near((y0[0] + y0[1]) / 2, add.Y.Min(), 1e-6);
-            Assert.Near((y0[1] + y0[2]) / 2, add.Y.Max(), 1e-6);
+            Assert.Eq(2, add.Layer);
         }
 
         [Test]

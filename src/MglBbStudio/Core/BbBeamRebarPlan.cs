@@ -765,11 +765,19 @@ namespace MglBb.Core
             if (!BbRebarCode.Fits(main.N, main.D, w, top)) r.Warnings.Add(side + " " + main + " нэг эгнээнд багтахгүй.");
             else if (r.MaxPerLayer > 0 && main.N > r.MaxPerLayer)
                 r.Warnings.Add(side + " " + main + ": батлагдсан дүрмээр нэг үед " + r.MaxPerLayer + " — илүү " + (main.N - r.MaxPerLayer) + " ширхгийг нэмэлт (2-р үе) болгон бичнэ үү.");
+            // Алтан дүрэм: тэнхлэг хоорондын зай ≤ 200 мм — их бол ширхгийг нэмнэ (арматур нэмэгдэнэ, багасахгүй).
+            int nMain = main.N;
+            while (nMain >= 2 && (w - main.D) / (nMain - 1) > BbRebarCode.GoldenMaxAxis + 1e-6) nMain++;
+            if (nMain != main.N)
+            {
+                r.Warnings.Add(side + " " + main + ": тэнхлэг хоорондын зай > " + BbRebarCode.GoldenMaxAxis + " мм (алтан дүрэм) — " + nMain + "Ø" + main.D + " болгов.");
+                main = new BbBarSpec(nMain, main.D);
+            }
             // Үндсэн арматур нэмэлтээс үл хамааран өөрийн жигд байрлалтай (хэрэглэгч: нэмэлт доод үндсэний дунд орж эвдэж байсан).
             row.Main = Spread(main.N, w, c, main.D);
             if (nAdd == 0) return row;
             // Нэмэлт нь үндсэний завсруудад (голын завсраас эхлэн тэгш хуваарилж, завсар дотроо жигд) — цэвэр зай хүрэлцвэл; үгүй бол 2-р эгнээ.
-            double[] inGaps = forceSecond ? null : AddInGaps(row.Main, nAdd, main.D, dAdd, BbRebarCode.MinClear(Math.Max(main.D, dAdd), top));
+            double[] inGaps = forceSecond ? null : AddInGaps(row.Main, nAdd, main.D, dAdd, BbRebarCode.MinClearInLayer(Math.Max(main.D, dAdd), top));
             if (inGaps != null)
             {
                 row.Add = MiddleFirst(inGaps);

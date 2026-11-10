@@ -205,16 +205,18 @@ namespace MglBb.Core
             int nb0 = nb, nh0 = nh;
             if (p.EnforceCode)
             {
-                while ((c.B - 2 * cc) / (nb - 1) > 400 + 1e-6) nb++;
-                while ((c.H - 2 * cc) / (nh - 1) > 400 + 1e-6) nh++;
-                if (nb != nb0 || nh != nh0) r.Warnings.Add("Ажлын арматурын алхам > 400 — " + nb0 + "×" + nh0 + " → " + nb + "×" + nh + " болгов.");
+                // Алтан дүрэм (хэрэглэгч 2026-11-10): тэнхлэг хоорондын зай ≤ 200 мм (нормын 400-гаас хатуу; EN 1998 DCM-ийн 200-тай ижил).
+                double maxAxis = BbRebarCode.GoldenMaxAxis;
+                while ((c.B - 2 * cc) / (nb - 1) > maxAxis + 1e-6) nb++;
+                while ((c.H - 2 * cc) / (nh - 1) > maxAxis + 1e-6) nh++;
+                if (nb != nb0 || nh != nh0) r.Warnings.Add("Ажлын арматурын алхам > " + maxAxis + " (алтан дүрэм) — " + nb0 + "×" + nh0 + " → " + nb + "×" + nh + " болгов.");
             }
             if (cc < p.Cover + td + p.D / 2.0 - 1e-6) r.Warnings.Add("Саваа хомутын гадна гарна (нүүрээс " + cc + ").");
             double x0 = cc, x1 = c.B - cc, y0 = cc, y1 = c.H - cc;
             double clearX = (x1 - x0) / (nb - 1) - p.D, clearY = (y1 - y0) / (nh - 1) - p.D;
-            double minClear = BbRebarCode.MinClear(p.D, false);
+            double minClear = BbRebarCode.MinClearInLayer(p.D, false);
             if (clearX < minClear - 1e-6 || clearY < minClear - 1e-6) r.Warnings.Add(nb + "×" + nh + "Ø" + p.D + " багтахгүй (цэвэр зай < " + minClear + ").");
-            if (Math.Max(clearX, clearY) + p.D > 400 + 1e-6) r.Warnings.Add("Ажлын арматурын алхам 400-аас их (≤ 400).");
+            if (Math.Max(clearX, clearY) + p.D > BbRebarCode.GoldenMaxAxis + 1e-6) r.Warnings.Add("Ажлын арматурын алхам " + BbRebarCode.GoldenMaxAxis + "-аас их (алтан дүрэм ≤ " + BbRebarCode.GoldenMaxAxis + ").");
 
             // Периметрийн дарааллаар (бүлэг ээлжлэх): доод тал зүүнээс баруун, баруун тал дээш, дээд тал баруунаас зүүн, зүүн тал доош.
             var ring = new List<double[]>();

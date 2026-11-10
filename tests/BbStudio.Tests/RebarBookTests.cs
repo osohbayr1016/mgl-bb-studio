@@ -104,9 +104,10 @@ namespace MglBb.Tests
             Assert.False(m.ContainsKey("ДН-9"));
             Assert.Eq(1, errors.Count);
             // b600, хамгаалах 32 + Ø8 → w = 520; As 3100: хязгааргүй бол 10Ø20 (хамгийн бага талбай), ≤ 6 ширхэг бол 4Ø32 (3217).
-            Assert.Eq("10Ø20", BbRebarBook.Suggest(3100, 520, true));
+            // Алтан дүрэм (цэвэр зай ≥ 50): 10Ø20 багтахгүй — хамгийн бага талбай 4Ø32 (3217).
+            Assert.Eq("4Ø32", BbRebarBook.Suggest(3100, 520, true));
             Assert.Eq("4Ø32", BbRebarBook.Suggest(3100, 520, true, 6));
-            Assert.Eq("10Ø20", BbRebarBook.Suggest(3100, 520, true, 2), "хязгаарт багтахгүй → хязгааргүй");
+            Assert.Eq("4Ø32", BbRebarBook.Suggest(3100, 520, true, 2), "хязгаарт багтахгүй → хязгааргүй");
             Assert.Eq("", BbRebarBook.Suggest(0, 520, true));
         }
     }
