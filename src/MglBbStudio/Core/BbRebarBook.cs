@@ -160,6 +160,8 @@ namespace MglBb.Core
 
         /// <summary>Элементийн «Rebar Cover» параметрийг хамгаалах үе болгон ашиглах (тодорхойгүй бол preset-ийнх).</summary>
         public bool UseHostCover = true;
+        /// <summary>C хомутын дэгээний өнцөг (135 / 90 / 180) — дамнурууны цонхны «Систем ба материал» хэсэгт хэрэглэгч сонгоно.</summary>
+        public int TieHookDeg = 135;
 
         /// <summary>Загварын гар арматураас сурсан хэв маяг (компанийн горимд анхдагчийг солино; дэвтэрт хадгалагдана — солисны дараа ч хэвээр).</summary>
         public BbRebarStyle Style;
@@ -173,6 +175,7 @@ namespace MglBb.Core
             if (LearnStyle && Style != null) Style.Apply(p, b, h, dirDeg);
             p.Concrete = Concrete;
             p.Steel = Steel;
+            p.TieHookDeg = TieHookDeg == 90 || TieHookDeg == 180 ? TieHookDeg : 135;
             p.Exposure = Exposure;
             if (row == null) return p;
             Apply(row.Top, v => p.Top = v, "Тулгуурын дээд", row, errors);
@@ -228,7 +231,7 @@ namespace MglBb.Core
             return new Dictionary<string, object>
             {
                 { "company", Company }, { "concrete", Concrete }, { "steel", Steel.ToString() }, { "exposure", Exposure.ToString() },
-                { "replace", ReplaceForeign }, { "hostCover", UseHostCover }, { "learn", LearnStyle }, { "style", Style?.ToJson() }, { "colStyle", ColStyle?.ToJson() }, { "rows", Rows.Select(r => (object)r.ToJson()).ToList() },
+                { "replace", ReplaceForeign }, { "hostCover", UseHostCover }, { "tieHook", (double)TieHookDeg }, { "learn", LearnStyle }, { "style", Style?.ToJson() }, { "colStyle", ColStyle?.ToJson() }, { "rows", Rows.Select(r => (object)r.ToJson()).ToList() },
                 { "cols", Cols.Select(r => (object)r.ToJson()).ToList() },
             };
         }
@@ -238,7 +241,7 @@ namespace MglBb.Core
             var b = new BbRebarBook
             {
                 Company = BbJson.Bool(o, "company", true), Concrete = BbJson.Str(o, "concrete", "B25"), ReplaceForeign = BbJson.Bool(o, "replace", false),
-                UseHostCover = BbJson.Bool(o, "hostCover", true), LearnStyle = BbJson.Bool(o, "learn", true),
+                UseHostCover = BbJson.Bool(o, "hostCover", true), TieHookDeg = (int)BbJson.Num(o, "tieHook", 135), LearnStyle = BbJson.Bool(o, "learn", true),
             };
             BbSteel st;
             if (Enum.TryParse(BbJson.Str(o, "steel", "A500"), out st)) b.Steel = st;

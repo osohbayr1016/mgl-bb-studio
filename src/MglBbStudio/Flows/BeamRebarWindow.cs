@@ -184,6 +184,16 @@ namespace MglBb.BeamRebar
                 ToolTip = "Тэмдэглээгүй бол гараар арматурласан дамнурууг алгасна.  Plugin-ий өмнө үүсгэсэн арматур үргэлж шинээр солигдоно.",
             };
             opts.Children.Add(_replace);
+            opts.Children.Add(Label("  C хомутын дэгээ:"));
+            var tieHook = new ComboBox
+            {
+                Width = 70, Margin = new Thickness(4, 2, 0, 2), VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "Бөөрний арматурыг барих C хомутын дэгээний өнцөг.  135° — нормын анхдагч; өндөр барилгад өөр шийдэл байж болно.  «Алтан дүрэм»-д баталсан бол тэр нь давуу.",
+            };
+            foreach (string s in new[] { "135°", "90°", "180°" }) tieHook.Items.Add(s);
+            tieHook.SelectedItem = (book.TieHookDeg == 90 ? 90 : book.TieHookDeg == 180 ? 180 : 135) + "°";
+            tieHook.SelectionChanged += (s, e) => { _book.TieHookDeg = int.Parse(((string)tieHook.SelectedItem).TrimEnd('°')); Preview(); };
+            opts.Children.Add(tieHook);
             root.Children.Add(BbTheme.Card("Систем ба материал", opts, Dock.Top));
 
             if (book.Style != null && !book.Style.Empty)
