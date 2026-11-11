@@ -169,6 +169,15 @@ def bb_view_image(view_id: int | None = None, sheet_number: str | None = None, v
 
 
 @mcp.tool()
+def bb_set_mark(member: str, mark: str, overwrite: bool = False) -> dict[str, Any]:
+    """Give a beam (all elements of its chain) or column a Mark, e.g. member="#35176395", mark="ДН-1 Test".
+
+    Unmarked members get sheets named «Unnamed» and no schedules. Existing marks are only replaced with overwrite=true - ask the engineer first.
+    """
+    return _call("bb_set_mark", {"member": member, "mark": mark, "overwrite": overwrite})
+
+
+@mcp.tool()
 def bb_issues(open_only: bool = True, limit: int = 100) -> dict[str, Any]:
     """Rows of the project's «Асуудал – Шийдэл» Excel (what BB Studio could not do and its proposal)."""
     return _call("bb_issues", {"open_only": open_only, "limit": limit})

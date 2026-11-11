@@ -50,8 +50,50 @@ namespace MglBb.Ai
                 case "bb_rebar_fill": return RebarFill(doc, a);
                 case "bb_rebar_generate": return RebarGenerate(doc, a);
                 case "bb_drawings_generate": return Drawings(doc, a);
+                case "bb_set_mark": return SetMark(doc, a);
                 default: return BbAiHttp.Error("Үл мэдэгдэх хэрэгсэл «" + name + "».");
             }
+        }
+
+        // ───────────────────────────── марк
+
+        /// <summary>
+        /// Дамнуруу (гинжийн бүх элемент) эсвэл баганад Mark өгнө (хэрэглэгч 2026-11-11: «ДН-1 Test маягаар дугаарлаад туршилт хий» — тэмдэггүй гишүүнд
+        /// хуудасны нэр «Unnamed», түүвэргүй гардаг).  member = "#elementId" эсвэл одоогийн марк.  Хуучин марктай бол overwrite=true хэрэгтэй.
+        /// </summary>
+        private static string SetMark(Document doc, Dictionary<string, object> a)
+        {
+            string member = (Str(a, "member") ?? "").Trim(), mark = (Str(a, "mark") ?? "").Trim();
+            if (member.Length == 0 || mark.Length == 0) return BbAiHttp.Error("member (жишээ нь \"#35176395\") ба mark (жишээ нь \"ДН-1 Test\") заана уу.");
+            var seeds = new List<Element>();
+            if (member.StartsWith("#") && long.TryParse(member.Substring(1), out long id)) { Element e = doc.GetElement(new ElementId(id)); if (e != null) seeds.Add(e); }
+            else seeds.AddRange(new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).Where(e => BbGeom.Mark(e) == member));
+            if (seeds.Count == 0) return BbAiHttp.Error("«" + member + "» олдсонгүй.");
+            var targets = new List<Element>();
+            foreach (Element e in seeds)
+            {
+                if (e is FamilyInstance fi && fi.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralFraming)
+                {
+                    try { targets.AddRange(BbGeom.BeamChain(doc, fi).Members); } catch { targets.Add(e); }
+                }
+                else targets.Add(e);
+            }
+            targets = targets.GroupBy(e => e.Id.Value).Select(g => g.First()).ToList();
+            var others = targets.Select(BbGeom.Mark).Where(m => m.Length > 0 && m != mark).Distinct().ToList();
+            if (others.Count > 0 && !Bool(a, "overwrite", false))
+                return BbAiHttp.Error("Аль хэдийн марктай: " + string.Join(", ", others) + " — инженерийн маркийг солих бол overwrite=true (инженерээс асууна уу).");
+            int n = 0;
+            using (var t = new Transaction(doc, "MGL ББ AI: марк «" + mark + "»"))
+            {
+                t.Start();
+                foreach (Element e in targets)
+                {
+                    Parameter p = e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK);
+                    if (p != null && !p.IsReadOnly) { p.Set(mark); n++; }
+                }
+                t.Commit();
+            }
+            return Ok(new Dictionary<string, object> { { "mark", mark }, { "elements", n }, { "ids", targets.Select(e => (object)e.Id.Value).ToList() }, { "undo", "Ctrl+Z нэг удаа." } });
         }
 
         // ───────────────────────────── төлөв, гишүүд
