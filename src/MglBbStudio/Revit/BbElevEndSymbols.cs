@@ -278,26 +278,30 @@ namespace MglBb.RevitSide
         }
 
         /// <summary>
-        /// Баганын дэлгээс: босоо ажлын арматурын үзүүр бүрт (баганын хамгийн доод / дээд үзүүрээс бусад — залгаас) гурвалжин сум: суурь нь
-        /// үзүүр дээр (0.3 мм зайтай), орой нь арматурын бие рүү, цаасаар 2.5 мм урт, 1.3 мм өргөн; дүүргэлттэй (хатуу дүүргэлтийн FilledRegion төрөл байвал),
-        /// эс бөгөөс detail шугамын гурвалжин.  Ижил цэгийг (харагдацад давхцсан ширхэг) нэг удаа.  Бүртгэлд нэмнэ (дахин тэмдэглэхэд солигдоно).
+        /// Баганын дэлгээс: муфтны тэмдэг «MGL_Муфт»-ийг «Арматурын төгсгөлийн тэмдэглэгээ» хэрэгслээр (EndSymbolService, арматурын чиглэлээр
+        /// автомат эргэлт) — хэрэглэгч 2026-11-11: «арматурын төгсгөлийн тэмдэглэгээ гэсэн Tool-тэй адил зарчимтай».  Босоо ажлын арматурын
+        /// баганын ДОТОРХ үзүүрүүдэд л (хамгийн доод/дээд үзүүр — суурь, дээвэрт — тэмдэггүй): арматур бүрээр Эхлэл/Төгсгөл/Хоёулаа.
+        /// Тэмдэг нь хэрэгслийн бүртгэлтэй тул «Төгсгөлийн тэмдэг» хэрэгслээр шинэчлэх/устгах боломжтой; plugin-ий бүртгэлд ч нэмнэ.
         /// </summary>
         private static int ColumnArrows(Document doc, ViewSection view, IList<Element> hosts, BbAnnoReport rep, string mark, System.Text.StringBuilder log)
         {
+            var notes = new List<string>();
+            FamilySymbol sym = BbCouplerFamily.Ensure(doc, notes);
+            foreach (string n in notes) rep?.Notes.Add(mark + ": " + n);
+            log.AppendLine("coupler symbol " + (sym?.Id.Value.ToString() ?? "NONE"));
+            if (sym == null) return 0;
             BbFrame f = BbFrame.Of(view);
-            double s = Math.Max(1, view.Scale), mm = s / 304.8, len = 2.5 * mm, half = 0.65 * mm, gap = 0.3 * mm, snap = 1.5 * mm;
             double yLo = double.MaxValue, yHi = double.MinValue;
             foreach (Element h in hosts)
             {
                 BoundingBoxXYZ b = h.get_BoundingBox(null);
                 if (b == null) continue;
-                f.Extent(b, out XYZ a, out XYZ z);
-                yLo = Math.Min(yLo, a.Y); yHi = Math.Max(yHi, z.Y);
+                f.Extent(b, out XYZ a0, out XYZ z0);
+                yLo = Math.Min(yLo, a0.Y); yHi = Math.Max(yHi, z0.Y);
             }
-            BoundingBoxXYZ cb = view.CropBox;
-            Transform T = cb.Transform, inv = T.Inverse;
-            var ends = new List<XYZ[]>();          // [үзүүр (харагдацын локал), чиглэл арматур руу]
-            var seen = new HashSet<string>();
+            HashSet<long> existing = ToolSymbolIds(doc, view);
+            int placed = 0, bars = 0;
+            var seen = new HashSet<long>();
             foreach (Element h in hosts)
             {
                 IList<Rebar> inHost;
@@ -305,96 +309,49 @@ namespace MglBb.RevitSide
                 if (inHost == null) continue;
                 foreach (Rebar rb in inHost)
                 {
-                    if (IsStirrup(doc, rb)) continue;
+                    if (!seen.Add(rb.Id.Value) || IsStirrup(doc, rb)) continue;
                     try { if (rb.IsHidden(view)) continue; } catch { }
-                    int n = 1;
-                    try { n = Math.Max(1, rb.NumberOfBarPositions); } catch { }
-                    for (int i = 0; i < n; i++)
+                    IList<Curve> cs;
+                    try { cs = rb.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0); } catch { continue; }
+                    if (cs == null || cs.Count == 0) continue;
+                    XYZ s0 = f.Local(cs[0].GetEndPoint(0)), s1 = f.Local(cs[0].GetEndPoint(1));
+                    XYZ e0 = f.Local(cs[cs.Count - 1].GetEndPoint(1)), e1 = f.Local(cs[cs.Count - 1].GetEndPoint(0));
+                    // Үзүүрийн хэрчим босоо (дэгээ/хэвтээ хэсэг биш) ба баганын дотор.
+                    bool sOk = Math.Abs(s1.Y - s0.Y) > 2 * Math.Abs(s1.X - s0.X) && s0.Y > yLo + 0.3 && s0.Y < yHi - 0.3;
+                    bool eOk = Math.Abs(e1.Y - e0.Y) > 2 * Math.Abs(e1.X - e0.X) && e0.Y > yLo + 0.3 && e0.Y < yHi - 0.3;
+                    if (!sOk && !eOk) continue;
+                    bars++;
+                    var o = new RfEndSymbolOptions
                     {
-                        try { if (!rb.DoesBarExistAtPosition(i) || rb.IsBarHidden(view, i)) continue; } catch { }
-                        IList<Curve> cs;
-                        try { cs = rb.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, i); } catch { continue; }
-                        if (cs == null || cs.Count == 0) continue;
-                        foreach (var e in new[] { new { P = cs[0].GetEndPoint(0), Q = cs[0].GetEndPoint(1) }, new { P = cs[cs.Count - 1].GetEndPoint(1), Q = cs[cs.Count - 1].GetEndPoint(0) } })
-                        {
-                            XYZ p = inv.OfPoint(e.P), q = inv.OfPoint(e.Q);
-                            XYZ d = new XYZ(q.X - p.X, q.Y - p.Y, 0);
-                            if (d.GetLength() < 1e-6 || Math.Abs(d.Y) < 2 * Math.Abs(d.X)) continue;     // босоо хэсэг биш (дэгээ, хэвтээ хэсэг)
-                            double py = f.Local(e.P).Y;
-                            if (py < yLo + 0.3 || py > yHi - 0.3) continue;                                  // баганын хамгийн доод / дээд үзүүр
-                            if (p.X < cb.Min.X || p.X > cb.Max.X || p.Y < cb.Min.Y || p.Y > cb.Max.Y) continue;
-                            string key = Math.Round(p.X / snap) + "|" + Math.Round(p.Y / snap) + "|" + Math.Sign(d.Y);
-                            if (!seen.Add(key)) continue;
-                            ends.Add(new[] { new XYZ(p.X, p.Y, 0), d.Normalize() });
-                        }
-                    }
-                }
-            }
-            log.AppendLine("column arrows " + ends.Count);
-            if (ends.Count == 0) return 0;
-            ElementId fillType = SolidFillType(doc);
-            var made = new List<Element>();
-            using (var t = new Transaction(doc, "MGL ББ: баганын арматурын үзүүрийн сум"))
-            {
-                t.Start();
-                foreach (XYZ[] e in ends)
-                {
+                        Symbol = sym,
+                        Place = sOk && eOk ? RfPlaceMode.Both : sOk ? RfPlaceMode.StartOnly : RfPlaceMode.EndOnly,
+                        AutoOrient = true,
+                        StartRotationDeg = 0,
+                        EndRotationDeg = 0,
+                        SymbolNaturalDeg = 0,
+                        OffsetFt = 0,
+                        IncludeHooks = false,
+                        BarSet = RfBarSetMode.All,
+                    };
                     try
                     {
-                        XYZ d = e[1], p = e[0] + d * gap, nrm = new XYZ(-d.Y, d.X, 0);   // залгаасаас бага зай (Жишээ-1: хоёр сумын хооронд цэг)
-                        XYZ a = T.OfPoint(p + nrm * half), b = T.OfPoint(p - nrm * half), c = T.OfPoint(p + d * len);
-                        if (fillType != null)
-                        {
-                            var loop = CurveLoop.Create(new List<Curve> { Line.CreateBound(a, b), Line.CreateBound(b, c), Line.CreateBound(c, a) });
-                            made.Add(FilledRegion.Create(doc, fillType, view.Id, new List<CurveLoop> { loop }));
-                        }
-                        else
-                            foreach (Line l in new[] { Line.CreateBound(a, b), Line.CreateBound(b, c), Line.CreateBound(c, a) })
-                                made.Add(doc.Create.NewDetailCurve(view, l));
+                        RfEndSymbolReport r = EndSymbolService.Place(doc, view, new List<Rebar> { rb }, o);
+                        placed += r.Placed;
+                        log.AppendLine("  col rebar " + rb.Id.Value + " " + o.Place + " → placed " + r.Placed + " dup " + r.Duplicates + (r.Failures.Count > 0 ? " FAIL " + string.Join(" | ", r.Failures.Take(2)) : ""));
                     }
-                    catch (Exception ex) { log.AppendLine("  arrow fail " + ex.Message); }
+                    catch (Exception ex) { log.AppendLine("  col rebar " + rb.Id.Value + " EXCEPTION " + ex.Message); }
                 }
-                // Муфт (хэрэглэгч 2026-11-11: «зөв муфтны тэмдэглэгээ»): дээш/доош хоёр үзүүр нэг цэгт бол дунд нь цэг (Ø 0.7 мм).
-                if (fillType != null)
-                {
-                    var ups = ends.Where(e => e[1].Y > 0).ToList();
-                    foreach (XYZ[] dn in ends.Where(e => e[1].Y < 0))
-                    {
-                        if (!ups.Any(u => Math.Abs(u[0].X - dn[0].X) < snap && Math.Abs(u[0].Y - dn[0].Y) < snap)) continue;
-                        try
-                        {
-                            XYZ c = T.OfPoint(dn[0]);
-                            double r = 0.35 * mm;
-                            var loop = CurveLoop.Create(new List<Curve> { Arc.Create(c, r, 0, Math.PI, view.RightDirection, view.UpDirection), Arc.Create(c, r, Math.PI, 2 * Math.PI, view.RightDirection, view.UpDirection) });
-                            made.Add(FilledRegion.Create(doc, fillType, view.Id, new List<CurveLoop> { loop }));
-                        }
-                        catch (Exception ex) { log.AppendLine("  dot fail " + ex.Message); }
-                    }
-                }
-                BbAnnoStore.Append(view, made);
-                t.Commit();
             }
-            rep?.Notes.Add(mark + " «" + view.Name + "»: арматурын залгаасын (муфт) сум " + ends.Count);
-            return ends.Count;
-        }
-
-        /// <summary>Хатуу (solid) дүүргэлттэй FilledRegion төрөл — саарал/хар нэртэйг илүүд үзнэ; байхгүй бол null.</summary>
-        private static ElementId SolidFillType(Document doc)
-        {
-            FilledRegionType best = null;
-            int bestScore = int.MinValue;
-            foreach (FilledRegionType t in new FilteredElementCollector(doc).OfClass(typeof(FilledRegionType)).Cast<FilledRegionType>())
-            {
-                try
+            List<Element> fresh = ToolSymbolIds(doc, view).Where(id => !existing.Contains(id)).Select(id => doc.GetElement(new ElementId(id))).Where(e => e != null).ToList();
+            if (fresh.Count > 0)
+                using (var t = new Transaction(doc, "MGL ББ: муфтны тэмдгийн бүртгэл"))
                 {
-                    if (!(doc.GetElement(t.ForegroundPatternId) is FillPatternElement fp) || !fp.GetFillPattern().IsSolidFill) continue;
-                    string n = (t.Name ?? "").ToLowerInvariant();
-                    int score = (n.Contains("gray") || n.Contains("grey") || n.Contains("саарал") ? 3 : 0) + (n.Contains("solid") || n.Contains("black") || n.Contains("хар") ? 2 : 0);
-                    if (score > bestScore) { bestScore = score; best = t; }
+                    t.Start();
+                    BbAnnoStore.Append(view, fresh);
+                    t.Commit();
                 }
-                catch { }
-            }
-            return best?.Id;
+            rep?.Notes.Add(mark + " «" + view.Name + "»: муфтны тэмдэг " + placed + " (" + bars + " арматур)");
+            return placed;
         }
 
         /// <summary>Арматурын (0-р ширхэг, дэгээтэй) эхлэл нь харагдацад зүүн талд уу.</summary>
