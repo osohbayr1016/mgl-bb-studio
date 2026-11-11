@@ -16,6 +16,8 @@ namespace MglBb.Core
         public double BeamWideFrom = 500;
         /// <summary>Өргөн дамнурууны нэг үеийн үргэлжилсэн үндсэн арматурын тоо; тооцооны илүү нь нэмэлт (2-р үе).</summary>
         public int BeamWideMainN = 6;
+        /// <summary>Дамнурууны дэлгээсийн арматурын төгсгөлийн тэмдэг: дээд үеийнх доош, доод үеийнх дээш (хэрэглэгч 2026-11-11, ЖИШЭЭ-2).</summary>
+        public bool EndSymInward = true;
 
         public static BbRebarRules Current = new BbRebarRules();
     }

@@ -165,13 +165,27 @@ namespace MglBb.RevitSide
                     bool want = layer == BbBarRole.Top ? ms.ElevEndSymTop : layer == BbBarRole.Bottom ? ms.ElevEndSymBottom : layer == BbBarRole.Side && ms.ElevEndSymSide;
                     log.Append("  rebar " + rb.Id.Value + " layer " + layer + " hidden " + hidden + " want " + want);
                     if (hidden || !want) { log.AppendLine(); continue; }
+                    bool auto = ms.ElevEndSymAuto;
+                    double sDeg = layer == BbBarRole.Bottom ? ms.ElevEndSymBotStartDeg : ms.ElevEndSymStartDeg;
+                    double eDeg = layer == BbBarRole.Bottom ? ms.ElevEndSymBotEndDeg : ms.ElevEndSymEndDeg;
+                    // АЛТАН ДҮРЭМ (хэрэглэгч 2026-11-11): дээд үеийн тэмдэг доош, доод үеийнх дээш (дамнурууны дотор тал руу) — «эхлэл/төгсгөл»-өөр
+                    // биш, үзүүр зүүн/баруун талд байгаагаар абсолют өнцөг (арматурыг аль чиглэлд зурснаас үл хамааран).
+                    if (BbRebarRules.Current.EndSymInward && (layer == BbBarRole.Top || layer == BbBarRole.Bottom) && StartIsLeft(rb, f, out bool startLeft))
+                    {
+                        bool topL = layer == BbBarRole.Top;
+                        double left = topL ? EndSymTopLeftDeg : EndSymBotLeftDeg, right = topL ? EndSymTopRightDeg : EndSymBotRightDeg;
+                        auto = false;
+                        sDeg = startLeft ? left : right;
+                        eDeg = startLeft ? right : left;
+                    }
+                    log.Append(" deg " + sDeg + "/" + eDeg + (auto ? " auto" : " abs"));
                     var o = new RfEndSymbolOptions
                     {
                         Symbol = fs,
                         Place = RfPlaceMode.Both,
-                        AutoOrient = ms.ElevEndSymAuto,
-                        StartRotationDeg = layer == BbBarRole.Bottom ? ms.ElevEndSymBotStartDeg : ms.ElevEndSymStartDeg,
-                        EndRotationDeg = layer == BbBarRole.Bottom ? ms.ElevEndSymBotEndDeg : ms.ElevEndSymEndDeg,
+                        AutoOrient = auto,
+                        StartRotationDeg = sDeg,
+                        EndRotationDeg = eDeg,
                         SymbolNaturalDeg = 0,
                         OffsetFt = BbGeom.Ft(ms.ElevEndSymOffsetPaperMm * scale),
                         IncludeHooks = ms.ElevEndSymHooks,
@@ -217,6 +231,25 @@ namespace MglBb.RevitSide
                 }
             }
             return placed;
+        }
+
+        // «MGL_Armaturin togsgol 45»-ийн абсолют эргэлт (харагдацын хавтгайд, градус): дээд үе доош, доод үе дээш харах.
+        internal static double EndSymTopLeftDeg = 180, EndSymTopRightDeg = -90, EndSymBotLeftDeg = 90, EndSymBotRightDeg = 0;   // хэмжсэн: θ эргэлтэд зураас θ+45° чиглэлд (2026-11-11 ЖИШЭЭ-2 ДН-4)
+
+        /// <summary>Арматурын (0-р ширхэг, дэгээтэй) эхлэл нь харагдацад зүүн талд уу.</summary>
+        private static bool StartIsLeft(Rebar rb, BbFrame f, out bool left)
+        {
+            left = true;
+            try
+            {
+                IList<Curve> cs = rb.GetTransformedCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                if (cs.Count == 0) return false;
+                double a = f.Local(cs[0].GetEndPoint(0)).X, b = f.Local(cs[cs.Count - 1].GetEndPoint(1)).X;
+                if (Math.Abs(a - b) < 1e-3) return false;
+                left = a < b;
+                return true;
+            }
+            catch { return false; }
         }
 
         /// <summary>Энэ харагдацын «Төгсгөлийн тэмдэг» хэрэгслийн тэмдгүүдийн элемент (family / код-оор зурсан хэсгүүд).</summary>
