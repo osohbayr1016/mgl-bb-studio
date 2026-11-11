@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -70,6 +70,14 @@ namespace MglBb.Core
             if (std.Column != null) { std.Column.SecBarChain = true; std.Column.SecTagSide = "right"; }
             // ӨӨРЧЛӨХГҮЙ алтан дүрэм (хэрэглэгч 2026-11-11): баганын огтлолын шошго ДЭЭД / ДООД бүсэд — сурсан утга, тохиргоо үүнийг унтраахгүй.
             if (std.Column != null) std.Column.SecTagBands = true;
+            // Баганын дэлгээсэд арматурын эхлэл/төгсгөлийн тэмдэг (хэрэглэгч 2026-11-11: «Баганын дэлгээс дээр арматурын эхлэл төгсгөлийн
+            // тэмдэглэгээ оруул») — төрөл сураагүй бол дамнурууныхаас.  Чиглэл: баганын дотор тал руу (BbElevEndSymbols).
+            if (std.Column != null)
+            {
+                std.Column.ElevEndSymbols = true;
+                if (string.IsNullOrWhiteSpace(std.Column.ElevEndSymbolType))
+                    std.Column.ElevEndSymbolType = !string.IsNullOrWhiteSpace(std.Beam?.ElevEndSymbolType) ? std.Beam.ElevEndSymbolType : "MGL_Armaturin togsgol 45 : 20mm";
+            }
             // Дамнурууны огтлол (хэрэглэгч 2026-11-10): ажлын арматурын төвийн гинж ЗӨВХӨН БОСОО чиглэлд (өндрийн дагуу, зүүн/баруун талд);
             // дээд/доод (хэвтээ) нь хомутын гинж хэвээр.
             foreach (BbMemberStandard b in new[] { std.Beam, std.BeamAux })

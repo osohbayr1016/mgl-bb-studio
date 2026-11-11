@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Autodesk.Revit.DB;
@@ -127,6 +127,10 @@ namespace MglBb.RevitSide
             log.AppendLine("enabled " + ms.ElevEndSymbols + " type «" + ms.ElevEndSymbolType + "» hosts " + (hosts?.Count ?? 0) + " top " + ms.ElevEndSymTop + " bottom " + ms.ElevEndSymBottom
                            + " side " + ms.ElevEndSymSide + " front " + ms.ElevEndSymFront + " start " + ms.ElevEndSymStartDeg + " end " + ms.ElevEndSymEndDeg);
             if (!ms.ElevEndSymbols || string.IsNullOrWhiteSpace(ms.ElevEndSymbolType) || hosts == null || hosts.Count == 0) return 0;
+            // БАГАНА: Жишээ-1 4-1 (Б-1) — залгаас бүрт арматурын тэнхлэгийн дагуу гурвалжин сум (суурь нь үзүүрт, орой нь тэр арматур руу).
+            // 45° зураасыг ашиглахад төгсгөл-төгсгөлөөр залгасан (750 мм) хоёр арматурын тэмдэг нэг цэгт давхцаж «<» болдог байв (2026-11-11).
+            if (hosts.Any(h => h.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns))
+                return ColumnArrows(doc, view, hosts, rep, mark, log);
             FamilySymbol fs = EndSymbolService.Resolve(EndSymbolService.ListSymbols(doc), null, null, ms.ElevEndSymbolType);
             log.AppendLine("symbol " + (fs == null ? "NOT FOUND" : fs.Id.Value.ToString()));
             if (fs == null)
@@ -148,6 +152,8 @@ namespace MglBb.RevitSide
             f.Extent(mb, out XYZ ma, out XYZ mz);
             int scale = view.Scale > 0 ? view.Scale : 50;
             int placed = 0;
+            bool column = main.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns;
+            double midX = (ma.X + mz.X) / 2;
             var seen = new HashSet<long>();
             HashSet<long> existing = ToolSymbolIds(doc, view);
             foreach (Element h in hosts)
@@ -161,8 +167,8 @@ namespace MglBb.RevitSide
                     if (!seen.Add(rb.Id.Value) || IsStirrup(doc, rb)) continue;
                     bool hidden = false;
                     try { hidden = rb.IsHidden(view); } catch { }
-                    BbBarRole? layer = BbElevRules.Layer(rb, f, ma.Y, mz.Y);
-                    bool want = layer == BbBarRole.Top ? ms.ElevEndSymTop : layer == BbBarRole.Bottom ? ms.ElevEndSymBottom : layer == BbBarRole.Side && ms.ElevEndSymSide;
+                    BbBarRole? layer = column ? (BbBarRole?)null : BbElevRules.Layer(rb, f, ma.Y, mz.Y);
+                    bool want = column || (layer == BbBarRole.Top ? ms.ElevEndSymTop : layer == BbBarRole.Bottom ? ms.ElevEndSymBottom : layer == BbBarRole.Side && ms.ElevEndSymSide);
                     log.Append("  rebar " + rb.Id.Value + " layer " + layer + " hidden " + hidden + " want " + want);
                     if (hidden || !want) { log.AppendLine(); continue; }
                     bool auto = ms.ElevEndSymAuto;
@@ -178,6 +184,17 @@ namespace MglBb.RevitSide
                         sDeg = startLeft ? left : right;
                         eDeg = startLeft ? right : left;
                     }
+                    // БАГАНА (хэрэглэгч 2026-11-11): босоо арматурын доод/дээд үзүүрт зураас баганын ДОТОР тал руу, арматурын тэнхлэгийн дагуу
+                    // гадагш 45° (дамнурууны «дээд үе доош / доод үе дээш»-тэй ижил зарчим): зүүн талын ширхэг → баруун тийш, баруун талынх → зүүн.
+                    if (column && StartIsBottom(rb, f, out bool startBottom, out double barX))
+                    {
+                        bool leftSide = barX < midX;
+                        double bot = leftSide ? EndSymColLeftBotDeg : EndSymColRightBotDeg, top = leftSide ? EndSymColLeftTopDeg : EndSymColRightTopDeg;
+                        auto = false;
+                        sDeg = startBottom ? bot : top;
+                        eDeg = startBottom ? top : bot;
+                    }
+                    else if (column) { log.AppendLine(" not vertical"); continue; }
                     log.Append(" deg " + sDeg + "/" + eDeg + (auto ? " auto" : " abs"));
                     var o = new RfEndSymbolOptions
                     {
@@ -235,6 +252,150 @@ namespace MglBb.RevitSide
 
         // «MGL_Armaturin togsgol 45»-ийн абсолют эргэлт (харагдацын хавтгайд, градус): дээд үе доош, доод үе дээш харах.
         internal static double EndSymTopLeftDeg = 180, EndSymTopRightDeg = -90, EndSymBotLeftDeg = 90, EndSymBotRightDeg = 0;   // хэмжсэн: θ эргэлтэд зураас θ+45° чиглэлд (2026-11-11 ЖИШЭЭ-2 ДН-4)
+
+        // Баганын абсолют эргэлт (θ → зураас θ+45°): зүүн талын ширхэг доод үзүүр ↘ (−45° → θ −90), дээд ↗ (45° → θ 0);
+        // баруун талынх доод ↙ (225° → θ 180), дээд ↖ (135° → θ 90).
+        internal static double EndSymColLeftBotDeg = -90, EndSymColLeftTopDeg = 0, EndSymColRightBotDeg = 180, EndSymColRightTopDeg = 90;
+
+        /// <summary>Босоо арматурын эхлэл доор уу; <paramref name="x"/> = харагдацын хэвтээ байрлал (дунд цэг).  Босоо биш бол false.</summary>
+        private static bool StartIsBottom(Rebar rb, BbFrame f, out bool bottom, out double x)
+        {
+            bottom = true; x = 0;
+            try
+            {
+                IList<Curve> cs = rb.GetTransformedCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                if (cs.Count == 0) return false;
+                XYZ a = f.Local(cs[0].GetEndPoint(0)), b = f.Local(cs[cs.Count - 1].GetEndPoint(1));
+                double dy = b.Y - a.Y, dx = b.X - a.X;
+                if (Math.Abs(dy) < 1e-3 || Math.Abs(dy) < 2 * Math.Abs(dx)) return false;
+                bottom = a.Y < b.Y;
+                // Хамгийн урт (босоо) хэрчмийн X — нугалсан (dowel) хэсгээс үл хамааран.
+                Curve longest = cs.OrderByDescending(c => c.Length).First();
+                x = (f.Local(longest.GetEndPoint(0)).X + f.Local(longest.GetEndPoint(1)).X) / 2;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Баганын дэлгээс: босоо ажлын арматурын үзүүр бүрт (баганын хамгийн доод / дээд үзүүрээс бусад — залгаас) гурвалжин сум: суурь нь
+        /// үзүүр дээр (0.3 мм зайтай), орой нь арматурын бие рүү, цаасаар 2.5 мм урт, 1.3 мм өргөн; дүүргэлттэй (хатуу дүүргэлтийн FilledRegion төрөл байвал),
+        /// эс бөгөөс detail шугамын гурвалжин.  Ижил цэгийг (харагдацад давхцсан ширхэг) нэг удаа.  Бүртгэлд нэмнэ (дахин тэмдэглэхэд солигдоно).
+        /// </summary>
+        private static int ColumnArrows(Document doc, ViewSection view, IList<Element> hosts, BbAnnoReport rep, string mark, System.Text.StringBuilder log)
+        {
+            BbFrame f = BbFrame.Of(view);
+            double s = Math.Max(1, view.Scale), mm = s / 304.8, len = 2.5 * mm, half = 0.65 * mm, gap = 0.3 * mm, snap = 1.5 * mm;
+            double yLo = double.MaxValue, yHi = double.MinValue;
+            foreach (Element h in hosts)
+            {
+                BoundingBoxXYZ b = h.get_BoundingBox(null);
+                if (b == null) continue;
+                f.Extent(b, out XYZ a, out XYZ z);
+                yLo = Math.Min(yLo, a.Y); yHi = Math.Max(yHi, z.Y);
+            }
+            BoundingBoxXYZ cb = view.CropBox;
+            Transform T = cb.Transform, inv = T.Inverse;
+            var ends = new List<XYZ[]>();          // [үзүүр (харагдацын локал), чиглэл арматур руу]
+            var seen = new HashSet<string>();
+            foreach (Element h in hosts)
+            {
+                IList<Rebar> inHost;
+                try { inHost = RebarHostData.GetRebarHostData(h)?.GetRebarsInHost(); } catch { continue; }
+                if (inHost == null) continue;
+                foreach (Rebar rb in inHost)
+                {
+                    if (IsStirrup(doc, rb)) continue;
+                    try { if (rb.IsHidden(view)) continue; } catch { }
+                    int n = 1;
+                    try { n = Math.Max(1, rb.NumberOfBarPositions); } catch { }
+                    for (int i = 0; i < n; i++)
+                    {
+                        try { if (!rb.DoesBarExistAtPosition(i) || rb.IsBarHidden(view, i)) continue; } catch { }
+                        IList<Curve> cs;
+                        try { cs = rb.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, i); } catch { continue; }
+                        if (cs == null || cs.Count == 0) continue;
+                        foreach (var e in new[] { new { P = cs[0].GetEndPoint(0), Q = cs[0].GetEndPoint(1) }, new { P = cs[cs.Count - 1].GetEndPoint(1), Q = cs[cs.Count - 1].GetEndPoint(0) } })
+                        {
+                            XYZ p = inv.OfPoint(e.P), q = inv.OfPoint(e.Q);
+                            XYZ d = new XYZ(q.X - p.X, q.Y - p.Y, 0);
+                            if (d.GetLength() < 1e-6 || Math.Abs(d.Y) < 2 * Math.Abs(d.X)) continue;     // босоо хэсэг биш (дэгээ, хэвтээ хэсэг)
+                            double py = f.Local(e.P).Y;
+                            if (py < yLo + 0.3 || py > yHi - 0.3) continue;                                  // баганын хамгийн доод / дээд үзүүр
+                            if (p.X < cb.Min.X || p.X > cb.Max.X || p.Y < cb.Min.Y || p.Y > cb.Max.Y) continue;
+                            string key = Math.Round(p.X / snap) + "|" + Math.Round(p.Y / snap) + "|" + Math.Sign(d.Y);
+                            if (!seen.Add(key)) continue;
+                            ends.Add(new[] { new XYZ(p.X, p.Y, 0), d.Normalize() });
+                        }
+                    }
+                }
+            }
+            log.AppendLine("column arrows " + ends.Count);
+            if (ends.Count == 0) return 0;
+            ElementId fillType = SolidFillType(doc);
+            var made = new List<Element>();
+            using (var t = new Transaction(doc, "MGL ББ: баганын арматурын үзүүрийн сум"))
+            {
+                t.Start();
+                foreach (XYZ[] e in ends)
+                {
+                    try
+                    {
+                        XYZ d = e[1], p = e[0] + d * gap, nrm = new XYZ(-d.Y, d.X, 0);   // залгаасаас бага зай (Жишээ-1: хоёр сумын хооронд цэг)
+                        XYZ a = T.OfPoint(p + nrm * half), b = T.OfPoint(p - nrm * half), c = T.OfPoint(p + d * len);
+                        if (fillType != null)
+                        {
+                            var loop = CurveLoop.Create(new List<Curve> { Line.CreateBound(a, b), Line.CreateBound(b, c), Line.CreateBound(c, a) });
+                            made.Add(FilledRegion.Create(doc, fillType, view.Id, new List<CurveLoop> { loop }));
+                        }
+                        else
+                            foreach (Line l in new[] { Line.CreateBound(a, b), Line.CreateBound(b, c), Line.CreateBound(c, a) })
+                                made.Add(doc.Create.NewDetailCurve(view, l));
+                    }
+                    catch (Exception ex) { log.AppendLine("  arrow fail " + ex.Message); }
+                }
+                // Муфт (хэрэглэгч 2026-11-11: «зөв муфтны тэмдэглэгээ»): дээш/доош хоёр үзүүр нэг цэгт бол дунд нь цэг (Ø 0.7 мм).
+                if (fillType != null)
+                {
+                    var ups = ends.Where(e => e[1].Y > 0).ToList();
+                    foreach (XYZ[] dn in ends.Where(e => e[1].Y < 0))
+                    {
+                        if (!ups.Any(u => Math.Abs(u[0].X - dn[0].X) < snap && Math.Abs(u[0].Y - dn[0].Y) < snap)) continue;
+                        try
+                        {
+                            XYZ c = T.OfPoint(dn[0]);
+                            double r = 0.35 * mm;
+                            var loop = CurveLoop.Create(new List<Curve> { Arc.Create(c, r, 0, Math.PI, view.RightDirection, view.UpDirection), Arc.Create(c, r, Math.PI, 2 * Math.PI, view.RightDirection, view.UpDirection) });
+                            made.Add(FilledRegion.Create(doc, fillType, view.Id, new List<CurveLoop> { loop }));
+                        }
+                        catch (Exception ex) { log.AppendLine("  dot fail " + ex.Message); }
+                    }
+                }
+                BbAnnoStore.Append(view, made);
+                t.Commit();
+            }
+            rep?.Notes.Add(mark + " «" + view.Name + "»: арматурын залгаасын (муфт) сум " + ends.Count);
+            return ends.Count;
+        }
+
+        /// <summary>Хатуу (solid) дүүргэлттэй FilledRegion төрөл — саарал/хар нэртэйг илүүд үзнэ; байхгүй бол null.</summary>
+        private static ElementId SolidFillType(Document doc)
+        {
+            FilledRegionType best = null;
+            int bestScore = int.MinValue;
+            foreach (FilledRegionType t in new FilteredElementCollector(doc).OfClass(typeof(FilledRegionType)).Cast<FilledRegionType>())
+            {
+                try
+                {
+                    if (!(doc.GetElement(t.ForegroundPatternId) is FillPatternElement fp) || !fp.GetFillPattern().IsSolidFill) continue;
+                    string n = (t.Name ?? "").ToLowerInvariant();
+                    int score = (n.Contains("gray") || n.Contains("grey") || n.Contains("саарал") ? 3 : 0) + (n.Contains("solid") || n.Contains("black") || n.Contains("хар") ? 2 : 0);
+                    if (score > bestScore) { bestScore = score; best = t; }
+                }
+                catch { }
+            }
+            return best?.Id;
+        }
 
         /// <summary>Арматурын (0-р ширхэг, дэгээтэй) эхлэл нь харагдацад зүүн талд уу.</summary>
         private static bool StartIsLeft(Rebar rb, BbFrame f, out bool left)
