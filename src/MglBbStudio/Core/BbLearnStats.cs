@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -142,6 +142,14 @@ namespace MglBb.Core
     public static class BbNames
     {
         private static readonly Regex Ws = new Regex(@"\s+", RegexOptions.CultureInvariant);
+
+        /// <summary>Түвшний өндөр (мм) → «50.40», «-8.70», «0.00» (м, 2 орон, цэгтэй; эерэгт тэмдэггүй).</summary>
+        public static string LevelText(double mm)
+        {
+            double m = Math.Round(mm / 1000.0, 2, MidpointRounding.AwayFromZero);
+            if (m == 0) m = 0;
+            return m.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+        }
 
         /// <summary>Харагдацын нэрээс тэмдгийг «{mark}» болгоно («ДАМНУРУУ ДН-1 АРМАТУРЧЛАЛ» → «ДАМНУРУУ {mark} АРМАТУРЧЛАЛ»).  Тэмдэггүй бол null.</summary>
         public static string Pattern(string viewName, string mark)

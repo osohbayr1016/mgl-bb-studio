@@ -482,7 +482,8 @@ namespace MglBb.RevitSide
             // Маркгүй гинж (жишээ нь GATEWAY C BLOCK): компанийн template-ийн «Арматур - Дамнуруу'с бусад» filter partition-д «ДН-» / «ДДН-» … хүлээдэг —
             // «#id» бол арматур нуугдана (хэмжсэн 2026-11-09), тиймээс «ДН-<id>» / «ТДН-<id>».
             string mark = string.IsNullOrEmpty(it.Chain.Mark) ? (it.Aux ? "ТДН-" : "ДН-") + it.Chain.Members[0].Id.Value : it.Mark;
-            return (it.Aux ? "ТУСЛАХ ДАМНУРУУ " : "ДАМНУРУУ ") + mark + " АРМАТУРЧЛАЛ";
+            // Хэрэглэгч 2026-11-11: Partition-д «АРМАТУРЧЛАЛ» гэдэг үг бичихгүй.
+            return (it.Aux ? "ТУСЛАХ ДАМНУРУУ " : "ДАМНУРУУ ") + mark;
         }
 
         /// <summary>Үр дүн: үүсгэсэн арматурын элементийн тоо, анхааруулга.</summary>
@@ -871,10 +872,22 @@ namespace MglBb.RevitSide
             return all.FirstOrDefault(h => prefer != null && h.Name.IndexOf(prefer, StringComparison.OrdinalIgnoreCase) >= 0) ?? all.FirstOrDefault();
         }
 
+        /// <summary>«Бүлэглэл» параметрт бичих нэр (багана: «БАГАНА Б-2 /50.40 ÷ 54.00/»); null = бичихгүй.</summary>
+        public string Group;
+        public const string GroupParam = "Бүлэглэл";
+
         void Mark(Rebar r)
         {
             try { r.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set(tag ?? BbBeamRebarGen.Tag); } catch { }
             try { r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.Set(partition); } catch { }
+            if (!string.IsNullOrEmpty(Group))
+                try
+                {
+                    // Ижил нэртэй хэд хэдэн параметр байж болно (LookupParameter дурын нэгийг буцаана) — бичиж болох бүгдэд.
+                    foreach (Parameter g in r.GetParameters(GroupParam))
+                        if (!g.IsReadOnly && g.StorageType == StorageType.String) g.Set(Group);
+                }
+                catch { }
         }
 
         public Rebar Create(RebarStyle style, RebarBarType bt, RebarHookType h0, RebarHookType h1, Element host, XYZ norm, IList<Curve> curves, string what)

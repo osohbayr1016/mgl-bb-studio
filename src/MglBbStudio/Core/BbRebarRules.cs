@@ -20,6 +20,8 @@
         public bool EndSymInward = true;
         /// <summary>Баганын механик залгаас: БУЛАНГИЙН (захын) ширхэг ӨНДӨР бүлэгт (шалнаас 2×), тэндээс ээлжилнэ (хэрэглэгч 2026-11-11, алтан дүрэм).</summary>
         public bool ColCornerSpliceHigh = true;
+        /// <summary>Баганын талд 5 ширхэгтэй үед голын жижиг хомут завсрын гурван савааг бүгдийг тэврэнэ (хэрэглэгч 2026-11-11, Б-2 S9-д зассан).</summary>
+        public bool ColMidTieWide = true;
 
         public static BbRebarRules Current = new BbRebarRules();
     }

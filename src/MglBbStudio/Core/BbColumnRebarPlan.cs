@@ -401,6 +401,16 @@ namespace MglBb.Core
             if (p.PairsByN != null && p.PairsByN.TryGetValue(n, out learnedK) && learnedK > 0) k = learnedK;   // ЖИШЭЭ 3: 8 ширхэгт 3 хос
             k = Math.Min(k, m / 2);
             var enclosed = new HashSet<int>();
+            // Хэрэглэгч 2026-11-11 (GATEWAY C Б-2 S9-д гараар зассан): талдаа 5 ширхэгтэй үед голын жижиг хомут завсрын ГУРВАН савааг
+            // (2–4) бүгдийг тэврэнэ — өмнө нь 2, 3-ыг л тэврээд 4 дэх нь хомутгүй, тэгш хэмгүй байв.
+            if (m == 3 && k == 1 && BbRebarRules.Current.ColMidTieWide)
+            {
+                double lo3 = Lerp(a0, a1, 1, n) - p.D / 2.0 - td, hi3 = Lerp(a0, a1, n - 2, n) + p.D / 2.0 + td;
+                r.Shapes.Add(alongX
+                    ? new BbTieShape { Closed = true, X0 = lo3, X1 = hi3, Y0 = p.Cover, Y1 = c.H - p.Cover }
+                    : new BbTieShape { Closed = true, Y0 = lo3, Y1 = hi3, X0 = p.Cover, X1 = c.B - p.Cover });
+                return;
+            }
             for (int j = 0; j < k; j++)
             {
                 int s = k == 1 ? 1 + (m - 2) / 2 : 1 + (int)Math.Round((double)j * (m - 2) / (k - 1));

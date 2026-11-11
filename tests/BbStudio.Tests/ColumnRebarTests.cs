@@ -88,6 +88,22 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void FiveBarSideMidTieEnclosesThreeBars()
+        {
+            var c = new BbColumnInput { B = 600, H = 600, Height = 3600, Joint = 750, ContinuesAbove = true, AboveHeight = 3600 };
+            var p = BbColumnPresets.Company(600, 600);
+            p.Nb = 5; p.Nh = 5;
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
+            // Гадна + 2 дотоод битүү (X, Y чиглэлд), C-хомутгүй; дотоод нь тэгш хэмтэй, 2 ба 4 дэх савааг багтаасан.
+            Assert.Eq(3, r.Shapes.Count);
+            Assert.True(r.Shapes.All(s => s.Closed));
+            var xs = r.Bars.Select(b => b.X).Distinct().OrderBy(v => v).ToList();
+            BbTieShape ix = r.Shapes.First(s => s.X0 > p.Cover + 1);
+            Assert.True(ix.X0 < xs[1] && ix.X1 > xs[3] && ix.X0 > xs[0] && ix.X1 < xs[4]);
+            Assert.Near(600, ix.X0 + ix.X1, 1e-6);
+        }
+
+        [Test]
         public static void CompanyCouplersStaggerTwoGroups()
         {
             BbColumnRebar r = BbColumnRebarPlan.Plan(Company1100(), BbColumnPresets.Company(1100, 1100));

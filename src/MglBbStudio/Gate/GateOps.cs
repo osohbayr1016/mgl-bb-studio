@@ -2043,6 +2043,16 @@ namespace MglBb.Gate
                         sb.AppendLine("img " + ExportImage(doc, v18, outDir));
                         break;
                     }
+                case "groups":
+                    {
+                        // Partition-д «part» агуулсан арматурын Partition + «Бүлэглэл» утгуудын тархалт.
+                        string part = kv.TryGetValue("part", out string pt19) ? pt19 : "";
+                        foreach (var g in new FilteredElementCollector(doc).OfClass(typeof(Autodesk.Revit.DB.Structure.Rebar))
+                                     .Select(x => new { P = x.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "", G = string.Join(" ¦ ", x.GetParameters(BbRebarBuilder.GroupParam).Select(q => (q.AsString() ?? "∅") + (q.IsReadOnly ? "[ro]" : "") + (q.IsShared ? "[sh " + q.Id.Value + "]" : "[" + q.Id.Value + "]"))) })
+                                     .Where(x => x.P.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0).GroupBy(x => x.P + " | " + x.G).OrderBy(x => x.Key))
+                            sb.AppendLine("  " + g.Key + " : " + g.Count());
+                        break;
+                    }
                 case "rebarprobe":
                     sb.Append(GateRebar.Probe(doc, kv));
                     break;

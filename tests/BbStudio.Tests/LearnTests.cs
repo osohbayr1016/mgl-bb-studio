@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using MglBb.Core;
@@ -7,6 +7,15 @@ namespace MglBb.Tests
 {
     public static class LearnTests
     {
+        [Test]
+        public static void LevelTextForGroupNames()
+        {
+            Assert.Eq("50.40", BbNames.LevelText(50400));
+            Assert.Eq("-8.70", BbNames.LevelText(-8700));
+            Assert.Eq("0.00", BbNames.LevelText(-0.4));
+            Assert.Eq("54.00", BbNames.LevelText(53999.9));
+        }
+
         [Test]
         public static void NamePatterns()
         {

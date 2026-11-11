@@ -144,7 +144,31 @@ namespace MglBb.RevitSide
             return it;
         }
 
-        public static string Partition(BbColumnGenItem it) { return "БАГАНА " + it.Mark + " АРМАТУРЧЛАЛ"; }
+        // Хэрэглэгч 2026-11-11: Partition-д «АРМАТУРЧЛАЛ» гэдэг үг бичихгүй.
+        public static string Partition(BbColumnGenItem it) { return "БАГАНА " + it.Mark; }
+
+        /// <summary>
+        /// «Бүлэглэл»-ийн нэр (хэрэглэгч 2026-11-11): Partition-ий нэр + хаалтад тухайн давхрын баганын түвшин —
+        /// «БАГАНА Б-2 /50.40 ÷ 54.00/» (суурь / оройн түвшний өндөр, м; түвшин олдохгүй бол геометрийн доод / дээд).
+        /// </summary>
+        public static string GroupName(Document doc, BbColumnGenItem it)
+        {
+            BoundingBoxXYZ b = it.Column.get_BoundingBox(null);
+            double lo = LevelElev(doc, it.Column, BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, BuiltInParameter.FAMILY_BASE_LEVEL_OFFSET_PARAM, b?.Min.Z ?? 0);
+            double hi = LevelElev(doc, it.Column, BuiltInParameter.FAMILY_TOP_LEVEL_PARAM, BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM, b?.Max.Z ?? 0);
+            return Partition(it) + " /" + BbNames.LevelText(lo * 304.8) + " ÷ " + BbNames.LevelText(hi * 304.8) + "/";
+        }
+
+        private static double LevelElev(Document doc, FamilyInstance m, BuiltInParameter level, BuiltInParameter offset, double fallback)
+        {
+            try
+            {
+                if (doc.GetElement(m.get_Parameter(level)?.AsElementId() ?? ElementId.InvalidElementId) is Level l)
+                    return l.ProjectElevation + (m.get_Parameter(offset)?.AsDouble() ?? 0);
+            }
+            catch { }
+            return fallback;
+        }
 
         /// <summary>Дэвтрийн мөрийн preset + элементийн cover (сонголтоор; норм зөрчих бол Plan өсгөнө).</summary>
         public static BbColumnPreset PresetFor(BbRebarBook book, BbColumnGenItem it, List<string> errors)
@@ -179,7 +203,7 @@ namespace MglBb.RevitSide
 
             keep.Build(o, () =>
             {
-                var bld = new BbRebarBuilder(doc, o, Partition(it));
+                var bld = new BbRebarBuilder(doc, o, Partition(it)) { Group = GroupName(doc, it) };
                 BbFrame fr = it.Frame;
                 Func<double, double, double, XYZ> P = (x, y, z) => fr.World(it.X0 + Ft(x), it.Y0 + Ft(y), it.Z0 + Ft(z));
                 RebarBarType bt = bld.BarType(plan.D, "main");

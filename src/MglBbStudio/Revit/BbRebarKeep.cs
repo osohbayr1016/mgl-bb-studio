@@ -121,6 +121,15 @@ namespace MglBb.RevitSide
                 }
                 catch (Exception) { }
             }
+            // «Бүлэглэл» (баганын түвшинтэй нэр, 2026-11-11) — шинэд бичигдсэн бөгөөд өөр бол л.
+            try
+            {
+                string a = from.GetParameters(BbRebarBuilder.GroupParam).Select(q => q.AsString()).FirstOrDefault(v => !string.IsNullOrEmpty(v));
+                if (!string.IsNullOrEmpty(a))
+                    foreach (Parameter p in to.GetParameters(BbRebarBuilder.GroupParam))
+                        if (!p.IsReadOnly && p.StorageType == StorageType.String && (p.AsString() ?? "") != a) p.Set(a);
+            }
+            catch (Exception) { }
         }
 
         /// <summary>Уншиж чадахгүй бол null — тэр арматурыг «ижил» гэж таамаглахгүй.</summary>

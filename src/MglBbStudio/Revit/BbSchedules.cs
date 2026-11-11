@@ -212,6 +212,8 @@ namespace MglBb.RevitSide
                 List<string> ps = parts();
                 string best = ps.FirstOrDefault(x => x.StartsWith(v + " ", StringComparison.OrdinalIgnoreCase))
                            ?? ps.FirstOrDefault(x => x.IndexOf(v, StringComparison.OrdinalIgnoreCase) >= 0)
+                           // Partition-д «АРМАТУРЧЛАЛ» бичихээ больсон (2026-11-11): загварын «… ДН-1 АРМАТУРЧЛАЛ» утга → «… ДН-1».
+                           ?? ps.FirstOrDefault(x => x.Length > 0 && v.StartsWith(x + " ", StringComparison.OrdinalIgnoreCase))
                            ?? (ps.Count == 1 ? ps[0] : null);
                 if (best == null) continue;
                 f.SetValue(best);
@@ -305,7 +307,9 @@ namespace MglBb.RevitSide
                             List<string> ps = Parts();
                             string best = ps.FirstOrDefault(x => x.StartsWith(nv + " ", StringComparison.OrdinalIgnoreCase))
                                        ?? ps.FirstOrDefault(x => x.IndexOf(nv, StringComparison.OrdinalIgnoreCase) >= 0)
-                                       ?? (ps.Count == 1 ? ps[0] : null);
+                                       // Partition-д «АРМАТУРЧЛАЛ» бичихээ больсон (2026-11-11): загварын «… ДН-1 АРМАТУРЧЛАЛ» утга → «… ДН-1».
+                           ?? ps.FirstOrDefault(x => x.Length > 0 && nv.StartsWith(x + " ", StringComparison.OrdinalIgnoreCase))
+                           ?? (ps.Count == 1 ? ps[0] : null);
                             if (best != null) nv = best;
                         }
                         f.SetValue(nv);
