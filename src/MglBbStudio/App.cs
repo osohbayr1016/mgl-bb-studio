@@ -101,6 +101,14 @@ namespace MglBb
                 try { File.AppendAllText(Path.Combine(Paths.Root, "startup-error.txt"), DateTime.Now.ToString("o") + " " + ex + Environment.NewLine); }
                 catch { }
             }
+            // «AI гүүр»-ийг товчгүй асаах — ЗӨВХӨН тэр процессын орчны хувьсагч MGL_BB_AI_BRIDGE=1 үед (хэрэглэгч 2026-11-11: «миний оролцоогүй
+            // гаргаж оруулаад» — Revit-ийг дахин асаахад гүүр асах ёстой).  Бусад Revit-д (хувьсагчгүй) анхдагчаар унтраалттай хэвээр.
+            try { if (Environment.GetEnvironmentVariable("MGL_BB_AI_BRIDGE") == "1") BbAiBridge.Start(); }
+            catch (Exception ex)
+            {
+                try { File.AppendAllText(Path.Combine(Paths.Root, "startup-error.txt"), DateTime.Now.ToString("o") + " ai-bridge " + ex.Message + Environment.NewLine); }
+                catch { }
+            }
             return Result.Succeeded;
         }
 
