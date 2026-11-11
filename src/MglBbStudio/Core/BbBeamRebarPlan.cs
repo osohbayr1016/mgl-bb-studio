@@ -479,7 +479,7 @@ namespace MglBb.Core
                 var centers = r.Spans.Skip(spanOffset).Take(last).Select(s => s.Mid).ToList();
                 AddPieces(r, BbRunRole.Top, p.Top.D, xsT, xeT, h0, h1, zTop, top.Main, 1, r.LapTop, p.MaxBarLength, centers);
             }
-            if (p.Top.Any && p.SupportTop) SupportTopBars(r, sup, spanOffset, cantL, cantR, xsT, xeT, zTop, w, c, top, p, topHook, contS);
+            if (p.Top.Any && p.SupportTop) SupportTopBars(r, sup, spanOffset, cantL, cantR, xsT, xeT, zTop, w, c, top, p, topHook, contS, WideSpanTop(p.SpanTop, beam.B, r));
             if (p.Bottom.Any)
             {
                 double h0 = botHook(0, sup[0].Hi - xsB, p.Bottom.D, "Доод");
@@ -823,6 +823,20 @@ namespace MglBb.Core
             return res;
         }
 
+        /// <summary>
+        /// Алтан дүрэм «өргөн дамнуруу» компанийн дээд схемд (тулгуурын дээд + алгаслын голын <see cref="BbBeamPreset.SpanTop"/>): голын хэсэгт ч үе
+        /// <see cref="BbRebarRules.BeamWideMainN"/> ширхэгтэй (GATEWAY C #35176395 огтлол 1-1: голд 2Ø25 л байв).  Тулгуурынхтай ижил байрлалд, давхцлаар.
+        /// </summary>
+        public static BbBarSpec WideSpanTop(BbBarSpec spanTop, double b, BbBeamRebar r)
+        {
+            BbRebarRules g = BbRebarRules.Current;
+            int n6 = g.BeamWideMainN;
+            if (!spanTop.Any || n6 <= 0 || g.BeamWideFrom <= 0 || b + 1e-6 < g.BeamWideFrom || spanTop.N >= n6) return spanTop;
+            var res = new BbBarSpec(n6, spanTop.D);
+            r.Warnings.Add("Алгаслын голын дээд " + spanTop + " → " + res + " (алтан дүрэм: b ≥ " + g.BeamWideFrom + " мм — үе бүрт " + n6 + ").");
+            return res;
+        }
+
         /// <summary>Хомутын дотор талд n ширхгийн төвүүд, захынх хомутад шүргэнэ.</summary>
         static double[] Spread(int n, double w, double c, int d)
         {
@@ -954,8 +968,9 @@ namespace MglBb.Core
         }
 
         static void SupportTopBars(BbBeamRebar r, List<BbSupport> sup, int spanOffset, bool cantL, bool cantR, double xsT, double xeT, double zTop,
-            double w, double c, Row top, BbBeamPreset p, Func<int, double, int, string, double> topHook, bool skipFirst = false)
+            double w, double c, Row top, BbBeamPreset p, Func<int, double, int, string, double> topHook, bool skipFirst = false, BbBarSpec? spanTopOverride = null)
         {
+            BbBarSpec spanTop = spanTopOverride ?? p.SpanTop;
             int last = sup.Count - 1;
             var runs = new List<BbBarRun>();
             double lapOut = p.SpanTopLapInside ? 0 : p.SpanTopLap, lapIn = p.SpanTopLapInside ? p.SpanTopLap : 0;
@@ -988,14 +1003,14 @@ namespace MglBb.Core
                 if (run.Length > p.MaxBarLength + 1e-6) r.Warnings.Add("Дээд Ø" + run.D + " " + Math.Round(run.Length) + " мм > " + p.MaxBarLength + ".");
                 r.Bars.Add(run);
             }
-            if (!p.SpanTop.Any) return;
-            double z = zTop - (p.Top.D + p.SpanTop.D) / 2.0;
+            if (!spanTop.Any) return;
+            double z = zTop - (p.Top.D + spanTop.D) / 2.0;
             for (int j = 0; j < last; j++)
             {
                 BbSupport s = r.Spans[j + spanOffset];
                 double x0 = s.Lo + EndRound(p.SupportTopFrac * Len(s), p) - lapIn, x1 = s.Hi - EndRound(p.SupportTopFrac * Len(s), p) + lapIn;
                 if (runs.Any(u => u.X0 < x0 && u.X1 > x1)) continue;   // нэгтгэсэн
-                r.Bars.Add(new BbBarRun { Role = BbRunRole.SpanTop, D = p.SpanTop.D, X0 = x0, X1 = x1, Z = z, Y = Spread(p.SpanTop.N, w, c, p.SpanTop.D) });
+                r.Bars.Add(new BbBarRun { Role = BbRunRole.SpanTop, D = spanTop.D, X0 = x0, X1 = x1, Z = z, Y = spanTop.N == top.Main.Length ? top.Main : Spread(spanTop.N, w, c, spanTop.D) });
             }
         }
 
