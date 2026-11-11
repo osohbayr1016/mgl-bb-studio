@@ -75,7 +75,20 @@ namespace MglBb.RevitSide
             }
             if (moves.Count == 0) return 0;
 
-            // Эгнээ (толгойн өндөр) тус бүрд зүүнээс баруун тийш: илүүд үзэх тал давхцвал эсрэг тал.
+            // Хэрэглэгч 2026-11-11 (GATEWAY C #35176381, «14 дугаартай арматур»): дэлгээсийн шошго дамнуруун ДОТОР байх шаардлагагүй — толгой нь
+            // дамнурууны дээд/доод нүүрийн хооронд бол арматурт ойр нүүрийн гадна талын (бусад шошгоны) эгнээнд гаргана.
+            double v0 = c.Input.BeamV0, v1 = c.Input.BeamV1;
+            if (v1 > v0)
+            {
+                double rowUp = moves.Where(m => m.HeadV > v1).Select(m => m.HeadV).DefaultIfEmpty(v1 + ft(6)).Min();
+                double rowDn = moves.Where(m => m.HeadV < v0).Select(m => m.HeadV).DefaultIfEmpty(v0 - ft(6)).Max();
+                foreach (Move m in moves)
+                    if (m.HeadV > v0 - ft(0.5) && m.HeadV < v1 + ft(0.5))
+                        m.HeadV = m.End.Y >= (v0 + v1) / 2 ? rowUp : rowDn;
+            }
+
+            // Эгнээ (толгойн өндөр) тус бүрд зүүнээс баруун тийш: илүүд үзэх тал давхцвал ЭХЛЭЭД арматурын дагуу гулсуулна, болохгүй бол л эсрэг тал
+            // (хэрэглэгч 2026-11-11: «6 дугаартай шошго 7-той адил» — эсрэг талынх нь бичвэрийг leader дайрч, хэлбэр нь өөр харагддаг).
             var placed = new List<KeyValuePair<double, double[]>>();   // headV → [x0, x1]
             foreach (Move m in moves.OrderBy(x => x.HeadV).ThenBy(x => x.End.X))
             {
@@ -89,8 +102,7 @@ namespace MglBb.RevitSide
                     double x0 = dir > 0 ? elbow - over : hx - w, x1 = dir > 0 ? hx + w : elbow + over;
                     Func<double, double, bool> hits = (a0, a1) => placed.Any(p => Math.Abs(p.Key - m.HeadV) < ft(1) && a0 < p.Value[1] + gap && a1 > p.Value[0] - gap);
                     bool hit = hits(x0, x1);
-                    if (hit && dir == pref) continue;
-                    // Хоёр тал хоёулаа давхцвал leader-ийг арматурын дагуу гулсуулна (ДН-5: #7 шошго #4-ийнхийг дарж байв — инженер зүүн тийш зөөсөн).
+                    // Давхцвал leader-ийг арматурын дагуу гулсуулна (ДН-5: #7 шошго #4-ийнхийг дарж байв — инженер зүүн тийш зөөсөн).
                     for (int guard = 0; hit && guard < 40; guard++)
                     {
                         double s = placed.Where(p => Math.Abs(p.Key - m.HeadV) < ft(1) && x0 < p.Value[1] + gap && x1 > p.Value[0] - gap)
@@ -100,6 +112,7 @@ namespace MglBb.RevitSide
                         endX = nx; x0 += dir * s; x1 += dir * s; elbow += dir * s; hx += dir * s;
                         hit = hits(x0, x1);
                     }
+                    if (hit && dir == pref) continue;
                     if (endX != m.End.X) m.End = new RfV2(endX, m.End.Y);
                     placed.Add(new KeyValuePair<double, double[]>(m.HeadV, new[] { x0, x1 }));
                     m.Elbow = elbow;

@@ -524,5 +524,26 @@ namespace MglBb.Tests
             Assert.True(r.Warnings.Any(w => w.Contains("Хамгаалах")));
             Assert.True(r.Warnings.Any(w => w.Contains("Хомут")));
         }
+
+        [Test]
+        public static void WideBeamHasSixMainBars()
+        {
+            // Алтан дүрэм (2026-11-11): b ≥ 500 — үе бүрт 6 үргэлжилсэн үндсэн; илүү нь нэмэлт (талбайгаар).
+            var r = new BbBeamRebar();
+            var adds = new[] { new BbBarSpec(4, 25), new BbBarSpec(0, 0) };
+            BbBarSpec m = BbBeamRebarPlan.WideMain(new BbBarSpec(2, 25), adds, 550, 454, true, r);
+            Assert.Eq(6, m.N);
+            Assert.Eq(0, adds[0].N);                  // 2 + 4 = 6 — бүгд үндсэнд
+            var adds2 = new[] { new BbBarSpec(8, 25) };
+            BbBeamRebarPlan.WideMain(new BbBarSpec(2, 25), adds2, 500, 404, false, r);
+            Assert.Eq(4, adds2[0].N);                 // 10 ширхэг → 6 үндсэн + 4 нэмэлт
+            var adds3 = new[] { new BbBarSpec(0, 0) };
+            m = BbBeamRebarPlan.WideMain(new BbBarSpec(8, 25), adds3, 550, 454, true, r);
+            Assert.Eq(6, m.N);
+            Assert.Eq(2, adds3[0].N);                 // үргэлжилсэн 8 → 6 + нэмэлт 2
+            var adds4 = new[] { new BbBarSpec(2, 25) };
+            m = BbBeamRebarPlan.WideMain(new BbBarSpec(2, 25), adds4, 400, 304, true, r);
+            Assert.Eq(2, m.N);                        // 400 өргөнд хамаарахгүй
+        }
     }
 }

@@ -12,6 +12,10 @@ namespace MglBb.Core
         public double MaxAxis = 200;
         /// <summary>Баганын ажлын арматурын хамгийн бага хувь μ = As / (b·h) (0.01 = 1 %).</summary>
         public double ColumnMinRatio = 0.01;
+        /// <summary>Энэ өргөнөөс (мм) дээш дамнуруунд дээд, доод үе тус бүр <see cref="BeamWideMainN"/> үргэлжилсэн үндсэн арматуртай (хэрэглэгч 2026-11-11). 0 = унтраах.</summary>
+        public double BeamWideFrom = 500;
+        /// <summary>Өргөн дамнурууны нэг үеийн үргэлжилсэн үндсэн арматурын тоо; тооцооны илүү нь нэмэлт (2-р үе).</summary>
+        public int BeamWideMainN = 6;
 
         public static BbRebarRules Current = new BbRebarRules();
     }

@@ -465,8 +465,11 @@ namespace MglBb.Core
 
             // Огтлолын эгнээ: нэмэлт нь үндсэнтэй нэг эгнээнд багтвал завсарт нь, үгүй бол 2-р эгнээ.
             r.MaxPerLayer = p.MaxPerLayer;
-            Row top = MakeRow(p.Top, addTop, w, c, true, p.AddSecondRow, r);
-            Row bot = MakeRow(p.Bottom, addBot, w, c, false, p.AddSecondRow || p.AddBottomRowGap > 0, r);
+            // АЛТАН ДҮРЭМ (хэрэглэгч 2026-11-11): өргөн ≥ 500 мм дамнуруунд дээд, доод үе тус бүр 6 ҮРГЭЛЖИЛСЭН үндсэн арматур — LIRA-ээс үл хамааран.
+            // Тооцооны илүү хэсэг нь нэмэлт (талбайгаар; үндсэнд шилжсэн талбайг хасна) — 6 үндсэний завсарт багтахгүй тул 2-р үед.
+            BbBarSpec mainTop = WideMain(p.Top, addTop, beam.B, w, true, r), mainBot = WideMain(p.Bottom, addBot, beam.B, w, false, r);
+            Row top = MakeRow(mainTop, addTop, w, c, true, p.AddSecondRow, r);
+            Row bot = MakeRow(mainBot, addBot, w, c, false, p.AddSecondRow || p.AddBottomRowGap > 0, r);
 
             // Үндсэн арматур.
             if (p.Top.Any && !p.SupportTop && !topOwned)
@@ -787,6 +790,37 @@ namespace MglBb.Core
             row.SecondLayer = true;
             if (!BbRebarCode.Fits(nAdd, dAdd, w, top)) r.Warnings.Add(side + " нэмэлт " + nAdd + "Ø" + dAdd + " 2-р эгнээнд ч багтахгүй.");
             return row;
+        }
+
+        /// <summary>
+        /// Алтан дүрэм «өргөн дамнуруу» (<see cref="BbRebarRules.BeamWideFrom"/>, <see cref="BbRebarRules.BeamWideMainN"/>): b ≥ 500 бол үндсэн = 6 ширхэг.
+        /// Цөөн бол 6 болгож, нэмэгдсэн талбайг нэмэлтээс хасна; олон бол 6 үлдээж илүүг нэмэлт рүү (талбайгаар, нэмэлтийн диаметрээр) шилжүүлнэ.
+        /// Нэмэлтийн массивыг байранд нь өөрчилнө.
+        /// </summary>
+        public static BbBarSpec WideMain(BbBarSpec main, BbBarSpec[] adds, double b, double w, bool top, BbBeamRebar r)
+        {
+            BbRebarRules g = BbRebarRules.Current;
+            int n6 = g.BeamWideMainN;
+            if (!main.Any || n6 <= 0 || g.BeamWideFrom <= 0 || b + 1e-6 < g.BeamWideFrom || main.N == n6) return main;
+            string side = top ? "Дээд" : "Доод";
+            Func<int, double> a1 = d => Math.PI * d * d / 4.0;
+            double moved = (n6 - main.N) * a1(main.D);   // + бол үндсэн нэмэгдсэн (нэмэлтээс хасна), − бол нэмэлт рүү шилжинэ
+            for (int i = 0; i < adds.Length; i++)
+            {
+                BbBarSpec a = adds[i];
+                int d = a.Any ? a.D : main.D;
+                double need = (a.Any ? a.N * a1(a.D) : 0) - moved;
+                int n = need <= 1e-6 ? 0 : (int)Math.Ceiling(need / a1(d) - 1e-9);
+                adds[i] = n > 0 ? new BbBarSpec(n, d) : new BbBarSpec(0, 0);
+            }
+            var res = new BbBarSpec(n6, main.D);
+            r.Warnings.Add(side + " " + main + " → " + res + " (алтан дүрэм: b ≥ " + g.BeamWideFrom + " мм — үе бүрт " + n6 + " үргэлжилсэн үндсэн).");
+            // Хэрэглэгч: өндөр ангийн бетонд цэвэр зай 30–40 мм байж болно — 6 ширхэг хадгалж, max(d, 30)-аас бага л бол анхааруулна.
+            double clear = n6 > 1 ? (w - n6 * main.D) / (n6 - 1) : w;
+            if (clear + 1e-6 < BbRebarCode.GoldenMinClear)
+                r.Warnings.Add(side + " " + res + ": цэвэр зай " + Math.Round(clear) + " мм < " + BbRebarCode.GoldenMinClear + " мм" +
+                    (clear + 1e-6 < Math.Max(main.D, 30) ? " ба < max(d, 30) — диаметрийг багасгах / 2-р үе шаардлагатай." : " (≥ max(d, 30) — бетоны ангиар зөвшөөрөгдөх эсэхийг шалгана уу)."));
+            return res;
         }
 
         /// <summary>Хомутын дотор талд n ширхгийн төвүүд, захынх хомутад шүргэнэ.</summary>
