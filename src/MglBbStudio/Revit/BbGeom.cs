@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Autodesk.Revit.DB;
@@ -48,6 +48,54 @@ namespace MglBb.RevitSide
             }
             min = new XYZ(lo[0], lo[1], lo[2]);
             max = new XYZ(hi[0], hi[1], hi[2]);
+        }
+
+        /// <summary>
+        /// Элементийн БОДИТ геометрийн (solid-ийн ирмэгийн цэгүүд) хүрээ энэ хүрээнд.  Загварын bbox тэнхлэгт зэрэгцсэн тул налуу дамнуруунд
+        /// (GATEWAY C: 34 м, 10°) V-ийн муж 6 м болж дэлгээсийн гүн 12 м гарч, ард байгаа багана/дамнуруу тасархай шугамаар харагдаж байв
+        /// (2026-11-11).  Геометр уншигдахгүй бол bbox.
+        /// </summary>
+        public bool ExtentOf(Element e, out XYZ min, out XYZ max)
+        {
+            double[] lo = { double.MaxValue, double.MaxValue, double.MaxValue }, hi = { double.MinValue, double.MinValue, double.MinValue };
+            int n = 0;
+            BbFrame me = this;
+            try
+            {
+                GeometryElement ge = e.get_Geometry(new Options { ComputeReferences = false, DetailLevel = ViewDetailLevel.Coarse });
+                Walk(ge, Transform.Identity, (Solid so, Transform t) =>
+                {
+                    foreach (Edge ed in so.Edges)
+                        foreach (XYZ pt in ed.Tessellate())
+                        {
+                            XYZ q = me.Local(t.OfPoint(pt));
+                            lo[0] = Math.Min(lo[0], q.X); lo[1] = Math.Min(lo[1], q.Y); lo[2] = Math.Min(lo[2], q.Z);
+                            hi[0] = Math.Max(hi[0], q.X); hi[1] = Math.Max(hi[1], q.Y); hi[2] = Math.Max(hi[2], q.Z);
+                            n++;
+                        }
+                });
+            }
+            catch { n = 0; }
+            if (n > 0)
+            {
+                min = new XYZ(lo[0], lo[1], lo[2]);
+                max = new XYZ(hi[0], hi[1], hi[2]);
+                return true;
+            }
+            BoundingBoxXYZ bb = e.get_BoundingBox(null);
+            if (bb == null) { min = max = null; return false; }
+            Extent(bb, out min, out max);
+            return true;
+        }
+
+        private static void Walk(GeometryElement ge, Transform tr, Action<Solid, Transform> onSolid)
+        {
+            if (ge == null) return;
+            foreach (GeometryObject go in ge)
+            {
+                if (go is Solid so && so.Volume > 1e-9) onSolid(so, tr);
+                else if (go is GeometryInstance gi) Walk(gi.GetInstanceGeometry(), tr, onSolid);
+            }
         }
     }
 
@@ -195,7 +243,7 @@ namespace MglBb.RevitSide
             {
                 BoundingBoxXYZ bb = f.get_BoundingBox(null);
                 if (bb == null) continue;
-                fr.Extent(bb, out XYZ mn, out XYZ mx);
+                if (!fr.ExtentOf(f, out XYZ mn, out XYZ mx)) continue;
                 s0m = Math.Min(s0m, mn.X); s1m = Math.Max(s1m, mx.X);
                 zb = Math.Min(zb, bb.Min.Z); zt = Math.Max(zt, bb.Max.Z);
                 vf = Math.Min(vf, mn.Z); vn = Math.Max(vn, mx.Z);

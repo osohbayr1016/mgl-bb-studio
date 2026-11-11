@@ -1,0 +1,145 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
+
+namespace MglBb.RevitSide
+{
+    /// <summary>
+    /// Гишүүний түүврийн засвар (хэрэглэгч 2026-11-11, GATEWAY C «ДН-1 Test»):
+    /// 1) «ХЭСГИЙН ТОДОРХОЙЛОЛТ»-д ШУЛУУН арматур харагдах: Shape-ээр шүүдэг шүүлтүүрийг хасна; шулуун хэлбэрийн зураг (төслийн «0.png» нь
+    ///    1078×454 — нүдэнд багтаахад бусдаасаа 2 дахин жижгэрч бараг харагдахгүй) гишүүний шулуун арматурт MGL-ийн тод зураг (бусад хэлбэрийн
+    ///    зурагтай ижил 522×316 хэмжээ, зузаан шугам, «A») — зөвхөн ЭНЭ гишүүний арматурын instance параметрт, төслийн хэлбэрийг хөндөхгүй.
+    /// 2) Бетоны түүвэр «V = Нэгж V × # Тоо ширхэг» — «# Тоо ширхэг» 0/хоосон бол V = 0,00 гардаг: 0 үед л 1 (инженерийн утгыг дарахгүй).
+    /// Нээлттэй Transaction дотор.
+    /// </summary>
+    internal static class BbScheduleFix
+    {
+        internal const string StraightImageName = "MGL_shape_00.png";
+        internal const string CountParam = "# Тоо ширхэг";
+
+        public static void Apply(Document doc, string mark, IList<ViewSchedule> schedules, Func<List<string>> parts, List<string> notes)
+        {
+            try { DropShapeFilters(schedules, notes, mark); } catch (Exception ex) { notes.Add(mark + ": хэсгийн тодорхойлолтын шүүлтүүр — " + ex.Message.Split('\n')[0]); }
+            try { StraightImages(doc, mark, parts(), notes); } catch (Exception ex) { notes.Add(mark + ": шулуун арматурын зураг — " + ex.Message.Split('\n')[0]); }
+            try { MemberCount(doc, mark, notes); } catch (Exception ex) { notes.Add(mark + ": " + CountParam + " — " + ex.Message.Split('\n')[0]); }
+        }
+
+        internal static bool IsShapeSchedule(string name)
+        {
+            return (name ?? "").IndexOf("ТОДОРХОЙЛОЛТ", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static void DropShapeFilters(IList<ViewSchedule> schedules, List<string> notes, string mark)
+        {
+            foreach (ViewSchedule vs in schedules.Where(v => IsShapeSchedule(v.Name)))
+            {
+                ScheduleDefinition d = vs.Definition;
+                for (int i = d.GetFilterCount() - 1; i >= 0; i--)
+                {
+                    ScheduleFilter f = d.GetFilter(i);
+                    long pid = d.GetField(f.FieldId)?.ParameterId?.Value ?? 0;
+                    if (pid != (long)BuiltInParameter.REBAR_SHAPE) continue;
+                    d.RemoveFilter(i);
+                    notes.Add(mark + ": «" + vs.Name + "» — Shape шүүлтүүрийг хасав (шулуун арматур харагдана).");
+                }
+            }
+        }
+
+        private static void StraightImages(Document doc, string mark, List<string> parts, List<string> notes)
+        {
+            if (parts == null || parts.Count == 0) return;
+            var set = new HashSet<string>(parts, StringComparer.OrdinalIgnoreCase);
+            var straight = new List<Rebar>();
+            foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
+            {
+                string p = r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "";
+                if (!set.Contains(p)) continue;
+                if (IsStraight(doc, r)) straight.Add(r);
+            }
+            if (straight.Count == 0) return;
+            // Revit-ийн арматур ба хэлбэрийн «Shape Image» API-аар зөвхөн унших (R27-д хэмжсэн) — хэлбэрийн одоогийн ImageType-ийг (төслийн
+            // «0.png») MGL-ийн тод зургаар ДАХИН АЧААЛНА (ReloadFrom): тэр хэлбэрийн бүх арматурт (зөвхөн шулуун хэлбэр) тод зураг.
+            string path = EnsureFile();
+            var done = new HashSet<long>();
+            foreach (Rebar r in straight)
+            {
+                if (!(doc.GetElement(r.GetShapeId()) is RebarShape sh) || !done.Add(sh.Id.Value)) continue;
+                Parameter sp = sh.get_Parameter(BuiltInParameter.REBAR_SHAPE_IMAGE) ?? r.get_Parameter(BuiltInParameter.REBAR_SHAPE_IMAGE);
+                ElementId cur = sp?.AsElementId() ?? ElementId.InvalidElementId;
+                if (sp != null && !sp.IsReadOnly)
+                {
+                    ImageType mine = StraightImage(doc, path);
+                    if (cur != mine.Id && sp.Set(mine.Id)) notes.Add(mark + ": шулуун хэлбэр «" + sh.Name + "» → «" + StraightImageName + "».");
+                    continue;
+                }
+                if (!(doc.GetElement(cur) is ImageType it)) { notes.Add(mark + ": шулуун хэлбэр «" + sh.Name + "»-д зураг алга, тавих боломжгүй (API зөвхөн унших)."); continue; }
+                if ((it.Name ?? "").StartsWith(Path.GetFileNameWithoutExtension(StraightImageName), StringComparison.OrdinalIgnoreCase)) continue;   // «MGL_shape_00.png (2)» ч
+                string was = it.Name;
+                it.ReloadFrom(new ImageTypeOptions(path, false, ImageTypeSource.Import));
+                notes.Add(mark + ": шулуун хэлбэр «" + sh.Name + "»-ийн зураг «" + was + "»-ийг тод «" + StraightImageName + "»-ээр сольсон (хэсгийн тодорхойлолтод шулуун арматур харагдана).");
+            }
+        }
+
+        private static string EnsureFile()
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MGL", "BbStudio", "shapes");
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, StraightImageName);
+            Draw(path);
+            return path;
+        }
+
+        /// <summary>Нэг хэрчимтэй, дэгээгүй хэлбэр.</summary>
+        internal static bool IsStraight(Document doc, Rebar r)
+        {
+            try
+            {
+                if (!(doc.GetElement(r.GetShapeId()) is RebarShape sh)) return false;
+                if (!(sh.GetRebarShapeDefinition() is RebarShapeDefinitionBySegments seg) || seg.NumberOfSegments != 1) return false;
+                for (int e = 0; e < 2; e++)
+                    if (r.GetHookTypeId(e) != ElementId.InvalidElementId) return false;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>Төсөлд «MGL_shape_00.png» ImageType — байхгүй бол импортолно.</summary>
+        private static ImageType StraightImage(Document doc, string path)
+        {
+            ImageType have = new FilteredElementCollector(doc).OfClass(typeof(ImageType)).Cast<ImageType>()
+                .FirstOrDefault(x => string.Equals(x.Name, StraightImageName, StringComparison.OrdinalIgnoreCase));
+            return have ?? ImageType.Create(doc, new ImageTypeOptions(path, false, ImageTypeSource.Import));
+        }
+
+        /// <summary>Бусад хэлбэрийн зурагтай (11.png: 522×316, зузаан шугам, том үсэг) ижил хэмжээ, хэв маягтай шулуун арматур — DLL-д суулгасан PNG.</summary>
+        internal static void Draw(string path)
+        {
+            using (Stream src = typeof(BbScheduleFix).Assembly.GetManifestResourceStream("MglBb." + StraightImageName))
+            using (FileStream dst = File.Create(path))
+                src.CopyTo(dst);
+        }
+
+        /// <summary>Тэмдэгтэй дамнуруу/баганын «# Тоо ширхэг» 0/хоосон бол 1.</summary>
+        private static void MemberCount(Document doc, string mark, List<string> notes)
+        {
+            int n = 0;
+            foreach (BuiltInCategory bic in new[] { BuiltInCategory.OST_StructuralFraming, BuiltInCategory.OST_StructuralColumns })
+                foreach (Element e in new FilteredElementCollector(doc).OfCategory(bic).WhereElementIsNotElementType())
+                {
+                    if (!string.Equals(e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.AsString() ?? "", mark, StringComparison.OrdinalIgnoreCase)) continue;
+                    Parameter p = e.LookupParameter(CountParam);
+                    if (p == null || p.IsReadOnly) continue;
+                    bool empty = p.StorageType == StorageType.Integer ? p.AsInteger() == 0
+                               : p.StorageType == StorageType.Double ? Math.Abs(p.AsDouble()) < 1e-9
+                               : p.StorageType == StorageType.String && string.IsNullOrWhiteSpace(p.AsString());
+                    if (!empty) continue;
+                    bool ok = p.StorageType == StorageType.Integer ? p.Set(1) : p.StorageType == StorageType.Double ? p.Set(1.0) : p.Set("1");
+                    if (ok) n++;
+                }
+            if (n > 0) notes.Add(mark + ": «" + CountParam + "» 0 байсныг 1 болгов (" + n + " элемент) — бетоны түүврийн V.");
+        }
+    }
+}

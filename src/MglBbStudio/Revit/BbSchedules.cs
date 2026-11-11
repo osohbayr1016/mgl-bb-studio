@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -326,6 +326,8 @@ namespace MglBb.RevitSide
                 byName[name] = vs;
                 res.Add(vs);
             }
+            // Хэсгийн тодорхойлолтод шулуун арматур (Shape шүүлтүүр, тод зураг), бетоны «# Тоо ширхэг» (хэрэглэгч 2026-11-11).
+            if (res.Count > 0) BbScheduleFix.Apply(doc, mark, res, Parts, notes);
             if (res.Count > 0) doc.Regenerate();
             foreach (ViewSchedule vs in res)
             {

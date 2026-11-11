@@ -1808,6 +1808,168 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "elevdiag":
+                    {
+                        // Дэлгээс (нэрэнд «like»): харагдах арматурын бус элементүүд ангиллаар, тэнхлэгүүд (харагдах эсэх, өнцөг, дайралт), гүн.
+                        string like = kv.TryGetValue("like", out string lk11) ? lk11 : "АРМАТУРЧЛАЛ";
+                        foreach (ViewSection v in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>()
+                                     .Where(x => !x.IsTemplate && (x.Name ?? "").IndexOf(like, StringComparison.OrdinalIgnoreCase) >= 0).Take(3))
+                        {
+                            sb.AppendLine("VIEW «" + v.Name + "» right " + v.RightDirection + " dir " + v.ViewDirection + " origin " + v.Origin + " detail " + v.DetailLevel + " template " + v.ViewTemplateId.Value);
+                            try { BoundingBoxXYZ cb = v.CropBox; sb.AppendLine("  crop min " + cb.Min + " max " + cb.Max); } catch { }
+                            try { sb.AppendLine("  farclip " + v.get_Parameter(BuiltInParameter.VIEWER_BOUND_OFFSET_FAR)?.AsValueString() + " active " + v.get_Parameter(BuiltInParameter.VIEWER_BOUND_ACTIVE_FAR)?.AsInteger()); } catch { }
+                            var cats = new Dictionary<string, int>();
+                            foreach (Element e in new FilteredElementCollector(doc, v.Id).WhereElementIsNotElementType())
+                            {
+                                if (e is Autodesk.Revit.DB.Structure.Rebar || e is Autodesk.Revit.DB.Structure.RebarInSystem) continue;
+                                string c = e.Category?.Name ?? e.GetType().Name;
+                                cats[c] = cats.TryGetValue(c, out int n) ? n + 1 : 1;
+                                if (e.Category != null && (e.Category.Id.Value == (long)BuiltInCategory.OST_StructuralFraming || e.Category.Id.Value == (long)BuiltInCategory.OST_GenericModel
+                                    || e.Category.Id.Value == (long)BuiltInCategory.OST_Floors || e.Category.Id.Value == (long)BuiltInCategory.OST_StructuralColumns || e.Category.Id.Value == (long)BuiltInCategory.OST_Walls))
+                                {
+                                    BoundingBoxXYZ b = e.get_BoundingBox(null);
+                                    double dep = b == null ? double.NaN : ((b.Min + b.Max) / 2 - v.Origin).DotProduct(v.ViewDirection) * 304.8;
+                                    sb.AppendLine("  EL " + e.Id.Value + " " + e.Category.Name + " «" + e.Name + "» mark «" + BbGeom.Mark(e) + "» depthMid " + dep.ToString("0"));
+                                }
+                            }
+                            sb.AppendLine("  cats " + string.Join(", ", cats.Select(x => x.Key + " " + x.Value)));
+                            foreach (Grid g in new FilteredElementCollector(doc).OfClass(typeof(Grid)).Cast<Grid>())
+                            {
+                                Line ln = g.Curve as Line;
+                                if (ln == null) continue;
+                                double dot = ln.Direction.DotProduct(v.RightDirection);
+                                if (Math.Abs(dot) > 0.3) continue;
+                                bool vis = new FilteredElementCollector(doc, v.Id).OfClass(typeof(Grid)).Any(x => x.Id == g.Id);
+                                double u = (ln.GetEndPoint(0) - v.Origin).DotProduct(v.RightDirection) * 304.8;
+                                double u2 = (ln.GetEndPoint(1) - v.Origin).DotProduct(v.RightDirection) * 304.8;
+                                sb.AppendLine("  GRID «" + g.Name + "» dot " + dot.ToString("0.0000") + " u " + u.ToString("0") + ".." + u2.ToString("0") + " visible " + vis + " hiddenCat " + v.GetCategoryHidden(new ElementId(BuiltInCategory.OST_Grids)) + " z " + (ln.GetEndPoint(0).Z * 304.8).ToString("0"));
+                            }
+                        }
+                        break;
+                    }
+                case "scheddef":
+                    {
+                        // Нэрэнд «like» агуулсан түүврүүдийн талбар, шүүлтүүр, мөрийн тоо (шулуун арматур / V = 0 шалгах).
+                        string like = kv.TryGetValue("like", out string lk10) ? lk10 : "205";
+                        foreach (ViewSchedule vs in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
+                                     .Where(v => !v.IsTemplate && (v.Name ?? "").IndexOf(like, StringComparison.OrdinalIgnoreCase) >= 0).Take(kv.TryGetValue("limit", out string lm10) ? int.Parse(lm10) : 6))
+                        {
+                            ScheduleDefinition d = vs.Definition;
+                            sb.AppendLine("SCHED «" + vs.Name + "» cat " + d.CategoryId.Value);
+                            for (int i = 0; i < d.GetFieldCount(); i++)
+                            {
+                                ScheduleField f = d.GetField(i);
+                                sb.AppendLine("  F" + i + " «" + f.GetName() + "» param " + f.ParameterId.Value + " type " + f.FieldType + (f.IsHidden ? " hidden" : ""));
+                            }
+                            for (int i = 0; i < d.GetFilterCount(); i++)
+                            {
+                                ScheduleFilter f = d.GetFilter(i);
+                                string val = f.IsStringValue ? f.GetStringValue() : f.IsDoubleValue ? f.GetDoubleValue().ToString(CultureInfo.InvariantCulture) : f.IsElementIdValue ? f.GetElementIdValue().Value + " «" + doc.GetElement(f.GetElementIdValue())?.Name + "»" : f.IsIntegerValue ? f.GetIntegerValue().ToString() : "";
+                                sb.AppendLine("  FILTER «" + d.GetField(f.FieldId)?.GetName() + "» " + f.FilterType + " " + val);
+                            }
+                            for (int i = 0; i < d.GetSortGroupFieldCount(); i++)
+                            {
+                                ScheduleSortGroupField g = d.GetSortGroupField(i);
+                                sb.AppendLine("  SORT «" + d.GetField(g.FieldId)?.GetName() + "» " + g.SortOrder + (g.ShowHeader ? " header" : "") + (g.ShowFooter ? " footer" : ""));
+                            }
+                            sb.AppendLine("  itemized " + d.IsItemized + " grand " + d.ShowGrandTotal);
+                            try
+                            {
+                                TableSectionData body = vs.GetTableData().GetSectionData(SectionType.Body);
+                                sb.AppendLine("  rows " + body.NumberOfRows);
+                                for (int r = 0; r < Math.Min(body.NumberOfRows, kv.TryGetValue("rows", out string rw10) ? int.Parse(rw10) : 8); r++)
+                                    sb.AppendLine("   | " + string.Join(" | ", Enumerable.Range(0, body.NumberOfColumns).Select(c => vs.GetCellText(SectionType.Body, r, c))));
+                            }
+                            catch (Exception ex) { sb.AppendLine("  rows ? " + ex.Message); }
+                        }
+                        break;
+                    }
+                case "shapes":
+                    {
+                        // Гишүүний (Partition-д «part» агуулсан) арматурын хэлбэр, хэлбэрийн зураг, дугаар.
+                        string part = kv.TryGetValue("part", out string pt12) ? pt12 : "";
+                        foreach (var r in new FilteredElementCollector(doc).OfClass(typeof(Autodesk.Revit.DB.Structure.Rebar)).Cast<Autodesk.Revit.DB.Structure.Rebar>()
+                                     .Where(x => (x.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0)
+                                     .OrderBy(x => x.get_Parameter(BuiltInParameter.REBAR_NUMBER)?.AsString()))
+                        {
+                            var shp = doc.GetElement(r.GetShapeId()) as Autodesk.Revit.DB.Structure.RebarShape;
+                            Parameter img = shp?.get_Parameter(BuiltInParameter.ALL_MODEL_IMAGE);
+                            Parameter ii = r.get_Parameter(BuiltInParameter.REBAR_SHAPE_IMAGE);
+                            sb.AppendLine("  #" + r.get_Parameter(BuiltInParameter.REBAR_NUMBER)?.AsString() + " id " + r.Id.Value + " shape «" + shp?.Name + "» shapeImg " + (img == null ? "-" : img.AsValueString() + "/" + img.AsElementId().Value)
+                                + " barImg " + (ii == null ? "-" : ii.AsValueString() + "/" + ii.AsElementId().Value) + " def " + (shp?.GetRebarShapeDefinition()?.GetType().Name) + "/" + ((shp?.GetRebarShapeDefinition() as Autodesk.Revit.DB.Structure.RebarShapeDefinitionBySegments)?.NumberOfSegments) + " hooks " + r.GetHookTypeId(0).Value + "," + r.GetHookTypeId(1).Value + " straight " + BbScheduleFix.IsStraight(doc, r) + " imgRO " + ii?.IsReadOnly + " shapeImgP " + (shp?.get_Parameter(BuiltInParameter.REBAR_SHAPE_IMAGE)?.AsValueString()) + " pos «" + r.LookupParameter("Арматур поз")?.AsString() + "» num «" + r.get_Parameter(BuiltInParameter.REBAR_NUMBER)?.AsValueString() + "» smark «" + r.get_Parameter(BuiltInParameter.REBAR_ELEM_SCHEDULE_MARK)?.AsString() + "»");
+                        }
+                        break;
+                    }
+                case "paramstat":
+                    {
+                        // Ангиллын (framing/columns/walls) элементүүдийн параметрийн утгын тархалт (тэмдэгтэй) — инженер хэрхэн бөглөдгийг харах.
+                        string pn = kv.TryGetValue("name", out string pn13) ? pn13 : "# Тоо ширхэг";
+                        BuiltInCategory bic = (kv.TryGetValue("cat", out string ct13) ? ct13 : "framing") == "columns" ? BuiltInCategory.OST_StructuralColumns : BuiltInCategory.OST_StructuralFraming;
+                        var stat = new Dictionary<string, List<string>>();
+                        foreach (Element e in new FilteredElementCollector(doc).OfCategory(bic).WhereElementIsNotElementType())
+                        {
+                            Parameter p = e.LookupParameter(pn);
+                            string v = p == null ? "(none)" : p.StorageType == StorageType.String ? (p.AsString() ?? "") : p.StorageType == StorageType.Integer ? p.AsInteger().ToString() : p.AsValueString();
+                            string m = BbGeom.Mark(e);
+                            if (string.IsNullOrEmpty(m)) m = "-";
+                            if (!stat.TryGetValue(v, out var l)) stat[v] = l = new List<string>();
+                            l.Add(m);
+                        }
+                        foreach (var x in stat.OrderByDescending(x => x.Value.Count))
+                            sb.AppendLine("  «" + x.Key + "» " + x.Value.Count + ": " + string.Join(", ", x.Value.Where(m => m != "-").Distinct().Take(15)) + " (без марк " + x.Value.Count(m => m == "-") + ")");
+                        break;
+                    }
+                case "famlist":
+                    {
+                        // Ерөнхий тэмдэглэгээний (Generic Annotation) ба тэнхлэгийн толгойн төрлүүд.
+                        foreach (FamilySymbol fs in new FilteredElementCollector(doc).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>()
+                                     .Where(x => x.Category != null && (x.Category.Id.Value == (long)BuiltInCategory.OST_GenericAnnotation || x.Category.Id.Value == (long)BuiltInCategory.OST_GridHeads)))
+                        {
+                            var inst = new FilteredElementCollector(doc).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>().Where(x => x.Symbol.Id == fs.Id).ToList();
+                            sb.AppendLine("  " + fs.Category.Name + " | " + fs.FamilyName + " : " + fs.Name + " id " + fs.Id.Value + " inst " + inst.Count + (inst.Count > 0 ? " e.g. " + string.Join(",", inst.Take(3).Select(x => x.Id.Value + "@" + doc.GetElement(x.OwnerViewId)?.Name)) : ""));
+                        }
+                        foreach (GridType gt in new FilteredElementCollector(doc).OfClass(typeof(GridType)).Cast<GridType>())
+                            sb.AppendLine("  GridType " + gt.Name + " head " + doc.GetElement(gt.get_Parameter(BuiltInParameter.GRID_HEAD_TAG)?.AsElementId() ?? ElementId.InvalidElementId)?.Name);
+                        break;
+                    }
+                case "schedfix":
+                    {
+                        string mk = kv.TryGetValue("mark", out string mk14) ? mk14 : "";
+                        var notes14 = new List<string>();
+                        var scheds = new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().Where(v => !v.IsTemplate && BbSchedules.TokenIndex(v.Name ?? "", mk) >= 0).ToList();
+                        Func<List<string>> parts14 = () => new FilteredElementCollector(doc).OfClass(typeof(Autodesk.Revit.DB.Structure.Rebar))
+                            .Select(x => x.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").Where(x => BbSchedules.TokenIndex(x, mk) >= 0).Distinct().ToList();
+                        sb.AppendLine("scheds " + scheds.Count + " parts " + string.Join("|", parts14()));
+                        using (var t14 = new Transaction(doc, "schedfix"))
+                        {
+                            t14.Start();
+                            BbScheduleFix.Apply(doc, mk, scheds, parts14, notes14);
+                            sb.AppendLine("commit " + t14.Commit());
+                        }
+                        foreach (string n14 in notes14) sb.AppendLine("  note " + n14);
+                        break;
+                    }
+                case "symtest":
+                    {
+                        // Generic annotation-ийг харагдацад тавьж хэмжээг (цаасаар, мм) хэмжинэ — тэнхлэгийн бөмбөлөгт тохирох эсэх.
+                        View v15 = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => !x.IsTemplate && x.Name == (kv.TryGetValue("view", out string vn15) ? vn15 : ""));
+                        FamilySymbol fs15 = doc.GetElement(new ElementId(long.Parse(kv["sym"]))) as FamilySymbol;
+                        if (v15 == null || fs15 == null) { sb.AppendLine("view/sym алга"); break; }
+                        using (var t15 = new Transaction(doc, "symtest"))
+                        {
+                            t15.Start();
+                            if (!fs15.IsActive) fs15.Activate();
+                            XYZ at15 = v15.CropBox.Transform.OfPoint(new XYZ((v15.CropBox.Min.X + v15.CropBox.Max.X) / 2, v15.CropBox.Min.Y - 10.0 * v15.Scale / 304.8, 0));
+                            FamilyInstance fi15 = doc.Create.NewFamilyInstance(at15, fs15, v15);
+                            doc.Regenerate();
+                            BoundingBoxXYZ b15 = fi15.get_BoundingBox(v15);
+                            sb.AppendLine("bbox paper mm " + ((b15.Max - b15.Min).GetLength() * 304.8 / v15.Scale).ToString("0.0") + " dx " + (Math.Abs((b15.Max - b15.Min).DotProduct(v15.RightDirection)) * 304.8 / v15.Scale).ToString("0.0") + " dy " + (Math.Abs((b15.Max - b15.Min).DotProduct(v15.UpDirection)) * 304.8 / v15.Scale).ToString("0.0") + " center-off " + (((b15.Min + b15.Max) / 2 - at15).GetLength() * 304.8 / v15.Scale).ToString("0.0"));
+                            foreach (Parameter p15 in fi15.Parameters) sb.AppendLine("  " + p15.Definition?.Name + " = " + (p15.StorageType == StorageType.String ? p15.AsString() : p15.AsValueString()));
+                            sb.AppendLine("commit " + t15.Commit());
+                        }
+                        sb.AppendLine("img " + ExportImage(doc, v15, outDir));
+                        break;
+                    }
                 case "rebarprobe":
                     sb.Append(GateRebar.Probe(doc, kv));
                     break;

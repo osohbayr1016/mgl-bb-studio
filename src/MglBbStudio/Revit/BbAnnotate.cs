@@ -199,6 +199,21 @@ namespace MglBb.RevitSide
             if (committed) BbElevEndSymbols.Apply(doc, view, hosts, ms, rep, mark);
             // Break line: crop-ын ирмэгийг дайрсан дамнуруу (зүүн/баруун) ба багана (дээд/доод) — огтлолын хучилтынхтай ижил family/зай.
             if (committed && hosts.Count > 0 && !(hosts[0].Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns)) BbBreaks.Elevation(doc, view, ms, rep, mark);
+            // Налуу огтлолцсон тэнхлэг (Revit дэлгээсэд харуулдаггүй) — бөмбөлөг + гинж доор (GATEWAY C, 2026-11-11).
+            if (committed && hosts.Count > 0 && !(hosts[0].Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns))
+                using (var tg = new Transaction(doc, "MGL ББ: налуу тэнхлэг"))
+                {
+                    tg.Start();
+                    int n = 0;
+                    try { n = BbElevSkewGrids.Place(doc, view, hosts, ui.DimTypeId, rep.Notes, mark); }
+                    catch (Exception ex) { rep.Notes.Add(mark + " «" + view.Name + "»: налуу тэнхлэг — " + ex.Message.Split('\n')[0]); }
+                    if (n > 0)
+                    {
+                        tg.Commit();
+                        if (n >= 2) rep.Notes.RemoveAll(x => x.StartsWith(mark + " «" + view.Name + "»:", StringComparison.Ordinal) && x.IndexOf("дайрсан тэнхлэг", StringComparison.Ordinal) >= 0);
+                    }
+                    else tg.RollBack();
+                }
             // CUT_EDGE-тэй хэмжээсийг дараагийн transaction-уудын Regenerate дахин шилжүүлдэг (ЖИШЭЭ 3 ТДН-1-11: гинж 975 → -1869) — эцэст нь дахин.
             if (committed)
                 using (var tr = new Transaction(doc, "MGL ББ: хэмжээсийн байрлал"))
