@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -274,10 +274,16 @@ namespace MglBb.Core
             double embed = p.EmbedD > 0 ? p.EmbedD * p.D : lan;
             bool anyStop = false, anyCrank = false;
 
+            // Залгаасын бүлэг (хэрэглэгч 2026-11-11: «захын арматур нь өндөр байгаад бусад шаардлага нь адил»): БУЛАНГИЙН ширхэг дээд бүлэгт
+            // (1 — шалнаас 2×), тэндээс тал дагуу ээлжилнэ (булангаас зай тэгш → 1, сондгой → 0).  Тал дээр тэгш тоотой бол дунд хоёр нь ижил бүлэгт.
+            var cornerIdx = new List<int>();
+            for (int k = 0; k < ring.Count; k++)
+                if ((Math.Abs(ring[k][0] - x0) < 1e-6 || Math.Abs(ring[k][0] - x1) < 1e-6) && (Math.Abs(ring[k][1] - y0) < 1e-6 || Math.Abs(ring[k][1] - y1) < 1e-6)) cornerIdx.Add(k);
             for (int k = 0; k < ring.Count; k++)
             {
                 double x = ring[k][0], y = ring[k][1];
-                int g = p.Couplers ? k % 2 : 0;
+                int dc = cornerIdx.Count == 0 ? k : cornerIdx.Min(ci => Math.Min(Math.Abs(k - ci), ring.Count - Math.Abs(k - ci)));
+                int g = !p.Couplers ? 0 : BbRebarRules.Current.ColCornerSpliceHigh ? (dc % 2 == 0 ? 1 : 0) : k % 2;
                 var bar = new BbColumnBar
                 {
                     X = x, Y = y, Group = g, Path = new List<double[]>(),

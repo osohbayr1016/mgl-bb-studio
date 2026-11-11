@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using MglBb.Core;
@@ -75,6 +75,19 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void OddSideStrictlyAlternatesWithCornersHigh()
+        {
+            // 5×5 (тал бүрт 5 = сондгой): булан өндөр, хөрш бүр өөр бүлэгт.
+            var c = new BbColumnInput { B = 700, H = 700, Height = 3600, Joint = 750, ContinuesAbove = true, AboveHeight = 3600 };
+            var p = BbColumnPresets.Company(700, 700);
+            p.Nb = 5; p.Nh = 5;
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
+            Assert.True(r.Bars.Where(b => b.Corner).All(b => b.Group == 1));
+            var ring = r.Bars.Concat(r.Bars.Take(1)).ToList();
+            Assert.True(ring.Zip(ring.Skip(1), (a, b) => a.Group != b.Group).All(x => x));
+        }
+
+        [Test]
         public static void CompanyCouplersStaggerTwoGroups()
         {
             BbColumnRebar r = BbColumnRebarPlan.Plan(Company1100(), BbColumnPresets.Company(1100, 1100));
@@ -85,11 +98,14 @@ namespace MglBb.Tests
             Assert.Near(0, r.Lap, 1e-9);
             // Бүлэг 0: шалнаас 1200 (H 4000) → дээд давхрын 1250 (H 4500); бүлэг 1: 2400 → 2500.
             List<BbColumnBar> g0 = r.Bars.Where(b => b.Group == 0).ToList(), g1 = r.Bars.Where(b => b.Group == 1).ToList();
-            Assert.Eq(14, g0.Count);
+            Assert.Eq(28, g0.Count + g1.Count);
             Assert.True(g0.All(b => Math.Abs(b.Path[0][2] - 1200) < 1e-6 && Math.Abs(b.Path[1][2] - 5250) < 1e-6));
             Assert.True(g1.All(b => Math.Abs(b.Path[0][2] - 2400) < 1e-6 && Math.Abs(b.Path[1][2] - 6500) < 1e-6));
-            // Хөрш хоёр саваа өөр бүлэгт.
-            Assert.True(r.Bars.Zip(r.Bars.Skip(1), (a, b) => a.Group != b.Group).All(x => x));
+            // Хэрэглэгч 2026-11-11: булангийн (захын) ширхэг ӨНДӨР бүлэгт; тэндээс ээлжилнэ — тал бүрт (8 = тэгш) дунд нэг хос л ижил бүлэгт.
+            Assert.True(r.Bars.Where(b => b.Corner).All(b => b.Group == 1));
+            Assert.Eq(4, r.Bars.Count(b => b.Corner));
+            var ring = r.Bars.Concat(r.Bars.Take(1)).ToList();
+            Assert.Eq(4, ring.Zip(ring.Skip(1), (a, b) => a.Group == b.Group).Count(x => x));
             // Хомут Ø10 @100 бүх өндөрт: 70 … 3770 (оройгоос 230).
             Assert.Eq(10, r.TieD);
             Assert.Eq(1, r.Ties.Count);

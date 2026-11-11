@@ -1,4 +1,4 @@
-namespace MglBb.Core
+﻿namespace MglBb.Core
 {
     /// <summary>
     /// Арматурчлалын АЛТАН ДҮРЭМ — бүх бүтээцэд (хэрэглэгч 2026-11-10 тогтоож «Алтан дүрэмд оруул» гэсэн).  «Алтан дүрэм» цонхны «rebarRule.*»
@@ -18,6 +18,8 @@ namespace MglBb.Core
         public int BeamWideMainN = 6;
         /// <summary>Дамнурууны дэлгээсийн арматурын төгсгөлийн тэмдэг: дээд үеийнх доош, доод үеийнх дээш (хэрэглэгч 2026-11-11, ЖИШЭЭ-2).</summary>
         public bool EndSymInward = true;
+        /// <summary>Баганын механик залгаас: БУЛАНГИЙН (захын) ширхэг ӨНДӨР бүлэгт (шалнаас 2×), тэндээс ээлжилнэ (хэрэглэгч 2026-11-11, алтан дүрэм).</summary>
+        public bool ColCornerSpliceHigh = true;
 
         public static BbRebarRules Current = new BbRebarRules();
     }
