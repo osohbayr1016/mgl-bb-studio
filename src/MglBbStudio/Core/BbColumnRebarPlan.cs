@@ -25,6 +25,13 @@ namespace MglBb.Core
         public bool ContinuesAbove;
         public double AboveB, AboveH, AboveX0, AboveY0, AboveHeight;
         public BbBelow Below = BbBelow.Same;
+        /// <summary>
+        /// Хөрш давхрын ЭЦСИЙН арматурын тор (0 = тодорхойгүй → хуучин логик): тал бүрийн ширхэг, нүүрээс савааны төв.  Мэдэгдэж байвал
+        /// давхар хоорондын шилжилтийг ширхэг ширхгээр тааруулна (<see cref="BbColumnRebarPlan.Match"/>).  Доод баганын огтлол
+        /// <see cref="BelowB"/>×<see cref="BelowH"/>, доод булан нь энэ баганы локалд (<see cref="BelowX0"/>, <see cref="BelowY0"/>).
+        /// </summary>
+        public int AboveNb, AboveNh, BelowNb, BelowNh;
+        public double AboveCc, BelowCc, BelowB, BelowH, BelowX0, BelowY0;
         /// <summary>Хуучин нэр: доор багана байхгүй.</summary>
         public bool OnFoundation { get { return Below == BbBelow.Foundation; } set { if (value) Below = BbBelow.Foundation; else if (Below == BbBelow.Foundation) Below = BbBelow.Same; } }
     }
@@ -171,6 +178,9 @@ namespace MglBb.Core
         /// <summary>Бүлэг 0-ийн ажлын арматурын доод / дээд өндөр (Z0 = 0 = доод нүүр), дээд хөл (зангилаанд дотогш, 0 = шулуун).</summary>
         public double BarZ0, BarZ1, TopHook;
         public int D, TieD;
+        /// <summary>Эцсийн тор: тал бүрийн ширхэг (алтан дүрмээр нэмэгдсэний дараа), нүүрээс савааны төв.</summary>
+        public int Nb, Nh;
+        public double Cc;
         public double Lap, S, SDense;
         public List<BbTieSet> Ties = new List<BbTieSet>();
         public List<BbTieShape> Shapes = new List<BbTieShape>();
@@ -251,11 +261,8 @@ namespace MglBb.Core
             if (Math.Max(clearX, clearY) + p.D > BbRebarCode.GoldenMaxAxis + 1e-6) r.Warnings.Add("Ажлын арматурын алхам " + BbRebarCode.GoldenMaxAxis + "-аас их (алтан дүрэм ≤ " + BbRebarCode.GoldenMaxAxis + ").");
 
             // Периметрийн дарааллаар (бүлэг ээлжлэх): доод тал зүүнээс баруун, баруун тал дээш, дээд тал баруунаас зүүн, зүүн тал доош.
-            var ring = new List<double[]>();
-            for (int i = 0; i < nb; i++) ring.Add(new[] { Lerp(x0, x1, i, nb), y0 });
-            for (int j = 1; j < nh; j++) ring.Add(new[] { x1, Lerp(y0, y1, j, nh) });
-            for (int i = nb - 2; i >= 0; i--) ring.Add(new[] { Lerp(x0, x1, i, nb), y1 });
-            for (int j = nh - 2; j >= 1; j--) ring.Add(new[] { x0, Lerp(y0, y1, j, nh) });
+            List<double[]> ring = Ring(nb, nh, x0, x1, y0, y1);
+            r.Nb = nb; r.Nh = nh; r.Cc = cc;
             double area = ring.Count * BbRebarCode.Area(p.D), ratio = area / (c.B * c.H);
             if (ratio < BbRebarCode.GoldenMinColumnRatio - 1e-9 && !p.EnforceCode) r.Warnings.Add("μ = " + (ratio * 100).ToString("0.00") + " % < " + (BbRebarCode.GoldenMinColumnRatio * 100).ToString("0.#") + " % (алтан дүрэм).");
             if (ratio > 0.04) r.Warnings.Add("μ = " + (ratio * 100).ToString("0.00") + " % > 4 %.");
@@ -276,14 +283,37 @@ namespace MglBb.Core
 
             // Залгаасын бүлэг (хэрэглэгч 2026-11-11: «захын арматур нь өндөр байгаад бусад шаардлага нь адил»): БУЛАНГИЙН ширхэг дээд бүлэгт
             // (1 — шалнаас 2×), тэндээс тал дагуу ээлжилнэ (булангаас зай тэгш → 1, сондгой → 0).  Тал дээр тэгш тоотой бол дунд хоёр нь ижил бүлэгт.
-            var cornerIdx = new List<int>();
-            for (int k = 0; k < ring.Count; k++)
-                if ((Math.Abs(ring[k][0] - x0) < 1e-6 || Math.Abs(ring[k][0] - x1) < 1e-6) && (Math.Abs(ring[k][1] - y0) < 1e-6 || Math.Abs(ring[k][1] - y1) < 1e-6)) cornerIdx.Add(k);
+            int[] grp = RingGroups(nb, nh, p.Couplers);
+
+            // Давхар хоорондын шилжилт (хэрэглэгч 2026-11-11, ЖИШЭЭ-1 Б-5 4-25…4-28): хөрш давхрын тор мэдэгдэж байвал ширхэг ширхгээр
+            // тааруулна — таарсан саваа (шаардлагатай бол зангилаанд тахийж) дээд давхрын залгаасын өндөр хүртэл үргэлжилнэ; илүүдсэн доод
+            // саваа оройд зогсоно; дээд давхрын шинэ саваа доош суулгана.  Өмнө нь огтлол / тоо өөрчлөгдөхөд доод саваа хуучин байрлалаараа
+            // дээш гарч, дээд баганын саваатай давхардаж байв.
+            bool match = p.Couplers && BbRebarRules.Current.ColTransitionMatch;
+            double maxOff = p.CrankLen / Math.Max(1, BbRebarRules.Current.ColCrankSlope);
+            int[] up = null, upGrp = null;
+            List<double[]> upRing = null;
+            if (match && c.ContinuesAbove && c.AboveNb >= 2 && c.AboveNh >= 2)
+            {
+                double ab = c.AboveB > 0 ? c.AboveB : c.B, ah = c.AboveH > 0 ? c.AboveH : c.H, ucc = c.AboveCc > 0 ? c.AboveCc : cc;
+                upRing = Ring(c.AboveNb, c.AboveNh, c.AboveX0 + ucc, c.AboveX0 + ab - ucc, c.AboveY0 + ucc, c.AboveY0 + ah - ucc);
+                up = Match(ring, nb, nh, upRing, c.AboveNb, c.AboveNh, maxOff);
+                upGrp = RingGroups(c.AboveNb, c.AboveNh, true);
+            }
+            bool[] fromBelow = null;
+            if (match && c.Below != BbBelow.Foundation && c.BelowNb >= 2 && c.BelowNh >= 2 && c.BelowB > 0 && c.BelowH > 0)
+            {
+                double lcc = c.BelowCc > 0 ? c.BelowCc : cc;
+                List<double[]> lowRing = Ring(c.BelowNb, c.BelowNh, c.BelowX0 + lcc, c.BelowX0 + c.BelowB - lcc, c.BelowY0 + lcc, c.BelowY0 + c.BelowH - lcc);
+                fromBelow = new bool[ring.Count];
+                foreach (int u in Match(lowRing, c.BelowNb, c.BelowNh, ring, nb, nh, maxOff))
+                    if (u >= 0) fromBelow[u] = true;
+            }
+            int unmatchedUp = 0, unmatchedDown = 0;
             for (int k = 0; k < ring.Count; k++)
             {
                 double x = ring[k][0], y = ring[k][1];
-                int dc = cornerIdx.Count == 0 ? k : cornerIdx.Min(ci => Math.Min(Math.Abs(k - ci), ring.Count - Math.Abs(k - ci)));
-                int g = !p.Couplers ? 0 : BbRebarRules.Current.ColCornerSpliceHigh ? (dc % 2 == 0 ? 1 : 0) : k % 2;
+                int g = grp[k];
                 var bar = new BbColumnBar
                 {
                     X = x, Y = y, Group = g, Path = new List<double[]>(),
@@ -291,11 +321,32 @@ namespace MglBb.Core
                 };
                 // Доод төгсгөл.
                 double zs = c.Below == BbBelow.Different ? -embed : c.Below == BbBelow.Cranked || !p.Couplers ? 0 : zFloor * (g + 1);
+                if (fromBelow != null)
+                {
+                    zs = fromBelow[k] ? zFloor * (g + 1) : -embed;
+                    if (!fromBelow[k]) unmatchedDown++;
+                }
                 bar.Path.Add(new[] { x, y, zs });
                 // Дээд төгсгөл.
                 double ux = x, uy = y;
                 bool crank = false, stop = !c.ContinuesAbove;
-                if (c.ContinuesAbove && !same)
+                if (up != null && up[k] >= 0)
+                {
+                    int u = up[k];
+                    ux = upRing[u][0]; uy = upRing[u][1];
+                    if (Math.Max(Math.Abs(ux - x), Math.Abs(uy - y)) > 1)
+                    {
+                        anyCrank = true;
+                        bar.Path.Add(new[] { x, y, c.Height - p.CrankLen });
+                        bar.Path.Add(new[] { ux, uy, c.Height });
+                    }
+                    else { ux = x; uy = y; }
+                    bar.Path.Add(new[] { ux, uy, c.Height + zUp * (upGrp[u] + 1) });
+                    r.Bars.Add(bar);
+                    continue;
+                }
+                if (up != null) { stop = true; unmatchedUp++; }
+                else if (c.ContinuesAbove && !same)
                 {
                     double ab = c.AboveB > 0 ? c.AboveB : c.B, ah = c.AboveH > 0 ? c.AboveH : c.H;
                     ux = Clamp(x, c.AboveX0 + cc, c.AboveX0 + ab - cc);
@@ -331,8 +382,13 @@ namespace MglBb.Core
             r.BarZ0 = b0.Path[0][2];
             r.BarZ1 = b0.Path.Count > 1 ? b0.Path[anyStop ? 1 : b0.Path.Count - 1][2] : 0;
             r.TopHook = anyStop ? leg : 0;
-            if (anyStop && c.ContinuesAbove) r.Warnings.Add("Дээд давхрын огтлол өөр — дээд баганы шинэ арматур энэ баганад доош суулгана (dowel).");
-            if (anyCrank && p.CrankLen < 6 * p.CrankMax) r.Warnings.Add("Тахирын налуу 1:6-аас эгц.");
+            if (up != null)
+            {
+                if (unmatchedUp > 0) r.Warnings.Add("Дээд давхрын тор өөр — " + unmatchedUp + " саваа оройд зогсоно, бусад нь " + (anyCrank ? "тахийж " : "") + "үргэлжилнэ.");
+            }
+            else if (anyStop && c.ContinuesAbove) r.Warnings.Add("Дээд давхрын огтлол өөр — дээд баганы шинэ арматур энэ баганад доош суулгана (dowel).");
+            if (fromBelow != null && unmatchedDown > 0) r.Warnings.Add("Доод давхрын тор өөр — " + unmatchedDown + " шинэ саваа доош " + Math.Round(embed) + " мм суулгана.");
+            if (up == null && anyCrank && p.CrankLen < 6 * p.CrankMax) r.Warnings.Add("Тахирын налуу 1:6-аас эгц.");
             if (c.Below == BbBelow.Foundation) r.Warnings.Add("Суурь дээр — сууриас гарц арматур тавигдсан байх ёстой (энэ хэрэгсэл суурийг арматурлахгүй).");
 
             // Хомутын алхам.
@@ -428,6 +484,73 @@ namespace MglBb.Core
                     ? new BbTieShape { X0 = v, X1 = v, Y0 = p.Cover + td / 2.0, Y1 = c.H - p.Cover - td / 2.0 }
                     : new BbTieShape { Y0 = v, Y1 = v, X0 = p.Cover + td / 2.0, X1 = c.B - p.Cover - td / 2.0 });
             }
+        }
+
+        /// <summary>Периметрийн тор: доод тал зүүнээс баруун, баруун тал дээш, дээд тал баруунаас зүүн, зүүн тал доош.</summary>
+        public static List<double[]> Ring(int nb, int nh, double x0, double x1, double y0, double y1)
+        {
+            var ring = new List<double[]>();
+            for (int i = 0; i < nb; i++) ring.Add(new[] { Lerp(x0, x1, i, nb), y0 });
+            for (int j = 1; j < nh; j++) ring.Add(new[] { x1, Lerp(y0, y1, j, nh) });
+            for (int i = nb - 2; i >= 0; i--) ring.Add(new[] { Lerp(x0, x1, i, nb), y1 });
+            for (int j = nh - 2; j >= 1; j--) ring.Add(new[] { x0, Lerp(y0, y1, j, nh) });
+            return ring;
+        }
+
+        /// <summary>Торын индекс: тал (0 доод, 1 баруун, 2 дээд, 3 зүүн), тал дагуух дугаар t (координат өсөхөөр, булан орно).</summary>
+        static int SideIdx(int nb, int nh, int side, int t)
+        {
+            int count = 2 * (nb + nh) - 4;
+            switch (side)
+            {
+                case 0: return t;
+                case 1: return nb - 1 + t;
+                case 2: return (nb - 1) + (nh - 1) + (nb - 1 - t);
+                default: return (2 * (nb - 1) + (nh - 1) + (nh - 1 - t)) % count;
+            }
+        }
+
+        /// <summary>Залгаасын бүлэг торын индекс бүрд: булан өндөр бүлэгт (1), тэндээс ээлжилнэ (алтан дүрэм) эсвэл периметрээр ээлжилнэ.</summary>
+        public static int[] RingGroups(int nb, int nh, bool couplers)
+        {
+            int count = 2 * (nb + nh) - 4;
+            var g = new int[count];
+            if (!couplers) return g;
+            int[] corners = { 0, nb - 1, nb + nh - 2, (2 * nb + nh - 3) % count };
+            for (int k = 0; k < count; k++)
+            {
+                int dc = corners.Min(ci => Math.Min(Math.Abs(k - ci), count - Math.Abs(k - ci)));
+                g[k] = BbRebarRules.Current.ColCornerSpliceHigh ? (dc % 2 == 0 ? 1 : 0) : k % 2;
+            }
+            return g;
+        }
+
+        /// <summary>
+        /// Доод давхрын тор → дээд давхрын тор (индекс, −1 = хос алга).  Тал бүрд: булан ↔ булан; завсрын саваа дарааллаараа, олон талынхаас
+        /// жигд (тэгш хэмтэй) сонгож цөөнтэй нь тааруулна.  Хэвтээ зөрүү <paramref name="maxOff"/>-оос их хос таарахгүй (тахирын налуу 1:6).
+        /// Хоёр давхрын төлөвлөлт хоёулаа үүнийг дуудаж ИЖИЛ хариу авна.
+        /// </summary>
+        public static int[] Match(List<double[]> lo, int nbL, int nhL, List<double[]> hi, int nbU, int nhU, double maxOff)
+        {
+            var res = Enumerable.Repeat(-1, lo.Count).ToArray();
+            Action<int, int> pair = (li, ui) =>
+            {
+                double off = Math.Max(Math.Abs(lo[li][0] - hi[ui][0]), Math.Abs(lo[li][1] - hi[ui][1]));
+                if (off <= maxOff + 1e-6) res[li] = ui;
+            };
+            for (int side = 0; side < 4; side++)
+            {
+                int nL = side % 2 == 0 ? nbL : nhL, nU = side % 2 == 0 ? nbU : nhU;
+                pair(SideIdx(nbL, nhL, side, 0), SideIdx(nbU, nhU, side, 0));
+                pair(SideIdx(nbL, nhL, side, nL - 1), SideIdx(nbU, nhU, side, nU - 1));
+                int mL = nL - 2, mU = nU - 2, small = Math.Min(mL, mU), big = Math.Max(mL, mU);
+                for (int i = 0; i < small; i++)
+                {
+                    int bi = (int)Math.Floor((i + 0.5) * big / small);
+                    pair(SideIdx(nbL, nhL, side, 1 + (mL >= mU ? bi : i)), SideIdx(nbU, nhU, side, 1 + (mL >= mU ? i : bi)));
+                }
+            }
+            return res;
         }
 
         static double Lerp(double a, double b, int i, int n) { return a + (b - a) * i / (n - 1); }

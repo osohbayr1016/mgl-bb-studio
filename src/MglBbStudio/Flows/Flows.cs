@@ -749,21 +749,51 @@ namespace MglBb.Generate
             if (list.Count == 0) return null;
             // Багтсаныг зурагтай хуудсанд үлдээнэ (GATEWAY A: АРМАТУР, БЕТОН зурагтай хамт), багтаагүйг л дараагийн хуудсанд.
             if (BbSchedules.PlaceOn(doc, sheet, list, out int n, out List<ViewSchedule> rest, std.Sheet, true)) { count += n; return null; }
+            // «АРМАТУР» түүвэр зурагтай хуудсанд багтаагүй бол «НЭГДСЭН», «БЕТОН» (нэг мөрийн дүн) түүнийг ДАГАНА — өмнө нь тэд зурагтай хуудасны
+            // баруун дээд буланд дангаараа үлдэж байв (ЖИШЭЭ-1 4-28: дүнгийн мөрүүд арматурын түүврийн сүүлчийн хэсгийн яг доор; 2026-11-11).
+            var follow = new List<ViewSchedule>();
+            ViewSchedule mainSched = rest.FirstOrDefault(v => BbSchedules.StackOrder(v.Name) == 0);
+            if (mainSched != null)
+            {
+                foreach (ViewSchedule f in list.Where(v => !rest.Contains(v) && (BbSchedules.StackOrder(v.Name) == 1 || BbSchedules.StackOrder(v.Name) == 2)).ToList())
+                {
+                    foreach (ScheduleSheetInstance q in new FilteredElementCollector(doc, sheet.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>()
+                                 .Where(q => q.ScheduleId == f.Id).ToList())
+                    {
+                        try { doc.Delete(q.Id); n--; } catch { }
+                    }
+                    follow.Add(f);
+                }
+                follow.AddRange(rest.Where(v => BbSchedules.StackOrder(v.Name) == 1 || BbSchedules.StackOrder(v.Name) == 2));
+                rest = rest.Where(v => !follow.Contains(v)).ToList();
+            }
             count += n;
-            if (n > 0) list = rest;
+            if (n > 0 || follow.Count > 0) list = rest;
             ViewSheet extra = BbSheets.ScheduleSheet(doc, mark, kind, std, issues);
             if (extra == null) return null;
             // Багтсаныг шууд; хуудаснаас ӨНДӨР түүврийг (18–27 давхрын баганын «АРМАТУР», «НЭГДСЭН») хэсэгчлэн хувааж зэрэгцүүлнэ.
             BbSchedules.PlaceOn(doc, extra, list, out n, out List<ViewSchedule> tall, std.Sheet, true);
             var failed = new List<ViewSchedule>();
+            ViewSheet mainHome = mainSched != null && !tall.Contains(mainSched) ? extra : null;
             foreach (ViewSchedule vs in tall)
             {
-                if (BbSchedules.PlaceSplit(doc, extra, vs, std.Sheet, notes)) { n++; continue; }
+                if (BbSchedules.PlaceSplit(doc, extra, vs, std.Sheet, notes)) { n++; if (vs == mainSched) mainHome = extra; continue; }
                 // Энэ хуудсанд зай үлдээгүй — түүврийн ДАРААГИЙН хуудсанд.
                 ViewSheet more = BbSheets.ScheduleSheet(doc, mark, kind, std, issues);
-                if (more != null && BbSchedules.PlaceSplit(doc, more, vs, std.Sheet, notes)) { n++; moreSheets?.Add(more); continue; }
+                if (more != null && BbSchedules.PlaceSplit(doc, more, vs, std.Sheet, notes)) { n++; moreSheets?.Add(more); if (vs == mainSched) mainHome = more; continue; }
                 if (more != null) { try { doc.Delete(more.Id); } catch { } }
                 failed.Add(vs);
+            }
+            if (follow.Count > 0)
+            {
+                List<ViewSchedule> left = mainHome != null ? BbSchedules.PlaceUnder(doc, mainHome, mainSched, follow, std.Sheet) : follow;
+                n += follow.Count - left.Count;
+                if (left.Count > 0)
+                {
+                    BbSchedules.PlaceOn(doc, mainHome ?? extra, left, out int n2, out List<ViewSchedule> lost, std.Sheet, true);
+                    n += n2;
+                    failed.AddRange(lost);
+                }
             }
             if (failed.Count > 0)
                 issues.Add(new BbIssue

@@ -184,6 +184,48 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void TransitionMatchesBarByBar()
+        {
+            // ЖИШЭЭ-1 Б-5: 1100 → 1000 (төвөөрөө), тор ижил 8×8 → бүх саваа тахийж дээд давхрын залгаас хүртэл үргэлжилнэ.
+            BbColumnPreset p = BbColumnPresets.Company(1100, 1100);
+            BbColumnInput c = Company1100();
+            c.AboveB = c.AboveH = 1000; c.AboveX0 = c.AboveY0 = 50;
+            c.AboveNb = c.AboveNh = 8; c.AboveCc = 60;
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
+            Assert.Eq(28, r.Bars.Count);
+            Assert.True(r.Bars.All(b => b.Path.Count == 4 && Math.Abs(b.Path[1][2] - 3200) < 1e-6 && Math.Abs(b.Path[2][2] - 4000) < 1e-6));
+            BbColumnBar corner = r.Bars[0];
+            Assert.Near(110, corner.Path[3][0], 1e-9);
+            Assert.Near(4000 + 2500, corner.Path[3][2], 1e-9);   // булан өндөр бүлэгт: 2 × 1250
+            Assert.True(r.Bars.Any(b => Math.Abs(b.Path[3][2] - 5250) < 1e-6));
+            // Дээд тор 7×7 → тал бүрээс нэг (нийт 4) саваа оройд зогсоно, 24 нь үргэлжилнэ.
+            c.AboveNb = c.AboveNh = 7;
+            r = BbColumnRebarPlan.Plan(c, p);
+            Assert.Eq(4, r.Bars.Count(b => b.Path.Max(q => q[2]) < 4000));
+            Assert.Eq(24, r.Bars.Count(b => b.Path.Max(q => q[2]) > 5000));
+            // Дээд баганын тал: доод 8×8-аас 24 нь залгаасаас эхэлнэ, доош суулгах саваагүй.
+            BbColumnPreset pu = BbColumnPresets.Company(1000, 1000);
+            pu.Nb = pu.Nh = 7;
+            var cu = new BbColumnInput { B = 1000, H = 1000, Height = 4500, Joint = 700, ContinuesAbove = true, AboveHeight = 4500, Below = BbBelow.Cranked,
+                BelowNb = 8, BelowNh = 8, BelowCc = 60, BelowB = 1100, BelowH = 1100, BelowX0 = -50, BelowY0 = -50 };
+            BbColumnRebar ru = BbColumnRebarPlan.Plan(cu, pu);
+            Assert.Eq(24, ru.Bars.Count);
+            Assert.True(ru.Bars.All(b => b.Path[0][2] > 1000));
+            // Доод тор цөөн (6×6) → дээд баганын 4 шинэ саваа доош 66d суулгана.
+            cu.BelowNb = cu.BelowNh = 6;
+            ru = BbColumnRebarPlan.Plan(cu, pu);
+            Assert.Eq(4, ru.Bars.Count(b => b.Path[0][2] < 0));
+            Assert.True(ru.Bars.Where(b => b.Corner).All(b => b.Path[0][2] > 1000));
+            // Нэг талдаа 100 шилжсэн (нүүр зэрэгцсэн) 1000 → 900: зөрүү ≤ 800/6 тул бүгд тахийж үргэлжилнэ; 300 шилжвэл таарахгүй саваа зогсоно.
+            BbColumnPreset p10 = BbColumnPresets.Company(1000, 1000);
+            var c10 = new BbColumnInput { B = 1000, H = 1000, Height = 4500, Joint = 700, ContinuesAbove = true, AboveHeight = 4500,
+                AboveB = 900, AboveH = 1000, AboveNb = p10.Nb, AboveNh = p10.Nh, AboveCc = 60 };
+            Assert.True(BbColumnRebarPlan.Plan(c10, p10).Bars.All(b => b.Path.Max(q => q[2]) > 5000));
+            c10.AboveB = 700;
+            Assert.True(BbColumnRebarPlan.Plan(c10, p10).Bars.Any(b => b.Path.Max(q => q[2]) < 4500));
+        }
+
+        [Test]
         public static void TieLayoutChoices()
         {
             BbColumnPreset p = BbColumnPresets.Company(1100, 1100);   // 8×8

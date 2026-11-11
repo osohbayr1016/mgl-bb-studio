@@ -19,6 +19,8 @@ namespace MglBb.RevitSide
         public string Skip, Mark = "", Level = "";
         /// <summary>Элементийн «Rebar Cover - Other» (мм, 0 = тодорхойгүй).</summary>
         public double Cover;
+        /// <summary>Босоо мөрийн доод / дээд хөрш (давхар хоорондын шилжилтийг тааруулахад).</summary>
+        public BbColumnGenItem BelowItem, AboveItem;
         public string Size { get { return Math.Round(Input.B) + "×" + Math.Round(Input.H); } }
     }
 
@@ -77,6 +79,7 @@ namespace MglBb.RevitSide
                 l.Add(f);
             }
             var joints = new JointIndex(doc);
+            var byId = new Dictionary<long, BbColumnGenItem>();
             foreach (FamilyInstance fi in columns)
             {
                 if (seen.Contains(fi.Id.Value)) continue;
@@ -88,8 +91,16 @@ namespace MglBb.RevitSide
                 {
                     FamilyInstance m = st.Members[i];
                     if (!seen.Add(m.Id.Value)) continue;
-                    res.Add(Analyze(doc, m, i > 0 ? st.Members[i - 1] : null, i + 1 < st.Members.Count ? st.Members[i + 1] : null, st.R, joints));
+                    BbColumnGenItem it = Analyze(doc, m, i > 0 ? st.Members[i - 1] : null, i + 1 < st.Members.Count ? st.Members[i + 1] : null, st.R, joints);
+                    res.Add(it);
+                    byId[m.Id.Value] = it;
                 }
+                for (int i = 0; i + 1 < st.Members.Count; i++)
+                    if (byId.TryGetValue(st.Members[i].Id.Value, out BbColumnGenItem lo) && byId.TryGetValue(st.Members[i + 1].Id.Value, out BbColumnGenItem hi))
+                    {
+                        lo.AboveItem = hi;
+                        hi.BelowItem = lo;
+                    }
             }
             return res.OrderBy(x => x.Mark, StringComparer.CurrentCulture).ThenBy(x => x.Z0).ToList();
         }
@@ -156,7 +167,16 @@ namespace MglBb.RevitSide
             BoundingBoxXYZ b = it.Column.get_BoundingBox(null);
             double lo = LevelElev(doc, it.Column, BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, BuiltInParameter.FAMILY_BASE_LEVEL_OFFSET_PARAM, b?.Min.Z ?? 0);
             double hi = LevelElev(doc, it.Column, BuiltInParameter.FAMILY_TOP_LEVEL_PARAM, BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM, b?.Max.Z ?? 0);
-            return Partition(it) + " /" + BbNames.LevelText(lo * 304.8) + " ÷ " + BbNames.LevelText(hi * 304.8) + "/";
+            // Түүвэр «Бүлэглэл»-ээр эрэмбэлэгддэг; Revit хасах түвшнийг эерэгийн ард тавьдаг тул инженерүүдийн арга (ЖИШЭЭ-1: «БАГАНА  Б-5   /-10.17…»):
+            // хасах суурьтай давхарт «/»-ийн өмнө илүү зай — доод давхар тусам олон, ингэснээр түүвэр доороос дээш жагсана.
+            int neg = 0;
+            for (BbColumnGenItem x = it; x != null && neg < 40; x = x.AboveItem)
+            {
+                BoundingBoxXYZ xb = x.Column.get_BoundingBox(null);
+                if (LevelElev(doc, x.Column, BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, BuiltInParameter.FAMILY_BASE_LEVEL_OFFSET_PARAM, xb?.Min.Z ?? 0) * 304.8 < -1) neg++;
+                else break;
+            }
+            return Partition(it) + new string(' ', 1 + neg) + "/" + BbNames.LevelText(lo * 304.8) + " ÷ " + BbNames.LevelText(hi * 304.8) + "/";
         }
 
         private static double LevelElev(Document doc, FamilyInstance m, BuiltInParameter level, BuiltInParameter offset, double fallback)
@@ -172,6 +192,32 @@ namespace MglBb.RevitSide
 
         /// <summary>Дэвтрийн мөрийн preset + элементийн cover (сонголтоор; норм зөрчих бол Plan өсгөнө).</summary>
         public static BbColumnPreset PresetFor(BbRebarBook book, BbColumnGenItem it, List<string> errors)
+        {
+            BbColumnPreset p = Preset0(book, it, errors);
+            // Хөрш давхрын эцсийн тор (ширхэг, нүүрээс төв) — шилжилтийг ширхэг ширхгээр тааруулахад.
+            try
+            {
+                BbColumnInput c = it.Input;
+                c.AboveNb = c.AboveNh = c.BelowNb = c.BelowNh = 0;
+                if (it.AboveItem != null && it.AboveItem.Skip == null && it.Skip == null)
+                {
+                    BbColumnRebar a = BbColumnRebarPlan.Plan(it.AboveItem.Input, Preset0(book, it.AboveItem, null));
+                    c.AboveNb = a.Nb; c.AboveNh = a.Nh; c.AboveCc = a.Cc;
+                }
+                if (it.BelowItem != null && it.BelowItem.Skip == null && it.Skip == null)
+                {
+                    BbColumnGenItem lo = it.BelowItem;
+                    BbColumnRebar b = BbColumnRebarPlan.Plan(lo.Input, Preset0(book, lo, null));
+                    c.BelowNb = b.Nb; c.BelowNh = b.Nh; c.BelowCc = b.Cc;
+                    c.BelowB = lo.Input.B; c.BelowH = lo.Input.H;
+                    c.BelowX0 = Mm(lo.X0 - it.X0); c.BelowY0 = Mm(lo.Y0 - it.Y0);
+                }
+            }
+            catch { }
+            return p;
+        }
+
+        static BbColumnPreset Preset0(BbRebarBook book, BbColumnGenItem it, List<string> errors)
         {
             BbColumnPreset p = book.ColumnPreset(book.Col(it.Mark), it.Input.B, it.Input.H, errors, it.Level);
             if (book.UseHostCover && it.Cover > 0) p.Cover = it.Cover;

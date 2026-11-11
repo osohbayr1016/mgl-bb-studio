@@ -603,6 +603,58 @@ namespace MglBb.RevitSide
             try { for (int guard = 0; guard < 50 && vs.IsSplit() && vs.GetSegmentCount() > 1; guard++) vs.MergeSegments(0, 1); } catch { }
         }
 
+        /// <summary>
+        /// Дагалдах түүврүүдийг (НЭГДСЭН, БЕТОН — нэг мөрийн дүн) <paramref name="anchor"/> түүврийн энэ хуудсан дахь СҮҮЛЧИЙН (хамгийн баруун)
+        /// хэсгийн яг доор, зүүн ирмэгээр нь зэрэгцүүлж өрнө (ЖИШЭЭ-1 4-28); доор зай хүрэхгүй бол тэр хэсгийн баруун талд дээрээс.
+        /// Байрлаагүйг буцаана.  Нээлттэй Transaction дотор.
+        /// </summary>
+        public static List<ViewSchedule> PlaceUnder(Document doc, ViewSheet sheet, ViewSchedule anchor, IList<ViewSchedule> followers, BbSheetStandard ss)
+        {
+            var left = new List<ViewSchedule>(followers);
+            if (sheet == null || anchor == null) return left;
+            double mm = 1 / 304.8;
+            doc.Regenerate();
+            BoundingBoxXYZ tb = null;
+            foreach (Element e in new FilteredElementCollector(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType())
+            {
+                tb = e.get_BoundingBox(sheet);
+                if (tb != null) break;
+            }
+            double x1 = tb != null ? tb.Max.X : 0, y0 = tb != null ? tb.Min.Y : 0;
+            double gap = Math.Max(3, ss != null ? ss.SchedGapMm : 3) * mm;
+            BoundingBoxXYZ a = null;
+            foreach (ScheduleSheetInstance q in new FilteredElementCollector(doc, sheet.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+            {
+                if (q.ScheduleId != anchor.Id) continue;
+                BoundingBoxXYZ b = q.get_BoundingBox(sheet);
+                if (b != null && (a == null || b.Min.X > a.Min.X)) a = b;
+            }
+            if (a == null) return left;
+            double x = a.Min.X, y = a.Min.Y;
+            bool moved = false;
+            foreach (ViewSchedule f in followers.OrderBy(v => StackOrder(v.Name)))
+            {
+                ScheduleSheetInstance si;
+                try { si = ScheduleSheetInstance.Create(doc, sheet.Id, f.Id, new XYZ(x, y, 0)); } catch { continue; }
+                doc.Regenerate();
+                BoundingBoxXYZ fb = si.get_BoundingBox(sheet);
+                if (fb == null) { try { doc.Delete(si.Id); } catch { } continue; }
+                double w = fb.Max.X - fb.Min.X, h = fb.Max.Y - fb.Min.Y;
+                Func<double, double> floor = xx => xx + w > x1 - 172 * mm ? y0 + 54 * mm : y0 + 12 * mm;
+                if (y - h < floor(x) && !moved)
+                {
+                    moved = true;
+                    x = a.Max.X + gap; y = a.Max.Y;
+                }
+                if (y - h < floor(x) || x + w > x1 - 10 * mm) { try { doc.Delete(si.Id); } catch { } continue; }
+                XYZ p = si.Point;
+                si.Point = new XYZ(p.X + (x - fb.Min.X), p.Y + (y - fb.Max.Y), p.Z);
+                y -= h;
+                left.Remove(f);
+            }
+            return left;
+        }
+
         private static bool Overlap(BbSheets.Rect a, BbSheets.Rect b)
         {
             return a.X0 < b.X1 && b.X0 < a.X1 && a.Y0 < b.Y1 && b.Y0 < a.Y1;

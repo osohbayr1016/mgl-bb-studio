@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Autodesk.Revit.DB;
@@ -229,7 +229,24 @@ namespace MglBb.RevitSide
                     if (Viewport.CanAddViewToSheet(doc, cur.Sheet.Id, s.Id)) made.Add(new KeyValuePair<Viewport, View>(Make(doc, cur.Sheet, s, vpSec), s));
                 Rect er = Content(doc, made[0].Key, made[0].Value);
                 var srs = made.Skip(1).Select(m => Content(doc, m.Key, m.Value)).ToList();
-                double sw = srs.Count > 0 ? srs.Max(r => r.W) : 0, sh = srs.Sum(r => r.H) + Math.Max(0, srs.Count - 1) * gap;
+                // Огтлолууд дэлгээсийн баруун талд дээрээс доош; хуудасны өндөрт багтахгүй бол дараагийн БАГАНАД (өмнө нь 3 огтлол босоо цувахад
+                // хуудаснаас хэтэрч блок дангаараа шинэ хуудас руу үсэрч, хуудас хагас хоосон үлддэг байв — GATEWAY C Б-1 4-3, 2026-11-11).
+                double hMax = cur.Top - cur.Y0;
+                Func<List<Rect>, List<List<int>>> flow = rs =>
+                {
+                    var cols = new List<List<int>>();
+                    double hUsed = 0;
+                    for (int i = 0; i < rs.Count; i++)
+                    {
+                        if (cols.Count == 0 || (hUsed + rs[i].H > hMax && cols[cols.Count - 1].Count > 0)) { cols.Add(new List<int>()); hUsed = 0; }
+                        cols[cols.Count - 1].Add(i);
+                        hUsed += rs[i].H + gap;
+                    }
+                    return cols;
+                };
+                List<List<int>> secCols = flow(srs);
+                Func<List<int>, double> colW = cl => cl.Max(i => srs[i].W), colH = cl => cl.Sum(i => srs[i].H) + (cl.Count - 1) * gap;
+                double sw = secCols.Sum(colW) + Math.Max(0, secCols.Count - 1) * gap * 2, sh = secCols.Count > 0 ? secCols.Max(colH) : 0;
                 double bw = er.W + (srs.Count > 0 ? gap * 3 + sw : 0), bh = Math.Max(er.H, sh);
                 if (x + bw > cur.X1 && x > cur.X0) { x = cur.X0; rowTop -= rowH + gap * 3; rowH = 0; }
                 if (rowTop - bh < cur.Y0 && (x > cur.X0 || rowTop < cur.Top))
@@ -240,14 +257,20 @@ namespace MglBb.RevitSide
                     for (int i = 0; i < made.Count; i++) made[i] = new KeyValuePair<Viewport, View>(MoveTo(doc, made[i].Key, cur.Sheet), made[i].Value);
                     er = Content(doc, made[0].Key, made[0].Value);
                     srs = made.Skip(1).Select(m => Content(doc, m.Key, m.Value)).ToList();
+                    secCols = flow(srs);
                     x = cur.X0; rowTop = cur.Top; rowH = 0;
                 }
                 Put(made[0].Key, er, x, rowTop);
-                double sy = rowTop, sx = x + er.W + gap * 3;
-                for (int i = 1; i < made.Count; i++)
+                double sx = x + er.W + gap * 3;
+                foreach (List<int> cl in secCols)
                 {
-                    Put(made[i].Key, srs[i - 1], sx, sy);
-                    sy -= srs[i - 1].H + gap;
+                    double sy = rowTop;
+                    foreach (int i in cl)
+                    {
+                        Put(made[i + 1].Key, srs[i], sx, sy);
+                        sy -= srs[i].H + gap;
+                    }
+                    sx += colW(cl) + gap * 2;
                 }
                 x += bw + gap * 4;
                 rowH = Math.Max(rowH, bh);

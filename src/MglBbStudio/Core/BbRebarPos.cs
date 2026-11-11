@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -36,10 +36,13 @@ namespace MglBb.Core
             return res;
         }
 
-        /// <summary>Түлхүүр: bar type + хэлбэр + урт (5 мм-ээр бөөрөнхийлсөн) + төрөл.</summary>
+        /// <summary>
+        /// Түлхүүр: bar type + хэлбэр + урт (10 мм-ээр бөөрөнхийлсөн — түүвэрт харагдах урттай ижил; 5 мм байхад тахир савааны 1–4 мм-ийн
+        /// зөрүү түүврийн НЭГ мөрд хоёр поз оруулж «&lt;varies&gt;» гаргаж байв, 2026-11-11) + төрөл.
+        /// </summary>
         public static string KeyOf(long barTypeId, long shapeId, double lenMm, int kind)
         {
-            return kind + "|" + barTypeId + "|" + shapeId + "|" + Math.Round(lenMm / 5.0);
+            return kind + "|" + barTypeId + "|" + shapeId + "|" + Math.Round(lenMm / 10.0, MidpointRounding.AwayFromZero);
         }
     }
 }

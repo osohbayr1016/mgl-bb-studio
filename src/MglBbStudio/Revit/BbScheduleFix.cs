@@ -1,9 +1,10 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Structure;
+using MglBb.Core;
 
 namespace MglBb.RevitSide
 {
@@ -23,6 +24,7 @@ namespace MglBb.RevitSide
         public static void Apply(Document doc, string mark, IList<ViewSchedule> schedules, Func<List<string>> parts, List<string> notes)
         {
             try { DropShapeFilters(schedules, notes, mark); } catch (Exception ex) { notes.Add(mark + ": хэсгийн тодорхойлолтын шүүлтүүр — " + ex.Message.Split('\n')[0]); }
+            try { SortByPos(schedules); } catch (Exception ex) { notes.Add(mark + ": түүврийн поз эрэмбэ — " + ex.Message.Split('\n')[0]); }
             try { StraightImages(doc, mark, parts(), notes); } catch (Exception ex) { notes.Add(mark + ": шулуун арматурын зураг — " + ex.Message.Split('\n')[0]); }
             try { MemberCount(doc, mark, notes); } catch (Exception ex) { notes.Add(mark + ": " + CountParam + " — " + ex.Message.Split('\n')[0]); }
         }
@@ -45,6 +47,36 @@ namespace MglBb.RevitSide
                     d.RemoveFilter(i);
                     notes.Add(mark + ": «" + vs.Name + "» — Shape шүүлтүүрийг хасав (шулуун арматур харагдана).");
                 }
+            }
+        }
+
+        /// <summary>
+        /// Харагдах «Арматур поз» баганатай түүвэр позоор мөн эрэмбэлэгдэнэ (сүүлчийн түлхүүрийн өмнө): ижил диаметр, урттай боловч өөр
+        /// хэлбэртэй (шулуун / тахир) саваа нэг мөрд нийлж позын нүдэнд «&lt;varies&gt;» гарахгүй — поз бүр өөрийн мөртэй.
+        /// </summary>
+        private static void SortByPos(IList<ViewSchedule> schedules)
+        {
+            foreach (ViewSchedule vs in schedules)
+            {
+                ScheduleDefinition d = vs.Definition;
+                if (d.IsItemized) continue;
+                ScheduleField pos = null;
+                for (int i = 0; i < d.GetFieldCount(); i++)
+                {
+                    ScheduleField f = d.GetField(i);
+                    if (!f.IsHidden && string.Equals(f.GetName(), BbRebarPos.Param, StringComparison.OrdinalIgnoreCase)) { pos = f; break; }
+                }
+                if (pos == null) continue;
+                int n = d.GetSortGroupFieldCount();
+                if (n == 0 || Enumerable.Range(0, n).Any(i => d.GetSortGroupField(i).FieldId == pos.FieldId)) continue;
+                // Revit ≤ 4 эрэмбийн түлхүүр: дүүрэн бол сүүлчийн «Rebar Number»-ыг (BB-ийн арматурт хоосон) позоор солино.
+                if (n >= 4)
+                {
+                    ScheduleField last = d.GetField(d.GetSortGroupField(n - 1).FieldId);
+                    if (last.ParameterId == null || last.ParameterId.Value != (long)BuiltInParameter.REBAR_NUMBER) continue;
+                    d.RemoveSortGroupField(n - 1);
+                }
+                d.AddSortGroupField(new ScheduleSortGroupField(pos.FieldId));
             }
         }
 

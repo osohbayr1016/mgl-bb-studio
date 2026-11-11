@@ -22,6 +22,13 @@
         public bool ColCornerSpliceHigh = true;
         /// <summary>Баганын талд 5 ширхэгтэй үед голын жижиг хомут завсрын гурван савааг бүгдийг тэврэнэ (хэрэглэгч 2026-11-11, Б-2 S9-д зассан).</summary>
         public bool ColMidTieWide = true;
+        /// <summary>
+        /// Баганын давхар хоорондын шилжилт (хэрэглэгч 2026-11-11, ЖИШЭЭ-1 Б-5): доод, дээд давхрын саваа ширхэг ширхгээр таарна — таарсан нь
+        /// зангилаанд тахийж дээд давхрын залгаас хүртэл үргэлжилнэ, илүүдсэн нь оройд зогсоно, шинэ нь доош суулгана.
+        /// </summary>
+        public bool ColTransitionMatch = true;
+        /// <summary>Тахирын налуу 1:<see cref="ColCrankSlope"/> — хэвтээ зөрүү ≤ тахирын урт / энэ тоо.</summary>
+        public double ColCrankSlope = 6;
 
         public static BbRebarRules Current = new BbRebarRules();
     }
