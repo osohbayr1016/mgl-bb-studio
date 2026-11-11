@@ -1970,6 +1970,79 @@ namespace MglBb.Gate
                         sb.AppendLine("img " + ExportImage(doc, v15, outDir));
                         break;
                     }
+                case "tallcol":
+                    {
+                        // Хамгийн өндөр ҮРГЭЛЖИЛСЭН багана: дээрх давхрын багана доорхынхоо төлөвлөгөөн дэх хүрээтэй давхцаж, Z залгаа (≤ 150 мм) бол нэг гинж.
+                        // mark= өгвөл (зөвхөн туршилтын хуулбарт) гинжийн бүх элементэд тэр маркийг тавина.
+                        var cols16 = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralColumns).WhereElementIsNotElementType().OfType<FamilyInstance>()
+                            .Select(c => new { c, b = c.get_BoundingBox(null) }).Where(x => x.b != null).OrderBy(x => x.b.Min.Z).ToList();
+                        var below16 = new Dictionary<long, long>();
+                        var height16 = new Dictionary<long, double>();
+                        var count16 = new Dictionary<long, int>();
+                        foreach (var x in cols16)
+                        {
+                            var under = cols16.Where(y => y.c.Id != x.c.Id && Math.Abs(y.b.Max.Z - x.b.Min.Z) < 0.5
+                                    && Math.Min(x.b.Max.X, y.b.Max.X) - Math.Max(x.b.Min.X, y.b.Min.X) > 0.3 && Math.Min(x.b.Max.Y, y.b.Max.Y) - Math.Max(x.b.Min.Y, y.b.Min.Y) > 0.3)
+                                .OrderByDescending(y => height16.TryGetValue(y.c.Id.Value, out double hh) ? hh : 0).FirstOrDefault();
+                            double h = x.b.Max.Z - x.b.Min.Z;
+                            if (under != null && height16.TryGetValue(under.c.Id.Value, out double hu)) { below16[x.c.Id.Value] = under.c.Id.Value; height16[x.c.Id.Value] = hu + h; count16[x.c.Id.Value] = count16[under.c.Id.Value] + 1; }
+                            else { height16[x.c.Id.Value] = h; count16[x.c.Id.Value] = 1; }
+                        }
+                        foreach (var top in height16.OrderByDescending(kv16 => kv16.Value).Take(5))
+                        {
+                            var chain = new List<long> { top.Key };
+                            while (below16.TryGetValue(chain[chain.Count - 1], out long dn)) chain.Add(dn);
+                            var lo = cols16.First(x => x.c.Id.Value == chain[chain.Count - 1]).b; var hi = cols16.First(x => x.c.Id.Value == chain[0]).b;
+                            sb.AppendLine("STACK top " + top.Key + " floors " + chain.Count + " H " + (top.Value * 304.8).ToString("0") + " z " + (lo.Min.Z * 304.8).ToString("0") + ".." + (hi.Max.Z * 304.8).ToString("0")
+                                + " marks " + string.Join(",", chain.Select(id => BbGeom.Mark(doc.GetElement(new ElementId(id)))).Distinct()) + " sizes " + string.Join(",", chain.Select(id => doc.GetElement(new ElementId(id)).Name).Distinct()));
+                        }
+                        if (kv.TryGetValue("mark", out string mk16) && height16.Count > 0)
+                        {
+                            long topId = height16.OrderByDescending(kv16 => kv16.Value).First().Key;
+                            var chain = new List<long> { topId };
+                            while (below16.TryGetValue(chain[chain.Count - 1], out long dn)) chain.Add(dn);
+                            using (var t16 = new Transaction(doc, "gate tallcol"))
+                            {
+                                t16.Start();
+                                foreach (long id in chain) doc.GetElement(new ElementId(id)).get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.Set(mk16);
+                                t16.Commit();
+                            }
+                            sb.AppendLine("marked " + chain.Count + " → " + mk16);
+                        }
+                        break;
+                    }
+                case "levels":
+                    {
+                        // Харагдацын (нэрэнд like) түвшнүүд ба загварын бүх түвшин өндрөөр — давхар толгой (ижил өндөр, хоёр түвшин) шалгах.
+                        string like = kv.TryGetValue("like", out string lk17) ? lk17 : "";
+                        foreach (View v17 in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(x => !x.IsTemplate && like.Length > 0 && (x.Name ?? "").IndexOf(like, StringComparison.OrdinalIgnoreCase) >= 0).Take(2))
+                        {
+                            sb.AppendLine("VIEW «" + v17.Name + "»");
+                            foreach (Level l17 in new FilteredElementCollector(doc, v17.Id).OfClass(typeof(Level)).Cast<Level>().OrderBy(x => x.Elevation))
+                                sb.AppendLine("  LV " + l17.Id.Value + " «" + l17.Name + "» " + (l17.Elevation * 304.8).ToString("0") + " type «" + doc.GetElement(l17.GetTypeId())?.Name + "» building " + l17.get_Parameter(BuiltInParameter.LEVEL_IS_BUILDING_STORY)?.AsInteger());
+                            foreach (Element g17 in new FilteredElementCollector(doc, v17.Id).OfCategory(BuiltInCategory.OST_GenericAnnotation).WhereElementIsNotElementType())
+                                sb.AppendLine("  GA " + g17.Id.Value + " «" + g17.Name + "»");
+                        }
+                        var dup = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().GroupBy(x => Math.Round(x.Elevation * 304.8)).Where(g => g.Count() > 1).Take(10);
+                        foreach (var g in dup) sb.AppendLine("  SAME " + g.Key + ": " + string.Join(", ", g.Select(x => x.Id.Value + " «" + x.Name + "»")));
+                        break;
+                    }
+                case "hidelink":
+                    {
+                        View v18 = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => !x.IsTemplate && (x.Name ?? "").IndexOf(kv["like"], StringComparison.OrdinalIgnoreCase) >= 0);
+                        if (v18 == null) { sb.AppendLine("view алга"); break; }
+                        var links = new FilteredElementCollector(doc, v18.Id).OfClass(typeof(RevitLinkInstance)).ToElements();
+                        foreach (Element l18 in links) sb.AppendLine("LINK " + l18.Id.Value + " «" + l18.Name + "» canHide " + l18.CanBeHidden(v18));
+                        using (var t18 = new Transaction(doc, "hidelink"))
+                        {
+                            t18.Start();
+                            try { if (v18.ViewTemplateId != ElementId.InvalidElementId) sb.AppendLine("template " + doc.GetElement(v18.ViewTemplateId)?.Name); } catch { }
+                            v18.HideElements(links.Where(x => x.CanBeHidden(v18)).Select(x => x.Id).ToList());
+                            sb.AppendLine("commit " + t18.Commit());
+                        }
+                        sb.AppendLine("img " + ExportImage(doc, v18, outDir));
+                        break;
+                    }
                 case "rebarprobe":
                     sb.Append(GateRebar.Probe(doc, kv));
                     break;

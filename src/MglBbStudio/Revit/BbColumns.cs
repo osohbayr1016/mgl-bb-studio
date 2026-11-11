@@ -38,23 +38,39 @@ namespace MglBb.RevitSide
             if (st.Mark.Length > 0)
             {
                 cands = (sameMark ?? new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralColumns).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>())
-                    .Where(f => BbGeom.Mark(f) == st.Mark)
-                    .Where(f =>
-                    {
-                        BoundingBoxXYZ b = f.get_BoundingBox(null);
-                        if (b == null) return false;
-                        XYZ c = (b.Min + b.Max) / 2;
-                        return Math.Abs(c.X - c0.X) < tolXY && Math.Abs(c.Y - c0.Y) < tolXY;
-                    }).ToList();
+                    .Where(f => BbGeom.Mark(f) == st.Mark).ToList();
+                if (!cands.Any(f => f.Id == seed.Id)) cands.Add(seed);
             }
-            // Үргэлжилсэн босоо мөрийг seed-ээс дээш/доош өсгөнө.
+            // Үргэлжилсэн босоо мөрийг seed-ээс дээш/доош өсгөнө: дараагийн давхар нь Z-ээр залгаа (≤ 80 мм) ба төлөвлөгөөнд ӨМНӨХТЭЙГӨӨ
+            // давхцсан (≥ 100 мм хоёр тэнхлэгээр).  Өмнө нь төв нь seed-ээс 80 мм дотор байхыг шаарддаг байсан тул нэг нүүрээрээ тэгшилсэн,
+            // хэмжээ нь багассан багана (GATEWAY C: 1000 → 900 → 800 … 600, төв 100+ мм шилждэг) Давхар 3 дээр тасарч 87 м-ийн баганаас 24 м л
+            // зурагддаг байв (2026-11-11).
             var byZ = cands.Select(f => new { F = f, B = f.get_BoundingBox(null) }).Where(x => x.B != null).OrderBy(x => x.B.Min.Z).ToList();
             int at = byZ.FindIndex(x => x.F.Id == seed.Id);
             if (at < 0) { byZ.Insert(0, new { F = seed, B = sb }); at = 0; }
-            int lo = at, hi = at;
-            while (lo > 0 && Math.Abs(byZ[lo - 1].B.Max.Z - byZ[lo].B.Min.Z) < tolZ) lo--;
-            while (hi < byZ.Count - 1 && Math.Abs(byZ[hi + 1].B.Min.Z - byZ[hi].B.Max.Z) < tolZ) hi++;
-            for (int i = lo; i <= hi; i++) st.Members.Add(byZ[i].F);
+            double ov = BbGeom.Ft(100);
+            Func<BoundingBoxXYZ, BoundingBoxXYZ, bool> overlap = (a, b) =>
+                Math.Min(a.Max.X, b.Max.X) - Math.Max(a.Min.X, b.Min.X) > ov && Math.Min(a.Max.Y, b.Max.Y) - Math.Max(a.Min.Y, b.Min.Y) > ov;
+            var chain = new List<int> { at };
+            for (int cur = at; ;)
+            {
+                int nx = -1;
+                for (int i = 0; i < byZ.Count; i++)
+                    if (i != cur && Math.Abs(byZ[i].B.Min.Z - byZ[cur].B.Max.Z) < tolZ && overlap(byZ[i].B, byZ[cur].B)) { nx = i; break; }
+                if (nx < 0 || chain.Contains(nx)) break;
+                chain.Add(nx); cur = nx;
+            }
+            for (int cur = at; ;)
+            {
+                int nx = -1;
+                for (int i = 0; i < byZ.Count; i++)
+                    if (i != cur && Math.Abs(byZ[cur].B.Min.Z - byZ[i].B.Max.Z) < tolZ && overlap(byZ[i].B, byZ[cur].B)) { nx = i; break; }
+                if (nx < 0 || chain.Contains(nx)) break;
+                chain.Insert(0, nx); cur = nx;
+            }
+            chain = chain.OrderBy(i => byZ[i].B.Min.Z).ToList();
+            foreach (int i in chain) st.Members.Add(byZ[i].F);
+            int lo = chain[0], hi = chain[chain.Count - 1];
             st.Bottom = byZ[lo].B.Min.Z;
             st.Top = byZ[hi].B.Max.Z;
             st.Center = new XYZ(c0.X, c0.Y, 0);

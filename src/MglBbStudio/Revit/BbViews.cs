@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -325,6 +325,21 @@ namespace MglBb.RevitSide
             catch { }
             try { v.CropBoxActive = true; } catch { }
             BbCrop.AnnotationCropOff(v);
+            // RVT link-ийг ЭНЭ харагдацад нууна: GATEWAY C-д бүтээцийн загварын хуулбар link-ээр орсон тул түвшний толгой хоёр давхар
+            // («-4,50 Давхар B1» × 2), элемент давхар зурагддаг байв (2026-11-11).  Арматурын зурагт зөвхөн хост загвар.  Шинэ харагдацад
+            // Regenerate-гүйгээр CanBeHidden = false буцдаг (хэмжсэн) — эхлээд Regenerate.
+            try
+            {
+                var links = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).ToElementIds().ToList();
+                if (links.Count > 0)
+                {
+                    doc.Regenerate();
+                    var hide = links.Where(id => doc.GetElement(id).CanBeHidden(v)).ToList();
+                    if (hide.Count > 0) v.HideElements(hide);
+                    else res.Notes.Add(mark + " «" + v.Name + "»: RVT link " + links.Count + " — нуух боломжгүй.");
+                }
+            }
+            catch (Exception ex) { res.Notes.Add(mark + " «" + v.Name + "»: RVT link нуусангүй — " + ex.Message.Split('\n')[0]); }
         }
 
         private static BbIssue Issue(string mark, BbSeverity sev, string problem, string proposal, string code)
