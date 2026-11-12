@@ -91,6 +91,8 @@
     <!-- ЖИШЭЭ-1-ээс сурсан өгөгдмөл стандарт: хэрэглэгч «Стандарт сурах»-ыг ажиллуулаагүй үед (Infra/BbStore.cs). -->
     <EmbeddedResource Include="Resources\standard-default.json" LogicalName="MglBb.standard-default.json" />
     <EmbeddedResource Include="Resources\MGL_shape_00.png" LogicalName="MglBb.MGL_shape_00.png" />
+    <!-- Албомын бүрэн текстийн индекс («Албомын дүрэм» цонхны хайлт) — tools/album-index.py PDF-ээс үүсгэнэ. -->
+    <EmbeddedResource Include="Resources\album-index.txt" LogicalName="MglBb.album-index.txt" />
   </ItemGroup>
 
   <!-- Үндсэн plugin-ий ХӨДӨЛГҮҮР — src/Engine дахь хуулбар (engine-files.txt).  UI, команд, CloneDrawings-ийн файлууд ОРОХГҮЙ
