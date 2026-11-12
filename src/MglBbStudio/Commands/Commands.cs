@@ -224,6 +224,17 @@ namespace MglBb.Commands
     }
 
     [Transaction(TransactionMode.Manual)]
+    public sealed class TitleTopCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return TitleTop.TitleTopFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Гарчиг дээр", ex); }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
     public sealed class HostFixCommand : IExternalCommand
     {
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)

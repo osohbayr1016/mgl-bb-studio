@@ -1279,6 +1279,53 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "titletop":
+                    {
+                        // Гарчиг дээр: like=«дугаарын эхлэл» (limit=6) хуудсуудын viewport бүрийн гарчгийн байрлал өмнө / дараа (мм, хүрээний зүүн дээд булангаас).
+                        string like = kv.TryGetValue("like", out string tl9) ? tl9 : "";
+                        int lim = kv.TryGetValue("limit", out string tm9) ? int.Parse(tm9) : 6;
+                        var shs = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>()
+                            .Where(s => s.SheetNumber.StartsWith(like, StringComparison.Ordinal) && s.GetAllViewports().Count > 0)
+                            .OrderBy(s => s.SheetNumber, StringComparer.Ordinal).Take(lim).ToList();
+                        var all = shs.SelectMany(s => s.GetAllViewports()).Select(id => doc.GetElement(id)).OfType<Viewport>().ToList();
+                        Func<Viewport, string> P = vp =>
+                        {
+                            Outline lo = vp.GetLabelOutline(), bo = vp.GetBoxOutline();
+                            return "dx " + ((lo.MinimumPoint.X - bo.MinimumPoint.X) * 304.8).ToString("0.0") + " dyTop " + ((lo.MinimumPoint.Y - bo.MaximumPoint.Y) * 304.8).ToString("0.0") +
+                                   " dyBot " + ((lo.MaximumPoint.Y - bo.MinimumPoint.Y) * 304.8).ToString("0.0");
+                        };
+                        var before = all.ToDictionary(vp => vp.Id, vp => P(vp));
+                        using (var t = new Transaction(doc, "MGL gate titletop"))
+                        {
+                            t.Start();
+                            if (kv.ContainsKey("down"))
+                            {
+                                // Revit-ийн анхдагч шиг гарчгийг хүрээний доор буулгаж байгаад шалгана.
+                                foreach (Viewport vp in all)
+                                {
+                                    Outline lo = vp.GetLabelOutline(), bo = vp.GetBoxOutline();
+                                    if (lo == null || lo.IsEmpty || lo.MaximumPoint.X < lo.MinimumPoint.X) continue;
+                                    vp.LabelOffset = vp.LabelOffset + new XYZ(0, bo.MinimumPoint.Y - 5 / 304.8 - lo.MaximumPoint.Y, 0);
+                                }
+                                doc.Regenerate();
+                                foreach (Viewport vp in all) before[vp.Id] = P(vp);
+                            }
+                            var o = MglBb.TitleTop.TitleTopFlow.Apply(doc, all);
+                            doc.Regenerate();
+                            sb.AppendLine("moved " + o.Moved + " already " + o.Already + " notitle " + o.NoTitle + " failed " + o.Failed + " " + string.Join(" | ", o.Errors));
+                            foreach (ViewSheet s in shs)
+                            {
+                                sb.AppendLine("SHEET «" + s.SheetNumber + " " + s.Name + "»");
+                                foreach (Viewport vp in s.GetAllViewports().Select(id => doc.GetElement(id)).OfType<Viewport>())
+                                    sb.AppendLine("  «" + doc.GetElement(vp.ViewId)?.Name + "» rot " + vp.Rotation + "  " + before[vp.Id] + "  ->  " + P(vp));
+                            }
+                            var o2 = MglBb.TitleTop.TitleTopFlow.Apply(doc, all);
+                            sb.AppendLine("second pass: moved " + o2.Moved + " already " + o2.Already);
+                            if (kv.ContainsKey("keep")) t.Commit(); else t.RollBack();
+                        }
+                        if (kv.ContainsKey("img")) foreach (ViewSheet s in shs) sb.AppendLine("img " + ExportImage(doc, s, outDir));
+                        break;
+                    }
                 case "sheetdump":
                     {
                         // Хуудасны (дугаарын эхлэлээр) title block-оос viewport, түүврийн байрлал — мм, баруун/дээд ирмэгээс.
