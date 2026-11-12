@@ -65,12 +65,11 @@ namespace MglBb.Album
 
         AlbumWindow()
         {
-            Title = "MGL ББ — Албомын дүрэм ба заавар";
+            Title = "MGL ББ — Албомын дүрэм";
             Width = 900; Height = 620; MinWidth = 640; MinHeight = 400;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            // Албомын дүрэм + СУРСАН стандартын заавар (хэрэглэгч 2026-11-09).
+            // Зөвхөн албомын дүрэм: «Сурсан стандарт»-ын зааврыг энд харуулахгүй (хэрэглэгч 2026-11-12: «харуулах шаардлагагүй»).
             _rules = BbAlbumRules.All.ToList();
-            try { _rules.InsertRange(0, BbStandardGuide.Rules(MglBb.Infra.BbStore.LoadStandard(out string _))); } catch { }
             _units = _rules.Select(BbAlbumSearch.FromRule).Concat(Pages()).ToList();
 
             var left = new DockPanel { Width = 330, Margin = new Thickness(12, 12, 6, 12) };
@@ -88,7 +87,7 @@ namespace MglBb.Album
             right.Children.Add(_pdf);
             right.Children.Add(new TextBlock
             {
-                Text = "Хайлт албомын бүх хуудсыг (суурь, багана, дамнуруу, хучилт, хана, шат, эдлэхүүн) хамарна; залгавар, ө/о ү/у, ижил утгат үгийг (анкер = тээглүүр, давхцал = зөрүүлгэн залгаас) ойлгоно.  «Сурсан стандарт» — танай жишээ зургаас сурч, «Ажлын зураг үүсгэх» хэрэглэдэг дүрэм.  ✔ — программ шууд хэрэглэдэг.  Бусад албомын заалт лавлах — инженер шийднэ.",
+                Text = "Хайлт албомын бүх хуудсыг (суурь, багана, дамнуруу, хучилт, хана, шат, эдлэхүүн) хамарна; залгавар, ө/о ү/у, ижил утгат үгийг (анкер = тээглүүр, давхцал = зөрүүлгэн залгаас) ойлгоно.  ✔ — программ шууд хэрэглэдэг дүрэм.  Бусад албомын заалт лавлах — инженер шийднэ.",
                 Foreground = BbTheme.Muted, FontSize = 11, Margin = new Thickness(0, 16, 0, 0), TextWrapping = TextWrapping.Wrap,
             });
 
