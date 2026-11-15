@@ -454,6 +454,7 @@ namespace MglBb.RevitSide
                     }
                     catch (Exception ex) { rep.Notes.Add(mark + " «" + view.Name + "»: шошго цэгцлэх — " + ex.Message.Split('\n')[0]); }
                 }
+                if (frame) ClampGrids(doc, view, 4);
                 if (grids)
                 {
                     int g = slab ? BbGridDims.SlabPlan(doc, view, hosts, gridType, rep.Notes) : BbGridDims.WallElevation(doc, view, hosts, gridType, rep.Notes);
@@ -509,6 +510,44 @@ namespace MglBb.RevitSide
                 catch { }
             }
             if (hide.Count > 0) { try { view.HideElements(hide); doc.Regenerate(); } catch { } }
+        }
+
+        /// <summary>
+        /// Тэнхлэгийн шугамыг ЭНЭ харагдацад crop-оос <paramref name="paperMm"/> (цаас) илүү гарахааргүй богиносгоно (зөвхөн энэ харагдацын 2D хэмжээ).
+        /// Үндсэн файлд тэнхлэгүүд барилгаас хол сунасан байсан тул төлөвлөгөө хуудсанд 20 мм доош сууж булангийн хүснэгт рүү орж байв (2026-11-15).
+        /// </summary>
+        internal static void ClampGrids(Document doc, View view, double paperMm)
+        {
+            try
+            {
+                if (!view.CropBoxActive) return;
+                BoundingBoxXYZ cb = view.CropBox;
+                XYZ a = cb.Transform.OfPoint(cb.Min), b = cb.Transform.OfPoint(cb.Max);
+                double e = BbGeom.Ft(paperMm * Math.Max(1, view.Scale));
+                double x0 = Math.Min(a.X, b.X) - e, x1 = Math.Max(a.X, b.X) + e, y0 = Math.Min(a.Y, b.Y) - e, y1 = Math.Max(a.Y, b.Y) + e;
+                foreach (Grid g in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Grid)).Cast<Grid>().ToList())
+                {
+                    try
+                    {
+                        Line c = g.GetCurvesInView(DatumExtentType.ViewSpecific, view).OfType<Line>().FirstOrDefault() ?? g.GetCurvesInView(DatumExtentType.Model, view).OfType<Line>().FirstOrDefault();
+                        if (c == null) continue;
+                        XYZ p = c.GetEndPoint(0), q = c.GetEndPoint(1);
+                        Func<XYZ, XYZ> clamp = w => new XYZ(Math.Max(x0, Math.Min(x1, w.X)), Math.Max(y0, Math.Min(y1, w.Y)), w.Z);
+                        // Зөвхөн шугамын дагуу хавчина (тэнхлэг тэгш өнцөгт биш бол хөндөхгүй).
+                        XYZ d = (q - p).Normalize();
+                        if (Math.Abs(d.X) > 0.01 && Math.Abs(d.Y) > 0.01) continue;
+                        XYZ p2 = clamp(p), q2 = clamp(q);
+                        if (p2.DistanceTo(p) < 1e-6 && q2.DistanceTo(q) < 1e-6) continue;
+                        if (p2.DistanceTo(q2) < BbGeom.Ft(500)) continue;
+                        g.SetDatumExtentType(DatumEnds.End0, view, DatumExtentType.ViewSpecific);
+                        g.SetDatumExtentType(DatumEnds.End1, view, DatumExtentType.ViewSpecific);
+                        g.SetCurveInView(DatumExtentType.ViewSpecific, view, Line.CreateBound(p2, q2));
+                    }
+                    catch { }
+                }
+                doc.Regenerate();
+            }
+            catch { }
         }
 
         /// <summary>Линк (RVT) загварыг хучилтын харагдацад нуух — линкийн тэнхлэг, элемент дээр хэмжээс / тэмдэглэгээ тавихгүй (хэрэглэгч 2026-11-15).</summary>
