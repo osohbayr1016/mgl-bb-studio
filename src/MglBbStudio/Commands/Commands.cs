@@ -235,6 +235,17 @@ namespace MglBb.Commands
     }
 
     [Transaction(TransactionMode.Manual)]
+    public sealed class SlabRebarCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return SlabRebar.SlabRebarFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Хучилтын арматур", ex); }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
     public sealed class HostFixCommand : IExternalCommand
     {
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)

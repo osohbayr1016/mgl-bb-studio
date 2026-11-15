@@ -184,17 +184,26 @@ def bb_slab_rebar_generate(
     bottom_step: float = 200,
     top_d: int = 12,
     top_step: float = 200,
+    system: str = "frame",
+    replace_annotated: bool = False,
 ) -> dict[str, Any]:
     """Uniform bottom and top rebar mesh in floor slabs chosen by Mark (e.g. "-0.75 /X4-X9/") or "#<elementId>".
 
     Both directions per layer, diameter (mm) and spacing (mm) as given by the engineer; 0 diameter = no such layer.
+    system: the building's structural system - ask the engineer if unknown:
+      "frame"  = «Энгийн раман систем» (default): top bars only over MAIN beams and walls, 1/4 of the clear span each side
+                 from the support face, plus light Ø10@300 bars in mid-span; secondary beams (ТДН-…) are not supports.
+      "braced" = «Рам-холбоост систем»: continuous top mesh in both directions.
+    The bottom layer is a continuous mesh in both systems.
+    replace_annotated: regenerate even if tags/dims on replaced bars will be deleted - only after the engineer agrees.
     Bars run edge to edge, extend into edge beams/walls (top bars with a leg down), bars over 11.7 m are split with
     staggered 50d laps. Partition «ХУЧИЛТ <mark> ДООД ҮЕ / ДЭЭД ҮЕ». Slabs with manual rebar are skipped.
     Then call bb_drawings_generate(marks=[...]) for the formwork / bottom / top plans of each marked slab.
     """
     return _call(
         "bb_slab_rebar_generate",
-        {"marks": marks, "bottom_d": bottom_d, "bottom_step": bottom_step, "top_d": top_d, "top_step": top_step},
+        {"marks": marks, "bottom_d": bottom_d, "bottom_step": bottom_step, "top_d": top_d, "top_step": top_step,
+         "system": system, "replace_annotated": replace_annotated},
         timeout=LONG,
     )
 

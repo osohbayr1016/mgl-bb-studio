@@ -91,6 +91,8 @@ namespace MglBb.RevitSide
                         x0 = Math.Min(x0, u); x1 = Math.Max(x1, u); y0 = Math.Min(y0, v); y1 = Math.Max(y1, v);
                     }
                 sup.Add(new[] { x0, x1, y0, y1 });
+                // Дээд үеийн тулгуурын саваа зөвхөн ҮНДСЭН дамнуруу / хана дээр (MODERN LIFE C блок): туслах дамнуруу (ТДН-…) тулгуур биш.
+                if (cat == (long)BuiltInCategory.OST_Walls || (cat == (long)BuiltInCategory.OST_StructuralFraming && !BbGeom.IsAuxMark(BbGeom.Mark(e)))) p.Supports.Add(new[] { x0, x1, y0, y1 });
             }
             p.EdgeSupport = (x, y, dx, dy) =>
             {
@@ -106,12 +108,12 @@ namespace MglBb.RevitSide
             return p;
         }
 
-        public static BbBeamRebarGen.Outcome Generate(Document doc, Floor f, int bottomD, double bottomStep, int topD, double topStep, bool replaceForeign)
+        public static BbBeamRebarGen.Outcome Generate(Document doc, Floor f, int bottomD, double bottomStep, int topD, double topStep, bool replaceForeign, string topMode = "support")
         {
             var o = new BbBeamRebarGen.Outcome();
             BbSlabInput p = Input(doc, f, out XYZ origin, out XYZ ax, out XYZ ay, out string why);
             if (p == null) { o.Failed++; o.Notes.Add("Хучилт «" + Name(f) + "»: " + why + "."); return o; }
-            p.BottomD = bottomD; p.BottomStep = bottomStep; p.TopD = topD; p.TopStep = topStep;
+            p.BottomD = bottomD; p.BottomStep = bottomStep; p.TopD = topD; p.TopStep = topStep; p.TopMode = topMode == "mesh" ? "mesh" : "support";
             p.LapD = BbRebarRules.Current.SlabLapD; p.TopLegD = BbRebarRules.Current.SlabTopLegD; p.StockMm = BbRebarRules.Current.SlabStockMm;
             BbSlabRebar plan = BbSlabRebarPlan.Plan(p);
             o.Notes.AddRange(plan.Warnings);
@@ -123,7 +125,7 @@ namespace MglBb.RevitSide
                     var bld = new BbRebarBuilder(doc, o, Partition(f, top)) { Group = "ХУЧИЛТ " + Name(f) };
                     foreach (BbSlabBarSet s in plan.Sets.Where(x => x.Top == top))
                     {
-                        RebarBarType bt = bld.BarType(s.D, "main");
+                        RebarBarType bt = bld.BarType(s.D, s.Role == "mid" ? "stirrup" : "main");
                         if (bt == null) continue;
                         XYZ along = s.AlongX ? ax : ay, across = s.AlongX ? ay : ax;
                         Func<double, double, XYZ> P = (a, z) => origin + along * Ft(a) + across * Ft(s.Across0) + XYZ.BasisZ * Ft(z);

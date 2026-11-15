@@ -529,7 +529,7 @@ namespace MglBb.RevitSide
             try { vp.ChangeTypeId(type); } catch { }
         }
 
-        private static ElementId EmptyTitleViewportType(Document doc)
+        internal static ElementId EmptyTitleViewportType(Document doc)
         {
             ElementType t = new FilteredElementCollector(doc).OfClass(typeof(ElementType)).Cast<ElementType>()
                 .Where(e => e.FamilyName == "Viewport" && (e.Name ?? "").IndexOf("Хоосон", StringComparison.OrdinalIgnoreCase) >= 0)

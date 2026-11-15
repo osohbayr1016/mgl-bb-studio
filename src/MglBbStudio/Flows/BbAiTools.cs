@@ -317,7 +317,7 @@ namespace MglBb.Ai
                     continue;
                 }
                 Floor x = f;
-                done.Add(TaskDrawFlow.Step(doc, "MGL ББ AI: хучилтын арматур " + key, key, d => BbSlabRebarGen.Generate(d, x, bd, bs, td, ts, false), ref made, ref failed, ref kept, notes));
+                done.Add(TaskDrawFlow.Step(doc, "MGL ББ AI: хучилтын арматур " + key, key, d => BbSlabRebarGen.Generate(d, x, bd, bs, td, ts, false, MglBb.SlabRebar.SlabRebarFlow.TopMode(Str(a, "system") ?? Str(a, "top_mode"))), ref made, ref failed, ref kept, notes));
             }
             return Ok(new Dictionary<string, object>
             {

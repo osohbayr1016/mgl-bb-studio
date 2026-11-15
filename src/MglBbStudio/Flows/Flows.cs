@@ -665,6 +665,12 @@ namespace MglBb.Generate
                                     g.Sheets += sh.Count;
                                     g.CreatedSheets.AddRange(sh);
                                     if (sh.Count > 0) g.First = sh[0];
+                                    // Тэмдэгтэй хучилтын хэвний байгуулалт дээр давхцуулсан огтлолууд (C блок 7-5).
+                                    if (it.Slab != null && it.Slab.SlabMark.Length > 0 && sh.Count > 0 && roles.TryGetValue(p.Id.Value, out string prole) && prole == BbPlates.RoleSlabForm)
+                                    {
+                                        try { g.Secs += BbSlabSections.Build(doc, it.Slab, std, p, sh[0], notes); }
+                                        catch (Exception ex) { notes.Add(it.Mark + ": хэвний огтлол — " + ex.Message); }
+                                    }
                                 }
                                 t.Commit();
                             }
