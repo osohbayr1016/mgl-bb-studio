@@ -144,7 +144,7 @@ def bb_drawings_generate(
 ) -> dict[str, Any]:
     """Make working drawings like «Ажлын зураг үүсгэх»: elevations, sections, dims, tags, MRA, sheets, schedules.
 
-    marks: beams/columns/walls (max 30); levels: slab plans by level name; frames: frame plans by level name.
+    marks: beams/columns/walls, or a floor slab's Mark (its own 3 plans) (max 30); levels: slab plans by level name; frames: frame plans by level name.
     level: for marks repeated on many floors, draw the member on this level (default: the one with most rebar).
     One call can take many minutes on a large model - start with 1-3 marks and tell the engineer it is running.
     section_mode: auto|all|mid|supports. existing: skip|new (same-named views).
@@ -175,6 +175,28 @@ def bb_set_mark(member: str, mark: str, overwrite: bool = False) -> dict[str, An
     Unmarked members get sheets named «Unnamed» and no schedules. Existing marks are only replaced with overwrite=true - ask the engineer first.
     """
     return _call("bb_set_mark", {"member": member, "mark": mark, "overwrite": overwrite})
+
+
+@mcp.tool()
+def bb_slab_rebar_generate(
+    marks: list[str],
+    bottom_d: int = 12,
+    bottom_step: float = 200,
+    top_d: int = 12,
+    top_step: float = 200,
+) -> dict[str, Any]:
+    """Uniform bottom and top rebar mesh in floor slabs chosen by Mark (e.g. "-0.75 /X4-X9/") or "#<elementId>".
+
+    Both directions per layer, diameter (mm) and spacing (mm) as given by the engineer; 0 diameter = no such layer.
+    Bars run edge to edge, extend into edge beams/walls (top bars with a leg down), bars over 11.7 m are split with
+    staggered 50d laps. Partition «ХУЧИЛТ <mark> ДООД ҮЕ / ДЭЭД ҮЕ». Slabs with manual rebar are skipped.
+    Then call bb_drawings_generate(marks=[...]) for the formwork / bottom / top plans of each marked slab.
+    """
+    return _call(
+        "bb_slab_rebar_generate",
+        {"marks": marks, "bottom_d": bottom_d, "bottom_step": bottom_step, "top_d": top_d, "top_step": top_step},
+        timeout=LONG,
+    )
 
 
 @mcp.tool()

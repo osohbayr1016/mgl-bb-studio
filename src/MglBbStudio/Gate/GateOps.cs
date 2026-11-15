@@ -1417,6 +1417,11 @@ namespace MglBb.Gate
                             Element w = fi != null ? null : new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).FirstOrDefault(x => BbGeom.Mark(x) == mark);
                             if (fi != null) picked.Add(fi); else if (w != null) picked.Add(w); else sb.AppendLine(mark + ": олдсонгүй");
                         }
+                        foreach (string smark in (kv.TryGetValue("slabs", out string sl6) ? sl6 : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0))
+                        {
+                            Floor fl = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>().FirstOrDefault(x => BbGeom.Mark(x) == smark);
+                            if (fl != null) picked.Add(fl); else sb.AppendLine(smark + ": хучилт олдсонгүй");
+                        }
                         foreach (string lname in (kv.TryGetValue("levels", out string lv6) ? lv6 : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0))
                         {
                             Floor fl = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>()
@@ -2157,6 +2162,12 @@ namespace MglBb.Gate
                         sb.AppendLine("seeded " + path + " " + err + " view " + (v?.Id.Value ?? -1));
                         break;
                     }
+                case "slabrebar":
+                    sb.Append(GateSlab.Rebar(doc, kv));
+                    break;
+                case "slabprobe":
+                    sb.Append(GateSlab.Probe(doc, kv));
+                    break;
                 case "plates":
                     sb.Append(GatePlates.Probe(doc, kv));
                     break;

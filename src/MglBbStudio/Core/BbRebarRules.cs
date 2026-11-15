@@ -29,6 +29,8 @@
         public bool ColTransitionMatch = true;
         /// <summary>Тахирын налуу 1:<see cref="ColCrankSlope"/> — хэвтээ зөрүү ≤ тахирын урт / энэ тоо.</summary>
         public double ColCrankSlope = 6;
+        /// <summary>Хучилтын торон арматур (2026-11-15): давхцал d-ээр, дээд үеийн тулгуур дахь хөл d-ээр, савааны дээд урт мм.</summary>
+        public double SlabLapD = 50, SlabTopLegD = 20, SlabStockMm = 11700;
 
         public static BbRebarRules Current = new BbRebarRules();
     }

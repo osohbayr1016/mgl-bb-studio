@@ -30,6 +30,10 @@ namespace MglBb.RevitSide
         public readonly List<Floor> Floors = new List<Floor>();
         public double X0, Y0, X1, Y1;
         public int RebarCount;
+        /// <summary>Тэмдэгтэй ганц хучилт (MODERN LIFE «-0.75 /X4-X9/», 2026-11-15): тэмдэг ба нэрэнд залгах бүс («/X4-X9/»); хоосон = түвшний бүх хучилт.</summary>
+        public string SlabMark = "", Zone = "";
+        /// <summary>Жагсаалт / асуудлын нэр: «-0.75 /X4-X9/» эсвэл түвшин.</summary>
+        public string Title { get { return SlabMark.Length > 0 ? SlabMark : LevelText; } }
     }
 
     /// <summary>
@@ -211,6 +215,36 @@ namespace MglBb.RevitSide
             return s;
         }
 
+        /// <summary>Тэмдэгтэй хучилт = тусдаа зураг (зөвхөн тэр хавтан); тэмдэггүй бол түвшний бүх хучилт.</summary>
+        public static BbSlabLevel SlabOf(Document doc, Floor seed)
+        {
+            string mark = BbGeom.Mark(seed);
+            if (mark.Length == 0) return SlabLevel(doc, seed);
+            var s = new BbSlabLevel { Level = doc.GetElement(seed.LevelId) as Level, SlabMark = mark };
+            s.LevelText = LevelText(s.Level);
+            // «-0.75 /X4-X9/» → бүс «/X4-X9/»; түвшнээр эхлээгүй бол тэмдгийг бүтнээр нь хаалтад.
+            string m = mark.Trim().TrimStart('+');
+            string lt = s.LevelText.TrimStart('+');
+            string zone = m.StartsWith(lt, StringComparison.Ordinal) ? m.Substring(lt.Length).Trim() : m;
+            s.Zone = zone.Length == 0 ? "" : zone.StartsWith("/", StringComparison.Ordinal) ? zone : "/" + zone + "/";
+            s.Floors.Add(seed);
+            try { s.RebarCount = RebarHostData.GetRebarHostData(seed)?.GetRebarsInHost().Count ?? 0; } catch { }
+            BoundingBoxXYZ bb = seed.get_BoundingBox(null);
+            if (bb != null) { s.X0 = bb.Min.X; s.Y0 = bb.Min.Y; s.X1 = bb.Max.X; s.Y1 = bb.Max.Y; }
+            return s;
+        }
+
+        /// <summary>Стандартын төлөвлөгөөний төрөл; нэр таарахгүй бол дугаарын угтваргүй нэрээр («7.2 Хучилтын Арматурчлалт + Доод үе» ↔ «4.1.б. …»).</summary>
+        static ViewFamilyType SlabVft(Document doc, string name)
+        {
+            var all = new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>().Where(t => t.ViewFamily == ViewFamily.StructuralPlan).ToList();
+            ViewFamilyType hit = all.FirstOrDefault(t => string.Equals(t.Name.Trim(), (name ?? "").Trim(), StringComparison.OrdinalIgnoreCase));
+            if (hit != null) return hit;
+            Func<string, string> core = n => { int i = (n ?? "").IndexOf("Хучилт", StringComparison.OrdinalIgnoreCase); return i >= 0 ? n.Substring(i).Trim() : (n ?? "").Trim(); };
+            string want = core(name);
+            return all.FirstOrDefault(t => string.Equals(core(t.Name), want, StringComparison.OrdinalIgnoreCase)) ?? BbGeom.FindVft(doc, name, ViewFamily.StructuralPlan);
+        }
+
         /// <summary>ЖИШЭЭ-1: «4.93», «-0.07» — түвшний нэр тоо бол түүнийг, эс бөгөөс өндрийг метрээр 2 оронтой.</summary>
         public static string LevelText(Level lv)
         {
@@ -223,11 +257,22 @@ namespace MglBb.RevitSide
         public static BbGenResult CreateSlab(Document doc, BbSlabLevel sl, BbStandard std, BbGenOptions opt, Dictionary<long, string> roles)
         {
             BbPlateStandard ps = std.Plate;
-            var res = new BbGenResult { Mark = sl.LevelText, Kind = BbMemberKind.Slab };
-            string mark = sl.LevelText;
+            var res = new BbGenResult { Mark = sl.Title, Kind = BbMemberKind.Slab };
+            string mark = sl.Title;
             if (sl.Level == null) { res.Issues.Add(Issue(mark, BbSeverity.Error, "Хучилтын түвшин тодорхойгүй.", "Хучилтын Level параметрийг шалгах.", "slab-level")); return res; }
             if (!opt.Elevation) return res;
             double m = BbGeom.Ft(ps.SlabCropMm);
+            // Тэмдэгтэй ганц хучилт: хуудсанд багтах хамгийн том масштаб (1:50 … 1:200) — стандартын 1:120 нь бүтэн давхрын төлөвлөгөөнийх.
+            int slabScale = ps.SlabScale;
+            if (sl.SlabMark.Length > 0 && sl.X0 < sl.X1 && BbSheets.PageSize(doc, std, BbMemberKind.Slab, out double pw, out double ph))
+            {
+                double w = BbGeom.ToMm(sl.X1 - sl.X0) + 2 * ps.SlabCropMm, h = BbGeom.ToMm(sl.Y1 - sl.Y0) + 2 * ps.SlabCropMm;
+                foreach (int sc in new[] { 50, 75, 100, 150, 200 })
+                {
+                    slabScale = sc;
+                    if (w / sc + 90 <= pw && h / sc + 90 + 55 <= ph) break;
+                }
+            }
             foreach (var spec in new[]
             {
                 new { Vft = ps.SlabFormViewType, Tpl = ps.SlabFormTemplate, Name = ps.SlabFormName, Role = RoleSlabForm },
@@ -235,11 +280,11 @@ namespace MglBb.RevitSide
                 new { Vft = ps.SlabTopViewType, Tpl = ps.SlabTopTemplate, Name = ps.SlabTopName, Role = RoleSlabTop },
             })
             {
-                string name = spec.Name.Replace("{level}", mark) + opt.NameSuffix;
+                string name = spec.Name.Replace("{level}", sl.LevelText) + (sl.Zone.Length > 0 ? " " + sl.Zone : "") + opt.NameSuffix;
                 if (Exists(doc, name) && opt.Existing == "skip") { res.Notes.Add("«" + name + "» аль хэдийн байгаа — алгасав."); continue; }
-                ViewFamilyType vft = BbGeom.FindVft(doc, spec.Vft, ViewFamily.StructuralPlan);
+                ViewFamilyType vft = SlabVft(doc, spec.Vft);
                 if (vft == null) { res.Issues.Add(Issue(mark, BbSeverity.Error, "«Structural Plan» төрөл энэ төсөлд алга.", "Төрлийг template-ээс оруулах.", "slab-vft")); return res; }
-                if (vft.Name != spec.Vft)
+                if (vft.Name != spec.Vft && vft.Name.IndexOf("Хучилт", StringComparison.OrdinalIgnoreCase) < 0)
                     res.Issues.Add(Issue(mark, BbSeverity.Warning, "Стандартын төлөвлөгөөний төрөл «" + spec.Vft + "» алга — «" + vft.Name + "»-ээр.", "Компанийн template-ээс тэр төрлийг оруулах.", "slab-vft|" + spec.Role));
                 ViewPlan v;
                 try { v = ViewPlan.Create(doc, vft.Id, sl.Level.Id); }
@@ -248,7 +293,7 @@ namespace MglBb.RevitSide
                 try { v.Name = BbGeom.UniqueViewName(doc, name); } catch (Exception ex) { res.Notes.Add(mark + ": нэр тавигдсангүй (" + ex.Message + ")"); }
                 View tpl = Template(doc, spec.Tpl, mark, res);
                 if (tpl != null) { try { v.ViewTemplateId = tpl.Id; } catch (Exception ex) { res.Notes.Add(mark + ": загвар тавигдсангүй (" + ex.Message + ")"); } }
-                try { if (v.Scale != ps.SlabScale) v.Scale = ps.SlabScale; } catch { }
+                try { if (v.Scale != slabScale) v.Scale = slabScale; } catch { }
                 if (sl.X0 < sl.X1)
                 {
                     try
@@ -311,6 +356,7 @@ namespace MglBb.RevitSide
                 guard.Before = before;
                 int made = 0;
                 if (hideForeign && (role == RoleRebar || role == RoleCutRebar)) HideForeignSlabBars(doc, view);
+                if (role == RoleSlabBottom || role == RoleSlabTop) HideOtherFloorBars(doc, view, hosts);
                 if (role == RoleRebar || role == RoleSlabBottom || role == RoleSlabTop) made += MiddlePresentation(doc, view, hosts, neighbourMiddle);
                 foreach (Element h in rebar ? hosts : new List<Element>())
                 {
@@ -381,6 +427,19 @@ namespace MglBb.RevitSide
                 catch { }
             }
             if (hide.Count > 0) { try { view.HideElements(hide); } catch { } }
+        }
+
+        /// <summary>Тэмдэгтэй ганц хучилтын төлөвлөгөөнд энэ хавтангийнх биш арматурыг (зэргэлдээ хучилт, шат) нуух — crop-ын захад тасарч харагддаг.</summary>
+        private static void HideOtherFloorBars(Document doc, View view, IList<Element> hosts)
+        {
+            if (hosts.Count != 1 || BbGeom.Mark(hosts[0]).Length == 0) return;
+            var hide = new List<ElementId>();
+            foreach (Rebar r in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Rebar)).Cast<Rebar>())
+            {
+                try { if (r.GetHostId() != hosts[0].Id && r.CanBeHidden(view)) hide.Add(r.Id); }
+                catch { }
+            }
+            if (hide.Count > 0) { try { view.HideElements(hide); doc.Regenerate(); } catch { } }
         }
 
         private static int MiddlePresentation(Document doc, View view, IList<Element> hosts, bool neighbours)

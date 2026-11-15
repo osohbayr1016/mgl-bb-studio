@@ -494,11 +494,11 @@ namespace MglBb.Generate
                 }
                 if (e is Floor floor)
                 {
-                    BbSlabLevel sl = BbPlates.SlabLevel(doc, floor);
+                    BbSlabLevel sl = BbPlates.SlabOf(doc, floor);
                     foreach (Floor m in sl.Floors) seen.Add(m.Id.Value);
                     seen.Add(floor.Id.Value);
-                    if (items.Any(x => x.Slab != null && x.Slab.Level?.Id == sl.Level?.Id)) continue;
-                    items.Add(new Item { Mark = sl.LevelText, Slab = sl, Text = sl.LevelText + " түвшний хучилт — " + sl.Floors.Count + " хавтан, арматур " + sl.RebarCount + (sl.RebarCount == 0 ? "  ⚠ арматургүй" : "") });
+                    if (sl.SlabMark.Length == 0 && items.Any(x => x.Slab != null && x.Slab.SlabMark.Length == 0 && x.Slab.Level?.Id == sl.Level?.Id)) continue;
+                    items.Add(new Item { Mark = sl.Title, Slab = sl, Text = (sl.SlabMark.Length > 0 ? "«" + sl.SlabMark + "» хучилт — " : sl.LevelText + " түвшний хучилт — ") + sl.Floors.Count + " хавтан, арматур " + sl.RebarCount + (sl.RebarCount == 0 ? "  ⚠ арматургүй" : "") });
                     continue;
                 }
                 if (!(e is FamilyInstance fi)) continue;

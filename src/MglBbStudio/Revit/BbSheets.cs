@@ -366,6 +366,28 @@ namespace MglBb.RevitSide
             return res;
         }
 
+        /// <summary>Хуудасны зургийн талбайн хэмжээ (мм) — түр хуудас үүсгэж хэмжээд буцаана.  Нээлттэй Transaction дотор.</summary>
+        internal static bool PageSize(Document doc, BbStandard std, BbMemberKind kind, out double wMm, out double hMm)
+        {
+            wMm = hMm = 0;
+            FamilySymbol tb = TitleBlock(doc, std.Sheet.TitleBlock, "?", new List<BbIssue>());
+            if (tb == null) return false;
+            using (var st = new SubTransaction(doc))
+            {
+                st.Start();
+                try
+                {
+                    if (!tb.IsActive) tb.Activate();
+                    _reserve = false;
+                    Page p = NewSheet(doc, tb, "~", new List<ViewSheet>(), std.Sheet, kind);
+                    if (p != null) { wMm = (p.XF1 - p.XF0) * 304.8; hMm = (p.Top - p.Y0) * 304.8; }
+                }
+                catch { }
+                st.RollBack();
+            }
+            return wMm > 0 && hMm > 0;
+        }
+
         private static Page NewSheet(Document doc, FamilySymbol tb, string baseName, List<ViewSheet> sheets, BbSheetStandard ss, BbMemberKind kind)
         {
             ViewSheet s;

@@ -18,6 +18,14 @@ namespace MglBb.Gate
     {
         public static string Run(UIApplication app, string outDir, string args)
         {
+            // Workshared загварын ХУУЛБАРыг төвөөс салгаж нээх (туршилтын Revit-д): opendetach:<файл>
+            if ((args ?? "").StartsWith("opendetach:", StringComparison.Ordinal))
+            {
+                var oo = new OpenOptions { DetachFromCentralOption = DetachFromCentralOption.DetachAndPreserveWorksets };
+                oo.SetOpenWorksetsConfiguration(new WorksetConfiguration(WorksetConfigurationOption.OpenAllWorksets));
+                UIDocument ud = app.OpenAndActivateDocument(ModelPathUtils.ConvertUserVisiblePathToModelPath(args.Substring("opendetach:".Length).Trim()), oo, false);
+                return "opened detached «" + ud.Document.Title + "» workshared " + ud.Document.IsWorkshared;
+            }
             Document doc = app.ActiveUIDocument?.Document;
             if (doc == null) return "no active document";
             Directory.CreateDirectory(outDir);

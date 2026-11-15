@@ -51,6 +51,7 @@ namespace MglBb.Ai
                 case "bb_rebar_generate": return RebarGenerate(doc, a);
                 case "bb_drawings_generate": return Drawings(doc, a);
                 case "bb_set_mark": return SetMark(doc, a);
+                case "bb_slab_rebar_generate": return SlabRebar(doc, a);
                 default: return BbAiHttp.Error("Үл мэдэгдэх хэрэгсэл «" + name + "».");
             }
         }
@@ -275,6 +276,58 @@ namespace MglBb.Ai
             });
         }
 
+        // ───────────────────────────── хучилтын арматур
+
+        private static Floor SlabByMark(Document doc, string mark)
+        {
+            if (mark.StartsWith("#", StringComparison.Ordinal) && long.TryParse(mark.Substring(1), out long id)) return doc.GetElement(new ElementId(id)) as Floor;
+            return new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>().FirstOrDefault(x => BbGeom.Mark(x) == mark);
+        }
+
+        /// <summary>Тэмдэгтэй хучилтад доод / дээд үеийн тэгш тор (Ø, алхам).  Хучилт бүр тусдаа гүйлгээ.</summary>
+        private static string SlabRebar(Document doc, Dictionary<string, object> a)
+        {
+            List<string> marks = List(a, "marks");
+            if (marks.Count == 0) return BbAiHttp.Error("marks — хучилтын тэмдэг (жишээ нь [\"-0.75 /X4-X9/\"]) эсвэл \"#<elementId>\" заана уу.");
+            int bd = (int)Num(a, "bottom_d", 12), td = (int)Num(a, "top_d", 12);
+            double bs = Num(a, "bottom_step", 200), ts = Num(a, "top_step", 200);
+            if (bd < 0 || td < 0 || bd > 40 || td > 40 || (bd > 0 && (bs < 50 || bs > 600)) || (td > 0 && (ts < 50 || ts > 600)))
+                return BbAiHttp.Error("Диаметр 6…40 (0 = тэр үегүй), алхам 50…600 мм байна.");
+            var floors = new List<Floor>();
+            var skipped = new List<object>();
+            foreach (string m in marks)
+            {
+                Floor f = SlabByMark(doc, m);
+                if (f == null) skipped.Add(m + ": хучилт олдсонгүй");
+                else if (BbBeamRebarGen.RebarsOf(doc, f).Any(r => !BbBeamRebarGen.IsOwn(r))) skipped.Add(m + ": гараар тавьсан арматуртай");
+                else floors.Add(f);
+            }
+            List<BbDeleteImpact.Hit> hits = BbDeleteImpact.Scan(doc, floors.Select(f => new KeyValuePair<string, List<ElementId>>(BbSlabRebarGen.Name(f), BbSlabRebarGen.DeleteSet(doc, f, false))));
+            var spared = new HashSet<string>(hits.Select(h => h.Key), StringComparer.Ordinal);
+            var done = new List<object>();
+            var notes = new List<string>();
+            int made = 0, failed = 0, kept = 0;
+            foreach (Floor f in floors)
+            {
+                string key = BbSlabRebarGen.Name(f);
+                // Өөрчлөгдөөгүй саваа хөндөгдөхгүй (BbRebarKeep) тул зөвхөн солигдох саваан дээрх тэмдэглэгээ л устана — гэвч урьдчилж мэдэх боломжгүй тул алгасна.
+                if (spared.Contains(key) && !Bool(a, "replace_annotated", false))
+                {
+                    skipped.Add(key + ": дахин үүсгэвэл шошго / хэмжээс устаж болзошгүй: " + BbDeleteImpact.Describe(hits.Where(h => h.Key == key).ToList(), 3));
+                    continue;
+                }
+                Floor x = f;
+                done.Add(TaskDrawFlow.Step(doc, "MGL ББ AI: хучилтын арматур " + key, key, d => BbSlabRebarGen.Generate(d, x, bd, bs, td, ts, false), ref made, ref failed, ref kept, notes));
+            }
+            return Ok(new Dictionary<string, object>
+            {
+                { "created", made }, { "kept_unchanged", kept }, { "failed", failed }, { "slabs", done }, { "skipped", skipped },
+                { "partitions", floors.SelectMany(f => new[] { (object)BbSlabRebarGen.Partition(f, false), BbSlabRebarGen.Partition(f, true) }).ToList() },
+                { "notes", notes.Distinct().Take(60).Select(n => (object)n).ToList() },
+                { "undo", "Хучилт бүр тусдаа гүйлгээ «MGL ББ AI: хучилтын арматур …» — Ctrl+Z-оор буцаана." },
+            });
+        }
+
         // ───────────────────────────── ажлын зураг
 
         private static string Drawings(Document doc, Dictionary<string, object> a)
@@ -294,7 +347,8 @@ namespace MglBb.Ai
                 FamilyInstance fi = mark.StartsWith("#", StringComparison.Ordinal) && long.TryParse(mark.Substring(1), out long eid) ? doc.GetElement(new ElementId(eid)) as FamilyInstance
                     : members.Where(f => BbGeom.Mark(f) == mark && (string.IsNullOrEmpty(onLevel) || LevelOf(doc, f) == onLevel)).OrderByDescending(BbGeom.RebarCount).FirstOrDefault();
                 Element w = fi != null ? null : new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).FirstOrDefault(x => BbGeom.Mark(x) == mark);
-                if (fi != null) picked.Add(fi); else if (w != null) picked.Add(w); else missing.Add(mark);
+                Element sf = fi != null || w != null ? null : SlabByMark(doc, mark);   // тэмдэгтэй хучилт («-0.75 /X4-X9/») — тусдаа 3 төлөвлөгөө
+                if (fi != null) picked.Add(fi); else if (w != null) picked.Add(w); else if (sf != null) picked.Add(sf); else missing.Add(mark);
             }
             foreach (string lname in levels)
             {
