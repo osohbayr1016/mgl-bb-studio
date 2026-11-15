@@ -661,7 +661,10 @@ namespace MglBb.Generate
                                 FlowCommon.Swallow(t);
                                 foreach (View p in r.Plans)
                                 {
-                                    List<ViewSheet> sh = BbSheets.Place(doc, p.Name, it.Kind, new List<View> { p }, new List<View>(), std, issues, notes);
+                                    List<ViewSheet> sh;
+                                    BbSheets.TitleBlockOverride = it.Slab?.TitleBlock;
+                                    try { sh = BbSheets.Place(doc, p.Name, it.Kind, new List<View> { p }, new List<View>(), std, issues, notes); }
+                                    finally { BbSheets.TitleBlockOverride = null; }
                                     g.Sheets += sh.Count;
                                     g.CreatedSheets.AddRange(sh);
                                     if (sh.Count > 0) g.First = sh[0];

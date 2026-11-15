@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -134,6 +134,55 @@ namespace MglBb.Gate
                     catch { }
                 }
             }
+            return sb.ToString();
+        }
+
+        /// <summary>secdump:sheet=7-21 — хуудасны огтлол бүрийн хэмжээс (төрөл, шугамын байрлал), detail item, crop; төлөвлөгөөний MRA-ийн төрөл.</summary>
+        public static string SecDump(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string num = kv.TryGetValue("sheet", out string n) ? n : "";
+            ViewSheet sh = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().FirstOrDefault(x => x.SheetNumber == num);
+            if (sh == null) return "sheet " + num + " алга";
+            foreach (ElementId id in sh.GetAllViewports())
+            {
+                if (!(doc.GetElement(id) is Viewport vp) || !(doc.GetElement(vp.ViewId) is View v)) continue;
+                XYZ o = v.Origin, rt = v.RightDirection, up = v.UpDirection;
+                Func<XYZ, string> P = q => "(" + F((q - o).DotProduct(rt)) + "," + F((q - o).DotProduct(up)) + ")";
+                BoundingBoxXYZ cb = v.CropBox;
+                sb.AppendLine("VIEW «" + v.Name + "» " + v.ViewType + " 1:" + v.Scale + " crop " + F(cb.Min.X) + ".." + F(cb.Max.X) + " / " + F(cb.Min.Y) + ".." + F(cb.Max.Y) + " far " + F(cb.Max.Z - cb.Min.Z) + " annocrop " + (v.get_Parameter(BuiltInParameter.VIEWER_ANNOTATION_CROP_ACTIVE)?.AsInteger()));
+                foreach (Element e in new FilteredElementCollector(doc).OwnedByView(v.Id).WhereElementIsNotElementType())
+                {
+                    if (e is Dimension d)
+                    {
+                        Line dl = d.Curve as Line;
+                        string segs = d.NumberOfSegments == 0 ? F(d.Value ?? 0) + "@" + P(d.Origin) : string.Join(" ", d.Segments.Cast<DimensionSegment>().Select(x => F(x.Value ?? 0) + "@" + P(x.Origin) + "t" + P(x.TextPosition)));
+                        if (v is ViewSection) sb.AppendLine("  DIM «" + d.DimensionType?.Name + "» dir " + (dl == null ? "?" : "(" + dl.Direction.DotProduct(rt).ToString("0.#") + "," + dl.Direction.DotProduct(up).ToString("0.#") + ")") + " " + segs);
+                    }
+                    else if (e is FamilyInstance fi)
+                    {
+                        BoundingBoxXYZ bb = fi.get_BoundingBox(v);
+                        sb.AppendLine("  FI «" + fi.Symbol.FamilyName + " : " + fi.Name + "» cat " + fi.Category?.Name + " at " + ((fi.Location as LocationPoint) != null ? P(((LocationPoint)fi.Location).Point) : (fi.Location as LocationCurve) != null ? P(((LocationCurve)fi.Location).Curve.GetEndPoint(0)) + "→" + P(((LocationCurve)fi.Location).Curve.GetEndPoint(1)) : "?") + (bb != null ? " bbox " + P(bb.Min) + ".." + P(bb.Max) : ""));
+                    }
+                    else if (e is TextNote tn) sb.AppendLine("  TEXT «" + tn.Text.Trim() + "» " + P(tn.Coord));
+                    else if (e is MultiReferenceAnnotation || e is IndependentTag) { }
+                    else if (e.Category != null && !(e is View)) sb.AppendLine("  " + e.GetType().Name + " cat " + e.Category.Name + " «" + e.Name + "»");
+                }
+                if (v is ViewSection)
+                    foreach (Element e in new FilteredElementCollector(doc, v.Id).OfCategory(BuiltInCategory.OST_StructuralFraming).WhereElementIsNotElementType())
+                    {
+                        BoundingBoxXYZ bb = e.get_BoundingBox(null);
+                        var pts = new[] { bb.Min, bb.Max, new XYZ(bb.Min.X, bb.Max.Y, bb.Min.Z), new XYZ(bb.Max.X, bb.Min.Y, bb.Max.Z) };
+                        sb.AppendLine("  BEAM «" + BbGeom.Mark(e) + "» r " + F(pts.Min(q => (q - o).DotProduct(rt))) + ".." + F(pts.Max(q => (q - o).DotProduct(rt))) + " z " + F(bb.Min.Z - o.Z) + ".." + F(bb.Max.Z - o.Z));
+                    }
+                var mt = new FilteredElementCollector(doc).OwnedByView(v.Id).OfClass(typeof(MultiReferenceAnnotation)).Cast<MultiReferenceAnnotation>().GroupBy(m => doc.GetElement(m.GetTypeId())?.Name + " | tag " + doc.GetElement(doc.GetElement(m.TagId)?.GetTypeId())?.Name + " | dim " + (doc.GetElement(m.DimensionId) as Dimension)?.DimensionType?.Name);
+                foreach (var g in mt) sb.AppendLine("  MRA " + g.Key + " ×" + g.Count());
+                try { foreach (ElementId hid in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Where(x => x.IsHidden(v)).Select(x => x.Id).Take(40)) sb.AppendLine("  hidden view " + doc.GetElement(hid).Name); } catch { }
+            }
+            foreach (MultiReferenceAnnotationType t in new FilteredElementCollector(doc).OfClass(typeof(MultiReferenceAnnotationType)).Cast<MultiReferenceAnnotationType>())
+                sb.AppendLine("MRATYPE «" + t.Name + "» dimstyle «" + doc.GetElement(t.DimensionStyleId)?.Name + "» tag «" + doc.GetElement(t.TagTypeId)?.Name + "»");
+            foreach (FamilySymbol t in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_TitleBlocks).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>())
+                sb.AppendLine("TB «" + t.FamilyName + " : " + t.Name + "»");
             return sb.ToString();
         }
 

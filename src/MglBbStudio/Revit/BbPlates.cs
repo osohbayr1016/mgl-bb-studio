@@ -34,6 +34,12 @@ namespace MglBb.RevitSide
         public string SlabMark = "", Zone = "";
         /// <summary>Жагсаалт / асуудлын нэр: «-0.75 /X4-X9/» эсвэл түвшин.</summary>
         public string Title { get { return SlabMark.Length > 0 ? SlabMark : LevelText; } }
+        /// <summary>Энгийн каркасын (дээд арматур тулгуур дээр) хучилт — зургийн дүрэм өөр (<c>BbPlateStandard.FrameSlab…</c>).</summary>
+        public bool Frame;
+        /// <summary>Энэ хучилтын хуудсанд сонгосон хүрээ (стандартынхаас урт бол); null = стандартынх.</summary>
+        public ElementId TitleBlock;
+        /// <summary>«Дахин үүсгэх»-эд устгасан хуучин хуудасны хүрээ (хэрэглэгч сольсон байж болно — тэр гэр бүлийг хадгална).</summary>
+        public ElementId PrevTitleBlock;
     }
 
     /// <summary>
@@ -234,6 +240,26 @@ namespace MglBb.RevitSide
             return s;
         }
 
+        /// <summary>
+        /// Энгийн каркасын хучилт уу (дээд арматур зөвхөн тулгуур дээр — олон богино олонлог) эсвэл рам-холбоост (дээд, доод тасралтгүй тор)?
+        /// Арматурын Partition-оор («… ДЭЭД ҮЕ» / «… ДООД ҮЕ»): дээд үеийн олонлог доод үеийнхээс 1.5 дахин олон бол энгийн каркас.
+        /// </summary>
+        public static bool IsFrameSlab(Document doc, Floor f)
+        {
+            int top = 0, bottom = 0;
+            try
+            {
+                foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, f))
+                {
+                    string p = r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "";
+                    if (p.IndexOf("ДЭЭД", StringComparison.OrdinalIgnoreCase) >= 0) top++;
+                    else if (p.IndexOf("ДООД", StringComparison.OrdinalIgnoreCase) >= 0) bottom++;
+                }
+            }
+            catch { }
+            return bottom > 0 && top > 1.5 * bottom;
+        }
+
         /// <summary>Стандартын төлөвлөгөөний төрөл; нэр таарахгүй бол дугаарын угтваргүй нэрээр («7.2 Хучилтын Арматурчлалт + Доод үе» ↔ «4.1.б. …»).</summary>
         static ViewFamilyType SlabVft(Document doc, string name)
         {
@@ -265,7 +291,34 @@ namespace MglBb.RevitSide
             if (opt.Existing == "replace") { string dn = DeleteGenerated(doc, sl, ps); if (dn != null) res.Notes.Add(dn); }
             // Тэмдэгтэй ганц хучилт: хуудсанд багтах хамгийн том масштаб (1:50 … 1:200) — стандартын 1:120 нь бүтэн давхрын төлөвлөгөөнийх.
             int slabScale = ps.SlabScale;
-            if (sl.SlabMark.Length > 0 && sl.X0 < sl.X1 && BbSheets.PageSize(doc, std, BbMemberKind.Slab, out double pw, out double ph))
+            sl.Frame = sl.Floors.Count == 1 && IsFrameSlab(doc, sl.Floors[0]);
+            sl.TitleBlock = null;
+            bool fixedScale = false;
+            if (sl.Frame && sl.SlabMark.Length > 0 && sl.X0 < sl.X1 && ps.FrameSlabScale > 0)
+            {
+                // Энгийн каркас (хэрэглэгч 2026-11-15): масштаб 1:100 хэвээр, багтахгүй бол хуудсыг уртасгана (X10-19: E@C A2+A3).
+                double w = BbGeom.ToMm(sl.X1 - sl.X0) + 2 * ps.SlabCropMm, h = BbGeom.ToMm(sl.Y1 - sl.Y0) + 2 * ps.SlabCropMm;
+                var sizes = new List<KeyValuePair<FamilySymbol, double[]>>();
+                List<FamilySymbol> fam = BbSheets.TitleBlockFamily(doc, std, sl.PrevTitleBlock);
+                FamilySymbol stdTb = BbSheets.TitleBlockFamily(doc, std).FirstOrDefault();
+                foreach (FamilySymbol tb in ps.FrameSlabWidenSheet ? fam : fam.Take(1))
+                {
+                    BbSheets.TitleBlockOverride = tb.Id;
+                    try { if (BbSheets.PageSize(doc, std, BbMemberKind.Slab, out double tw, out double th)) sizes.Add(new KeyValuePair<FamilySymbol, double[]>(tb, new[] { tw, th })); }
+                    finally { BbSheets.TitleBlockOverride = null; }
+                }
+                // Талбайгаар өсөхөөр: багтах хамгийн жижиг хуудас (A3 → A2+A3 → A2).  Зах: тэнхлэгийн дугуй + хэмжээс ≈ 30 мм (хэмжсэн 26).
+                foreach (var c in sizes.OrderBy(x => x.Value[0] * x.Value[1]))
+                {
+                    if (w / ps.FrameSlabScale + 40 > c.Value[0] || h / ps.FrameSlabScale + 40 > c.Value[1]) continue;
+                    slabScale = ps.FrameSlabScale;
+                    fixedScale = true;
+                    if (stdTb == null || c.Key.Id != stdTb.Id) { sl.TitleBlock = c.Key.Id; res.Notes.Add(mark + ": 1:" + slabScale + " — хуудасны хүрээ «" + c.Key.FamilyName + " : " + c.Key.Name + "»."); }
+                    break;
+                }
+            }
+            if (!fixedScale && sl.PrevTitleBlock != null) sl.TitleBlock = sl.PrevTitleBlock;
+            if (!fixedScale && sl.SlabMark.Length > 0 && sl.X0 < sl.X1 && BbSheets.PageSize(doc, std, BbMemberKind.Slab, out double pw, out double ph))
             {
                 double w = BbGeom.ToMm(sl.X1 - sl.X0) + 2 * ps.SlabCropMm, h = BbGeom.ToMm(sl.Y1 - sl.Y0) + 2 * ps.SlabCropMm;
                 foreach (int sc in new[] { 50, 75, 100, 150, 200 })
@@ -329,9 +382,13 @@ namespace MglBb.RevitSide
             // ЖИШЭЭ-1: хананы хэв/арматурын дэлгээс ба хучилтын бүх төлөвлөгөөнд тэнхлэг(/түвшин)-ий гинж.
             bool grids = role == RoleForm || role == RoleRebar || slab;
             if (!rebar && !grids) return;
+            bool frame = slab && hosts.Count == 1 && hosts[0] is Floor ff && IsFrameSlab(doc, ff);
+            string mraName = slab ? (frame && Exists(doc, ps.FrameSlabMraType, typeof(MultiReferenceAnnotationType)) ? ps.FrameSlabMraType : ps.SlabMraType) : ps.WallMraType;
+            string mraDimName = slab ? (frame && Exists(doc, ps.FrameSlabMraDimType, typeof(DimensionType)) ? ps.FrameSlabMraDimType : ps.SlabMraDimType) : ps.WallMraDimType;
+            var allMras = new List<ElementId>();
             var ui = new RfSetMraUi
             {
-                MraTypeId = rebar ? MraType(doc, slab ? ps.SlabMraType : ps.WallMraType, rep, mark) : ElementId.InvalidElementId,
+                MraTypeId = rebar ? MraType(doc, mraName, rep, mark) : ElementId.InvalidElementId,
                 OffsetMm = ps.MraOffsetPaperMm,
                 TagGapMm = ps.MraTagGapPaperMm,
                 Mra = rebar,
@@ -341,7 +398,7 @@ namespace MglBb.RevitSide
                 // гинжтэй давхцдаг (ЦХ-1, хэмжсэн) — унтраалттай.  Давхцлын хэмжээсийг инженер гараар.
                 LapChain = false,
             };
-            DimensionType dimType = rebar ? DimType(doc, slab ? ps.SlabMraDimType : ps.WallMraDimType, rep, mark) : null;
+            DimensionType dimType = rebar ? DimType(doc, mraDimName, rep, mark) : null;
             ui.DimTypeId = dimType?.Id ?? ElementId.InvalidElementId;
             DimensionType gridType = grids ? DimType(doc, slab ? ps.SlabGridDimType : ps.WallDimType, rep, mark) : null;
             using (var t = new Transaction(doc, "MGL ББ: " + (slab ? "хучилтын" : "ханын") + " тэмдэглэгээ"))
@@ -375,6 +432,7 @@ namespace MglBb.RevitSide
                         }
                         if (mid > 0) rep.Notes.Add(mark + " «" + view.Name + "»: MRA " + mid + " арматурын уртын дунд зөөв.");
                         if (r.Made > 0) rep.ElevMraElbows += BbMraElbows.Apply(doc, view, r.Created, ps);
+                        allMras.AddRange(r.Created);
                         made += r.Made + r.OverallMade + r.ChainsMade;
                         rep.ElevLaps += r.ChainsMade;
                         rep.ElevMras += r.Made;
@@ -386,6 +444,15 @@ namespace MglBb.RevitSide
                     {
                         rep.Notes.Add(mark + " «" + view.Name + "»: " + ex.Message.Split('\n')[0]);
                     }
+                }
+                if (frame && rebar && ps.FrameSlabMraTidy && allMras.Count > 0)
+                {
+                    try
+                    {
+                        int tidy = BbSlabTagTidy.Apply(doc, view, allMras, ps, out int clash);
+                        if (tidy > 0) rep.Notes.Add(mark + " «" + view.Name + "»: MRA шошго " + tidy + " цэгцлэв" + (clash > 0 ? " (" + clash + " нь бүрэн чөлөөтэй байр олдоогүй)" : "") + ".");
+                    }
+                    catch (Exception ex) { rep.Notes.Add(mark + " «" + view.Name + "»: шошго цэгцлэх — " + ex.Message.Split('\n')[0]); }
                 }
                 if (grids)
                 {
@@ -460,6 +527,13 @@ namespace MglBb.RevitSide
         {
             List<ElementId> old = Generated(doc, sl, ps);
             if (old.Count == 0) return null;
+            // Хэрэглэгчийн сонгосон хүрээг санана (X10-19: «…2021 a : E@C A2+A3»).
+            foreach (ElementId sid in old)
+            {
+                if (!(doc.GetElement(sid) is ViewSheet osh)) continue;
+                FamilyInstance tbi = new FilteredElementCollector(doc, osh.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().OfType<FamilyInstance>().FirstOrDefault();
+                if (tbi != null) { sl.PrevTitleBlock = tbi.Symbol.Id; break; }
+            }
             int gone = 0;
             var fail = new List<string>();
             foreach (ElementId id in old)
@@ -601,6 +675,11 @@ namespace MglBb.RevitSide
         {
             ElementId id = BbAnnotate.DimTypeId(doc, name, rep, mark);
             return id == ElementId.InvalidElementId ? null : doc.GetElement(id) as DimensionType;
+        }
+
+        private static bool Exists(Document doc, string name, Type type)
+        {
+            return !string.IsNullOrEmpty(name) && new FilteredElementCollector(doc).OfClass(type).Any(e => e.Name == name);
         }
 
         private static bool Exists(Document doc, string name)

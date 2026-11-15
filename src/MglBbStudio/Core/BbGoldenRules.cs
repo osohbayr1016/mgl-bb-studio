@@ -100,6 +100,15 @@ namespace MglBb.Core
             new[] { "Хучилт", "plate.SlabMraType", "Хучилтын MRA төрөл" },
             new[] { "Хучилт", "plate.SlabMraAtBarMid", "Хучилтын MRA-г арматурын уртын дунд (булангийн дунд)" },
             new[] { "Хучилт", "plate.SlabMraDimType", "Хучилтын MRA хэмжээсийн төрөл" },
+            // Хэрэглэгч 2026-11-15: «Одоо зассаныг энгийн каркасын хучилтын алтан дүрэм болгож аваарай» (MODERN LIFE D «-0.75 /X4-X9/»).
+            new[] { "Хучилт — энгийн каркас", "plate.FrameSlabScale", "Тэмдэгтэй хучилтын төлөвлөгөөний масштаб (1:N)" },
+            new[] { "Хучилт — энгийн каркас", "plate.FrameSlabWidenSheet", "Масштабт багтахгүй бол хуудсыг уртасгана (A3 → A2+A3), масштабыг өөрчлөхгүй" },
+            new[] { "Хучилт — энгийн каркас", "plate.FrameSlabMraType", "Арматурчлалын MRA төрөл" },
+            new[] { "Хучилт — энгийн каркас", "plate.FrameSlabMraDimType", "Арматурчлалын MRA хэмжээсийн төрөл" },
+            new[] { "Хучилт — энгийн каркас", "plate.FrameSlabMraTidy", "MRA шошго арматур / бусад шошготой давхцахгүй; хөтлөгчийн хугарал хэмжээсийн шугамд перпендикуляр" },
+            new[] { "Хучилт — энгийн каркас", "plate.SlabSecDropDimsOnly", "Хэвний огтлолд зөвхөн «хучилт + дамнурууны доош гарсан өндөр» хэмжээс" },
+            new[] { "Хучилт — энгийн каркас", "plate.SlabSecBreakLines", "Хэвний огтлолууд огтлолцох газарт тасархай шугам" },
+            new[] { "Хучилт — энгийн каркас", "plate.SlabSecOnePerGridBay", "Тэнхлэг хоорондын алгасал бүрд нэг хөндлөн огтлол" },
             new[] { "Хана", "plate.WallElevScaleLong", "Урт ханын дэлгээсийн масштаб" },
             new[] { "Хана", "plate.WallRebarTemplate", "Ханын арматурчлалын template" },
             new[] { "Хана", "plate.WallMraType", "Ханын MRA төрөл" },
@@ -136,6 +145,7 @@ namespace MglBb.Core
                 case "Багана": return "column";
                 case "Хуудас ба түүвэр": return "sheet";
                 case "Хучилт": return "slab";
+                case "Хучилт — энгийн каркас": return "slab-frame";
                 case "Хана": return "wall";
                 default: return "other";
             }

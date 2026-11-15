@@ -521,6 +521,28 @@ namespace MglBb.Core
         public string SlabMraDimType = "Шулуун 2.5 - Ташуу зураас_BIMon";
         public string SlabGridDimType = "Арматур хэмжээ - 2.5 / Алхам Opaque";
 
+        // ── ЭНГИЙН КАРКАСЫН хучилт (дээд арматур тулгуур дээр): хэрэглэгчийн MODERN LIFE D «-0.75 /X4-X9/» дээрх засвар (2026-11-15), алтан дүрэм.
+        /// <summary>Тэмдэгтэй хучилтын төлөвлөгөөний масштаб; A3-т багтахгүй бол масштабыг биш ХУУДСЫГ уртасгана (<see cref="FrameSlabWidenSheet"/>).</summary>
+        public int FrameSlabScale = 100;
+        /// <summary>1:100-д багтахгүй бол ижил хүрээний гэр бүлийн урт төрлийг (E@C A2+A3 …) сонгоно; аль нь ч багтахгүй бол масштабыг томруулна.</summary>
+        public bool FrameSlabWidenSheet = true;
+        public string FrameSlabMraType = "(Поз)Тоо/ш-⌀Диаметр-Алхам олон тоо жижг";
+        public string FrameSlabMraDimType = "Шулуун 1.8 / Ташуу зураас MRT";
+        /// <summary>MRA шошгыг арматурын шугам, бусад шошго, хэмжээсийн шугамтай давхцуулахгүй байрлуулах (<c>BbSlabTagTidy</c>): босоо шугамд шошго шугамын
+        /// баруун талд богино шулуун хөтлөгчтэй; хэвтээ шугамд шошго шугамын дээр, хөтлөгч шугамд перпендикуляр босоод хугарна.</summary>
+        public bool FrameSlabMraTidy = true;
+        /// <summary>Босоо шугам: шугамаас шошгоны бичвэр хүртэл; хэвтээ шугам: шугамаас шошгоны толгой хүртэл дээш (цаасан мм; 4.4–7 хэмжсэн).</summary>
+        public double FrameSlabTagGapPaperMm = 4;
+        public double FrameSlabTagRisePaperMm = 5;
+        /// <summary>Хэвний давхцуулсан огтлол: зөвхөн «хучилт + дамнурууны доош гарсан өндөр» босоо хэмжээс (өргөний гинжгүй).</summary>
+        public bool SlabSecDropDimsOnly = true;
+        /// <summary>Хэвний огтлолууд огтлолцох газарт хэвтээ огтлолын хучилтыг тасархай шугамаар (DET-Symbol_Break_Line) таслана.</summary>
+        public bool SlabSecBreakLines = true;
+        public string SlabSecBreakFamily = "DET-Symbol_Break_Line";
+        /// <summary>Тэнхлэг хоорондын алгасал бүрд нэг л хөндлөн огтлол.</summary>
+        public bool SlabSecOnePerGridBay = true;
+        public double SlabSecFarClipMm = 100;
+
         // ── Рамын байгуулалт (түвшин бүрийн төлөвлөгөө) — ЖИШЭЭ-2 3-1 «БАГАНА, ДАМНУРУУНЫ БАЙГУУЛАЛТ /-5.02/» (1:100) ба 3-3 «/4.93/»-д хэмжсэн:
         // доор + баруун талд тэнхлэгийн гинж (+ нийт), багана бүрт «нүүр | тэнхлэг | нүүр» (хэвтээ нь доор, босоо нь баруун талд), тэнхлэг
         // дээрх дамнуруу бүрт ижил, тэнхлэг хоорондын зурвас бүрийг хөндлөн огтолсон дамнуурын нүүрний гинж, баганын марк (хөтлөгчтэй, зүүн

@@ -1261,6 +1261,7 @@ namespace MglBb.Gate
                     {
                         // Нэрээр (харагдац) эсвэл «#дугаар»-аар (хуудас) зураг экспорт — «out=» хавтас руу «<file>.png» нэрээр хуулна.
                         string dst = kv.TryGetValue("out", out string od) ? od : outDir;
+                        ImgPx = kv.TryGetValue("px", out string ipx) ? int.Parse(ipx) : 0;
                         Directory.CreateDirectory(dst);
                         foreach (string item in (kv.TryGetValue("items", out string its) ? its : "").Split('|'))
                         {
@@ -2171,6 +2172,9 @@ namespace MglBb.Gate
                 case "sheetviews":
                     sb.Append(GateSlab.SheetViews(doc, kv));
                     break;
+                case "secdump":
+                    sb.Append(GateSlab.SecDump(doc, kv));
+                    break;
                 case "slabprobe":
                     sb.Append(GateSlab.Probe(doc, kv));
                     break;
@@ -2428,6 +2432,7 @@ namespace MglBb.Gate
             return "хэмж(арм) " + dimR + " · хэмж(бусад) " + dimO + " · шошго " + tags + " · MRA " + mra + " · текст " + notes;
         }
 
+        public static int ImgPx;
         public static string ExportImage(Document doc, View v, string outDir)
         {
             string dir = Path.Combine(outDir, "img");
@@ -2438,7 +2443,7 @@ namespace MglBb.Gate
                 ExportRange = ExportRange.SetOfViews,
                 FilePath = Path.Combine(dir, name),
                 FitDirection = FitDirectionType.Horizontal,
-                PixelSize = v.ViewType == ViewType.Detail && v.Scale >= 50 ? 4000 : 1400,
+                PixelSize = ImgPx > 0 ? ImgPx : v.ViewType == ViewType.Detail && v.Scale >= 50 ? 4000 : 1400,
                 HLRandWFViewsFileType = ImageFileType.PNG,
                 ShadowViewsFileType = ImageFileType.PNG,
                 ImageResolution = ImageResolution.DPI_150,

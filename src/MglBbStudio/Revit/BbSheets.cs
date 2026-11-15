@@ -546,8 +546,27 @@ namespace MglBb.RevitSide
             return t?.Id;
         }
 
+        /// <summary>Энэ хуудсанд стандартын хүрээний оронд (энгийн каркасын хучилт: 1:100-д багтах урт хүрээ).  Дуудагч тавьж, буцааж null болгоно.</summary>
+        [ThreadStatic] internal static ElementId TitleBlockOverride;
+
+        /// <summary>Стандартын хүрээ ба түүний гэр бүлийн бусад төрөл (зөвшөөрөлцсөн / нүүр хуудасных биш), стандартынх эхэнд.</summary>
+        internal static List<FamilySymbol> TitleBlockFamily(Document doc, BbStandard std, ElementId prefer = null)
+        {
+            ElementId keep = TitleBlockOverride;
+            TitleBlockOverride = null;
+            FamilySymbol tb = (prefer != null ? doc.GetElement(prefer) as FamilySymbol : null) ?? TitleBlock(doc, std.Sheet.TitleBlock, "?", new List<BbIssue>());
+            TitleBlockOverride = keep;
+            var res = new List<FamilySymbol>();
+            if (tb == null) return res;
+            res.Add(tb);
+            res.AddRange(new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_TitleBlocks).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>()
+                .Where(s => s.Id != tb.Id && s.FamilyName == tb.FamilyName && s.Name.IndexOf("zuwsh", StringComparison.OrdinalIgnoreCase) < 0 && s.Name.IndexOf("зөвш", StringComparison.OrdinalIgnoreCase) < 0));
+            return res;
+        }
+
         private static FamilySymbol TitleBlock(Document doc, string familyAndType, string mark, List<BbIssue> issues)
         {
+            if (TitleBlockOverride != null && doc.GetElement(TitleBlockOverride) is FamilySymbol forced) return forced;
             var all = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_TitleBlocks).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>().ToList();
             FamilySymbol t = all.FirstOrDefault(s => s.FamilyName + " : " + s.Name == familyAndType);
             if (t != null) return t;
