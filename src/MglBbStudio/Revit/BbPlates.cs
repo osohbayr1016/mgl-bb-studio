@@ -291,7 +291,7 @@ namespace MglBb.RevitSide
             if (opt.Existing == "replace") { string dn = DeleteGenerated(doc, sl, ps); if (dn != null) res.Notes.Add(dn); }
             // Тэмдэгтэй ганц хучилт: хуудсанд багтах хамгийн том масштаб (1:50 … 1:200) — стандартын 1:120 нь бүтэн давхрын төлөвлөгөөнийх.
             int slabScale = ps.SlabScale;
-            sl.Frame = sl.Floors.Count == 1 && IsFrameSlab(doc, sl.Floors[0]);
+            sl.Frame = sl.Floors.Count == 1 && (ps.SlabFrameRulesAllSystems || IsFrameSlab(doc, sl.Floors[0]));
             sl.TitleBlock = null;
             bool fixedScale = false;
             if (sl.Frame && sl.SlabMark.Length > 0 && sl.X0 < sl.X1 && ps.FrameSlabScale > 0)
@@ -382,7 +382,7 @@ namespace MglBb.RevitSide
             // ЖИШЭЭ-1: хананы хэв/арматурын дэлгээс ба хучилтын бүх төлөвлөгөөнд тэнхлэг(/түвшин)-ий гинж.
             bool grids = role == RoleForm || role == RoleRebar || slab;
             if (!rebar && !grids) return;
-            bool frame = slab && hosts.Count == 1 && hosts[0] is Floor ff && IsFrameSlab(doc, ff);
+            bool frame = slab && hosts.Count > 0 && hosts[0] is Floor ff && (ps.SlabFrameRulesAllSystems || (hosts.Count == 1 && IsFrameSlab(doc, ff)));
             string mraName = slab ? (frame && Exists(doc, ps.FrameSlabMraType, typeof(MultiReferenceAnnotationType)) ? ps.FrameSlabMraType : ps.SlabMraType) : ps.WallMraType;
             string mraDimName = slab ? (frame && Exists(doc, ps.FrameSlabMraDimType, typeof(DimensionType)) ? ps.FrameSlabMraDimType : ps.SlabMraDimType) : ps.WallMraDimType;
             var allMras = new List<ElementId>();

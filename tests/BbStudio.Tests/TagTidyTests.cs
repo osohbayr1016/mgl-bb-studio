@@ -63,6 +63,7 @@ namespace MglBb.Tests
         {
             var ps = new BbPlateStandard();
             Assert.Eq(100, ps.FrameSlabScale);
+            Assert.True(ps.SlabFrameRulesAllSystems, "рам-холбоост хучилтад ч");
             Assert.True(ps.FrameSlabWidenSheet);
             Assert.True(ps.FrameSlabMraTidy);
             Assert.True(ps.SlabSecDropDimsOnly);
