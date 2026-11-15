@@ -27,9 +27,12 @@ namespace MglBb.Ai
     {
         private const int MaxRebarMembers = 60, MaxDrawMembers = 30;
 
+        private static UIDocument _ud;
+
         public static string Run(UIApplication app, string name, Dictionary<string, object> a)
         {
             UIDocument ud = app.ActiveUIDocument;
+            _ud = ud;
             Document doc = ud?.Document;
             if (name == "bb_ping") return Ok(new Dictionary<string, object> { { "document", doc?.Title ?? "" } });
             if (doc == null) return BbAiHttp.Error("Revit-д төсөл нээгээгүй байна.");
@@ -293,16 +296,18 @@ namespace MglBb.Ai
             double bs = Num(a, "bottom_step", 200), ts = Num(a, "top_step", 200);
             if (bd < 0 || td < 0 || bd > 40 || td > 40 || (bd > 0 && (bs < 50 || bs > 600)) || (td > 0 && (ts < 50 || ts > 600)))
                 return BbAiHttp.Error("Диаметр 6…40 (0 = тэр үегүй), алхам 50…600 мм байна.");
+            // replace_all: хучилтын БҮХ арматурыг (гараар зассан / тавьсныг ч) устгаж дахин үүсгэнэ — зөвхөн инженер хэлсэн үед.
+            bool replaceAll = Bool(a, "replace_all", false);
             var floors = new List<Floor>();
             var skipped = new List<object>();
             foreach (string m in marks)
             {
                 Floor f = SlabByMark(doc, m);
                 if (f == null) skipped.Add(m + ": хучилт олдсонгүй");
-                else if (BbBeamRebarGen.RebarsOf(doc, f).Any(r => !BbBeamRebarGen.IsOwn(r))) skipped.Add(m + ": гараар тавьсан арматуртай");
+                else if (!replaceAll && BbBeamRebarGen.RebarsOf(doc, f).Any(r => !BbBeamRebarGen.IsOwn(r))) skipped.Add(m + ": гараар тавьсан арматуртай");
                 else floors.Add(f);
             }
-            List<BbDeleteImpact.Hit> hits = BbDeleteImpact.Scan(doc, floors.Select(f => new KeyValuePair<string, List<ElementId>>(BbSlabRebarGen.Name(f), BbSlabRebarGen.DeleteSet(doc, f, false))));
+            List<BbDeleteImpact.Hit> hits = BbDeleteImpact.Scan(doc, floors.Select(f => new KeyValuePair<string, List<ElementId>>(BbSlabRebarGen.Name(f), BbSlabRebarGen.DeleteSet(doc, f, replaceAll))));
             var spared = new HashSet<string>(hits.Select(h => h.Key), StringComparer.Ordinal);
             var done = new List<object>();
             var notes = new List<string>();
@@ -311,13 +316,13 @@ namespace MglBb.Ai
             {
                 string key = BbSlabRebarGen.Name(f);
                 // Өөрчлөгдөөгүй саваа хөндөгдөхгүй (BbRebarKeep) тул зөвхөн солигдох саваан дээрх тэмдэглэгээ л устана — гэвч урьдчилж мэдэх боломжгүй тул алгасна.
-                if (spared.Contains(key) && !Bool(a, "replace_annotated", false))
+                if (spared.Contains(key) && !replaceAll && !Bool(a, "replace_annotated", false))
                 {
                     skipped.Add(key + ": дахин үүсгэвэл шошго / хэмжээс устаж болзошгүй: " + BbDeleteImpact.Describe(hits.Where(h => h.Key == key).ToList(), 3));
                     continue;
                 }
                 Floor x = f;
-                done.Add(TaskDrawFlow.Step(doc, "MGL ББ AI: хучилтын арматур " + key, key, d => BbSlabRebarGen.Generate(d, x, bd, bs, td, ts, false, MglBb.SlabRebar.SlabRebarFlow.TopMode(Str(a, "system") ?? Str(a, "top_mode"))), ref made, ref failed, ref kept, notes));
+                done.Add(TaskDrawFlow.Step(doc, "MGL ББ AI: хучилтын арматур " + key, key, d => BbSlabRebarGen.Generate(d, x, bd, bs, td, ts, replaceAll, MglBb.SlabRebar.SlabRebarFlow.TopMode(Str(a, "system") ?? Str(a, "top_mode")), Str(a, "bottom_mode") == "mesh" ? "mesh" : "bay"), ref made, ref failed, ref kept, notes));
             }
             return Ok(new Dictionary<string, object>
             {
@@ -371,9 +376,32 @@ namespace MglBb.Ai
             var opt = new BbGenOptions
             {
                 SectionMode = Pick(Str(a, "section_mode"), new[] { "auto", "all", "mid", "supports" }, "auto"),
-                Existing = Str(a, "existing") == "new" ? "new" : "skip",
+                Existing = Str(a, "existing") == "new" ? "new" : Str(a, "existing") == "replace" ? "replace" : "skip",
                 HideForeignRebar = ch.HideForeignRebar, ForeignMarks = ch.ForeignMarks, NeighbourMiddle = ch.NeighbourMiddle, Datums = ch.Datums,
             };
+            if (opt.Existing == "replace" && _ud != null)
+            {
+                // Устгагдах харагдац / хуудас нээлттэй (идэвхтэй) бол Revit устгуулахгүй — өөр харагдац руу шилжээд хаана.
+                try
+                {
+                    var doomed = new HashSet<long>(items.Where(i => i.Slab != null).SelectMany(i => BbPlates.Generated(doc, i.Slab, std.Plate)).Select(id => id.Value));
+                    if (doomed.Count > 0)
+                    {
+                        View safe = new FilteredElementCollector(doc).OfClass(typeof(View3D)).Cast<View>().FirstOrDefault(v => !v.IsTemplate)
+                            ?? new FilteredElementCollector(doc).OfClass(typeof(ViewPlan)).Cast<View>().FirstOrDefault(v => !v.IsTemplate && !doomed.Contains(v.Id.Value));
+                        if (safe != null && doomed.Contains(_ud.ActiveView.Id.Value)) _ud.ActiveView = safe;
+                        foreach (UIView uv in _ud.GetOpenUIViews()) if (doomed.Contains(uv.ViewId.Value)) { try { uv.Close(); } catch { } }
+                    }
+                    // Бүх хучилтын хуучин зургийг ЭХЛЭЭД устгана — хуудасны дугаар 7-21-ээс дахин эхэлнэ.
+                    using (var dt = new Transaction(doc, "MGL ББ AI: өмнөх хучилтын зураг устгах"))
+                    {
+                        dt.Start();
+                        foreach (GenerateFlow.Item di in items.Where(i => i.Slab != null)) BbPlates.DeleteGenerated(doc, di.Slab, std.Plate);
+                        dt.Commit();
+                    }
+                }
+                catch { }
+            }
             bool touchOthers = Bool(a, "touch_others", false);
             if (doc.IsWorkshared && !touchOthers)
             {

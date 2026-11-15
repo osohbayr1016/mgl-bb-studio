@@ -147,7 +147,8 @@ def bb_drawings_generate(
     marks: beams/columns/walls, or a floor slab's Mark (its own 3 plans) (max 30); levels: slab plans by level name; frames: frame plans by level name.
     level: for marks repeated on many floors, draw the member on this level (default: the one with most rebar).
     One call can take many minutes on a large model - start with 1-3 marks and tell the engineer it is running.
-    section_mode: auto|all|mid|supports. existing: skip|new (same-named views).
+    section_mode: auto|all|mid|supports. existing: skip|new (same-named views); for marked slabs also "replace" =
+    delete the plans / overlay sections / sheets BB generated before for that slab and make them again.
     In a workshared model other people's elements (grids, levels, neighbour rebar) are not edited unless touch_others=true -
     ask the engineer first. Returns sheets with view ids (use bb_view_image to look at them) and open issues.
     """
@@ -185,6 +186,8 @@ def bb_slab_rebar_generate(
     top_d: int = 12,
     top_step: float = 200,
     system: str = "frame",
+    bottom_mode: str = "bay",
+    replace_all: bool = False,
     replace_annotated: bool = False,
 ) -> dict[str, Any]:
     """Uniform bottom and top rebar mesh in floor slabs chosen by Mark (e.g. "-0.75 /X4-X9/") or "#<elementId>".
@@ -194,7 +197,9 @@ def bb_slab_rebar_generate(
       "frame"  = «Энгийн раман систем» (default): top bars only over MAIN beams and walls, 1/4 of the clear span each side
                  from the support face, plus light Ø10@300 bars in mid-span; secondary beams (ТДН-…) are not supports.
       "braced" = «Рам-холбоост систем»: continuous top mesh in both directions.
-    The bottom layer is a continuous mesh in both systems.
+    bottom_mode: "bay" (default, learned from the engineer) = bottom bars run bay by bay between MAIN beams/walls, 100 mm past the
+      far face of each, distributed from 50-100 mm off the parallel main beam's side; "mesh" = continuous bars with 11.7 m laps.
+    replace_all: delete ALL rebar in the slab, manual and hand-corrected included, and regenerate - only when the engineer says so.
     replace_annotated: regenerate even if tags/dims on replaced bars will be deleted - only after the engineer agrees.
     Bars run edge to edge, extend into edge beams/walls (top bars with a leg down), bars over 11.7 m are split with
     staggered 50d laps. Partition «ХУЧИЛТ <mark> ДООД ҮЕ / ДЭЭД ҮЕ». Slabs with manual rebar are skipped.
@@ -203,7 +208,7 @@ def bb_slab_rebar_generate(
     return _call(
         "bb_slab_rebar_generate",
         {"marks": marks, "bottom_d": bottom_d, "bottom_step": bottom_step, "top_d": top_d, "top_step": top_step,
-         "system": system, "replace_annotated": replace_annotated},
+         "system": system, "bottom_mode": bottom_mode, "replace_all": replace_all, "replace_annotated": replace_annotated},
         timeout=LONG,
     )
 

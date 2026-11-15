@@ -28,6 +28,12 @@ namespace MglBb.Core
         /// "mesh" = бүтэн тор (рам-холбоост систем).
         /// </summary>
         public string TopMode = "support";
+        /// <summary>
+        /// Доод үе: "bay" = үндсэн тулгуураас дараагийн үндсэн тулгуур хүртэл алгаслаар, тулгуурын цаад нүүрнээс <see cref="BayPast"/> мм илүү гарна, тархалт
+        /// зэрэгцээ үндсэн дамнурууны хажуугаас 50–100 мм-ээс (хэрэглэгчийн засвар, MODERN LIFE D 2026-11-15); "mesh" = тасралтгүй тор, 11.7 м-ээр давхцалтай.
+        /// </summary>
+        public string BottomMode = "bay";
+        public double BayPast = 100;
         /// <summary>Хучилтын доорх тулгуурууд (дамнуруу, хана; багана биш): {x0, x1, y0, y1}.</summary>
         public List<double[]> Supports = new List<double[]>();
         /// <summary>Алгаслын дундах дээд үеийн хөнгөн саваа (C блок: Ø10 A240 а=300, тулгуурын саваатай 500 давхцана); 0 = тавихгүй.</summary>
@@ -84,6 +90,8 @@ namespace MglBb.Core
             res.OuterAlongX = (x1 - x0) <= (y1 - y0);
             if (p.Loops.Any(l => Enumerable.Range(0, l.Count).Any(i => { double[] a = l[i], b = l[(i + 1) % l.Count]; return Math.Abs(a[0] - b[0]) > 1 && Math.Abs(a[1] - b[1]) > 1; })))
                 res.Warnings.Add("Хүрээнд ташуу / муруй ирмэг байна — тэр хэсэгт савааны уртыг зурвасын дундаар авсан, гараар шалгана.");
+            // Хучилтад хамааралгүй тулгуурыг (хажуугийн налуу замын дамнуруу г.м.) хасна: тэнхлэгийнх нь аль ч цэг хучилтад / ирмэгт нь тулаагүй.
+            p.Supports = p.Supports.Where(s => Touches(p, s)).ToList();
             foreach (bool top in new[] { false, true })
                 foreach (bool alongX in new[] { true, false })
                 {
@@ -92,7 +100,8 @@ namespace MglBb.Core
                     if (d <= 0 || step <= 0) continue;
                     bool outer = alongX == res.OuterAlongX;
                     double z = top ? p.Thickness - p.CoverTop - d / 2.0 - (outer ? 0 : d) : p.CoverBottom + d / 2.0 + (outer ? 0 : d);
-                    if (top && p.TopMode == "support" && p.Supports.Count > 0) { SupportBars(p, res, alongX, d, step, z); MergeTop(res, alongX); }
+                    if (top && p.TopMode == "support" && p.Supports.Count > 0) { SupportBars(p, res, alongX, d, step, z); DedupeMid(res, alongX); MergeTop(res, alongX); }
+                    else if (!top && p.BottomMode == "bay" && p.Supports.Count > 0) BayBars(p, res, alongX, d, step, z);
                     else Layer(p, res, top, alongX, d, step, z);
                 }
             return res;
@@ -130,6 +139,21 @@ namespace MglBb.Core
                     Run(p, res, top, alongX, d, step, z, a0 - e0, a1 + e1, first, n, s0 > 0 ? leg : 0, s1 > 0 ? leg : 0);
                 }
             }
+        }
+
+        static bool Touches(BbSlabInput p, double[] s)
+        {
+            bool alongY = s[3] - s[2] > s[1] - s[0];
+            double len = alongY ? s[3] - s[2] : s[1] - s[0], half = (alongY ? s[1] - s[0] : s[3] - s[2]) / 2 + 60;
+            double mid = alongY ? (s[0] + s[1]) / 2 : (s[2] + s[3]) / 2, start = alongY ? s[2] : s[0];
+            int n = Math.Max(2, (int)(len / 400));
+            for (int i = 0; i <= n; i++)
+            {
+                double t = start + len * i / n;
+                foreach (double off in new[] { 0, -half, half })
+                    if (alongY ? Inside(p, mid + off, t) : Inside(p, t, mid + off)) return true;
+            }
+            return false;
         }
 
         static bool Inside(BbSlabInput p, double x, double y)
@@ -246,6 +270,113 @@ namespace MglBb.Core
                     }
                 }
             }
+        }
+
+        /// <summary>Ижил чигийн, давхцсан тэгш өнцөгтүүдийг нэгтгэнэ (дамнуруу + доорх хана; гинжийн хэсгүүд биш).  {a0, a1, c0, c1}, c чигт сунасан.</summary>
+        static List<double[]> MergeLines(IEnumerable<double[]> src)
+        {
+            List<double[]> lines = src.Select(s => (double[])s.Clone()).ToList();
+            for (bool merged = true; merged;)
+            {
+                merged = false;
+                for (int i = 0; i < lines.Count && !merged; i++)
+                    for (int j = i + 1; j < lines.Count && !merged; j++)
+                    {
+                        double[] u = lines[i], v = lines[j];
+                        if (Math.Min(u[1], v[1]) - Math.Max(u[0], v[0]) < -10 || Math.Min(u[3], v[3]) - Math.Max(u[2], v[2]) < 300) continue;
+                        lines[i] = new[] { Math.Min(u[0], v[0]), Math.Max(u[1], v[1]), Math.Min(u[2], v[2]), Math.Max(u[3], v[3]) };
+                        lines.RemoveAt(j);
+                        merged = true;
+                    }
+            }
+            return lines;
+        }
+
+        /// <summary>
+        /// Доод үе алгаслаар (хэрэглэгчийн засвараас сурсан): саваа үндсэн тулгуурыг хөндлөн гарч, хоёр үзүүртээ тулгуурын ЦААД нүүрнээс BayPast (100) мм илүү;
+        /// хучилтын захын тулгуурт цаад нүүрнээс 40 мм дутуу.  Тархалт: зэрэгцээ үндсэн тулгуурын хажуу нүүрнээс 50–100 мм-ээс эхэлж дараагийн зэрэгцээ тулгуур хүртэл;
+        /// зэрэгцээ тулгуурын дотор саваа тавихгүй.  Туслах дамнуруу тулгуур биш (саваа дээгүүр нь үргэлжилнэ).
+        /// </summary>
+        static void BayBars(BbSlabInput p, BbSlabRebar res, bool alongX, int d, double step, double z)
+        {
+            List<double[]> all = p.Supports.Select(s => alongX ? new[] { s[0], s[1], s[2], s[3] } : new[] { s[2], s[3], s[0], s[1] }).ToList();
+            List<double[]> cross = MergeLines(all.Where(s => s[3] - s[2] > s[1] - s[0]));
+            // Зэрэгцээ (a чигт сунасан): координатыг сольж нэгтгээд буцаана.
+            List<double[]> par = MergeLines(all.Where(s => s[3] - s[2] <= s[1] - s[0]).Select(s => new[] { s[2], s[3], s[0], s[1] })).Select(s => new[] { s[2], s[3], s[0], s[1] }).ToList();
+            Func<double, double, bool> inSlab = (a, c) => alongX ? Inside(p, a, c) : Inside(p, c, a);
+            List<double> cuts = p.Loops.SelectMany(l => l).Select(q => alongX ? q[1] : q[0]).Concat(par.SelectMany(s => new[] { s[2], s[3] })).Select(v => Math.Round(v)).Distinct().OrderBy(v => v).ToList();
+            for (int b = 0; b + 1 < cuts.Count; b++)
+            {
+                double c0 = cuts[b], c1 = cuts[b + 1], cm = (c0 + c1) / 2;
+                if (c1 - c0 < 2 * EdgeGap) continue;
+                var hits = new List<double>();
+                foreach (List<double[]> l in p.Loops)
+                    for (int i = 0; i < l.Count; i++)
+                    {
+                        double[] u = l[i], v = l[(i + 1) % l.Count];
+                        double cu = alongX ? u[1] : u[0], cv = alongX ? v[1] : v[0], au = alongX ? u[0] : u[1], av = alongX ? v[0] : v[1];
+                        if ((cu <= cm) == (cv <= cm)) continue;
+                        hits.Add(au + (av - au) * (cm - cu) / (cv - cu));
+                    }
+                hits.Sort();
+                int n = (int)Math.Floor((c1 - c0 - 2 * EdgeGap) / step) + 1;
+                double rem = c1 - c0 - (n - 1) * step;
+                double first = c0 + Math.Min(rem / 2, 100);
+                for (int h = 0; h + 1 < hits.Count; h += 2)
+                {
+                    double h0 = hits[h], h1 = hits[h + 1];
+                    if (h1 - h0 < 300) continue;
+                    List<double[]> xs = cross.Where(s => cm > s[2] && cm < s[3] && s[1] > h0 - 1500 && s[0] < h1 + 1500).OrderBy(s => s[0]).ToList();
+                    var bays = new List<double[][]>();     // {зүүн тулгуур | null, баруун тулгуур | null}
+                    double[] prev = null;
+                    foreach (double[] s in xs)
+                    {
+                        if (s[0] - (prev != null ? prev[1] : h0) > 300) bays.Add(new[] { prev, s });
+                        prev = s;
+                    }
+                    if (h1 - (prev != null ? prev[1] : h0) > 300) bays.Add(new[] { prev, null });
+                    // Богино алгасал (< 2.5 м) зэргэлдээ алгаслтай нэг саваагаар (хэрэглэгчийн засвар: захын 2 м алгаслыг тулгуураар тасдаагүй) — 11.7 м-ээс хэтрэхгүй бол.
+                    Func<double[][], double> f0Of = x => x[0] != null ? x[0][1] : h0, f1Of = x => x[1] != null ? x[1][0] : h1;
+                    for (int k = 0; k < bays.Count && bays.Count > 1; k++)
+                    {
+                        if (f1Of(bays[k]) - f0Of(bays[k]) >= 2500) continue;
+                        int with = k > 0 ? k - 1 : k + 1;
+                        double[][] lo = bays[Math.Min(k, with)], hi = bays[Math.Max(k, with)];
+                        if (f1Of(hi) - f0Of(lo) + 1200 > p.StockMm) continue;
+                        bays[Math.Min(k, with)] = new[] { lo[0], hi[1] };
+                        bays.RemoveAt(Math.Max(k, with));
+                        k = -1;
+                    }
+                    foreach (double[][] bay in bays)
+                    {
+                        double[] L = bay[0], R = bay[1];
+                        double f0 = L != null ? L[1] : h0, f1 = R != null ? R[0] : h1, am = (f0 + f1) / 2;
+                        if (!inSlab(am, cm) || par.Any(s => am > s[0] && am < s[1] && cm > s[2] && cm < s[3])) continue;
+                        double a0 = L == null ? h0 + p.CoverSide : inSlab(L[0] - 30, cm) ? L[0] - p.BayPast : Math.Max(L[0] + SupportCover, L[1] - 1000 + SupportCover);
+                        double a1 = R == null ? h1 - p.CoverSide : inSlab(R[1] + 30, cm) ? R[1] + p.BayPast : Math.Min(R[1] - SupportCover, R[0] + 1000 - SupportCover);
+                        Run(p, res, false, alongX, d, step, z, a0, a1, first, n, 0, 0);
+                    }
+                }
+            }
+        }
+
+        /// <summary>Нэг нүдний завсрын (mid) саваа хоёр талын тулгуураас тус тусдаа үүсэж давхарддаг (хэрэглэгч 2026-11-15: «давхар үүсэж байгаа нь буруу») — давхцсаныг нэг болгоно.</summary>
+        static void DedupeMid(BbSlabRebar res, bool alongX)
+        {
+            List<BbSlabBarSet> mids = res.Sets.Where(s => s.Top && s.AlongX == alongX && s.Role == "mid").ToList();
+            for (int i = 0; i < mids.Count; i++)
+                for (int j = mids.Count - 1; j > i; j--)
+                {
+                    BbSlabBarSet u = mids[i], v = mids[j];
+                    double oa = Math.Min(u.A1, v.A1) - Math.Max(u.A0, v.A0), oc = Math.Min(u.Hi, v.Hi) - Math.Max(u.Lo, v.Lo);
+                    if (oa < 0.5 * Math.Min(u.A1 - u.A0, v.A1 - v.A0) || oc < 100) continue;
+                    u.A0 = Math.Min(u.A0, v.A0); u.A1 = Math.Max(u.A1, v.A1);
+                    u.Lo = Math.Min(u.Lo, v.Lo); u.Hi = Math.Max(u.Hi, v.Hi);
+                    u.Count = (int)Math.Floor((u.Hi - u.Lo - 2 * EdgeGap) / u.Step) + 1;
+                    u.Across0 = u.Lo + (u.Hi - u.Lo - (u.Count - 1) * u.Step) / 2;
+                    res.Sets.Remove(v);
+                    mids.RemoveAt(j);
+                }
         }
 
         /// <summary>Нэг шугам дээр залгаа, ижил урттай олонлогуудыг нэг болгоно (тулгуурын хэсэг бүрийн хил зураг дээр олон жижиг олонлог үүсгэдэг).</summary>

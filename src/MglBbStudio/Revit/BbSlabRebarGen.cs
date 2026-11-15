@@ -108,12 +108,12 @@ namespace MglBb.RevitSide
             return p;
         }
 
-        public static BbBeamRebarGen.Outcome Generate(Document doc, Floor f, int bottomD, double bottomStep, int topD, double topStep, bool replaceForeign, string topMode = "support")
+        public static BbBeamRebarGen.Outcome Generate(Document doc, Floor f, int bottomD, double bottomStep, int topD, double topStep, bool replaceForeign, string topMode = "support", string bottomMode = "bay")
         {
             var o = new BbBeamRebarGen.Outcome();
             BbSlabInput p = Input(doc, f, out XYZ origin, out XYZ ax, out XYZ ay, out string why);
             if (p == null) { o.Failed++; o.Notes.Add("Хучилт «" + Name(f) + "»: " + why + "."); return o; }
-            p.BottomD = bottomD; p.BottomStep = bottomStep; p.TopD = topD; p.TopStep = topStep; p.TopMode = topMode == "mesh" ? "mesh" : "support";
+            p.BottomD = bottomD; p.BottomStep = bottomStep; p.TopD = topD; p.TopStep = topStep; p.TopMode = topMode == "mesh" ? "mesh" : "support"; p.BottomMode = bottomMode == "mesh" ? "mesh" : "bay";
             p.LapD = BbRebarRules.Current.SlabLapD; p.TopLegD = BbRebarRules.Current.SlabTopLegD; p.StockMm = BbRebarRules.Current.SlabStockMm;
             BbSlabRebar plan = BbSlabRebarPlan.Plan(p);
             o.Notes.AddRange(plan.Warnings);

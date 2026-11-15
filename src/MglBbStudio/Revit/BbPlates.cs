@@ -262,6 +262,7 @@ namespace MglBb.RevitSide
             if (sl.Level == null) { res.Issues.Add(Issue(mark, BbSeverity.Error, "Хучилтын түвшин тодорхойгүй.", "Хучилтын Level параметрийг шалгах.", "slab-level")); return res; }
             if (!opt.Elevation) return res;
             double m = BbGeom.Ft(ps.SlabCropMm);
+            if (opt.Existing == "replace") { string dn = DeleteGenerated(doc, sl, ps); if (dn != null) res.Notes.Add(dn); }
             // Тэмдэгтэй ганц хучилт: хуудсанд багтах хамгийн том масштаб (1:50 … 1:200) — стандартын 1:120 нь бүтэн давхрын төлөвлөгөөнийх.
             int slabScale = ps.SlabScale;
             if (sl.SlabMark.Length > 0 && sl.X0 < sl.X1 && BbSheets.PageSize(doc, std, BbMemberKind.Slab, out double pw, out double ph))
@@ -281,7 +282,7 @@ namespace MglBb.RevitSide
             })
             {
                 string name = spec.Name.Replace("{level}", sl.LevelText) + (sl.Zone.Length > 0 ? " " + sl.Zone : "") + opt.NameSuffix;
-                if (Exists(doc, name) && opt.Existing == "skip") { res.Notes.Add("«" + name + "» аль хэдийн байгаа — алгасав."); continue; }
+                if (Exists(doc, name) && opt.Existing != "new") { res.Notes.Add("«" + name + "» аль хэдийн байгаа — алгасав."); continue; }
                 ViewFamilyType vft = SlabVft(doc, spec.Vft);
                 if (vft == null) { res.Issues.Add(Issue(mark, BbSeverity.Error, "«Structural Plan» төрөл энэ төсөлд алга.", "Төрлийг template-ээс оруулах.", "slab-vft")); return res; }
                 if (vft.Name != spec.Vft && vft.Name.IndexOf("Хучилт", StringComparison.OrdinalIgnoreCase) < 0)
@@ -357,6 +358,7 @@ namespace MglBb.RevitSide
                 int made = 0;
                 if (hideForeign && (role == RoleRebar || role == RoleCutRebar)) HideForeignSlabBars(doc, view);
                 if (role == RoleSlabBottom || role == RoleSlabTop) HideOtherFloorBars(doc, view, hosts);
+                if (slab) HideLinks(doc, view);
                 if (role == RoleRebar || role == RoleSlabBottom || role == RoleSlabTop) made += MiddlePresentation(doc, view, hosts, neighbourMiddle);
                 foreach (Element h in rebar ? hosts : new List<Element>())
                 {
@@ -440,6 +442,56 @@ namespace MglBb.RevitSide
                 catch { }
             }
             if (hide.Count > 0) { try { view.HideElements(hide); doc.Regenerate(); } catch { } }
+        }
+
+        /// <summary>Линк (RVT) загварыг хучилтын харагдацад нуух — линкийн тэнхлэг, элемент дээр хэмжээс / тэмдэглэгээ тавихгүй (хэрэглэгч 2026-11-15).</summary>
+        internal static void HideLinks(Document doc, View view)
+        {
+            try
+            {
+                var links = new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Where(l => { try { return l.CanBeHidden(view); } catch { return false; } }).Select(l => l.Id).ToList();
+                if (links.Count > 0) view.HideElements(links);
+            }
+            catch { }
+        }
+
+        /// <summary>Өмнө үүсгэсэн харагдац / хуудсыг нэг нэгээр (хуудас эхэлж) устгана; тайлбар эсвэл null.  Нээлттэй Transaction дотор.</summary>
+        public static string DeleteGenerated(Document doc, BbSlabLevel sl, BbPlateStandard ps)
+        {
+            List<ElementId> old = Generated(doc, sl, ps);
+            if (old.Count == 0) return null;
+            int gone = 0;
+            var fail = new List<string>();
+            foreach (ElementId id in old)
+            {
+                Element e = doc.GetElement(id);
+                if (e == null || !e.IsValidObject) continue;
+                string nm = e.Name;
+                try { doc.Delete(id); gone++; }
+                catch (Exception ex) { fail.Add("«" + nm + "»: " + ex.Message.Split((char)10)[0]); }
+            }
+            doc.Regenerate();
+            return sl.Title + ": өмнө үүсгэсэн " + gone + " харагдац / хуудсыг устгав." + (fail.Count > 0 ? "  Устгаж чадаагүй: " + string.Join("; ", fail.Take(3)) : "");
+        }
+
+        /// <summary>Тэмдэгтэй хучилтын өмнө ҮҮСГЭСЭН (ББ-ийн) төлөвлөгөө, давхцуулсан огтлол, тэдгээрийн хуудас — «дахин үүсгэх»-эд устгах жагсаалт.</summary>
+        public static List<ElementId> Generated(Document doc, BbSlabLevel sl, BbPlateStandard ps)
+        {
+            var res = new List<ElementId>();
+            if (sl.SlabMark.Length == 0) return res;
+            string zone = sl.Zone.Length > 0 ? " " + sl.Zone : "";
+            var names = new[] { ps.SlabFormName, ps.SlabBottomName, ps.SlabTopName }.Select(n => n.Replace("{level}", sl.LevelText) + zone).ToList();
+            string secPrefix = sl.LevelText + " ХУЧИЛТЫН ХЭВНИЙ ОГТЛОЛ" + zone + " ";
+            var views = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(v => !v.IsTemplate && !(v is ViewSheet) && BbAnnoStore.IsGenerated(v) &&
+                (names.Contains(v.Name) || (v.Name ?? "").StartsWith(secPrefix, StringComparison.Ordinal))).ToList();
+            var ids = new HashSet<long>(views.Select(v => v.Id.Value));
+            foreach (ViewSheet sh in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>())
+            {
+                var vps = sh.GetAllViewports().Select(id => doc.GetElement(id) as Viewport).Where(x => x != null).ToList();
+                if (vps.Count > 0 && vps.All(x => ids.Contains(x.ViewId.Value))) res.Add(sh.Id);
+            }
+            res.AddRange(views.Select(v => v.Id));
+            return res;
         }
 
         private static int MiddlePresentation(Document doc, View view, IList<Element> hosts, bool neighbours)

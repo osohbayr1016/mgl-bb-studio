@@ -125,6 +125,7 @@ namespace MglBb.RevitSide
                 made++;
             }
             doc.Regenerate();
+            foreach (Cut c in cuts.Where(x => x.View != null)) BbPlates.HideLinks(doc, c.View);
             DimensionType dt = new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>().FirstOrDefault(x => x.Name == DimName)
                 ?? new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>().FirstOrDefault(x => x.Name == std.Plate.SlabGridDimType);
             foreach (Cut c in cuts.Where(x => x.View != null))

@@ -28,7 +28,7 @@ namespace MglBb.Gate
                 {
                     t.Start();
                     MglBb.Flows.FlowCommon.Swallow(t);
-                    BbBeamRebarGen.Outcome o = BbSlabRebarGen.Generate(doc, f, (int)N("bd", 12), N("bs", 200), (int)N("td", 12), N("ts", 200), false, kv.TryGetValue("top", out string tm) ? tm : "support");
+                    BbBeamRebarGen.Outcome o = BbSlabRebarGen.Generate(doc, f, (int)N("bd", 12), N("bs", 200), (int)N("td", 12), N("ts", 200), kv.ContainsKey("replace"), kv.TryGetValue("top", out string tm) ? tm : "support", kv.TryGetValue("bottom", out string bm) ? bm : "bay");
                     TransactionStatus st = t.Commit();
                     sb.AppendLine(mark + ": " + st + " created " + o.Created + " kept " + o.Kept + " deleted " + o.Deleted + " failed " + o.Failed + " · " + sw.ElapsedMilliseconds + " ms");
                     foreach (string n in o.Notes.Distinct().Take(20)) sb.AppendLine("   note " + n);
