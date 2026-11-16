@@ -262,6 +262,92 @@ namespace MglBb.RevitSide
             catch { }
         }
 
+        /// <summary>
+        /// Баганын гаргалгааны СӨРӨГ түүвэр («… БГ-k … / Нийт хэмжээ сөрөг/» — инженер нэг БГ-д хийсэн; хэрэглэгч 2026-11-16) -ийг бусад бүх БГ-д:
+        /// эх түүврийг хуулбарлаж, нэр ба шүүлтүүрийн «БГ-k»-г «БГ-n» болгоно; хуудсан дээрх ижил төрлийн (101 / 106) энгийн түүврийг шинээр нь
+        /// (ижил байрлалд, доод зүүн булангаар) солино.  Байгаа сөрөг түүврийг дахин үүсгэхгүй.  ⚠️ Нээлттэй Transaction ДОТОР.
+        /// </summary>
+        public static Result NegativeSchedules(Document doc, bool dry)
+        {
+            var res = new Result();
+            var rxAny = new Regex(@"БГ-(\d+)(?!\d)");
+            const string negMark = "сөрөг";
+            var all = new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
+                .Where(x => !x.IsTemplate && !x.IsTitleblockRevisionSchedule && (x.Name ?? "").IndexOf("ББ.СУУРЬ", StringComparison.Ordinal) >= 0 && rxAny.IsMatch(x.Name)).ToList();
+            Func<ViewSchedule, string> kind = s => { string t = s.Name.TrimStart(); return t.Length >= 3 ? t.Substring(0, 3) : t; };
+            Func<ViewSchedule, int> num = s => int.Parse(rxAny.Match(s.Name).Groups[1].Value);
+            Func<ViewSchedule, bool> neg = s => s.Name.IndexOf(negMark, StringComparison.OrdinalIgnoreCase) >= 0;
+            var placed = new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Where(i => !i.IsTitleblockRevisionSchedule).ToList();
+            var bgNums = new SortedSet<int>(all.Select(num));
+            foreach (var g in all.Where(neg).GroupBy(kind).OrderBy(g => g.Key))
+            {
+                // Эх: хуудсанд тавигдсан сөрөг түүвэр давуу, эс бөгөөс хамгийн бага дугаартай.
+                ViewSchedule src = g.OrderBy(s => placed.Any(i => i.ScheduleId == s.Id) ? 0 : 1).ThenBy(num).First();
+                int k = num(src);
+                var srcFilters = new List<string>();
+                ScheduleDefinition sd = src.Definition;
+                bool hasToken = false;
+                for (int i = 0; i < sd.GetFilterCount(); i++)
+                {
+                    ScheduleFilter f = sd.GetFilter(i);
+                    string fname = ""; try { fname = sd.GetField(f.FieldId).GetName(); } catch { }
+                    srcFilters.Add(fname + " " + f.FilterType + " " + (f.IsStringValue ? "«" + f.GetStringValue() + "»" : f.IsIntegerValue ? f.GetIntegerValue().ToString() : "?"));
+                    if (f.IsStringValue && rxAny.IsMatch(f.GetStringValue() ?? "")) hasToken = true;
+                }
+                res.Sheets.Add("эх " + g.Key + ": «" + src.Name + "»  шүүлтүүр: " + string.Join("; ", srcFilters));
+                if (!hasToken) { res.Notes.Add("«" + src.Name + "»: шүүлтүүрт «БГ-" + k + "» алга — бусад БГ-д автоматаар хувиргаж чадахгүй."); continue; }
+                foreach (int n in bgNums)
+                {
+                    ViewSchedule have = g.FirstOrDefault(s => num(s) == n);
+                    string what = "БГ-" + n + " " + g.Key + ": ";
+                    if (have == null)
+                    {
+                        string newName = rxAny.Replace(src.Name, "БГ-" + n, 1);
+                        what += "үүсгэх «" + newName + "»";
+                        if (!dry)
+                        {
+                            have = doc.GetElement(src.Duplicate(ViewDuplicateOption.Duplicate)) as ViewSchedule;
+                            try { have.Name = BbGeom.UniqueViewName(doc, newName); } catch { }
+                            ScheduleDefinition nd = have.Definition;
+                            for (int i = 0; i < nd.GetFilterCount(); i++)
+                            {
+                                ScheduleFilter f = nd.GetFilter(i);
+                                if (!f.IsStringValue) continue;
+                                string val = f.GetStringValue() ?? "";
+                                if (!rxAny.IsMatch(val)) continue;
+                                f.SetValue(rxAny.Replace(val, "БГ-" + n));
+                                nd.SetFilter(i, f);
+                            }
+                            res.Views++;
+                        }
+                    }
+                    else what += "байгаа «" + have.Name + "»";
+                    // Хуудсан дээрх ижил төрөл, ижил БГ-ийн ЭНГИЙН түүврийг солино.
+                    foreach (ScheduleSheetInstance inst in placed.ToList())
+                    {
+                        if (!(doc.GetElement(inst.ScheduleId) is ViewSchedule ps) || neg(ps) || !rxAny.IsMatch(ps.Name ?? "") || ps.Name.IndexOf("ББ.СУУРЬ", StringComparison.Ordinal) < 0) continue;
+                        if (kind(ps) != g.Key || num(ps) != n) continue;
+                        ViewSheet sh = doc.GetElement(inst.OwnerViewId) as ViewSheet;
+                        what += "; хуудас " + sh?.SheetNumber + "-д «" + ps.Name + "»-ийн оронд тавих";
+                        if (dry || have == null || sh == null) continue;
+                        BoundingBoxXYZ ob = inst.get_BoundingBox(sh);
+                        XYZ pt = inst.Point;
+                        doc.Delete(inst.Id);
+                        placed.Remove(inst);
+                        ScheduleSheetInstance ni = ScheduleSheetInstance.Create(doc, sh.Id, have.Id, pt);
+                        doc.Regenerate();
+                        BoundingBoxXYZ nb = ni.get_BoundingBox(sh);
+                        if (ob != null && nb != null) ElementTransformUtils.MoveElement(doc, ni.Id, new XYZ(ob.Min.X - nb.Min.X, ob.Min.Y - nb.Min.Y, 0));
+                        res.Schedules++;
+                        if (!res.SheetIds.Contains(sh.Id.Value)) res.SheetIds.Add(sh.Id.Value);
+                    }
+                    res.Sheets.Add(what);
+                }
+            }
+            if (!all.Any(neg)) res.Notes.Add("«… БГ-n … сөрөг» нэртэй түүвэр олдсонгүй.");
+            return res;
+        }
+
         static Viewport Place(Document doc, ViewSheet sh, View v, XYZ centre, ElementId type, string number, Result res)
         {
             try

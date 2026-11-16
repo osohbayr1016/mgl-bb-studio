@@ -57,6 +57,7 @@ namespace MglBb.Ai
                 case "bb_slab_rebar_generate": return SlabRebar(doc, a);
                 case "bb_raft_vertical_fill": return RaftVertical(doc, a);
                 case "bb_starter_sheets": return StarterSheets(doc, a);
+                case "bb_starter_negative_schedules": return StarterNegative(doc, a);
                 case "bb_frame_sections_fix": return FrameSectionsFix(doc, a);
                 default: return BbAiHttp.Error("Үл мэдэгдэх хэрэгсэл «" + name + "».");
             }
@@ -307,6 +308,28 @@ namespace MglBb.Ai
                 { "dims_added", r.DimsAdded }, { "stale_dims_removed", r.DimsRemoved }, { "break_lines_moved", r.BreaksMoved }, { "spot_elevations_added", r.SpotsAdded },
                 { "details", r.Lines.Select(z => (object)z).ToList() },
                 { "undo", "Нэг алхам «MGL ББ: рамын огтлол засах» — Ctrl+Z-оор буцаана." },
+            });
+        }
+
+        /// <summary>Баганын гаргалгааны сөрөг түүврийг (инженер нэг БГ-д хийсэн) бусад бүх БГ-д үүсгэж хуудсан дээрх энгийн түүврийг солино.</summary>
+        private static string StarterNegative(Document doc, Dictionary<string, object> a)
+        {
+            bool dry = Bool(a, "dry_run", false);
+            BbStarterSheets.Result r;
+            string status = "dry";
+            using (var t = new Transaction(doc, "MGL ББ AI: баганын гаргалгааны сөрөг түүвэр"))
+            {
+                t.Start();
+                MglBb.Flows.FlowCommon.Swallow(t);
+                r = BbStarterSheets.NegativeSchedules(doc, dry);
+                if (dry) t.RollBack(); else status = t.Commit().ToString();
+            }
+            return Ok(new Dictionary<string, object>
+            {
+                { "dry_run", dry }, { "transaction", status }, { "schedules_created", r.Views }, { "sheet_instances_replaced", r.Schedules },
+                { "details", r.Sheets.Select(z => (object)z).ToList() }, { "sheet_ids", r.SheetIds.Select(z => (object)z).ToList() },
+                { "notes", r.Notes.Select(z => (object)z).ToList() },
+                { "undo", "Нэг гүйлгээ «MGL ББ AI: баганын гаргалгааны сөрөг түүвэр» — Ctrl+Z-оор буцаана." },
             });
         }
 

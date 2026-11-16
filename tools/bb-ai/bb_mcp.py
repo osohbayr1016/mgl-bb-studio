@@ -261,6 +261,18 @@ def bb_frame_sections_fix(sheet_prefix: str = "", kind: str = "frame", dry_run: 
 
 
 @mcp.tool()
+def bb_starter_negative_schedules(dry_run: bool = False) -> dict[str, Any]:
+    """Copy the engineer's "negative" column starter-bar schedule (name ends with "/ Нийт хэмжээ сөрөг/") to every other БГ.
+
+    For each kind (101 material schedule, 106 summary) that has a negative schedule for one БГ: duplicates it for the БГ
+    that lack one, replaces "БГ-k" in the name and in the string filters by "БГ-n", and swaps the plain schedule of the
+    same kind and БГ on the sheets for the negative one at the same place. dry_run=True lists the source schedule, its
+    filters and what would be created / replaced.
+    """
+    return _call("bb_starter_negative_schedules", {"dry_run": dry_run}, timeout=LONG)
+
+
+@mcp.tool()
 def bb_issues(open_only: bool = True, limit: int = 100) -> dict[str, Any]:
     """Rows of the project's «Асуудал – Шийдэл» Excel (what BB Studio could not do and its proposal)."""
     return _call("bb_issues", {"open_only": open_only, "limit": limit})
