@@ -397,6 +397,152 @@ namespace MglBb.RevitSide
             return res;
         }
 
+        /// <summary>
+        /// Сөрөг түүврийн тоо хэмжээ: «#Тоо ширхэг багц» (сөрөг түүврийн хуваагч — БГ-ийн тоо) хоосон БГ-ийн арматурт «# Тоо ширхэг»-ийн утгыг бичнэ
+        /// (хэрэглэгч 2026-11-16: «тоо хэмжээг 2 аргаар өгсөн»; БГ-1-д хоёулаа 5).  Бөглөгдсөн утгыг хөндөхгүй.  ⚠️ Нээлттэй Transaction ДОТОР.
+        /// </summary>
+        public static Result FillSetCount(Document doc, bool dry)
+        {
+            var res = new Result();
+            const string target = "#Тоо ширхэг багц", source = "# Тоо ширхэг";
+            foreach (var g in new FilteredElementCollector(doc).OfClass(typeof(Autodesk.Revit.DB.Structure.Rebar)).Cast<Autodesk.Revit.DB.Structure.Rebar>()
+                .GroupBy(r => r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").Where(x => x.Key.IndexOf("БАГАНЫН ГАРГАЛГАА БГ-", StringComparison.Ordinal) >= 0).OrderBy(x => x.Key))
+            {
+                int set = 0, had = 0, nosrc = 0;
+                var vals = new SortedSet<string>();
+                foreach (var r in g)
+                {
+                    Parameter t = r.LookupParameter(target), s = r.LookupParameter(source);
+                    if (t == null || s == null) { nosrc++; continue; }
+                    bool empty = !t.HasValue || (t.StorageType == StorageType.String ? string.IsNullOrEmpty(t.AsString()) : t.StorageType == StorageType.Integer ? t.AsInteger() == 0 : t.StorageType == StorageType.Double && Math.Abs(t.AsDouble()) < 1e-9);
+                    if (!empty) { had++; continue; }
+                    double sv = s.StorageType == StorageType.Integer ? s.AsInteger() : s.StorageType == StorageType.Double ? s.AsDouble() : double.TryParse((s.AsString() ?? "").Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double pv) ? pv : 0;
+                    if (sv <= 0) { nosrc++; continue; }
+                    vals.Add(sv.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture));
+                    if (!dry && !t.IsReadOnly)
+                    {
+                        try
+                        {
+                            if (t.StorageType == StorageType.Integer) t.Set((int)Math.Round(sv));
+                            else if (t.StorageType == StorageType.Double) t.Set(sv);
+                            else t.Set(sv.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture));
+                        }
+                        catch { nosrc++; continue; }
+                    }
+                    set++;
+                }
+                res.Views += set;
+                res.Sheets.Add(g.Key.Replace("БАГАНЫН ГАРГАЛГАА ", "").Replace(" АРМАТУРЧЛАЛ", "") + ": бичсэн " + set + " (утга " + string.Join("/", vals) + "), өмнө бөглөгдсөн " + had + (nosrc > 0 ? ", эх утгагүй " + nosrc : ""));
+            }
+            return res;
+        }
+
+        /// <summary>
+        /// БГ-ийн хуудсыг яг тэнцүү гурван баганад: багана = (хүрээний өргөн − 25) / 3, зүүн хүрээнээс 20 мм-ээс.  101 / 106 түүврийн зүүн ирмэг баганын зүүн
+        /// ирмэгт, 105 нь баганын баруун ирмэгт; босоо байрлал, 105–101-ийн зай = эхний БГ (инженерийн тавьсан)-ийнхээр; зааг шугам баганын хил дээр.
+        /// Харагдацуудыг (дэлгээс, огтлол) хөндөхгүй.  ⚠️ Нээлттэй Transaction ДОТОР.
+        /// </summary>
+        public static Result AlignColumns(Document doc, bool dry)
+        {
+            var res = new Result();
+            var rxAny = new Regex(@"БГ-(\d+)(?!\d)");
+            var rxElev = new Regex(@"^БАГАНЫН ГАРГАЛГАА БГ-(\d+)(\s|$)");
+            Func<string, string> kind = nm => { string t = nm.TrimStart(); return t.Length >= 3 ? t.Substring(0, 3) : t; };
+            // Жишиг босоо байрлал: хамгийн бага дугаартай БГ-ийн тавилт (доод ирмэгүүд, мм, хүрээний доод ирмэгээс).
+            double ref101 = double.NaN, ref106 = double.NaN, refGap = double.NaN;
+            var sheets = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(s => (s.Name ?? "").IndexOf("БАГАНЫН ГАРГАЛГАА БГ-", StringComparison.Ordinal) >= 0).OrderBy(s => SheetKey(s.SheetNumber)).ToList();
+            var plan = new List<object[]>();      // sheet, ox, oy, w, col->bg, instances
+            foreach (ViewSheet sh in sheets)
+            {
+                FamilyInstance tb = new FilteredElementCollector(doc, sh.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().OfType<FamilyInstance>().FirstOrDefault();
+                BoundingBoxXYZ tbb = tb?.get_BoundingBox(sh);
+                if (tbb == null) continue;
+                double ox = tbb.Min.X, oy = tbb.Min.Y, w = (Mm(tbb.Max.X - tbb.Min.X) - 25) / 3;
+                var cols = new List<KeyValuePair<int, double>>();
+                foreach (ElementId vid in sh.GetAllViewports())
+                    if (doc.GetElement(vid) is Viewport vp && doc.GetElement(vp.ViewId) is View vv && !(vv is View3D))
+                    {
+                        Match m = rxElev.Match(vv.Name ?? "");
+                        if (m.Success) cols.Add(new KeyValuePair<int, double>(int.Parse(m.Groups[1].Value), vp.GetBoxCenter().X));
+                    }
+                var colOf = new Dictionary<int, int>();
+                int ci = 0;
+                foreach (var kv in cols.OrderBy(x => x.Value)) colOf[kv.Key] = Math.Min(2, ci++);
+                var insts = new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>()
+                    .Where(i => !i.IsTitleblockRevisionSchedule && doc.GetElement(i.ScheduleId) is ViewSchedule q && (q.Name ?? "").IndexOf("ББ.СУУРЬ", StringComparison.Ordinal) >= 0 && rxAny.IsMatch(q.Name)).ToList();
+                plan.Add(new object[] { sh, ox, oy, w, colOf, insts });
+                if (double.IsNaN(ref101) && colOf.Count > 0)
+                {
+                    int first = colOf.Keys.Min();
+                    foreach (ScheduleSheetInstance i in insts)
+                    {
+                        string nm = doc.GetElement(i.ScheduleId).Name;
+                        if (int.Parse(rxAny.Match(nm).Groups[1].Value) != first) continue;
+                        BoundingBoxXYZ b = i.get_BoundingBox(sh);
+                        if (b == null) continue;
+                        if (kind(nm) == "101") ref101 = Mm(b.Min.Y - oy);
+                        else if (kind(nm) == "106") ref106 = Mm(b.Min.Y - oy);
+                    }
+                    ScheduleSheetInstance a = insts.FirstOrDefault(i => kind(doc.GetElement(i.ScheduleId).Name) == "101" && int.Parse(rxAny.Match(doc.GetElement(i.ScheduleId).Name).Groups[1].Value) == first);
+                    ScheduleSheetInstance c = insts.FirstOrDefault(i => kind(doc.GetElement(i.ScheduleId).Name) == "105" && int.Parse(rxAny.Match(doc.GetElement(i.ScheduleId).Name).Groups[1].Value) == first);
+                    if (a != null && c != null && a.get_BoundingBox(sh) != null && c.get_BoundingBox(sh) != null) refGap = Mm(c.get_BoundingBox(sh).Min.Y - a.get_BoundingBox(sh).Max.Y);
+                }
+            }
+            if (double.IsNaN(ref101)) ref101 = 44.8;
+            if (double.IsNaN(ref106)) ref106 = 38.9;
+            if (double.IsNaN(refGap)) refGap = -2;
+            res.Notes.Add("жишиг: 101 доод ирмэг " + ref101.ToString("0.#") + " мм, 106 доод ирмэг " + ref106.ToString("0.#") + " мм, 105–101 зай " + refGap.ToString("0.#") + " мм");
+            foreach (object[] it in plan)
+            {
+                var sh = (ViewSheet)it[0]; double ox = (double)it[1], oy = (double)it[2], w = (double)it[3];
+                var colOf = (Dictionary<int, int>)it[4]; var insts = (List<ScheduleSheetInstance>)it[5];
+                int moved = 0;
+                var top101 = new Dictionary<int, double>();
+                Action<ScheduleSheetInstance, double?, double?, double?> put = (i, left, right, bottom) =>
+                {
+                    BoundingBoxXYZ b = i.get_BoundingBox(sh);
+                    if (b == null) return;
+                    double dx = left.HasValue ? ox + Ft(left.Value) - b.Min.X : right.HasValue ? ox + Ft(right.Value) - b.Max.X : 0, dy = bottom.HasValue ? oy + Ft(bottom.Value) - b.Min.Y : 0;
+                    if (Math.Abs(dx) < Ft(0.05) && Math.Abs(dy) < Ft(0.05)) return;
+                    moved++;
+                    if (!dry) { ElementTransformUtils.MoveElement(doc, i.Id, new XYZ(dx, dy, 0)); }
+                };
+                foreach (string kd in new[] { "101", "106", "105" })
+                    foreach (ScheduleSheetInstance i in insts)
+                    {
+                        string nm = doc.GetElement(i.ScheduleId).Name;
+                        if (kind(nm) != kd) continue;
+                        int n = int.Parse(rxAny.Match(nm).Groups[1].Value);
+                        if (!colOf.TryGetValue(n, out int k)) continue;
+                        double colL = 20 + k * w, colR = 20 + (k + 1) * w;
+                        if (kd == "101")
+                        {
+                            put(i, colL, null, ref101);
+                            if (!dry) doc.Regenerate();
+                            BoundingBoxXYZ b = i.get_BoundingBox(sh);
+                            if (b != null) top101[n] = Mm(b.Max.Y - oy) + (dry ? ref101 - Mm(b.Min.Y - oy) : 0);
+                        }
+                        else if (kd == "106") put(i, colL, null, ref106);
+                        else put(i, null, colR, top101.TryGetValue(n, out double tp) ? tp + refGap : (double?)null);
+                    }
+                // Зааг шугам: босоо шугамуудыг баганын хил рүү.
+                var lines = new FilteredElementCollector(doc).OwnedByView(sh.Id).OfClass(typeof(CurveElement)).Cast<CurveElement>()
+                    .Where(c => c.GeometryCurve is Line l && Math.Abs(l.Direction.Y) > 0.99 && l.Length > Ft(150)).OrderBy(c => c.GeometryCurve.GetEndPoint(0).X).ToList();
+                int lm = 0;
+                for (int j = 0; j < lines.Count && j < 2; j++)
+                {
+                    double want = ox + Ft(20 + (j + 1) * w), have = lines[j].GeometryCurve.GetEndPoint(0).X;
+                    if (Math.Abs(want - have) < Ft(0.05)) continue;
+                    lm++;
+                    if (!dry) ElementTransformUtils.MoveElement(doc, lines[j].Id, new XYZ(want - have, 0, 0));
+                }
+                res.Schedules += moved;
+                res.Sheets.Add(sh.SheetNumber + ": багана " + w.ToString("0.00") + " мм × 3; түүвэр " + moved + " зөөх, зааг шугам " + lm + " зөөх");
+                res.SheetIds.Add(sh.Id.Value);
+            }
+            return res;
+        }
+
         static Viewport Place(Document doc, ViewSheet sh, View v, XYZ centre, ElementId type, string number, Result res)
         {
             try

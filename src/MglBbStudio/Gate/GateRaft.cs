@@ -147,6 +147,77 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>bgparams:[like=сөрөг] — БГ-ийн түүврийн талбарууд ба БГ бүрийн (Partition-оор) арматурын параметрийн утгууд (юу ч өөрчлөхгүй).</summary>
+        public static string BgParams(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string like = kv.TryGetValue("like", out string lk) ? lk : "сөрөг";
+            foreach (ViewSchedule s in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().Where(x => !x.IsTemplate && (x.Name ?? "").IndexOf("ББ.СУУРЬ", StringComparison.Ordinal) >= 0 && (x.Name ?? "").Contains("БГ-1 ") || (x.Name ?? "").EndsWith("БГ-1")).OrderBy(x => x.Name))
+            {
+                ScheduleDefinition d = s.Definition;
+                sb.AppendLine("SCHEDULE «" + s.Name + "» cat " + Category.GetCategory(doc, d.CategoryId)?.Name + " itemized " + d.IsItemized);
+                for (int i = 0; i < d.GetFieldCount(); i++)
+                {
+                    ScheduleField f = d.GetField(i);
+                    string pn = "";
+                    try { pn = f.ParameterId.Value < 0 ? ((BuiltInParameter)f.ParameterId.Value).ToString() : (doc.GetElement(f.ParameterId)?.Name ?? f.ParameterId.Value.ToString()); } catch { }
+                    sb.AppendLine("   field " + i + " «" + f.GetName() + "» heading «" + f.ColumnHeading + "» type " + f.FieldType + " calc " + f.IsCalculatedField + " hidden " + f.IsHidden + " param " + pn + " total " + f.DisplayType);
+                }
+                for (int i = 0; i < d.GetFilterCount(); i++)
+                {
+                    ScheduleFilter f = d.GetFilter(i);
+                    sb.AppendLine("   filter «" + d.GetField(f.FieldId).GetName() + "» " + f.FilterType + " " + (f.IsStringValue ? f.GetStringValue() : f.IsIntegerValue ? f.GetIntegerValue().ToString() : f.IsDoubleValue ? f.GetDoubleValue().ToString() : "?"));
+                }
+            }
+            // БГ бүрийн арматурын параметр: утга нь БГ хооронд ялгаатай, эсвэл зөвхөн заримд нь бөглөгдсөн.
+            var byPart = new FilteredElementCollector(doc).OfClass(typeof(Autodesk.Revit.DB.Structure.Rebar)).Cast<Autodesk.Revit.DB.Structure.Rebar>()
+                .GroupBy(r => r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").Where(g => g.Key.IndexOf("БАГАНЫН ГАРГАЛГАА БГ-", StringComparison.Ordinal) >= 0).OrderBy(g => g.Key).ToList();
+            var table = new Dictionary<string, Dictionary<string, string>>();
+            foreach (var g in byPart)
+            {
+                foreach (var r in g)
+                    foreach (Parameter q in r.Parameters)
+                    {
+                        if (q.Definition == null) continue;
+                        string name = q.Definition.Name;
+                        string val = q.StorageType == StorageType.String ? q.AsString() : q.StorageType == StorageType.ElementId ? null : q.AsValueString();
+                        if (val == null) val = "";
+                        if (!table.TryGetValue(name, out Dictionary<string, string> row)) table[name] = row = new Dictionary<string, string>();
+                        row[g.Key] = row.TryGetValue(g.Key, out string old) ? (old.Split('|').Contains(val) || old.Length > 60 ? old : old + "|" + val) : val;
+                    }
+                sb.AppendLine("PART «" + g.Key + "» sets " + g.Count() + " bars " + g.Sum(r => r.Quantity));
+            }
+            string first = byPart.FirstOrDefault()?.Key ?? "";
+            foreach (var kvp in table.OrderBy(k => k.Key))
+            {
+                var row = kvp.Value;
+                string v1 = row.TryGetValue(first, out string a1) ? a1 : "";
+                bool onlyFirst = v1.Length > 0 && byPart.Skip(1).All(g => !row.TryGetValue(g.Key, out string o) || o.Length == 0);
+                bool perBg = byPart.All(g => row.TryGetValue(g.Key, out string o) && !o.Contains("|")) && byPart.Select(g => row[g.Key]).Distinct().Count() > 1 && byPart.Select(g => row[g.Key]).Distinct().Count() <= byPart.Count;
+                if (onlyFirst || (perBg && kvp.Key.IndexOf("Partition", StringComparison.Ordinal) < 0 && row.Values.All(x => x.Length < 25)))
+                    sb.AppendLine((onlyFirst ? "ONLY-FIRST " : "PER-BG     ") + "«" + kvp.Key + "»: " + string.Join("  ", byPart.Select(g => g.Key.Replace("БАГАНЫН ГАРГАЛГАА ", "").Replace(" АРМАТУРЧЛАЛ", "") + "=" + (row.TryGetValue(g.Key, out string o) ? o : "—"))));
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>bgqty:[dry=1] — «#Тоо ширхэг багц»-ыг «# Тоо ширхэг»-ээр бөглөнө;  bgalign:[dry=1] — БГ-ийн хуудсыг тэнцүү гурав хувааж түүвэр, зааг шугамыг тэгшилнэ.</summary>
+        public static string BgFix(Document doc, Dictionary<string, string> kv, bool align)
+        {
+            var sb = new StringBuilder();
+            BbStarterSheets.Result r;
+            using (var t = new Transaction(doc, align ? "MGL ББ: БГ хуудсыг тэнцүү хуваах" : "MGL ББ: сөрөг түүврийн тоо хэмжээ"))
+            {
+                t.Start();
+                MglBb.Flows.FlowCommon.Swallow(t);
+                r = align ? BbStarterSheets.AlignColumns(doc, kv.ContainsKey("dry")) : BbStarterSheets.FillSetCount(doc, kv.ContainsKey("dry"));
+                if (kv.ContainsKey("dry")) t.RollBack(); else sb.AppendLine("commit " + t.Commit());
+            }
+            sb.AppendLine("changed " + (align ? r.Schedules : r.Views));
+            foreach (string s in r.Sheets) sb.AppendLine("  " + s);
+            foreach (string s in r.Notes) sb.AppendLine("  note " + s);
+            return sb.ToString();
+        }
+
         /// <summary>bgneg:[dry=1] — баганын гаргалгааны сөрөг түүврийг бүх БГ-д.</summary>
         public static string BgNegative(Document doc, Dictionary<string, string> kv)
         {
