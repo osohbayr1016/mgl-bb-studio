@@ -58,6 +58,7 @@ namespace MglBb.Ai
                 case "bb_raft_vertical_fill": return RaftVertical(doc, a);
                 case "bb_starter_sheets": return StarterSheets(doc, a);
                 case "bb_starter_negative_schedules": return StarterNegative(doc, a);
+                case "bb_dev_run": return DevRun(a);
                 case "bb_frame_sections_fix": return FrameSectionsFix(doc, a);
                 default: return BbAiHttp.Error("Үл мэдэгдэх хэрэгсэл «" + name + "».");
             }
@@ -309,6 +310,35 @@ namespace MglBb.Ai
                 { "details", r.Lines.Select(z => (object)z).ToList() },
                 { "undo", "Нэг алхам «MGL ББ: рамын огтлол засах» — Ctrl+Z-оор буцаана." },
             });
+        }
+
+        /// <summary>
+        /// Хөгжүүлэлтийн халуун ачаалалт (хэрэглэгч 2026-11-16: «яагаад гаргаад оруулах хэрэгтэй вэ … шууд ажилладаг болго»): шинээр бүтээсэн
+        /// MglBbStudio.dll-ийг файлаас БАЙТААР ачаалж <c>MglBb.Gate.Entry.Run(UIApplication, outDir, args)</c>-ыг дуудна — шинэ код (gate op) Revit-ийг
+        /// хаалгүй ажиллана.  Зөвхөн энэ машины токентой гүүрээр; dll нь «MglBbStudio.dll» нэртэй, байгаа файл байх ёстой.
+        /// </summary>
+        private static string DevRun(Dictionary<string, object> a)
+        {
+            string dll = Str(a, "dll"), args = Str(a, "args") ?? "";
+            if (string.IsNullOrEmpty(dll) || !System.IO.File.Exists(dll) || !string.Equals(System.IO.Path.GetFileName(dll), "MglBbStudio.dll", StringComparison.OrdinalIgnoreCase))
+                return BbAiHttp.Error("dll — бүтээсэн MglBbStudio.dll-ийн бүтэн зам заана уу.");
+            if (_ud == null) return BbAiHttp.Error("Идэвхтэй баримт алга.");
+            try
+            {
+                System.Reflection.Assembly asm = System.Reflection.Assembly.Load(System.IO.File.ReadAllBytes(dll));
+                Type entry = asm.GetType("MglBb.Gate.Entry");
+                System.Reflection.MethodInfo run = entry?.GetMethod("Run", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                if (run == null) return BbAiHttp.Error("MglBb.Gate.Entry.Run олдсонгүй.");
+                string outDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "bb-dev-out");
+                System.IO.Directory.CreateDirectory(outDir);
+                object r = run.Invoke(null, new object[] { _ud.Application, outDir, args });
+                return Ok(new Dictionary<string, object> { { "result", Convert.ToString(r) }, { "out_dir", outDir }, { "dll_time", System.IO.File.GetLastWriteTime(dll).ToString("yyyy-MM-dd HH:mm:ss") } });
+            }
+            catch (Exception ex)
+            {
+                Exception inner = ex is System.Reflection.TargetInvocationException tie && tie.InnerException != null ? tie.InnerException : ex;
+                return BbAiHttp.Error(inner.GetType().Name + ": " + inner.Message);
+            }
         }
 
         /// <summary>Баганын гаргалгааны сөрөг түүврийг (инженер нэг БГ-д хийсэн) бусад бүх БГ-д үүсгэж хуудсан дээрх энгийн түүврийг солино.</summary>

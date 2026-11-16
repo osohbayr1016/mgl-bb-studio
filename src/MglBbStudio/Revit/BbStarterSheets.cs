@@ -278,7 +278,28 @@ namespace MglBb.RevitSide
             Func<ViewSchedule, int> num = s => int.Parse(rxAny.Match(s.Name).Groups[1].Value);
             Func<ViewSchedule, bool> neg = s => s.Name.IndexOf(negMark, StringComparison.OrdinalIgnoreCase) >= 0;
             var placed = new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Where(i => !i.IsTitleblockRevisionSchedule).ToList();
-            var bgNums = new SortedSet<int>(all.Select(num));
+            // Зөвхөн дэлгээсийн харагдацтай БГ (загварт template-ээс үлдсэн БГ-8 … түүврийг тооцохгүй).
+            var rxElev = new Regex(@"^БАГАНЫН ГАРГАЛГАА БГ-(\d+)(\s|$)");
+            var elevOf = new Dictionary<int, View>();
+            foreach (View v in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(x => !x.IsTemplate && !(x is ViewSheet) && !(x is ViewSchedule) && !(x is View3D)))
+            {
+                Match m = rxElev.Match(v.Name ?? "");
+                if (m.Success && !elevOf.ContainsKey(int.Parse(m.Groups[1].Value))) elevOf[int.Parse(m.Groups[1].Value)] = v;
+            }
+            var bgNums = new SortedSet<int>(elevOf.Keys);
+            // БГ бүрийн хуудас ба багана (дэлгээсийн viewport-ын байрлалаар).
+            var where = new Dictionary<int, KeyValuePair<ViewSheet, int>>();
+            foreach (ViewSheet sh in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>())
+            {
+                var onSheet = new List<KeyValuePair<int, double>>();
+                foreach (ElementId vid in sh.GetAllViewports())
+                    if (doc.GetElement(vid) is Viewport vp)
+                        foreach (var kv in elevOf) if (kv.Value.Id == vp.ViewId) onSheet.Add(new KeyValuePair<int, double>(kv.Key, vp.GetBoxCenter().X));
+                int col = 0;
+                foreach (var kv in onSheet.OrderBy(x => x.Value)) where[kv.Key] = new KeyValuePair<ViewSheet, int>(sh, Math.Min(2, col++));
+            }
+            foreach (var st in placed.Where(i => doc.GetElement(i.ScheduleId) is ViewSchedule q && (q.Name ?? "").IndexOf("ББ.СУУРЬ", StringComparison.Ordinal) >= 0 && rxAny.IsMatch(q.Name)).GroupBy(i => (doc.GetElement(i.OwnerViewId) as ViewSheet)?.SheetNumber ?? "?").OrderBy(x => x.Key))
+                res.Sheets.Add("хуудас " + st.Key + " дээр одоо: " + string.Join(" | ", st.Select(i => doc.GetElement(i.ScheduleId).Name)));
             foreach (var g in all.Where(neg).GroupBy(kind).OrderBy(g => g.Key))
             {
                 // Эх: хуудсанд тавигдсан сөрөг түүвэр давуу, эс бөгөөс хамгийн бага дугаартай.
@@ -340,6 +361,34 @@ namespace MglBb.RevitSide
                         if (ob != null && nb != null) ElementTransformUtils.MoveElement(doc, ni.Id, new XYZ(ob.Min.X - nb.Min.X, ob.Min.Y - nb.Min.Y, 0));
                         res.Schedules++;
                         if (!res.SheetIds.Contains(sh.Id.Value)) res.SheetIds.Add(sh.Id.Value);
+                    }
+                    // Хуудсан дээр энэ БГ-ийн энэ төрлийн түүвэр огт байхгүй бол: эх түүврийн тавилттай ижил байрлалд, өөрийн баганад.
+                    bool onAnySheet = placed.Any(i => doc.GetElement(i.ScheduleId) is ViewSchedule q && q.Name.IndexOf("ББ.СУУРЬ", StringComparison.Ordinal) >= 0 && rxAny.IsMatch(q.Name) && kind(q) == g.Key && num(q) == n)
+                        || (have != null && new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Any(i => i.ScheduleId == have.Id));
+                    if (!onAnySheet && where.TryGetValue(n, out KeyValuePair<ViewSheet, int> at))
+                    {
+                        ScheduleSheetInstance srcInst = placed.FirstOrDefault(i => i.ScheduleId == src.Id);
+                        what += "; хуудас " + at.Key.SheetNumber + "-ийн " + (at.Value + 1) + "-р баганад тавих";
+                        if (!dry && have != null)
+                        {
+                            FamilyInstance tb = new FilteredElementCollector(doc, at.Key.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().OfType<FamilyInstance>().FirstOrDefault();
+                            BoundingBoxXYZ tbb = tb?.get_BoundingBox(at.Key);
+                            double ox = tbb?.Min.X ?? 0, oy = tbb?.Min.Y ?? 0;
+                            // Эхийн доод зүүн булан өөрийн хүрээ ба баганаас хэдэн мм-т байгааг авна; байхгүй бол A блокийн утга (x0; 101 доод ирмэг 44.8, 106 нь 38.9).
+                            double relX = 0 - 2.1, botY = g.Key == "106" ? 38.9 : 44.8;
+                            if (srcInst != null && doc.GetElement(srcInst.OwnerViewId) is ViewSheet ssh && where.TryGetValue(k, out KeyValuePair<ViewSheet, int> sat))
+                            {
+                                FamilyInstance stb = new FilteredElementCollector(doc, ssh.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().OfType<FamilyInstance>().FirstOrDefault();
+                                BoundingBoxXYZ stbb = stb?.get_BoundingBox(ssh), sb = srcInst.get_BoundingBox(ssh);
+                                if (stbb != null && sb != null) { relX = Mm(sb.Min.X - stbb.Min.X) - X0[sat.Value]; botY = Mm(sb.Min.Y - stbb.Min.Y); }
+                            }
+                            ScheduleSheetInstance ni = ScheduleSheetInstance.Create(doc, at.Key.Id, have.Id, new XYZ(ox + Ft(X0[at.Value] + relX), oy + Ft(botY + 60), 0));
+                            doc.Regenerate();
+                            BoundingBoxXYZ nb = ni.get_BoundingBox(at.Key);
+                            if (nb != null) ElementTransformUtils.MoveElement(doc, ni.Id, new XYZ(ox + Ft(X0[at.Value] + relX) - nb.Min.X, oy + Ft(botY) - nb.Min.Y, 0));
+                            res.Schedules++;
+                            if (!res.SheetIds.Contains(at.Key.Id.Value)) res.SheetIds.Add(at.Key.Id.Value);
+                        }
                     }
                     res.Sheets.Add(what);
                 }

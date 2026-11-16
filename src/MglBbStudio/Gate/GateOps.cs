@@ -2184,6 +2184,9 @@ namespace MglBb.Gate
                 case "frfix":
                     sb.Append(GateRaft.FrameFix(doc, kv));
                     break;
+                case "bgneg":
+                    sb.Append(GateRaft.BgNegative(doc, kv));
+                    break;
                 case "bgsheets":
                     sb.Append(GateRaft.BgSheets(doc, kv));
                     break;

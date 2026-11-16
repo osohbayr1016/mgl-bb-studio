@@ -273,6 +273,17 @@ def bb_starter_negative_schedules(dry_run: bool = False) -> dict[str, Any]:
 
 
 @mcp.tool()
+def bb_dev_run(dll: str, args: str) -> dict[str, Any]:
+    """Developer hot-load: run a gate op from a freshly built MglBbStudio.dll inside the open Revit without restarting it.
+
+    dll = full path of the built MglBbStudio.dll (e.g. ...\\src\\MglBbStudio\\bin\\x64\\Release R27\\MglBbStudio.dll),
+    args = the gate command ("op:key=value;key=value", see src/MglBbStudio/Gate). The DLL is loaded from bytes and
+    MglBb.Gate.Entry.Run is called, so new code works at once. For development on the engineer's request only.
+    """
+    return _call("bb_dev_run", {"dll": dll, "args": args}, timeout=LONG)
+
+
+@mcp.tool()
 def bb_issues(open_only: bool = True, limit: int = 100) -> dict[str, Any]:
     """Rows of the project's «Асуудал – Шийдэл» Excel (what BB Studio could not do and its proposal)."""
     return _call("bb_issues", {"open_only": open_only, "limit": limit})

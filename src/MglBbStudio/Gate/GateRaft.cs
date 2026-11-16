@@ -147,6 +147,24 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>bgneg:[dry=1] — баганын гаргалгааны сөрөг түүврийг бүх БГ-д.</summary>
+        public static string BgNegative(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            BbStarterSheets.Result r;
+            using (var t = new Transaction(doc, "MGL ББ: баганын гаргалгааны сөрөг түүвэр"))
+            {
+                t.Start();
+                MglBb.Flows.FlowCommon.Swallow(t);
+                r = BbStarterSheets.NegativeSchedules(doc, kv.ContainsKey("dry"));
+                if (kv.ContainsKey("dry")) t.RollBack(); else sb.AppendLine("commit " + t.Commit());
+            }
+            sb.AppendLine("created " + r.Views + " placed " + r.Schedules);
+            foreach (string s in r.Sheets) sb.AppendLine("  " + s);
+            foreach (string s in r.Notes) sb.AppendLine("  note " + s);
+            return sb.ToString();
+        }
+
         /// <summary>bgsheets:[dry=1] — баганын гаргалгааг (БГ-n) A блокийн загвараар хуудсанд байрлуулна.</summary>
         public static string BgSheets(Document doc, Dictionary<string, string> kv)
         {
