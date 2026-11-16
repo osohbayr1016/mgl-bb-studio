@@ -297,7 +297,9 @@ namespace MglBb.Ai
             bool dry = Bool(a, "dry_run", false);
             string prefix = Str(a, "sheet_prefix");
             if (string.IsNullOrEmpty(prefix)) prefix = "3-";
-            BbFrameSectionFix.Result r = BbFrameSectionFix.Run(doc, prefix, dry);
+            bool slabForm = string.Equals(Str(a, "kind"), "slab_formwork", StringComparison.OrdinalIgnoreCase);
+            if (slabForm && string.IsNullOrEmpty(Str(a, "sheet_prefix"))) prefix = "7-";
+            BbFrameSectionFix.Result r = slabForm ? BbFrameSectionFix.RunSlabForm(doc, prefix, dry) : BbFrameSectionFix.Run(doc, prefix, dry);
             string status = dry ? "dry" : r.Fixed > 0 ? "Committed" : "nothing to do";
             return Ok(new Dictionary<string, object>
             {

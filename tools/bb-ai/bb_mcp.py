@@ -241,7 +241,7 @@ def bb_starter_sheets(dry_run: bool = False) -> dict[str, Any]:
 
 
 @mcp.tool()
-def bb_frame_sections_fix(sheet_prefix: str = "3-", dry_run: bool = False) -> dict[str, Any]:
+def bb_frame_sections_fix(sheet_prefix: str = "", kind: str = "frame", dry_run: bool = False) -> dict[str, Any]:
     """Repair the small beam sections (S1 ..., 1:50, «3.2 Рамын Огтлол») on the frame layout sheets after the model changed.
 
     Per section with one cross-cut beam: adds only what is MISSING - beam width below (two halves around the grid when a
@@ -250,8 +250,13 @@ def bb_frame_sections_fix(sheet_prefix: str = "3-", dry_run: bool = False) -> di
     section (far outside the crop, or a lone slab-thickness left over from a broken chain); adds a spot elevation when the
     slab top is off the level and none exists. Correct existing dimensions are not touched. Wide sections and sections
     with several cut beams are only listed for the engineer. dry_run=True reports per section what would be done.
+
+    kind="slab_formwork": the overlay sections on the slab formwork plans («7.4 Хучилтын хэвний огтлол», sheets "7-…",
+    many beams per section) - every cross-cut beam that lost its vertical dimension gets «slab thickness | drop» again,
+    2.5 mm (paper) right of the beam; lone slab-thickness leftovers next to such a beam and absurdly long dimensions are
+    removed. sheet_prefix defaults to "3-" (frame) or "7-" (slab_formwork).
     """
-    return _call("bb_frame_sections_fix", {"sheet_prefix": sheet_prefix, "dry_run": dry_run}, timeout=LONG)
+    return _call("bb_frame_sections_fix", {"sheet_prefix": sheet_prefix, "kind": kind, "dry_run": dry_run}, timeout=LONG)
 
 
 @mcp.tool()

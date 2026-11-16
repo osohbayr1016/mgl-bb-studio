@@ -51,7 +51,7 @@ namespace MglBb.RevitSide
                     int a0 = res.DimsAdded, r0 = res.DimsRemoved, m0 = res.BreaksMoved, s0 = res.SpotsAdded, f0 = res.Fixed;
                     using (var t = new Transaction(doc, "MGL ББ: рамын огтлол «" + v.Name + "»"))
                     {
-                        if (!dry) { t.Start(); MglBb.Flows.FlowCommon.Swallow(t); BbSwallowWarnings.LastErrors.Clear(); }
+                        if (!dry) { t.Start(); Quiet(t); }
                         try
                         {
                             string line = One(doc, v, dry, res);
@@ -61,7 +61,7 @@ namespace MglBb.RevitSide
                                 if (line != null && ts != TransactionStatus.Committed)
                                 {
                                     res.DimsAdded = a0; res.DimsRemoved = r0; res.BreaksMoved = m0; res.SpotsAdded = s0; res.Fixed = f0; res.Skipped++;
-                                    line = "БУЦААГДСАН (" + string.Join(" | ", BbSwallowWarnings.LastErrors.Take(2)) + ") — хийх байсан: " + line;
+                                    line = "БУЦААГДСАН (" + string.Join(" | ", RollBackOnError.Last.Take(2)) + ") — хийх байсан: " + line;
                                 }
                             }
                             if (line != null) res.Lines.Add(sh.SheetNumber + " «" + v.Name + "»: " + line);
@@ -76,6 +76,182 @@ namespace MglBb.RevitSide
             if (!dry) { if (res.Fixed > 0) tg.Assimilate(); else tg.RollBack(); }
             }
             return res;
+        }
+
+        /// <summary>Анхааруулгыг арилгаж, АЛДАА гарвал цонх гаргалгүй гүйлгээг буцаана (хэрэглэгчийн Revit-д «dimension references … invalid» цонх
+        /// ажлыг зогсоож байсан — 2026-11-16).</summary>
+        sealed class RollBackOnError : IFailuresPreprocessor
+        {
+            [ThreadStatic] public static List<string> LastStore;
+            public static List<string> Last { get { return LastStore ?? (LastStore = new List<string>()); } }
+            public FailureProcessingResult PreprocessFailures(FailuresAccessor fa)
+            {
+                bool error = false;
+                foreach (FailureMessageAccessor f in fa.GetFailureMessages())
+                {
+                    if (f.GetSeverity() == FailureSeverity.Warning) { fa.DeleteWarning(f); continue; }
+                    error = true;
+                    try { Last.Add(f.GetDescriptionText()); } catch { }
+                }
+                return error ? FailureProcessingResult.ProceedWithRollBack : FailureProcessingResult.Continue;
+            }
+        }
+
+        static void Quiet(Transaction t)
+        {
+            RollBackOnError.Last.Clear();
+            FailureHandlingOptions fh = t.GetFailureHandlingOptions();
+            fh.SetFailuresPreprocessor(new RollBackOnError());
+            fh.SetClearAfterRollback(true);
+            fh.SetForcedModalHandling(false);
+            t.SetFailureHandlingOptions(fh);
+        }
+
+        /// <summary>
+        /// Хучилтын ХЭВНИЙ БАЙГУУЛАЛТ-ын давхцуулсан огтлолууд («7.4 Хучилтын хэвний огтлол», олон дамнуруутай): хөндлөн огтлогдсон дамнуруу бүрд босоо
+        /// хэмжээс (хучилтын зузаан | доош гарсан өндөр) алга болсон бол нөхнө — дамнурууны баруун талд 2.5 мм (цаас).  Гинжний үлдэгдэл (зөвхөн
+        /// хучилтын зузаан, тэр дамнурууны хажууд) ба утгагүй урт хэмжээсийг (crop-оос 2 дахин урт хэсэгтэй) устгана.  Бусдыг хөндөхгүй.
+        /// ⚠️ Нээлттэй Transaction-ГҮЙ үед.
+        /// </summary>
+        public static Result RunSlabForm(Document doc, string sheetPrefix, bool dry)
+        {
+            var res = new Result();
+            using (var tg = new TransactionGroup(doc, "MGL ББ: хэвний огтлол засах"))
+            {
+                if (!dry) tg.Start();
+                foreach (ViewSheet sh in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>()
+                    .Where(x => x.SheetNumber.StartsWith(sheetPrefix, StringComparison.Ordinal)).OrderBy(x => x.SheetNumber, StringComparer.Ordinal))
+                    foreach (ElementId id in sh.GetAllViewports())
+                    {
+                        if (!(doc.GetElement(id) is Viewport vp) || !(doc.GetElement(vp.ViewId) is ViewSection v)) continue;
+                        if ((doc.GetElement(v.GetTypeId())?.Name ?? "").IndexOf("Хучилтын хэвний огтлол", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        res.Sections++;
+                        int a0 = res.DimsAdded, r0 = res.DimsRemoved, f0 = res.Fixed;
+                        using (var t = new Transaction(doc, "MGL ББ: хэвний огтлол «" + v.Name + "»"))
+                        {
+                            if (!dry) { t.Start(); Quiet(t); }
+                            try
+                            {
+                                string line = SlabFormOne(doc, v, dry, res);
+                                if (!dry)
+                                {
+                                    TransactionStatus ts = line == null ? t.RollBack() : t.Commit();
+                                    if (line != null && ts != TransactionStatus.Committed)
+                                    {
+                                        res.DimsAdded = a0; res.DimsRemoved = r0; res.Fixed = f0; res.Skipped++;
+                                        line = "БУЦААГДСАН (" + string.Join(" | ", RollBackOnError.Last.Take(2)) + ") — хийх байсан: " + line;
+                                    }
+                                }
+                                if (line != null) res.Lines.Add(sh.SheetNumber + " «" + v.Name + "»: " + line);
+                            }
+                            catch (Exception ex)
+                            {
+                                if (!dry && t.HasStarted() && !t.HasEnded()) t.RollBack();
+                                res.Skipped++; res.Lines.Add(sh.SheetNumber + " «" + v.Name + "»: алдаа — " + ex.Message.Split((char)10)[0]);
+                            }
+                        }
+                    }
+                if (!dry) { if (res.Fixed > 0) tg.Assimilate(); else tg.RollBack(); }
+            }
+            return res;
+        }
+
+        static string SlabFormOne(Document doc, ViewSection v, bool dry, Result res)
+        {
+            XYZ o = v.Origin, rt = v.RightDirection, vd = v.ViewDirection;
+            BoundingBoxXYZ cb = v.CropBox;
+            XYZ c0 = cb.Transform.OfPoint(cb.Min), c1 = cb.Transform.OfPoint(cb.Max);
+            Func<XYZ, double> U = p => (p - o).DotProduct(rt);
+            double cu0 = Math.Min(U(c0), U(c1)), cu1 = Math.Max(U(c0), U(c1));
+            double sc = Math.Max(1, v.Scale);
+            var visible = new FilteredElementCollector(doc, v.Id).WhereElementIsNotElementType().Where(e => e.Category != null).ToList();
+            var owned = new FilteredElementCollector(doc).OwnedByView(v.Id).WhereElementIsNotElementType().ToList();
+            var dims = owned.OfType<Dimension>().Where(d => !(d is SpotDimension) && d.Curve is Line).ToList();
+            Func<Dimension, List<long>> refIds = d => { try { return d.References.Cast<Reference>().Select(r => r.ElementId.Value).ToList(); } catch { return new List<long>(); } };
+            Func<Dimension, double> dimU = d => U(d.NumberOfSegments > 1 ? d.Segments.get_Item(0).Origin : d.Origin);
+            var floors = visible.OfType<Floor>().ToList();
+            var floorIds = new HashSet<long>(floors.Select(f => f.Id.Value));
+
+            // Утгагүй урт хэмжээс.
+            var stale = new List<Dimension>();
+            foreach (Dimension d in dims)
+            {
+                try
+                {
+                    double max = d.NumberOfSegments > 1 ? d.Segments.Cast<DimensionSegment>().Max(x => x.Value ?? 0) : d.Value ?? 0;
+                    if (max > 2 * (cu1 - cu0) + Ft(1000)) stale.Add(d);
+                }
+                catch { }
+            }
+            var vdims = dims.Where(d => !stale.Contains(d) && Math.Abs(((Line)d.Curve).Direction.Z) > 0.9).ToList();
+            var dimmed = new HashSet<long>(vdims.SelectMany(refIds));
+
+            var todo = new List<string>();
+            var add = new List<KeyValuePair<Beam, object[]>>();
+            foreach (FamilyInstance fi in visible.OfType<FamilyInstance>().Where(e => e.Category.Id.Value == (long)BuiltInCategory.OST_StructuralFraming))
+            {
+                if (dimmed.Contains(fi.Id.Value)) continue;
+                if (!(fi.Location is LocationCurve lc) || !(lc.Curve is Line ln)) continue;
+                double along = ln.Direction.DotProduct(vd);
+                if (Math.Abs(along) < 0.94) continue;
+                double tt = (o - ln.GetEndPoint(0)).DotProduct(vd) / along;
+                if (tt < -Ft(50) || tt > ln.Length + Ft(50)) continue;
+                double uc = U(ln.GetEndPoint(0) + ln.Direction * tt);
+                if (uc < cu0 + Ft(50) || uc > cu1 - Ft(50)) continue;
+                Beam b = Faces(fi, v, rt, U);
+                if (b.Bottom == null || b.U1 <= b.U0) continue;
+                // Хучилт: дамнурууны дээд түвшинд ойр, түүний хажууд.
+                Floor slab = null; double[] best = null;
+                foreach (Floor f in floors)
+                {
+                    double[] z = SlabZ(f, o, vd, rt, b.U1 + Ft(120), b.U0 - Ft(400), b.U1 + Ft(400));
+                    if (z == null || z[0] < b.Z0 + Ft(30)) continue;
+                    if (best == null || z[1] > best[1]) { best = z; slab = f; }
+                }
+                if (slab == null) continue;
+                double drop = best[0] - b.Z0;
+                if (drop < Ft(30) || drop > Ft(1500)) continue;          // 1.5 м-ээс гүн = дамнуруу биш (налуу зам / хана маягийн) — гараар
+                add.Add(new KeyValuePair<Beam, object[]>(b, new object[] { slab, best }));
+                todo.Add(Mm(best[1] - best[0]).ToString("0") + "|" + Mm(drop).ToString("0"));
+                // Тэр дамнурууны хажуу дахь гинжний үлдэгдэл (зөвхөн хучилтын зузаан).
+                foreach (Dimension d in vdims)
+                {
+                    if (stale.Contains(d) || d.NumberOfSegments > 1) continue;
+                    List<long> ids = refIds(d);
+                    if (ids.Count == 0 || !ids.All(floorIds.Contains)) continue;
+                    double du = dimU(d);
+                    if (du > b.U0 - Ft(700) && du < b.U1 + Ft(700)) stale.Add(d);
+                }
+            }
+            if (add.Count == 0 && stale.Count == 0) return null;
+            res.Fixed++;
+            string line = (add.Count > 0 ? add.Count + " дамнуруунд хэмжээс (" + string.Join(", ", todo.Take(8)) + (todo.Count > 8 ? " …" : "") + ")" : "") + (stale.Count > 0 ? (add.Count > 0 ? "; " : "") + "хуучирсан хэмжээс " + stale.Count + " устгах" : "");
+            if (dry) return line;
+            DimensionType dt = vdims.Select(d => d.DimensionType).FirstOrDefault(t => t != null) ?? dims.Select(d => d.DimensionType).FirstOrDefault(t => t != null);
+            foreach (Dimension d in stale.Distinct()) { try { doc.Delete(d.Id); res.DimsRemoved++; } catch { } }
+            int fail = 0;
+            foreach (var kv in add)
+            {
+                Beam b = kv.Key; Floor slab = (Floor)kv.Value[0]; double[] z = (double[])kv.Value[1];
+                Reference sTop = null, sBot = null;
+                try { sTop = HostObjectUtils.GetTopFaces(slab).FirstOrDefault(); sBot = HostObjectUtils.GetBottomFaces(slab).FirstOrDefault(); } catch { }
+                if (sTop == null || sBot == null) { fail++; continue; }
+                double u = b.U1 + Ft(2.5 * sc);
+                XYZ q = o + rt * u;
+                using (var st = new SubTransaction(doc))
+                {
+                    st.Start();
+                    try
+                    {
+                        var ra = new ReferenceArray(); ra.Append(sTop); ra.Append(sBot); ra.Append(b.Bottom);
+                        Line ln = Line.CreateBound(new XYZ(q.X, q.Y, b.Z0 - 1), new XYZ(q.X, q.Y, z[1] + 1));
+                        Dimension d = dt != null ? doc.Create.NewDimension(v, ln, ra, dt) : doc.Create.NewDimension(v, ln, ra);
+                        if (d == null) { st.RollBack(); fail++; } else { st.Commit(); res.DimsAdded++; }
+                    }
+                    catch { if (st.HasStarted() && !st.HasEnded()) st.RollBack(); fail++; }
+                }
+            }
+            return line + (fail > 0 ? "  ⚠ " + fail + " нь тавигдсангүй" : "");
         }
 
         /// <summary>Нэг огтлол: юу хийсэн (эсвэл хийх) тайлбар; null = зүгээр.</summary>

@@ -139,7 +139,9 @@ namespace MglBb.Gate
         public static string FrameFix(Document doc, Dictionary<string, string> kv)
         {
             var sb = new StringBuilder();
-            BbFrameSectionFix.Result r = BbFrameSectionFix.Run(doc, kv.TryGetValue("prefix", out string px) ? px : "3-", kv.ContainsKey("dry"));
+            BbFrameSectionFix.Result r = kv.ContainsKey("slab")
+                ? BbFrameSectionFix.RunSlabForm(doc, kv.TryGetValue("prefix", out string px7) ? px7 : "7-", kv.ContainsKey("dry"))
+                : BbFrameSectionFix.Run(doc, kv.TryGetValue("prefix", out string px) ? px : "3-", kv.ContainsKey("dry"));
             sb.AppendLine("sections " + r.Sections + " fixed " + r.Fixed + " skipped " + r.Skipped + " dims + " + r.DimsAdded + " − " + r.DimsRemoved + " breaks moved " + r.BreaksMoved + " spots " + r.SpotsAdded);
             foreach (string s in r.Lines) sb.AppendLine("  " + s);
             return sb.ToString();
