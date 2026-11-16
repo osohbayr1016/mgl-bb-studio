@@ -330,6 +330,98 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>tagdump:out=файл[;like=нэрийн хэсэг] — дамнурууны шошго бүр: харагдац, төрөл, толгойн байрлал (харагдацын R/U тэнхлэгээр, мм), leader,
+        /// чиглэл, шошголсон дамнурууны төгсгөлүүд (R/U), харагдацад зүсэгдсэн эсэх; харагдац бүрийн шошгогүй дамнуруу (юу ч өөрчлөхгүй).</summary>
+        public static string TagDump(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string like = kv.TryGetValue("like", out string lk) ? lk : "";
+            var byView = new FilteredElementCollector(doc).OfClass(typeof(IndependentTag)).Cast<IndependentTag>()
+                .Where(t => t.Category != null && t.Category.Id.Value == (long)BuiltInCategory.OST_StructuralFramingTags).GroupBy(t => t.OwnerViewId.Value);
+            foreach (var g in byView)
+            {
+                View v = doc.GetElement(new ElementId(g.Key)) as View;
+                if (v == null || (like.Length > 0 && (v.Name ?? "").IndexOf(like, StringComparison.OrdinalIgnoreCase) < 0)) continue;
+                XYZ R = v.RightDirection, U = v.UpDirection, N = v.ViewDirection, O = v.Origin;
+                Func<XYZ, string> P = p => F((p - O).DotProduct(R)) + "\t" + F((p - O).DotProduct(U));
+                string tmpl = doc.GetElement(v.ViewTemplateId)?.Name ?? "";
+                sb.AppendLine("V\t" + v.Id.Value + "\t" + v.ViewType + "\t" + v.Name + "\t" + v.Scale + "\t" + (v.get_Parameter(BuiltInParameter.VIEWER_SHEET_NUMBER)?.AsString() ?? "") + "\t" + tmpl + "\t" + g.Count());
+                var tagged = new HashSet<long>();
+                foreach (IndependentTag t in g)
+                {
+                    try
+                    {
+                        Element host = t.GetTaggedLocalElements().FirstOrDefault();
+                        if (host == null) continue;
+                        tagged.Add(host.Id.Value);
+                        XYZ p0 = null, p1 = null;
+                        if (host.Location is LocationCurve lc && lc.Curve != null && lc.Curve.IsBound) { p0 = lc.Curve.GetEndPoint(0); p1 = lc.Curve.GetEndPoint(1); }
+                        BoundingBoxXYZ hb = host.get_BoundingBox(null);
+                        bool cut = p0 != null && Math.Abs((p1 - p0).Normalize().DotProduct(N)) > 0.7;
+                        string text = ""; try { text = t.TagText; } catch { }
+                        BoundingBoxXYZ tb = t.get_BoundingBox(v);
+                        string elbow = "";
+                        try { if (t.HasLeader) { Reference rf = t.GetTaggedReferences().FirstOrDefault(); if (rf != null && t.LeaderEndCondition == LeaderEndCondition.Free) elbow = P(t.GetLeaderEnd(rf)).Replace("\t", ","); } } catch { }
+                        sb.AppendLine("T\t" + t.Id.Value + "\t" + (doc.GetElement(t.GetTypeId()) as FamilySymbol)?.FamilyName + " : " + doc.GetElement(t.GetTypeId())?.Name + "\t" + text + "\t" + P(t.TagHeadPosition) + "\t" + t.HasLeader + "\t" + t.TagOrientation
+                            + "\t" + host.Id.Value + "\t" + (doc.GetElement(host.GetTypeId())?.Name ?? "") + "\t" + (p0 == null ? "\t\t\t" : P(p0) + "\t" + P(p1)) + "\t" + (cut ? "CUT" : "ALONG")
+                            + "\t" + (hb == null ? "\t" : F(hb.Min.Z) + "\t" + F(hb.Max.Z)) + "\t" + (tb == null ? "" : P(tb.Min).Replace("\t", ",") + ";" + P(tb.Max).Replace("\t", ",")) + "\t" + elbow + "\t" + (host.Category?.Name ?? ""));
+                    }
+                    catch (Exception ex) { sb.AppendLine("E\t" + t.Id.Value + "\t" + ex.Message); }
+                }
+                // Шошгогүй дамнуруу (харагдацад харагдаж буй)
+                foreach (FamilyInstance f in new FilteredElementCollector(doc, v.Id).OfCategory(BuiltInCategory.OST_StructuralFraming).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>())
+                {
+                    if (tagged.Contains(f.Id.Value) || !(f.Location is LocationCurve lc) || lc.Curve == null || !lc.Curve.IsBound) continue;
+                    XYZ p0 = lc.Curve.GetEndPoint(0), p1 = lc.Curve.GetEndPoint(1);
+                    bool cut = Math.Abs((p1 - p0).Normalize().DotProduct(N)) > 0.7;
+                    sb.AppendLine("U\t" + f.Id.Value + "\t" + BbGeom.Mark(f) + "\t" + (doc.GetElement(f.GetTypeId())?.Name ?? "") + "\t" + P(p0) + "\t" + P(p1) + "\t" + (cut ? "CUT" : "ALONG") + "\t" + F(((p0 + p1) / 2 - O).DotProduct(N)));
+                }
+            }
+            if (kv.TryGetValue("out", out string o)) { System.IO.File.WriteAllText(o, sb.ToString(), new UTF8Encoding(false)); return "written " + o + " lines " + sb.ToString().Split((char)10).Length; }
+            return sb.ToString();
+        }
+
+        private sealed class OverwriteFamily : IFamilyLoadOptions
+        {
+            public bool OnFamilyFound(bool familyInUse, out bool overwriteParameterValues) { overwriteParameterValues = true; return true; }
+            public bool OnSharedFamilyFound(Family sharedFamily, bool familyInUse, out FamilySource source, out bool overwriteParameterValues) { source = FamilySource.Family; overwriteParameterValues = true; return true; }
+        }
+
+        /// <summary>beamtags:[dry=1][;clear=1][;only=нэрийн хэсэг] — рамын байгуулалт, рамын огтлол дээр дамнурууны тэмдгийн шошго (BbBeamTags, A блокийн дүрэм).
+        /// famsave=файл.rfa → шошгоны гэр бүлийг файл болгон хадгална (A блокоос);  famload=файл.rfa → төсөлд ачаална.</summary>
+        public static string BeamTags(Document doc, Dictionary<string, string> kv)
+        {
+            if (kv.TryGetValue("famsave", out string fs))
+            {
+                FamilySymbol s0 = BbBeamTags.FindType(doc);
+                if (s0 == null) return "no tag family";
+                Document fd = doc.EditFamily(s0.Family);
+                fd.SaveAs(fs, new SaveAsOptions { OverwriteExistingFile = true });
+                fd.Close(false);
+                return "saved " + fs + " types " + string.Join(", ", s0.Family.GetFamilySymbolIds().Select(i => doc.GetElement(i).Name));
+            }
+            if (kv.TryGetValue("famload", out string fl))
+            {
+                using (var t = new Transaction(doc, "MGL ББ: дамнурууны шошгоны гэр бүл"))
+                {
+                    t.Start();
+                    bool ok = doc.LoadFamily(fl, new OverwriteFamily(), out Family fam);
+                    t.Commit();
+                    return "load " + ok + " " + (fam == null ? "" : fam.Name + ": " + string.Join(", ", fam.GetFamilySymbolIds().Select(i => doc.GetElement(i).Name)));
+                }
+            }
+            if (kv.ContainsKey("list"))
+            {
+                var sb = new StringBuilder();
+                foreach (FamilySymbol s in new FilteredElementCollector(doc).OfClass(typeof(FamilySymbol)).OfCategory(BuiltInCategory.OST_StructuralFramingTags).Cast<FamilySymbol>()) sb.AppendLine("TYPE «" + s.FamilyName + " : " + s.Name + "»");
+                foreach (View v in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(v => BbBeamTags.IsPlan(v) || BbBeamTags.IsSection(v)).OrderBy(v => v.Name, StringComparer.Ordinal))
+                    sb.AppendLine(v.ViewType + " «" + v.Name + "» 1:" + v.Scale + " sheet " + v.get_Parameter(BuiltInParameter.VIEWER_SHEET_NUMBER)?.AsString() + " template «" + (doc.GetElement(v.ViewTemplateId)?.Name ?? "") + "»");
+                return sb.ToString();
+            }
+            BbBeamTags.RotateByApi = kv.ContainsKey("rot");
+            return BbBeamTags.Report(BbBeamTags.Run(doc, kv.ContainsKey("dry"), kv.ContainsKey("clear"), kv.TryGetValue("only", out string on) ? on : ""));
+        }
+
         /// <summary>bgparams:[like=сөрөг] — БГ-ийн түүврийн талбарууд ба БГ бүрийн (Partition-оор) арматурын параметрийн утгууд (юу ч өөрчлөхгүй).</summary>
         public static string BgParams(Document doc, Dictionary<string, string> kv)
         {

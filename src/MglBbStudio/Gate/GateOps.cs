@@ -2199,6 +2199,12 @@ namespace MglBb.Gate
                 case "setmarks":
                     sb.Append(GateRaft.SetMarks(doc, kv));
                     break;
+                case "tagdump":
+                    sb.Append(GateRaft.TagDump(doc, kv));
+                    break;
+                case "beamtags":
+                    sb.Append(GateRaft.BeamTags(doc, kv));
+                    break;
                 case "bgparams":
                     sb.Append(GateRaft.BgParams(doc, kv));
                     break;
