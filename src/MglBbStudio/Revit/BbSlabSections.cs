@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Autodesk.Revit.DB;
@@ -20,21 +20,35 @@ namespace MglBb.RevitSide
         sealed class Cut
         {
             public bool AlongX;          // огтлолын шугам X дагуу (y = At)
+            public bool Rot;             // хуудсанд 90° (CCW) эргэнэ: огтлолын шугам төлөвлөгөөний «дээш» тэнхлэгийн дагуу
+            public XYZ R;                // огтлолын харагдацын баруун чиг (төлөвлөгөөний баруун эсвэл дээш чигтэй давхцана)
             public double At, A0, A1;    // фут
             public double S0, S1;        // хучилтын доторх хэрчим (зах нэмээгүй)
             public ViewSection View;
         }
 
+        /// <summary>
+        /// Тавигдсан бол огтлолын хэмжээс / тасархай шугамыг ЭНД хойшлуулна (нэр → ажил) — дуудагч гол гүйлгээгээ батласны дараа ажил бүрийг ТУСДАА,
+        /// алдаа гарвал чимээгүй буцдаг гүйлгээнд ажиллуулна; ингэснээр нэг огтлолын хүчингүй лавлагаа хуудас, төлөвлөгөөг буцаахгүй (GATEWAY C дээвэр).
+        /// </summary>
+        [ThreadStatic] internal static List<KeyValuePair<string, Action>> Deferred;
+
         public static int Build(Document doc, BbSlabLevel sl, BbStandard std, View plan, ViewSheet sheet, List<string> notes)
         {
-            if (sl.Floors.Count != 1 || plan == null || sheet == null) return 0;
+            if (sl.Floors.Count == 0 || plan == null || sheet == null) return 0;
             BbPlateStandard ps = std.Plate;
-            Floor f = sl.Floors[0];
-            BoundingBoxXYZ fb = f.get_BoundingBox(null);
-            Sketch sk = doc.GetElement(f.SketchId) as Sketch;
-            if (fb == null || sk == null) return 0;
+            // Бүтэн түвшин (олон хавтан) байж болно: хүрээ = бүх хавтангийн нийлбэр, огтлолын хэмжээсэнд дамнуруу бүрийн дэргэдэх хавтан.
+            List<Floor> floors = sl.Floors.Where(x => x.get_BoundingBox(null) != null && doc.GetElement(x.SketchId) is Sketch).ToList();
+            if (floors.Count == 0) return 0;
+            Floor f = floors[0];
+            BoundingBoxXYZ fb = new BoundingBoxXYZ
+            {
+                Min = new XYZ(floors.Min(x => x.get_BoundingBox(null).Min.X), floors.Min(x => x.get_BoundingBox(null).Min.Y), floors.Min(x => x.get_BoundingBox(null).Min.Z)),
+                Max = new XYZ(floors.Max(x => x.get_BoundingBox(null).Max.X), floors.Max(x => x.get_BoundingBox(null).Max.Y), floors.Max(x => x.get_BoundingBox(null).Max.Z)),
+            };
             var loops = new List<List<XYZ>>();
-            foreach (CurveArray loop in sk.Profile) loops.Add(loop.Cast<Curve>().Select(c => c.GetEndPoint(0)).ToList());
+            foreach (Floor fl in floors)
+                foreach (CurveArray loop in ((Sketch)doc.GetElement(fl.SketchId)).Profile) loops.Add(loop.Cast<Curve>().Select(c => c.GetEndPoint(0)).ToList());
             // Хучилтын доорх дамнуруу / хана (bbox).
             var ol = new Outline(new XYZ(fb.Min.X - 3, fb.Min.Y - 3, fb.Min.Z - Ft(100)), new XYZ(fb.Max.X + 3, fb.Max.Y + 3, fb.Max.Z + Ft(50)));
             var beams = new List<KeyValuePair<Element, BoundingBoxXYZ>>();
@@ -143,7 +157,12 @@ namespace MglBb.RevitSide
                 }
                 // Харагдацын баруун = +X (X чигийн огтлол) / +Y (Y чигийн, хуудсанд 90° эргэнэ) — төлөвлөгөөтэй ижил чиг (хэрэглэгч 2026-11-15:
                 // «огтлолыг эсрэг тал руу харуул»; өмнө нь толин тусгалаар гарч байв).  Revit аль чигээр үүсгэснийг шалгаж, буруу бол эсрэгээр дахин.
-                XYZ R = c.AlongX ? XYZ.BasisX : XYZ.BasisY, U = XYZ.BasisZ;
+                // Төлөвлөгөө эргүүлсэн байж болно: огтлолын баруун чиг = шугамын тэнхлэг, төлөвлөгөөний баруун (эргэхгүй) эсвэл дээш (CCW эргэнэ) чигээр.
+                XYZ axisDir = c.AlongX ? XYZ.BasisX : XYZ.BasisY, U = XYZ.BasisZ;
+                double dr = axisDir.DotProduct(plan.RightDirection), du = axisDir.DotProduct(plan.UpDirection);
+                c.Rot = Math.Abs(dr) < Math.Abs(du);
+                XYZ R = axisDir * (c.Rot ? (du >= 0 ? 1 : -1) : (dr >= 0 ? 1 : -1));
+                c.R = R;
                 double mid = (c.A0 + c.A1) / 2, half = (c.A1 - c.A0) / 2, zm = (top + bottom) / 2 - Ft(100), hh = (top - bottom) / 2 + Ft(100) + Ft(150);
                 XYZ o = c.AlongX ? new XYZ(mid, c.At, zm) : new XYZ(c.At, mid, zm);
                 double far = Ft(Math.Max(20, ps.SlabSecFarClipMm));
@@ -180,15 +199,27 @@ namespace MglBb.RevitSide
                 ?? new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>().FirstOrDefault(x => x.Name == std.Plate.SlabGridDimType);
             foreach (Cut c in cuts.Where(x => x.View != null))
             {
-                DimensionType dty = c.AlongX ? dt : new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>().FirstOrDefault(x => x.Name == DimName + " 2") ?? dt;
-                try { Dimensions(doc, c, f, beams, top, dty, notes, !ps.SlabSecDropDimsOnly); }
+                DimensionType dty = !c.Rot ? dt : new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>().FirstOrDefault(x => x.Name == DimName + " 2") ?? dt;
+                if (Deferred != null)
+                {
+                    Cut cc = c; DimensionType dd = dty;
+                    Deferred.Add(new KeyValuePair<string, Action>("«" + c.View.Name + "» хэмжээс", () => Dimensions(doc, cc, floors, beams, top, dd, notes, !ps.SlabSecDropDimsOnly)));
+                    try { BbCrop.AnnotationCropOff(c.View); } catch { }
+                    continue;
+                }
+                try { Dimensions(doc, c, floors, beams, top, dty, notes, !ps.SlabSecDropDimsOnly); }
                 catch (Exception ex) { notes.Add("«" + c.View.Name + "»: хэмжээс — " + ex.Message.Split('\n')[0]); }
                 try { BbCrop.AnnotationCropOff(c.View); } catch { }
             }
             Overlay(doc, sheet, plan, cuts.Where(x => x.View != null).ToList(), top, notes);
-            if (ps.SlabSecBreakLines)
+            if (ps.SlabSecBreakLines && Deferred != null)
             {
-                try { BreakLines(doc, cuts.Where(x => x.View != null).ToList(), f, ps, notes); }
+                var live = cuts.Where(x => x.View != null).ToList();
+                Deferred.Add(new KeyValuePair<string, Action>(sl.Title + " тасархай шугам", () => BreakLines(doc, live, floors, ps, notes)));
+            }
+            else if (ps.SlabSecBreakLines)
+            {
+                try { BreakLines(doc, cuts.Where(x => x.View != null).ToList(), floors, ps, notes); }
                 catch (Exception ex) { notes.Add(sl.Title + ": тасархай шугам — " + ex.Message.Split('\n')[0]); }
             }
             return made;
@@ -199,26 +230,46 @@ namespace MglBb.RevitSide
         /// Хуудсан дээр Y чигийн (босоо) огтлолын хучилтын зурвас X чигийн (хэвтээ) огтлолыг огтлох газарт хэвтээ огтлолын хучилтыг тасархай шугамаар
         /// таслана (хэрэглэгчийн засвар 7-21: «DET-Symbol_Break_Line»).  Босоо зурвас = огтлолын шугамаас баруун тийш хучилтын зузаан.
         /// </summary>
-        static void BreakLines(Document doc, List<Cut> cuts, Floor f, BbPlateStandard ps, List<string> notes)
+        static void BreakLines(Document doc, List<Cut> cuts, List<Floor> floors, BbPlateStandard ps, List<string> notes)
         {
             FamilySymbol sym = new FilteredElementCollector(doc).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>()
                 .Where(s => s.FamilyName == ps.SlabSecBreakFamily).OrderBy(s => s.Name == "1=50" ? 0 : 1).FirstOrDefault();
             if (sym == null) { notes.Add("Тасархай шугамын family «" + ps.SlabSecBreakFamily + "» төсөлд алга — огтлолын огтлолцолд тавиагүй."); return; }
             if (!sym.IsActive) sym.Activate();
-            BoundingBoxXYZ fb = f.get_BoundingBox(null);
-            double t = fb.Max.Z - fb.Min.Z, zmid = (fb.Max.Z + fb.Min.Z) / 2;
-            foreach (Cut h in cuts.Where(x => x.AlongX))
-                foreach (Cut y in cuts.Where(x => !x.AlongX))
+            BoundingBoxXYZ fb = floors[0].get_BoundingBox(null);
+            double t0 = fb.Max.Z - fb.Min.Z, zmid0 = (fb.Max.Z + fb.Min.Z) / 2;
+            foreach (Cut h in cuts.Where(x => !x.Rot))
+                foreach (Cut y in cuts.Where(x => x.Rot))
                 {
+                    if (h.AlongX == y.AlongX) continue;
+                    // Огтлолцлын цэг (загварт) ба хэвтээ огтлолын баруун чиг.
+                    XYZ cross = h.AlongX ? new XYZ(y.At, h.At, 0) : new XYZ(h.At, y.At, 0);
+                    XYZ hr = h.R ?? h.View.RightDirection;
+                    double t = t0, zmid = zmid0;
+                    if (floors.Count > 1)
+                    {
+                        // Огтлолцлын цэг дэх хавтан.
+                        View hv = h.View;
+                        double ur = (cross - hv.Origin).DotProduct(hv.RightDirection);
+                        double[] zr = null;
+                        foreach (Floor fl in floors)
+                        {
+                            double[] z = BbFrameSectionFix.SlabZ(fl, hv.Origin, hv.ViewDirection, hv.RightDirection, ur, ur - Ft(300), ur + Ft(300));
+                            if (z != null && (zr == null || z[1] > zr[1])) zr = z;
+                        }
+                        if (zr == null) continue;
+                        t = zr[1] - zr[0]; zmid = (zr[0] + zr[1]) / 2;
+                    }
                     // Огтлолцох уу: босоо огтлолын x нь хэвтээгийн мужид, хэвтээгийн y нь босоогийн мужид.
-                    if (y.At < h.S0 - Ft(50) || y.At + t > h.S1 + Ft(50) || h.At < y.S0 - Ft(50) || h.At > y.S1 + Ft(50)) continue;
+                    if (y.At < h.S0 - Ft(50) || y.At > h.S1 + Ft(50) || h.At < y.S0 - Ft(50) || h.At > y.S1 + Ft(50)) continue;
                     using (var st = new SubTransaction(doc))
                     {
                         st.Start();
                         try
                         {
                             View v = h.View;
-                            XYZ want = new XYZ(y.At + t / 2, h.At, zmid);
+                            // Эргэсэн (босоо) зурвасын хучилт: огтлолын шугамаас төлөвлөгөөний баруун тийш зузаанаараа.
+                            XYZ want = new XYZ(cross.X + hr.X * t / 2, cross.Y + hr.Y * t / 2, zmid);
                             FamilyInstance fi = doc.Create.NewFamilyInstance(want, sym, v);
                             doc.Regenerate();
                             BoundingBoxXYZ bb = fi.get_BoundingBox(v);
@@ -235,8 +286,9 @@ namespace MglBb.RevitSide
                 }
         }
 
-        static void Dimensions(Document doc, Cut c, Floor f, List<KeyValuePair<Element, BoundingBoxXYZ>> beams, double top, DimensionType dt, List<string> notes, bool widthChain)
+        static void Dimensions(Document doc, Cut c, List<Floor> floors, List<KeyValuePair<Element, BoundingBoxXYZ>> beams, double top, DimensionType dt, List<string> notes, bool widthChain)
         {
+            Floor f = floors[0];
             ViewSection v = c.View;
             XYZ R = v.RightDirection;
             double sc = Math.Max(1, v.Scale);
@@ -272,20 +324,37 @@ namespace MglBb.RevitSide
                 if (left != null) sides.Add(new KeyValuePair<double, Reference>(lx, left));
                 if (right != null) sides.Add(new KeyValuePair<double, Reference>(rx, right));
                 if (bz < double.MaxValue) deepest = Math.Min(deepest, bz);
+                // Олон хавтантай түвшинд: энэ дамнурууны дэргэдэх хавтан (дээд нүүр нь хамгийн өндөр, ёроол нь дамнурууны ёроолоос дээш).
+                Reference bTop = fTop, bBot = fBot;
+                double bSlabBot = slabBot, bTopZ = top;
+                if (floors.Count > 1 && lx < double.MaxValue && rx > double.MinValue && bz < double.MaxValue)
+                {
+                    double uo = v.Origin.DotProduct(R);
+                    Floor pick = null; double[] pz = null;
+                    foreach (Floor fl in floors)
+                    {
+                        double[] z = BbFrameSectionFix.SlabZ(fl, v.Origin, v.ViewDirection, R, rx - uo + Ft(120), lx - uo - Ft(400), rx - uo + Ft(400));
+                        if (z == null || z[0] < bz + Ft(20)) continue;
+                        if (pz == null || z[1] > pz[1]) { pz = z; pick = fl; }
+                    }
+                    if (pick == null) continue;
+                    bTop = HostObjectUtils.GetTopFaces(pick).FirstOrDefault(); bBot = HostObjectUtils.GetBottomFaces(pick).FirstOrDefault();
+                    bSlabBot = pz[0]; bTopZ = pz[1];
+                }
                 // Босоо: хучилтын дээд, доод нүүр, дамнурууны ёроол — дамнурууны баруун талд 2.5 мм (цаас).
-                if (bottom != null && fTop != null && fBot != null && bz < slabBot - Ft(20) && lx < double.MaxValue)
+                if (bottom != null && bTop != null && bBot != null && bz < bSlabBot - Ft(20) && lx < double.MaxValue)
                 {
                     var ra = new ReferenceArray();
-                    ra.Append(fTop); ra.Append(fBot); ra.Append(bottom);
+                    ra.Append(bTop); ra.Append(bBot); ra.Append(bottom);
                     // Дамнурууны зүүн талд 2.5 мм (цаас) — хэрэглэгчийн 7-21.
                     XYZ p = v.Origin + R * (lx - Ft(2.5 * sc) - v.Origin.DotProduct(R));
-                    p = new XYZ(p.X, p.Y, top);
+                    p = new XYZ(p.X, p.Y, bTopZ);
                     using (var st = new SubTransaction(doc))
                     {
                         st.Start();
                         try
                         {
-                            Line ln = Line.CreateBound(new XYZ(p.X, p.Y, bz - 1), new XYZ(p.X, p.Y, top + 1));
+                            Line ln = Line.CreateBound(new XYZ(p.X, p.Y, bz - 1), new XYZ(p.X, p.Y, bTopZ + 1));
                             Dimension d = dt != null ? doc.Create.NewDimension(v, ln, ra, dt) : doc.Create.NewDimension(v, ln, ra);
                             if (d == null) st.RollBack();
                             else
@@ -294,14 +363,14 @@ namespace MglBb.RevitSide
                                 try
                                 {
                                     doc.Regenerate();
-                                    double slabT = top - slabBot;
+                                    double slabT = bTopZ - bSlabBot;
                                     XYZ up = v.UpDirection;
                                     foreach (DimensionSegment sg in d.Segments)
                                     {
                                         double val = sg.Value ?? 0;
                                         XYZ tp = sg.TextPosition;
                                         double cur = tp.DotProduct(up), mid = sg.Origin.DotProduct(up);
-                                        if (Math.Abs(val - slabT) < Ft(1) && mid > slabBot) sg.TextPosition = tp + up * (mid + val / 2 + Ft(1.75 * sc) - cur);
+                                        if (Math.Abs(val - slabT) < Ft(1) && mid > bSlabBot) sg.TextPosition = tp + up * (mid + val / 2 + Ft(1.75 * sc) - cur);
                                         else if (val < Ft(3.5 * sc)) sg.TextPosition = tp + up * (mid - val / 2 - Ft(1.9 * sc) - cur);
                                     }
                                 }
@@ -350,7 +419,7 @@ namespace MglBb.RevitSide
                     Viewport vp = Viewport.Create(doc, sheet.Id, c.View.Id, pv.GetBoxCenter());
                     if (vp == null) continue;
                     if (empty != null && empty != ElementId.InvalidElementId) { try { vp.ChangeTypeId(empty); } catch { } }
-                    if (!c.AlongX) { try { vp.Rotation = ViewportRotation.Counterclockwise; } catch { } }
+                    if (c.Rot) { try { vp.Rotation = ViewportRotation.Counterclockwise; } catch { } }
                     doc.Regenerate();
                     double mid = (c.A0 + c.A1) / 2;
                     XYZ q = c.AlongX ? new XYZ(mid, c.At, top) : new XYZ(c.At, mid, top);

@@ -80,7 +80,7 @@ namespace MglBb.RevitSide
 
         /// <summary>Анхааруулгыг арилгаж, АЛДАА гарвал цонх гаргалгүй гүйлгээг буцаана (хэрэглэгчийн Revit-д «dimension references … invalid» цонх
         /// ажлыг зогсоож байсан — 2026-11-16).</summary>
-        sealed class RollBackOnError : IFailuresPreprocessor
+        internal sealed class RollBackOnError : IFailuresPreprocessor
         {
             [ThreadStatic] public static List<string> LastStore;
             public static List<string> Last { get { return LastStore ?? (LastStore = new List<string>()); } }
@@ -97,7 +97,7 @@ namespace MglBb.RevitSide
             }
         }
 
-        static void Quiet(Transaction t)
+        internal static void Quiet(Transaction t)
         {
             RollBackOnError.Last.Clear();
             FailureHandlingOptions fh = t.GetFailureHandlingOptions();
@@ -486,7 +486,7 @@ namespace MglBb.RevitSide
         /// Хучилтын огтлолын хавтгай дахь z муж (доод, дээд) <paramref name="u"/>-ийн ойролцоо — хавтгай дээрх босоо шугамыг биетэй огтолж.
         /// Тэр u-д хавтан байхгүй бол u0…u1 мужид хайна; огт байхгүй бол null.
         /// </summary>
-        static double[] SlabZ(Floor f, XYZ o, XYZ vd, XYZ rt, double u, double u0, double u1)
+        internal static double[] SlabZ(Floor f, XYZ o, XYZ vd, XYZ rt, double u, double u0, double u1)
         {
             BoundingBoxXYZ bb = f.get_BoundingBox(null);
             if (bb == null) return null;

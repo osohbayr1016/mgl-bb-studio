@@ -19,6 +19,8 @@ namespace MglBb.RevitSide
         public bool PlaceOnSheet = false;
         /// <summary>Нэрийн ард нэмэх (туршилтад — инженерийн зурагтай давхцахгүй).  Хоосон = стандартын нэр.</summary>
         public string NameSuffix = "";
+        /// <summary>Хучилт: all = хэв + доод + дээд үеийн төлөвлөгөө; form = зөвхөн ХЭВНИЙ БАЙГУУЛАЛТ (давхцуулсан огтлолтой), бүтэн түвшинд ч.</summary>
+        public string SlabParts = "all";
         /// <summary>Аль хэдийн ижил нэртэй харагдац байвал: skip | new (нэрийн ард (2)).</summary>
         public string Existing = "skip";
         /// <summary>Шинэ харагдацад бусад гишүүний арматурыг нуух (зөвхөн тэр харагдацыг засна).</summary>

@@ -659,6 +659,7 @@ namespace MglBb.Generate
                             {
                                 t.Start();
                                 FlowCommon.Swallow(t);
+                                BbSlabSections.Deferred = new List<KeyValuePair<string, Action>>();
                                 foreach (View p in r.Plans)
                                 {
                                     List<ViewSheet> sh;
@@ -669,7 +670,7 @@ namespace MglBb.Generate
                                     g.CreatedSheets.AddRange(sh);
                                     if (sh.Count > 0) g.First = sh[0];
                                     // Тэмдэгтэй хучилтын хэвний байгуулалт дээр давхцуулсан огтлолууд (C блок 7-5).
-                                    if (it.Slab != null && it.Slab.SlabMark.Length > 0 && sh.Count > 0 && roles.TryGetValue(p.Id.Value, out string prole) && prole == BbPlates.RoleSlabForm)
+                                    if (it.Slab != null && (it.Slab.SlabMark.Length > 0 || opt.SlabParts == "form") && sh.Count > 0 && roles.TryGetValue(p.Id.Value, out string prole) && prole == BbPlates.RoleSlabForm)
                                     {
                                         try { g.Secs += BbSlabSections.Build(doc, it.Slab, std, p, sh[0], notes); }
                                         catch (Exception ex) { notes.Add(it.Mark + ": хэвний огтлол — " + ex.Message); }
@@ -677,6 +678,26 @@ namespace MglBb.Generate
                                 }
                                 t.Commit();
                             }
+                            // Огтлолын хэмжээс / тасархай шугам: ажил бүр тусдаа гүйлгээнд, алдаа гарвал зөвхөн тэр нь чимээгүй буцна.
+                            List<KeyValuePair<string, Action>> later = BbSlabSections.Deferred;
+                            BbSlabSections.Deferred = null;
+                            foreach (var job in later ?? new List<KeyValuePair<string, Action>>())
+                                using (var tj = new Transaction(doc, "MGL ББ: " + job.Key))
+                                {
+                                    tj.Start();
+                                    BbFrameSectionFix.Quiet(tj);
+                                    try
+                                    {
+                                        job.Value();
+                                        if (tj.Commit() != TransactionStatus.Committed)
+                                            notes.Add(job.Key + ": Revit хүлээж аваагүй (" + string.Join(" | ", BbFrameSectionFix.RollBackOnError.Last.Take(1)) + ") — гараар тавина.");
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        if (tj.HasStarted() && !tj.HasEnded()) tj.RollBack();
+                                        notes.Add(job.Key + ": " + ex.Message.Split((char)10)[0]);
+                                    }
+                                }
                         }
                         else if (onSheet && r.Elevations.Count + r.Sections.Count > 0)
                         {

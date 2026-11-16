@@ -139,6 +139,7 @@ def bb_drawings_generate(
     schedules: bool = True,
     section_mode: str = "auto",
     existing: str = "skip",
+    slab_parts: str = "all",
     touch_others: bool = False,
     level: str | None = None,
 ) -> dict[str, Any]:
@@ -156,7 +157,7 @@ def bb_drawings_generate(
         "bb_drawings_generate",
         {
             "marks": _marks(marks), "levels": levels, "frames": frames, "sheets": sheets, "annotate": annotate,
-            "schedules": schedules, "section_mode": section_mode, "existing": existing, "touch_others": touch_others, "level": level,
+            "schedules": schedules, "section_mode": section_mode, "existing": existing, "slab_parts": slab_parts, "touch_others": touch_others, "level": level,
         },
         timeout=LONG,
     )

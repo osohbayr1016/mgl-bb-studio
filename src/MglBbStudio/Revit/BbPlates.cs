@@ -241,6 +241,46 @@ namespace MglBb.RevitSide
         }
 
         /// <summary>
+        /// Шинэ төлөвлөгөөг төслийн БАЙГАА хучилтын хэвний / рамын төлөвлөгөөтэй ижил чигт эргүүлнэ (crop-ыг босоо тэнхлэгээр): инженер тэдгээрийг
+        /// эргүүлсэн бол (RightDirection ≠ X) шинэ нь ч тэр чигээр.  <paramref name="skip"/> = энэ удаа үүсгэсэн төлөвлөгөөнүүд (жишиг биш).
+        /// </summary>
+        static void OrientLikeProject(Document doc, ViewPlan v, IList<View> skip)
+        {
+            try
+            {
+                var skipIds = new HashSet<long>((skip ?? new List<View>()).Select(x => x.Id.Value)) { v.Id.Value };
+                XYZ target = new FilteredElementCollector(doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>()
+                    .Where(x => !x.IsTemplate && !skipIds.Contains(x.Id.Value) && !BbAnnoStore.IsGenerated(x) && x.CropBoxActive &&
+                        ((x.Name ?? "").IndexOf("ХУЧИЛТЫН ХЭВНИЙ БАЙГУУЛАЛТ", StringComparison.Ordinal) >= 0 || (x.Name ?? "").IndexOf("ДАМНУРУУНЫ БАЙГУУЛАЛТ", StringComparison.Ordinal) >= 0))
+                    .Select(x => x.RightDirection).GroupBy(r => Math.Round(Math.Atan2(r.Y, r.X) * 180 / Math.PI)).OrderByDescending(g => g.Count()).Select(g => g.First()).FirstOrDefault();
+                if (target == null || target.DotProduct(v.RightDirection) > 0.9995) return;
+                double want = Math.Atan2(target.Y, target.X) - Math.Atan2(v.RightDirection.Y, v.RightDirection.X);
+                // Crop-ын элемент: crop харагдах / харагдахгүй үеийн харагдах элементийн зөрүү.
+                bool vis = v.CropBoxVisible;
+                v.CropBoxVisible = true; doc.Regenerate();
+                var shown = new HashSet<long>(new FilteredElementCollector(doc, v.Id).ToElementIds().Select(i => i.Value));
+                v.CropBoxVisible = false; doc.Regenerate();
+                var hidden = new HashSet<long>(new FilteredElementCollector(doc, v.Id).ToElementIds().Select(i => i.Value));
+                shown.ExceptWith(hidden);
+                v.CropBoxVisible = vis;
+                if (shown.Count != 1) return;
+                var cropId = new ElementId(shown.First());
+                BoundingBoxXYZ cb = v.CropBox;
+                XYZ c = cb.Transform.OfPoint((cb.Min + cb.Max) / 2);
+                Line axis = Line.CreateBound(new XYZ(c.X, c.Y, 0), new XYZ(c.X, c.Y, 10));
+                foreach (double ang in new[] { want, -want })
+                {
+                    ElementTransformUtils.RotateElement(doc, cropId, axis, ang);
+                    doc.Regenerate();
+                    if (target.DotProduct(v.RightDirection) > 0.999) return;
+                    ElementTransformUtils.RotateElement(doc, cropId, axis, -ang);
+                    doc.Regenerate();
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
         /// Энгийн каркасын хучилт уу (дээд арматур зөвхөн тулгуур дээр — олон богино олонлог) эсвэл рам-холбоост (дээд, доод тасралтгүй тор)?
         /// Арматурын Partition-оор («… ДЭЭД ҮЕ» / «… ДООД ҮЕ»): дээд үеийн олонлог доод үеийнхээс 1.5 дахин олон бол энгийн каркас.
         /// </summary>
@@ -291,10 +331,11 @@ namespace MglBb.RevitSide
             if (opt.Existing == "replace") { string dn = DeleteGenerated(doc, sl, ps); if (dn != null) res.Notes.Add(dn); }
             // Тэмдэгтэй ганц хучилт: хуудсанд багтах хамгийн том масштаб (1:50 … 1:200) — стандартын 1:120 нь бүтэн давхрын төлөвлөгөөнийх.
             int slabScale = ps.SlabScale;
-            sl.Frame = sl.Floors.Count == 1 && (ps.SlabFrameRulesAllSystems || IsFrameSlab(doc, sl.Floors[0]));
+            sl.Frame = ps.SlabFrameRulesAllSystems || (sl.Floors.Count == 1 && IsFrameSlab(doc, sl.Floors[0]));
+            bool formOnly = opt.SlabParts == "form";
             sl.TitleBlock = null;
             bool fixedScale = false;
-            if (sl.Frame && sl.SlabMark.Length > 0 && sl.X0 < sl.X1 && ps.FrameSlabScale > 0)
+            if (sl.Frame && (sl.SlabMark.Length > 0 || formOnly) && sl.X0 < sl.X1 && ps.FrameSlabScale > 0)
             {
                 // Энгийн каркас (хэрэглэгч 2026-11-15): масштаб 1:100 хэвээр, багтахгүй бол хуудсыг уртасгана (X10-19: E@C A2+A3).
                 double w = BbGeom.ToMm(sl.X1 - sl.X0) + 2 * ps.SlabCropMm, h = BbGeom.ToMm(sl.Y1 - sl.Y0) + 2 * ps.SlabCropMm;
@@ -334,7 +375,13 @@ namespace MglBb.RevitSide
                 new { Vft = ps.SlabTopViewType, Tpl = ps.SlabTopTemplate, Name = ps.SlabTopName, Role = RoleSlabTop },
             })
             {
-                string name = spec.Name.Replace("{level}", sl.LevelText) + (sl.Zone.Length > 0 ? " " + sl.Zone : "") + opt.NameSuffix;
+                if (formOnly && spec.Role != RoleSlabForm) continue;
+                // Төслийн байгаа хуудсууд «+4.50  ТҮВШНИЙ ХУЧИЛТЫН …» гэж нэмэх тэмдэгтэй бол эерэг түвшинд «+» (GATEWAY C).
+                string lvText = sl.LevelText;
+                if (!lvText.StartsWith("-", StringComparison.Ordinal) && !lvText.StartsWith("+", StringComparison.Ordinal) && lvText != "0.00" &&
+                    new FilteredElementCollector(doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>().Any(x => !x.IsTemplate && (x.Name ?? "").StartsWith("+", StringComparison.Ordinal) && x.Name.IndexOf("ТҮВШНИЙ ХУЧИЛТЫН", StringComparison.Ordinal) > 0))
+                    lvText = "+" + lvText;
+                string name = spec.Name.Replace("{level}", lvText) + (sl.Zone.Length > 0 ? " " + sl.Zone : "") + opt.NameSuffix;
                 if (Exists(doc, name) && opt.Existing != "new") { res.Notes.Add("«" + name + "» аль хэдийн байгаа — алгасав."); continue; }
                 ViewFamilyType vft = SlabVft(doc, spec.Vft);
                 if (vft == null) { res.Issues.Add(Issue(mark, BbSeverity.Error, "«Structural Plan» төрөл энэ төсөлд алга.", "Төрлийг template-ээс оруулах.", "slab-vft")); return res; }
@@ -352,10 +399,19 @@ namespace MglBb.RevitSide
                 {
                     try
                     {
-                        BoundingBoxXYZ cb = v.CropBox;
-                        cb.Min = new XYZ(sl.X0 - m, sl.Y0 - m, cb.Min.Z);
-                        cb.Max = new XYZ(sl.X1 + m, sl.Y1 + m, cb.Max.Z);
                         v.CropBoxActive = true;
+                        // Төслийн байгаа хучилтын төлөвлөгөөнүүд эргүүлсэн бол (GATEWAY C: CY тэнхлэг хэвтээ) шинэ төлөвлөгөөг ижил чигт.
+                        OrientLikeProject(doc, v, res.Plans);
+                        BoundingBoxXYZ cb = v.CropBox;
+                        Transform inv = cb.Transform.Inverse;
+                        double u0 = double.MaxValue, u1 = double.MinValue, w0 = double.MaxValue, w1 = double.MinValue;
+                        foreach (XYZ corner in new[] { new XYZ(sl.X0, sl.Y0, 0), new XYZ(sl.X1, sl.Y0, 0), new XYZ(sl.X0, sl.Y1, 0), new XYZ(sl.X1, sl.Y1, 0) })
+                        {
+                            XYZ q = inv.OfPoint(corner);
+                            u0 = Math.Min(u0, q.X); u1 = Math.Max(u1, q.X); w0 = Math.Min(w0, q.Y); w1 = Math.Max(w1, q.Y);
+                        }
+                        cb.Min = new XYZ(u0 - m, w0 - m, cb.Min.Z);
+                        cb.Max = new XYZ(u1 + m, w1 + m, cb.Max.Z);
                         v.CropBox = cb;
                     }
                     catch (Exception ex) { res.Notes.Add(mark + ": crop тавигдсангүй (" + ex.Message + ")"); }
@@ -363,6 +419,7 @@ namespace MglBb.RevitSide
                 res.Plans.Add(v);
                 roles[v.Id.Value] = spec.Role;
             }
+            if (formOnly) return res;
             if (sl.RebarCount == 0)
                 res.Issues.Add(Issue(mark, BbSeverity.Warning, mark + " түвшний хучилтад загварчилсан арматур алга — арматурчлалын төлөвлөгөө хоосон.", "Арматурыг загварчилсны дараа дахин ажиллуулах.", "slab-norebar"));
             res.Notes.Add(mark + ": хучилтын огтлолын байрлалыг (ЖИШЭЭ-1 «ОГТЛОЛ 1-1 …», 1:20) инженер сонгоно — автоматаар үүсгээгүй.");
