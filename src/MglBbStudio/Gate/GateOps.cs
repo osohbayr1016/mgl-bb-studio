@@ -2178,6 +2178,12 @@ namespace MglBb.Gate
                 case "sheetlayout":
                     sb.Append(GateRaft.SheetDump(doc, kv));
                     break;
+                case "frsec":
+                    sb.Append(GateRaft.FrameSections(doc, kv));
+                    break;
+                case "frfix":
+                    sb.Append(GateRaft.FrameFix(doc, kv));
+                    break;
                 case "bgsheets":
                     sb.Append(GateRaft.BgSheets(doc, kv));
                     break;

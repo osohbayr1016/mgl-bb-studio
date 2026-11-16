@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -57,6 +57,7 @@ namespace MglBb.Ai
                 case "bb_slab_rebar_generate": return SlabRebar(doc, a);
                 case "bb_raft_vertical_fill": return RaftVertical(doc, a);
                 case "bb_starter_sheets": return StarterSheets(doc, a);
+                case "bb_frame_sections_fix": return FrameSectionsFix(doc, a);
                 default: return BbAiHttp.Error("Үл мэдэгдэх хэрэгсэл «" + name + "».");
             }
         }
@@ -290,6 +291,23 @@ namespace MglBb.Ai
         }
 
         /// <summary>Тэмдэгтэй хучилтад доод / дээд үеийн тэгш тор (Ø, алхам).  Хучилт бүр тусдаа гүйлгээ.</summary>
+        /// <summary>Рамын байгуулалтын хуудсуудын жижиг огтлолуудыг загвар өөрчлөгдсөний дараа засна (дутуу хэмжээс, тасархай шугам, түвшний заалт).</summary>
+        private static string FrameSectionsFix(Document doc, Dictionary<string, object> a)
+        {
+            bool dry = Bool(a, "dry_run", false);
+            string prefix = Str(a, "sheet_prefix");
+            if (string.IsNullOrEmpty(prefix)) prefix = "3-";
+            BbFrameSectionFix.Result r = BbFrameSectionFix.Run(doc, prefix, dry);
+            string status = dry ? "dry" : r.Fixed > 0 ? "Committed" : "nothing to do";
+            return Ok(new Dictionary<string, object>
+            {
+                { "dry_run", dry }, { "transaction", status }, { "sections", r.Sections }, { "sections_changed", r.Fixed }, { "sections_left_for_engineer", r.Skipped },
+                { "dims_added", r.DimsAdded }, { "stale_dims_removed", r.DimsRemoved }, { "break_lines_moved", r.BreaksMoved }, { "spot_elevations_added", r.SpotsAdded },
+                { "details", r.Lines.Select(z => (object)z).ToList() },
+                { "undo", "Нэг алхам «MGL ББ: рамын огтлол засах» — Ctrl+Z-оор буцаана." },
+            });
+        }
+
         /// <summary>Баганын гаргалгаа (БГ-n)-ны дэлгээс, огтлол, түүврийг GATEWAY A блокийн загвараар хуудсанд байрлуулна.</summary>
         private static string StarterSheets(Document doc, Dictionary<string, object> a)
         {

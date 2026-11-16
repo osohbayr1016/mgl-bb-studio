@@ -67,6 +67,84 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>frsec:prefix=3-[;out=файл] — рамын байгуулалтын хуудсуудын огтлол бүр: crop, харагдах гишүүд (харагдацын u/z, мм), эзэмшдэг тэмдэглэгээ.</summary>
+        public static string FrameSections(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string prefix = kv.TryGetValue("prefix", out string px) ? px : "3-";
+            foreach (ViewSheet sh in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => x.SheetNumber.StartsWith(prefix, StringComparison.Ordinal)).OrderBy(x => x.SheetNumber, StringComparer.Ordinal))
+            {
+                sb.AppendLine("SHEET " + sh.SheetNumber + " | " + sh.Name);
+                foreach (ElementId id in sh.GetAllViewports())
+                {
+                    if (!(doc.GetElement(id) is Viewport vp) || !(doc.GetElement(vp.ViewId) is ViewSection v)) continue;
+                    XYZ o = v.Origin, rt = v.RightDirection, vd = v.ViewDirection;
+                    BoundingBoxXYZ cb = v.CropBox;
+                    XYZ c0 = cb.Transform.OfPoint(cb.Min), c1 = cb.Transform.OfPoint(cb.Max);
+                    double cu0 = Math.Min((c0 - o).DotProduct(rt), (c1 - o).DotProduct(rt)), cu1 = Math.Max((c0 - o).DotProduct(rt), (c1 - o).DotProduct(rt));
+                    Func<XYZ, string> P = q => "(" + F((q - o).DotProduct(rt) - cu0) + "," + F(q.Z - Math.Min(c0.Z, c1.Z)) + ")";
+                    sb.AppendLine(" SEC «" + v.Name + "» 1:" + v.Scale + " tpl «" + doc.GetElement(v.ViewTemplateId)?.Name + "» crop " + F(cu1 - cu0) + " x " + F(Math.Abs(c1.Z - c0.Z)) + " z " + F(Math.Min(c0.Z, c1.Z)) + ".." + F(Math.Max(c0.Z, c1.Z)) + " right (" + rt.X.ToString("0.##") + "," + rt.Y.ToString("0.##") + ") far " + F(cb.Max.Z - cb.Min.Z) + " no " + (vp.get_Parameter(BuiltInParameter.VIEWPORT_DETAIL_NUMBER)?.AsString() ?? ""));
+                    try
+                    {
+                        foreach (Element e in new FilteredElementCollector(doc, v.Id).WhereElementIsNotElementType().Where(x => x.Category != null))
+                        {
+                            long cat = e.Category.Id.Value;
+                            if (cat == (long)BuiltInCategory.OST_StructuralFraming || cat == (long)BuiltInCategory.OST_Floors || cat == (long)BuiltInCategory.OST_Walls || cat == (long)BuiltInCategory.OST_StructuralColumns)
+                            {
+                                BoundingBoxXYZ eb = e.get_BoundingBox(null);
+                                if (eb == null) continue;
+                                var us = new[] { eb.Min, eb.Max, new XYZ(eb.Min.X, eb.Max.Y, 0), new XYZ(eb.Max.X, eb.Min.Y, 0) }.Select(q => (q - o).DotProduct(rt) - cu0).ToList();
+                                var ds = new[] { eb.Min, eb.Max, new XYZ(eb.Min.X, eb.Max.Y, 0), new XYZ(eb.Max.X, eb.Min.Y, 0) }.Select(q => (q - o).DotProduct(vd)).ToList();
+                                sb.AppendLine("   EL " + e.Category.Name + " " + e.Id.Value + " «" + BbGeom.Mark(e) + "» «" + doc.GetElement(e.GetTypeId())?.Name + "» u " + F(us.Min()) + ".." + F(us.Max()) + " z " + F(eb.Min.Z - Math.Min(c0.Z, c1.Z)) + ".." + F(eb.Max.Z - Math.Min(c0.Z, c1.Z)) + " depth " + F(ds.Min()) + ".." + F(ds.Max()));
+                            }
+                            else if (e is Grid g && g.Curve is Line gl) sb.AppendLine("   GRID «" + g.Name + "» u " + F((gl.Origin - o).DotProduct(rt) - cu0) + " par " + Math.Abs(gl.Direction.DotProduct(vd)).ToString("0.##"));
+                            else if (e is Level lv) sb.AppendLine("   LEVEL «" + lv.Name + "» z " + F(lv.ProjectElevation - Math.Min(c0.Z, c1.Z)));
+                        }
+                    }
+                    catch (Exception ex) { sb.AppendLine("   ERR " + ex.Message); }
+                    foreach (Element e in new FilteredElementCollector(doc).OwnedByView(v.Id).WhereElementIsNotElementType())
+                    {
+                        if (e is SpotDimension sd)
+                        {
+                            string val = ""; try { val = sd.get_Parameter(BuiltInParameter.SPOT_ELEV_SINGLE_OR_UPPER_VALUE)?.AsValueString() ?? ""; } catch { }
+                            string rf = ""; try { rf = string.Join("/", sd.References.Cast<Reference>().Select(r => doc.GetElement(r.ElementId)?.Category?.Name + " " + r.ElementId.Value)); } catch { }
+                            XYZ so = null; try { so = sd.Origin; } catch { }
+                            sb.AppendLine("   SPOT «" + sd.Name + "» " + val + (so != null ? " at " + P(so) : "") + " ref " + rf);
+                        }
+                        else if (e is Dimension d)
+                        {
+                            Line dl = d.Curve as Line;
+                            string segs = "?", rf = "?";
+                            try { segs = d.NumberOfSegments == 0 ? F(d.Value ?? 0) + "@" + P(d.Origin) : string.Join(" ", d.Segments.Cast<DimensionSegment>().Select(x => F(x.Value ?? 0) + "@" + P(x.Origin))); } catch { }
+                            try { rf = string.Join("/", d.References.Cast<Reference>().Select(r => (doc.GetElement(r.ElementId)?.Category?.Name ?? "?") + " " + r.ElementId.Value)); } catch { }
+                            sb.AppendLine("   DIM «" + d.DimensionType?.Name + "» " + (dl == null ? "?" : Math.Abs(dl.Direction.Z) > 0.9 ? "V" : "H") + " " + segs + " refs " + rf);
+                        }
+                        else if (e is FamilyInstance fi)
+                        {
+                            XYZ lp = (fi.Location as LocationPoint)?.Point;
+                            sb.AppendLine("   FI «" + fi.Symbol.FamilyName + " : " + fi.Name + "» " + fi.Category?.Name + (lp != null ? " at " + P(lp) : "") + " bbox " + (fi.get_BoundingBox(v) is BoundingBoxXYZ fb ? P(fb.Min) + ".." + P(fb.Max) : "-"));
+                        }
+                        else if (e is TextNote tn) sb.AppendLine("   TEXT «" + tn.Text.Trim() + "» " + P(tn.Coord));
+                        else if (e is IndependentTag tg) sb.AppendLine("   TAG «" + tg.Name + "» " + tg.TagText);
+                        else if (e is CurveElement ce) sb.AppendLine("   LINE " + (ce.LineStyle?.Name ?? ""));
+                        else if (e.Category != null && !(e is View) && e.Category.Name != "Sun Path") sb.AppendLine("   OWN " + e.GetType().Name + " " + e.Category.Name + " «" + e.Name + "»");
+                    }
+                }
+            }
+            if (kv.TryGetValue("out", out string op)) System.IO.File.WriteAllText(op, sb.ToString(), new UTF8Encoding(false));
+            return sb.ToString();
+        }
+
+        /// <summary>frfix:prefix=3-[;dry=1] — рамын байгуулалтын жижиг огтлолуудын дутуу хэмжээс, тасархай шугамыг засна.</summary>
+        public static string FrameFix(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            BbFrameSectionFix.Result r = BbFrameSectionFix.Run(doc, kv.TryGetValue("prefix", out string px) ? px : "3-", kv.ContainsKey("dry"));
+            sb.AppendLine("sections " + r.Sections + " fixed " + r.Fixed + " skipped " + r.Skipped + " dims + " + r.DimsAdded + " − " + r.DimsRemoved + " breaks moved " + r.BreaksMoved + " spots " + r.SpotsAdded);
+            foreach (string s in r.Lines) sb.AppendLine("  " + s);
+            return sb.ToString();
+        }
+
         /// <summary>bgsheets:[dry=1] — баганын гаргалгааг (БГ-n) A блокийн загвараар хуудсанд байрлуулна.</summary>
         public static string BgSheets(Document doc, Dictionary<string, string> kv)
         {

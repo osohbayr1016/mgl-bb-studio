@@ -241,6 +241,20 @@ def bb_starter_sheets(dry_run: bool = False) -> dict[str, Any]:
 
 
 @mcp.tool()
+def bb_frame_sections_fix(sheet_prefix: str = "3-", dry_run: bool = False) -> dict[str, Any]:
+    """Repair the small beam sections (S1 ..., 1:50, «3.2 Рамын Огтлол») on the frame layout sheets after the model changed.
+
+    Per section with one cross-cut beam: adds only what is MISSING - beam width below (two halves around the grid when a
+    grid runs through the beam, plus the overall width), on the right the chain «slab thickness | beam drop» and the
+    overall depth; moves break-line symbols back to the slab's mid depth; removes dimensions that no longer belong to the
+    section (far outside the crop, or a lone slab-thickness left over from a broken chain); adds a spot elevation when the
+    slab top is off the level and none exists. Correct existing dimensions are not touched. Wide sections and sections
+    with several cut beams are only listed for the engineer. dry_run=True reports per section what would be done.
+    """
+    return _call("bb_frame_sections_fix", {"sheet_prefix": sheet_prefix, "dry_run": dry_run}, timeout=LONG)
+
+
+@mcp.tool()
 def bb_issues(open_only: bool = True, limit: int = 100) -> dict[str, Any]:
     """Rows of the project's «Асуудал – Шийдэл» Excel (what BB Studio could not do and its proposal)."""
     return _call("bb_issues", {"open_only": open_only, "limit": limit})
