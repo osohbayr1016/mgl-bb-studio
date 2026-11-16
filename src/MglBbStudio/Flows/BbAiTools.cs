@@ -312,13 +312,13 @@ namespace MglBb.Ai
             {
                 t.Start();
                 MglBb.Flows.FlowCommon.Swallow(t);
-                r = BbRaftVertGen.Fill(doc, plan, d, step, dry, o);
+                r = BbRaftVertGen.Fill(doc, plan, d, step, dry, o, Bool(a, "sync", true));
                 if (dry) t.RollBack(); else status = t.Commit().ToString();
             }
             return Ok(new Dictionary<string, object>
             {
                 { "view", plan.Name }, { "dry_run", dry }, { "transaction", status }, { "outlines", r.Loops }, { "open_outlines", r.OpenChains }, { "existing_vertical_bars", r.ExistingBars },
-                { "new_sets", r.Sets }, { "new_bars", r.Bars }, { "failed_sets", r.Failed }, { "bar_type", r.BarType }, { "partition", r.Partition },
+                { "removed_own_sets_outside", r.RemovedSets }, { "removed_own_bars", r.RemovedBars }, { "new_sets", r.Sets }, { "new_bars", r.Bars }, { "failed_sets", r.Failed }, { "bar_type", r.BarType }, { "partition", r.Partition },
                 { "skipped_near_existing", r.SkippedExisting }, { "skipped_under_columns_walls", r.SkippedSupport }, { "skipped_no_concrete", r.SkippedNoConcrete },
                 { "zones", r.Zones.Select(z => (object)z).ToList() }, { "notes", r.Notes.Concat(o.Notes).Distinct().Take(40).Select(z => (object)z).ToList() },
                 { "undo", "Нэг гүйлгээ «MGL ББ AI: суурийн босоо нэмэлт арматур» — Ctrl+Z-оор буцаана." },

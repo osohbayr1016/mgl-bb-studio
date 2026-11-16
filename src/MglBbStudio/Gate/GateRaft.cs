@@ -38,7 +38,7 @@ namespace MglBb.Gate
                 r = BbRaftVertGen.Fill(doc, plan, d, step, dry, o);
                 if (dry) t.RollBack(); else sb.AppendLine("commit " + t.Commit());
             }
-            sb.AppendLine("view «" + plan.Name + "» loops " + r.Loops + " open " + r.OpenChains + " existing bars " + r.ExistingBars + " → points " + r.Points + " sets " + r.Sets + " bars " + r.Bars + " failed " + r.Failed +
+            sb.AppendLine("view «" + plan.Name + "» loops " + r.Loops + " open " + r.OpenChains + " existing bars " + r.ExistingBars + " removed own " + r.RemovedSets + "/" + r.RemovedBars + " → points " + r.Points + " sets " + r.Sets + " bars " + r.Bars + " failed " + r.Failed +
                 " | skipped: existing " + r.SkippedExisting + " support " + r.SkippedSupport + " no concrete " + r.SkippedNoConcrete + " | type «" + r.BarType + "» part «" + r.Partition + "» · " + sw.ElapsedMilliseconds + " ms");
             foreach (string z in r.Zones) sb.AppendLine("  " + z);
             foreach (string z in r.Notes.Concat(o.Notes).Distinct().Take(20)) sb.AppendLine("  note " + z);

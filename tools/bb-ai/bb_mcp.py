@@ -214,16 +214,18 @@ def bb_slab_rebar_generate(
 
 
 @mcp.tool()
-def bb_raft_vertical_fill(sheet_number: str = "", view_name: str = "", d: int = 12, step: float = 200, dry_run: bool = False) -> dict[str, Any]:
+def bb_raft_vertical_fill(sheet_number: str = "", view_name: str = "", d: int = 12, step: float = 200, dry_run: bool = False, sync: bool = True) -> dict[str, Any]:
     """Complete the VERTICAL additional bars of a raft foundation («хавтан суурийн босоо нэмэлт арматур»).
 
     The plan (given by its sheet number, e.g. "2-15", or by view name) must contain closed outlines drawn by the engineer
     with detail lines. Every 'step' x 'step' grid point inside an outline that has no vertical bar yet gets one bar of
     diameter d: existing bars are never touched or doubled, column / wall footprints are skipped, bar length = the real
     concrete depth at that point minus 50 mm cover at each end, same bar type and Partition as the existing vertical bars.
+    sync (default): after the engineer edits an outline, run again - sets created earlier by THIS tool that now have a bar
+    outside the outlines are deleted and the newly enclosed area is filled; hand-placed bars are never deleted.
     dry_run=True only counts. One transaction, so the engineer can undo it with Ctrl+Z.
     """
-    return _call("bb_raft_vertical_fill", {"sheet_number": sheet_number, "view_name": view_name, "d": d, "step": step, "dry_run": dry_run}, timeout=LONG)
+    return _call("bb_raft_vertical_fill", {"sheet_number": sheet_number, "view_name": view_name, "d": d, "step": step, "dry_run": dry_run, "sync": sync}, timeout=LONG)
 
 
 @mcp.tool()

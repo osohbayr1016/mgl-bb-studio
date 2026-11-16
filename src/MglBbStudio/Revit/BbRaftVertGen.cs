@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Autodesk.Revit.DB;
@@ -25,7 +25,7 @@ namespace MglBb.RevitSide
 
         public sealed class Result
         {
-            public int Loops, OpenChains, Points, SkippedExisting, SkippedSupport, SkippedNoConcrete, Sets, Bars, Failed, ExistingBars;
+            public int RemovedSets, RemovedBars, Loops, OpenChains, Points, SkippedExisting, SkippedSupport, SkippedNoConcrete, Sets, Bars, Failed, ExistingBars;
             public string BarType = "", Partition = "";
             public readonly List<string> Notes = new List<string>();
             public readonly List<string> Zones = new List<string>();
@@ -33,7 +33,7 @@ namespace MglBb.RevitSide
 
         sealed class Pt { public double X, Y, Z0, Z1; public long Host; }
 
-        public static Result Fill(Document doc, View plan, int d, double stepMm, bool dry, BbBeamRebarGen.Outcome o)
+        public static Result Fill(Document doc, View plan, int d, double stepMm, bool dry, BbBeamRebarGen.Outcome o, bool sync = true)
         {
             var res = new Result();
             double step = Ft(stepMm), snap = Ft(30);
@@ -53,10 +53,32 @@ namespace MglBb.RevitSide
             var hostCount = new Dictionary<long, int>();
             var typeCount = new Dictionary<string, int>();
             var partCount = new Dictionary<string, int>();
+            // Хүрээг зассаны дараа дахин ажиллуулахад (sync): ЭНЭ хэрэгслийн өмнө үүсгэсэн олонлогийн аль нэг ширхэг одоо хүрээнээс гадуур бол тэр
+            // олонлогийг устгана (доторх цэгүүд нь доор дахин үүснэ).  Инженерийн гараар тавьсан ширхгийг хэзээ ч хөндөхгүй.
+            var drop = new HashSet<long>();
+            if (sync)
+                foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
+                {
+                    try
+                    {
+                        if (r.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() != Tag) continue;
+                        int n = r.NumberOfBarPositions;
+                        for (int i = 0; i < n; i++)
+                        {
+                            if (!r.DoesBarExistAtPosition(i)) continue;
+                            Line ln = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, i).OfType<Line>().FirstOrDefault();
+                            if (ln == null) continue;
+                            XYZ p = ln.GetEndPoint(0);
+                            if (!loops.Any(l => Inside(l, p.X, p.Y, Ft(10)))) { drop.Add(r.Id.Value); res.RemovedSets++; res.RemovedBars += r.Quantity; break; }
+                        }
+                    }
+                    catch { }
+                }
             foreach (Rebar r in new FilteredElementCollector(doc, plan.Id).OfClass(typeof(Rebar)).Cast<Rebar>())
             {
                 try
                 {
+                    if (drop.Contains(r.Id.Value)) continue;
                     int n = r.NumberOfBarPositions;
                     bool vertical = false;
                     for (int i = 0; i < n; i++)
@@ -187,7 +209,10 @@ namespace MglBb.RevitSide
             // ── 5. Эгнээ → олонлог: X дагуу эсвэл Y дагуу, аль цөөн олонлог гарахаар.
             List<List<Pt>> rows = new[] { true, false }.Select(alongX => Rows(pts, alongX, step)).OrderBy(r => r.Count).First();
             res.Sets = rows.Count; res.Bars = pts.Count;
-            if (dry || pts.Count == 0) return res;
+            if (dry) return res;
+            foreach (long id in drop) { try { doc.Delete(new ElementId(id)); } catch (Exception ex) { res.Notes.Add("Устгаж чадсангүй " + id + ": " + ex.Message.Split((char)10)[0]); } }
+            if (drop.Count > 0) doc.Regenerate();
+            if (pts.Count == 0) return res;
 
             var bld = new BbRebarBuilder(doc, o, res.Partition, Tag);
             RebarBarType btype = bld.BarType(d, "main", typeName != null ? new Dictionary<string, string> { { "main:" + d, typeName } } : null);
