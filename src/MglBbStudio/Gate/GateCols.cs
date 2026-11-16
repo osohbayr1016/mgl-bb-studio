@@ -1,0 +1,163 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
+using MglBb.Core;
+using MglBb.BeamRebar;
+using MglBb.RevitSide;
+
+namespace MglBb.Gate
+{
+    /// <summary>
+    /// Gate: баганын арматурыг ИНЖЕНЕРИЙН ДААЛГАВРААР (нийт ширхэг × Ø, босоо мөр бүрд, давхраар) үүсгэнэ — хэрэглэгч 2026-11-16: «261116 GATE C BLOCK
+    /// COLUMN REBAR» PDF (рам бүрийн баганад өнгөөр заасан «28Ø28» г.м.).  Нэг тэмдэг (Б-1) өөр өөр арматуртай хэд хэдэн босоо мөртэй байж болох тул
+    /// дэвтрийн «тэмдэг → давхар» мөрийг босоо мөр бүрийн өмнө тухайн мөрийн утгаар сольж (дискэнд хадгалахгүй) ердийн үүсгэгчийг дуудна.
+    /// </summary>
+    internal static class GateCols
+    {
+        private static string F(double ft) { return (ft * 304.8).ToString("0", CultureInfo.InvariantCulture); }
+
+        /// <summary>Нийт ширхэг → тал бүрийн тор (nb × nh): 2(nb + nh) − 4 = n; дөрвөлжинд тэнцүү, тэгш өнцөгтөд талын уртад пропорциональ.</summary>
+        public static bool Grid(int n, double b, double h, out int nb, out int nh)
+        {
+            nb = nh = 0;
+            if (n < 4 || (n % 2) != 0) return false;
+            int sum = (n + 4) / 2;
+            double best = double.MaxValue;
+            for (int x = 2; x <= sum - 2; x++)
+            {
+                int y = sum - x;
+                if (x > 12 || y > 12) continue;
+                double sx = b / (x - 1), sy = h / (y - 1), sc = Math.Abs(sx - sy);
+                if (sc < best - 1e-6) { best = sc; nb = x; nh = y; }
+            }
+            return nb >= 2 && nh >= 2;
+        }
+
+        private sealed class Spec { public string Stack; public string Level; public int N, D; }
+
+        private static Dictionary<long, Spec> Read(string file)
+        {
+            var res = new Dictionary<long, Spec>();
+            foreach (string line in File.ReadAllLines(file, Encoding.UTF8))
+            {
+                string[] p = line.Split((char)9);
+                if (p.Length < 5 || !long.TryParse(p[0], out long id)) continue;
+                res[id] = new Spec { Stack = p[1], Level = p[2], N = int.Parse(p[3]), D = int.Parse(p[4]) };
+            }
+            return res;
+        }
+
+        /// <summary>colgen:file=spec.tsv[;dry=1][;only=босоо мөрийн түлхүүр][;style=colStyle.json][;max=N] — spec: id TAB stack TAB level TAB n TAB d.</summary>
+        public static string ColGen(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            if (!kv.TryGetValue("file", out string file) || !File.Exists(file)) return "file?";
+            bool dry = kv.ContainsKey("dry");
+            string only = kv.TryGetValue("only", out string on) ? on : "";
+            int max = kv.TryGetValue("max", out string mx) ? int.Parse(mx) : int.MaxValue;
+            Dictionary<long, Spec> spec = Read(file);
+            List<BbColumnGenItem> items = BbColumnRebarGen.Collect(doc, BbColumnRebarGen.AllColumns(doc).Where(c => spec.ContainsKey(c.Id.Value)));
+            BbRebarBook book = TaskDrawFlow.PrepareBook(doc, new List<BbBeamGenItem>(), items.Where(x => x.Skip == null).ToList(), out string path);
+            if (kv.TryGetValue("style", out string sf) && File.Exists(sf))
+            {
+                book.ColStyle = BbColumnStyle.FromJson(BbJson.Parse(File.ReadAllText(sf)));
+                book.LearnStyle = true;
+            }
+            if (kv.TryGetValue("conc", out string cc)) book.Concrete = cc;
+            sb.AppendLine("book " + path + " company " + book.Company + " concrete " + book.Concrete + " colStyle " + (book.ColStyle == null || book.ColStyle.Empty ? "—" : book.ColStyle.Describe()));
+            var notes = new List<string>();
+            int made = 0, failed = 0, kept = 0, done = 0;
+            foreach (var st in items.Where(x => spec.ContainsKey(x.Column.Id.Value)).GroupBy(x => spec[x.Column.Id.Value].Stack).OrderBy(g => g.Key, StringComparer.Ordinal))
+            {
+                if (only.Length > 0 && st.Key != only) continue;
+                // Энэ босоо мөрийн «давхар → тор» хүснэгтийг тэмдгийн мөрүүдэд тавина (хөрш давхрын preset ч эндээс уншина).
+                var rows = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+                foreach (BbColumnGenItem it in st)
+                {
+                    Spec s = spec[it.Column.Id.Value];
+                    if (!Grid(s.N, it.Input.B, it.Input.H, out int nb, out int nh)) { sb.AppendLine("  ! " + st.Key + " " + it.Level + ": " + s.N + " ширхэг тор болсонгүй"); continue; }
+                    if (!rows.TryGetValue(it.Mark, out Dictionary<string, string> lv)) rows[it.Mark] = lv = new Dictionary<string, string>(StringComparer.Ordinal);
+                    lv[it.Level] = nb + "×" + nh + "Ø" + s.D;
+                }
+                foreach (var r in rows)
+                {
+                    BbColumnRow row = book.Col(r.Key);
+                    row.Bars = "";
+                    row.Enabled = true;
+                    row.ByLevel.Clear();
+                    foreach (var l in r.Value) row.ByLevel[l.Key] = l.Value;
+                }
+                sb.AppendLine("STACK " + st.Key + " marks " + string.Join(",", rows.Keys) + " elements " + st.Count());
+                foreach (BbColumnGenItem it in st.OrderBy(x => x.Z0))
+                {
+                    Spec s = spec[it.Column.Id.Value];
+                    string tag = it.Mark + " " + st.Key + " " + it.Level;
+                    if (it.Skip != null) { sb.AppendLine("  skip " + tag + ": " + it.Skip); continue; }
+                    if (it.Foreign > 0 && !book.ReplaceForeign) { sb.AppendLine("  skip " + tag + ": гараар тавьсан арматуртай (" + it.Foreign + ")"); continue; }
+                    var errs = new List<string>();
+                    BbColumnPreset p = BbColumnRebarGen.PresetFor(book, it, errs);
+                    BbColumnRebar plan = BbColumnRebarPlan.Plan(it.Input, p);
+                    int total = 2 * (plan.Nb + plan.Nh) - 4;
+                    string line = "  " + it.Level + " " + it.Size + " → " + plan.Nb + "×" + plan.Nh + "Ø" + plan.D + " (=" + total + (total != s.N || plan.D != s.D ? " ≠ даалгавар " + s.N + "Ø" + s.D : "") + ") хомут Ø" + plan.TieD
+                        + " below " + it.Input.Below + (errs.Count > 0 ? " ERR " + string.Join("; ", errs) : "") + (plan.Warnings.Count > 0 ? " ⚠ " + string.Join("; ", plan.Warnings.Take(3)) : "");
+                    if (dry) { sb.AppendLine(line); continue; }
+                    if (done >= max) { sb.AppendLine("  (max хүрсэн)"); break; }
+                    BbColumnGenItem x = it;
+                    string res = TaskDrawFlow.Step(doc, "MGL ББ: баганын арматур " + tag, tag, d => BbColumnRebarGen.Generate(d, x, p, book.ReplaceForeign), ref made, ref failed, ref kept, notes);
+                    done++;
+                    sb.AppendLine(line + "  " + res);
+                }
+            }
+            sb.AppendLine("created " + made + " kept " + kept + " failed " + failed + " elements " + done);
+            foreach (string n in notes.Distinct().Take(60)) sb.AppendLine("NOTE " + n);
+            return sb.ToString();
+        }
+
+        /// <summary>colstyle:out=файл — загварын (гараар арматурласан) баганаас сурсан хэв маяг (BbRebarLearn.FromColumns) — JSON.</summary>
+        public static string ColStyle(Document doc, Dictionary<string, string> kv)
+        {
+            List<BbColumnGenItem> items = BbColumnRebarGen.Collect(doc, BbColumnRebarGen.AllColumns(doc));
+            BbColumnStyle st = BbRebarLearn.FromColumns(doc, items);
+            var sb = new StringBuilder();
+            sb.AppendLine("columns " + items.Count + " with foreign rebar " + items.Count(x => x.Foreign > 0) + " own " + items.Count(x => x.Own > 0));
+            sb.AppendLine(st.Empty ? "style: empty" : "style: " + st.Describe());
+            // Жишээ: тэмдэг, давхар, хэмжээ, ажлын арматурын ширхэг × Ø (харьцуулахад).
+            foreach (BbColumnGenItem it in items.Where(x => x.Foreign > 0).OrderBy(x => x.Mark, StringComparer.Ordinal).ThenBy(x => x.Z0).Take(int.TryParse(kv.TryGetValue("n", out string nn) ? nn : "60", out int k) ? k : 60))
+            {
+                var byD = new Dictionary<string, int>();
+                foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, it.Column))
+                {
+                    var bt = doc.GetElement(r.GetTypeId()) as RebarBarType;
+                    string key = (r.get_Parameter(BuiltInParameter.REBAR_ELEM_HOOK_STYLE)?.AsValueString() ?? "") + " Ø" + Math.Round((bt?.BarModelDiameter ?? 0) * 304.8);
+                    byD[key] = (byD.TryGetValue(key, out int q) ? q : 0) + r.Quantity;
+                }
+                sb.AppendLine("  " + it.Mark + " " + it.Level + " " + it.Size + ": " + string.Join(", ", byD.OrderBy(x => x.Key).Select(x => x.Key + "×" + x.Value)));
+            }
+            if (kv.TryGetValue("out", out string o) && !st.Empty) { File.WriteAllText(o, BbJson.Write(st.ToJson()), new UTF8Encoding(false)); sb.AppendLine("written " + o); }
+            return sb.ToString();
+        }
+
+        /// <summary>bgdump: — баганын гаргалгааны арматур (Partition-д «ГАРГАЛГАА»): Partition, Ø, ширхэг, төв XY, z муж (юу ч өөрчлөхгүй).</summary>
+        public static string BgDump(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
+            {
+                string part = r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "";
+                if (part.IndexOf("ГАРГАЛГАА", StringComparison.Ordinal) < 0) continue;
+                BoundingBoxXYZ bb = r.get_BoundingBox(null);
+                if (bb == null) continue;
+                var bt = doc.GetElement(r.GetTypeId()) as RebarBarType;
+                sb.AppendLine("S\\t" + part + "\\t" + Math.Round((bt?.BarModelDiameter ?? 0) * 304.8) + "\\t" + r.Quantity + "\\t" + F((bb.Min.X + bb.Max.X) / 2) + "\\t" + F((bb.Min.Y + bb.Max.Y) / 2) + "\\t" + F(bb.Min.Z) + "\\t" + F(bb.Max.Z)
+                    + "\\t" + F(bb.Max.X - bb.Min.X) + "\\t" + F(bb.Max.Y - bb.Min.Y) + "\\t" + (doc.GetElement(r.GetShapeId())?.Name ?? ""));
+            }
+            if (kv.TryGetValue("out", out string o)) { File.WriteAllText(o, sb.ToString().Replace("\\t", ((char)9).ToString()), new UTF8Encoding(false)); return "written " + o; }
+            return sb.ToString().Replace("\\t", ((char)9).ToString());
+        }
+    }
+}

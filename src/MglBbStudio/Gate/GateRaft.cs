@@ -316,7 +316,7 @@ namespace MglBb.Gate
                     string[] p = line.Split((char)9);
                     if (p.Length < 2 || !long.TryParse(p[0], out long id)) continue;
                     Element e = doc.GetElement(new ElementId(id));
-                    if (e == null || e.Category == null || e.Category.Id.Value != (long)BuiltInCategory.OST_StructuralFraming) { missing++; continue; }
+                    if (e == null || e.Category == null || (e.Category.Id.Value != (long)BuiltInCategory.OST_StructuralFraming && e.Category.Id.Value != (long)BuiltInCategory.OST_StructuralColumns)) { missing++; continue; }
                     if (BbGeom.Mark(e) == p[1].Trim()) { same++; continue; }
                     if (doc.IsWorkshared && WorksharingUtils.GetCheckoutStatus(doc, e.Id) == CheckoutStatus.OwnedByOtherUser) { others++; continue; }
                     Parameter q = e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK);
@@ -420,6 +420,34 @@ namespace MglBb.Gate
             }
             BbBeamTags.RotateByApi = kv.ContainsKey("rot");
             return BbBeamTags.Report(BbBeamTags.Run(doc, kv.ContainsKey("dry"), kv.ContainsKey("clear"), kv.TryGetValue("only", out string on) ? on : ""));
+        }
+
+        /// <summary>coldump:out=файл — багана бүр: id, Mark, суурь түвшин, төрөл, төв XY, zmin, zmax, арматурын тоо, Partition-ууд (юу ч өөрчлөхгүй).</summary>
+        public static string ColDump(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            foreach (Grid g in new FilteredElementCollector(doc).OfClass(typeof(Grid)).Cast<Grid>())
+                if (g.Curve is Line gl) sb.AppendLine("G\t" + g.Name + "\t" + F(gl.GetEndPoint(0).X) + "\t" + F(gl.GetEndPoint(0).Y) + "\t" + F(gl.GetEndPoint(1).X) + "\t" + F(gl.GetEndPoint(1).Y));
+            foreach (Level l in new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().OrderBy(x => x.Elevation)) sb.AppendLine("L\t" + l.Name + "\t" + F(l.Elevation));
+            foreach (FamilyInstance c in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralColumns).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>())
+            {
+                BoundingBoxXYZ bb = c.get_BoundingBox(null);
+                if (bb == null) continue;
+                XYZ p = c.Location is LocationPoint lp ? lp.Point : (bb.Min + bb.Max) / 2;
+                Level lv = doc.GetElement(c.get_Parameter(BuiltInParameter.FAMILY_BASE_LEVEL_PARAM)?.AsElementId() ?? ElementId.InvalidElementId) as Level;
+                var parts = new HashSet<string>(); int nr = 0;
+                try
+                {
+                    if (RebarHostData.IsValidHost(c))
+                        foreach (Rebar r in RebarHostData.GetRebarHostData(c).GetRebarsInHost()) { nr++; parts.Add(r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? ""); }
+                }
+                catch { }
+                double rot = c.Location is LocationPoint lp2 ? lp2.Rotation * 180 / Math.PI : 0;
+                sb.AppendLine("C\t" + c.Id.Value + "\t" + BbGeom.Mark(c) + "\t" + (lv?.Name ?? "?") + "\t" + (doc.GetElement(c.GetTypeId())?.Name ?? "") + "\t" + F(p.X) + "\t" + F(p.Y) + "\t" + F(bb.Min.Z) + "\t" + F(bb.Max.Z)
+                    + "\t" + nr + "\t" + string.Join("|", parts) + "\t" + rot.ToString("0.#", CultureInfo.InvariantCulture) + "\t" + c.Symbol.FamilyName);
+            }
+            if (kv.TryGetValue("out", out string o)) { System.IO.File.WriteAllText(o, sb.ToString(), new UTF8Encoding(false)); return "written " + o; }
+            return sb.ToString();
         }
 
         /// <summary>bgparams:[like=сөрөг] — БГ-ийн түүврийн талбарууд ба БГ бүрийн (Partition-оор) арматурын параметрийн утгууд (юу ч өөрчлөхгүй).</summary>

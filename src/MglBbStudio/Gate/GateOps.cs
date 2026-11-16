@@ -2205,6 +2205,18 @@ namespace MglBb.Gate
                 case "beamtags":
                     sb.Append(GateRaft.BeamTags(doc, kv));
                     break;
+                case "coldump":
+                    sb.Append(GateRaft.ColDump(doc, kv));
+                    break;
+                case "colgen":
+                    sb.Append(GateCols.ColGen(doc, kv));
+                    break;
+                case "colstyle":
+                    sb.Append(GateCols.ColStyle(doc, kv));
+                    break;
+                case "bgdump":
+                    sb.Append(GateCols.BgDump(doc, kv));
+                    break;
                 case "bgparams":
                     sb.Append(GateRaft.BgParams(doc, kv));
                     break;
