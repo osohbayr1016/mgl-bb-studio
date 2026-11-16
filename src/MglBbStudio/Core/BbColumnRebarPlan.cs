@@ -38,6 +38,12 @@ namespace MglBb.Core
         /// хуваагдал болгохоор тооцно (хэрэглэгч 2026-11-16: «ажлын арматурыг хорогдолгүй үүсгээрэй … 4.2 м бол 4 м»).
         /// </summary>
         public double[] SpliceStart, SpliceEnd;
+        /// <summary>
+        /// Суурийн ГАРГАЛГАА (байгаа арматур): ширхэг бүрийн босоо хэсгийн (x, y) — баганын локалд, огтлолын min булангаас, мм — ба оройн өндөр
+        /// баганын ёроолоос.  Суурь дээрх баганын саваа гаргалгааны оройгоос эхэлнэ; байрлал <see cref="BbColumnRebarPlan.StarterSnap"/>-аас их
+        /// зөрвөл саваа гаргалгааны тэнхлэгт шилжинэ (хэрэглэгч 2026-11-16: «гаргалгаагаа дагана»).
+        /// </summary>
+        public List<double[]> Starters;
         /// <summary>Хуучин нэр: доор багана байхгүй.</summary>
         public bool OnFoundation { get { return Below == BbBelow.Foundation; } set { if (value) Below = BbBelow.Foundation; else if (Below == BbBelow.Foundation) Below = BbBelow.Same; } }
     }
@@ -173,12 +179,13 @@ namespace MglBb.Core
         /// heights[i] = i-р элементийн өндөр (шалнаас шал), def[i] = i-р давхрын залгаасын анхдагч өндөр (бүлэг 0; бүлэг 1 = 2×), fixedStart[i] =
         /// энэ давхрын эхлэл засагдахгүй (суурь, огтлол өөрчлөгдсөн г.м.).  Буцаах: start[i][g], end[i][g] (end = дээд давхрын шалнаас).
         /// </summary>
-        public static void Chain(double[] heights, double[] def, out double[][] start, out double[][] end, out int changed)
+        public static void Chain(double[] heights, double[] def, out double[][] start, out double[][] end, out int changed, double[] start0 = null)
         {
             int n = heights.Length;
             start = new double[n][]; end = new double[n][];
             changed = 0;
             for (int i = 0; i < n; i++) { start[i] = new[] { def[i], 2 * def[i] }; end[i] = i + 1 < n ? new[] { def[i + 1], 2 * def[i + 1] } : new[] { def[i], 2 * def[i] }; }
+            if (start0 != null && n > 0) start[0] = new[] { start0[0], start0[1] };
             for (int i = 0; i + 1 < n; i++)
             {
                 for (int g = 0; g < 2; g++)
@@ -244,6 +251,9 @@ namespace MglBb.Core
     /// </summary>
     public static class BbColumnRebarPlan
     {
+        /// <summary>Гаргалгаа ба цагирагийн цэгийн зөрүү: <see cref="StarterSnap"/> хүртэл савааг шилжүүлэхгүй (зөвхөн эхлэлийн өндөр); <see cref="StarterReach"/> хүртэл шилжүүлнэ.</summary>
+        public const double StarterSnap = 30, StarterReach = 230;
+
         static double ZS(BbColumnInput c, double zFloor, int g) { return c.SpliceStart != null && g < c.SpliceStart.Length && c.SpliceStart[g] > 0 ? c.SpliceStart[g] : zFloor * (g + 1); }
         static double ZE(BbColumnInput c, double zUp, int g) { return c.SpliceEnd != null && g < c.SpliceEnd.Length && c.SpliceEnd[g] > 0 ? c.SpliceEnd[g] : zUp * (g + 1); }
 
@@ -315,6 +325,37 @@ namespace MglBb.Core
 
             // Периметрийн дарааллаар (бүлэг ээлжлэх): доод тал зүүнээс баруун, баруун тал дээш, дээд тал баруунаас зүүн, зүүн тал доош.
             List<double[]> ring = Ring(nb, nh, x0, x1, y0, y1);
+            List<double[]> ring0 = ring.Select(q => new[] { q[0], q[1] }).ToList();
+            // Гаргалгааг дагах: цагираган дахь цэг бүрд хамгийн ойр (≤ StarterReach) ашиглагдаагүй гаргалгаа.
+            double[] starterZ = new double[ring.Count];
+            bool starterNote = false;
+            if (c.Below == BbBelow.Foundation && c.Starters != null && c.Starters.Count > 0)
+            {
+                var used = new bool[c.Starters.Count];
+                int hit = 0, moved = 0;
+                double maxOff0 = 0;
+                var pairs = new List<double[]>();
+                for (int k = 0; k < ring.Count; k++)
+                    for (int j = 0; j < c.Starters.Count; j++)
+                    {
+                        double d = Math.Sqrt(Math.Pow(ring[k][0] - c.Starters[j][0], 2) + Math.Pow(ring[k][1] - c.Starters[j][1], 2));
+                        if (d <= StarterReach) pairs.Add(new[] { d, k, j });
+                    }
+                foreach (double[] pr in pairs.OrderBy(q => q[0]))
+                {
+                    int k = (int)pr[1], j = (int)pr[2];
+                    if (starterZ[k] > 0 || used[j]) continue;
+                    used[j] = true;
+                    starterZ[k] = c.Starters[j][2];
+                    hit++;
+                    maxOff0 = Math.Max(maxOff0, pr[0]);
+                    if (pr[0] > StarterSnap) { ring[k] = new[] { c.Starters[j][0], c.Starters[j][1] }; moved++; }
+                }
+                int spare = used.Count(u => !u);
+                r.Warnings.Add("Гаргалгаа: " + hit + " / " + ring.Count + " саваа гаргалгааны оройгоос (байгаа " + c.Starters.Count + "), хамгийн их зөрүү " + Math.Round(maxOff0) + " мм, шилжүүлсэн " + moved
+                    + (hit < ring.Count ? " — " + (ring.Count - hit) + " саваанд гаргалгаа АЛГА (сууринд нэмэх шаардлагатай)" : "") + (spare > 0 ? "; ашиглагдаагүй гаргалгаа " + spare : "") + ".");
+                starterNote = true;
+            }
             r.Nb = nb; r.Nh = nh; r.Cc = cc;
             double area = ring.Count * BbRebarCode.Area(p.D), ratio = area / (c.B * c.H);
             if (ratio < BbRebarCode.GoldenMinColumnRatio - 1e-9 && !p.EnforceCode) r.Warnings.Add("μ = " + (ratio * 100).ToString("0.00") + " % < " + (BbRebarCode.GoldenMinColumnRatio * 100).ToString("0.#") + " % (алтан дүрэм).");
@@ -370,7 +411,7 @@ namespace MglBb.Core
                 var bar = new BbColumnBar
                 {
                     X = x, Y = y, Group = g, Path = new List<double[]>(),
-                    Corner = (Math.Abs(x - x0) < 1e-6 || Math.Abs(x - x1) < 1e-6) && (Math.Abs(y - y0) < 1e-6 || Math.Abs(y - y1) < 1e-6),
+                    Corner = (Math.Abs(ring0[k][0] - x0) < 1e-6 || Math.Abs(ring0[k][0] - x1) < 1e-6) && (Math.Abs(ring0[k][1] - y0) < 1e-6 || Math.Abs(ring0[k][1] - y1) < 1e-6),
                 };
                 // Доод төгсгөл.
                 double zs = c.Below == BbBelow.Different ? -embed : c.Below == BbBelow.Cranked || !p.Couplers ? 0 : ZS(c, zFloor, g);
@@ -379,6 +420,7 @@ namespace MglBb.Core
                     zs = fromBelow[k] ? ZS(c, zFloor, g) : -embed;
                     if (!fromBelow[k]) unmatchedDown++;
                 }
+                if (starterZ[k] > 0) zs = starterZ[k];
                 bar.Path.Add(new[] { x, y, zs });
                 // Дээд төгсгөл.
                 double ux = x, uy = y;
@@ -442,7 +484,7 @@ namespace MglBb.Core
             else if (anyStop && c.ContinuesAbove) r.Warnings.Add("Дээд давхрын огтлол өөр — дээд баганы шинэ арматур энэ баганад доош суулгана (dowel).");
             if (fromBelow != null && unmatchedDown > 0) r.Warnings.Add("Доод давхрын тор өөр — " + unmatchedDown + " шинэ саваа доош " + Math.Round(embed) + " мм суулгана.");
             if (up == null && anyCrank && p.CrankLen < 6 * p.CrankMax) r.Warnings.Add("Тахирын налуу 1:6-аас эгц.");
-            if (c.Below == BbBelow.Foundation) r.Warnings.Add("Суурь дээр — сууриас гарц арматур тавигдсан байх ёстой (энэ хэрэгсэл суурийг арматурлахгүй).");
+            if (c.Below == BbBelow.Foundation && !starterNote) r.Warnings.Add("Суурь дээр — сууриас гарц арматур тавигдсан байх ёстой (энэ хэрэгсэл суурийг арматурлахгүй).");
 
             // Хомутын алхам.
             r.S = p.S > 0 ? p.S : BbRebarCode.FloorTo(Math.Min(15 * p.D, 500), p.SpacingStep);

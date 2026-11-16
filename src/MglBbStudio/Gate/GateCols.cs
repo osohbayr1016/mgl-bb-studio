@@ -45,6 +45,43 @@ namespace MglBb.Gate
             return l;
         }
 
+        /// <summary>Баганын гаргалгааны саваа бүр: босоо хэсгийн XY (фут, дэлхийн), оройн Z (Partition-д «БАГАНЫН ГАРГАЛГАА», Ø ≥ 16).</summary>
+        private static List<object[]> StarterBars(Document doc)
+        {
+            var res = new List<object[]>();
+            foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
+            {
+                string part = r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "";
+                if (part.IndexOf("БАГАНЫН ГАРГАЛГАА", StringComparison.Ordinal) < 0) continue;
+                var bt = doc.GetElement(r.GetTypeId()) as RebarBarType;
+                if (bt == null || bt.BarModelDiameter * 304.8 < 15.5) continue;
+                try
+                {
+                    Line best = null;
+                    foreach (Curve c in r.GetCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, 0))
+                        if (c is Line l && Math.Abs(l.Direction.Z) > 0.99 && (best == null || l.Length > best.Length)) best = l;
+                    if (best == null) continue;
+                    XYZ a = best.GetEndPoint(0), b = best.GetEndPoint(1);
+                    res.Add(new object[] { new XYZ(a.X, a.Y, 0), Math.Max(a.Z, b.Z) });
+                }
+                catch { }
+            }
+            return res;
+        }
+
+        private static List<double[]> Starters(BbColumnGenItem it, List<object[]> all)
+        {
+            var res = new List<double[]>();
+            foreach (object[] s in all)
+            {
+                XYZ l = it.Frame.Local((XYZ)s[0]);
+                double x = (l.X - it.X0) * 304.8, y = (l.Y - it.Y0) * 304.8, z = ((double)s[1] - it.Z0) * 304.8;
+                if (x < -120 || y < -120 || x > it.Input.B + 120 || y > it.Input.H + 120 || z < 200 || z > it.Input.Height) continue;
+                res.Add(new[] { x, y, z });
+            }
+            return res;
+        }
+
         private sealed class Spec { public string Stack; public string Level; public int N, D; }
 
         private static Dictionary<long, Spec> Read(string file)
@@ -77,6 +114,7 @@ namespace MglBb.Gate
             }
             if (kv.TryGetValue("conc", out string cc)) book.Concrete = cc;
             sb.AppendLine("book " + path + " company " + book.Company + " concrete " + book.Concrete + " colStyle " + (book.ColStyle == null || book.ColStyle.Empty ? "—" : book.ColStyle.Describe()));
+            List<object[]> starterBars = null;
             var notes = new List<string>();
             int made = 0, failed = 0, kept = 0, done = 0;
             foreach (var st in items.Where(x => spec.ContainsKey(x.Column.Id.Value)).GroupBy(x => spec[x.Column.Id.Value].Stack).OrderBy(g => g.Key, StringComparer.Ordinal))
@@ -99,6 +137,18 @@ namespace MglBb.Gate
                     row.ByLevel.Clear();
                     foreach (var l in r.Value) row.ByLevel[l.Key] = l.Value;
                 }
+                // Гаргалгааг дагах: суурь дээрх элементэд байгаа гаргалгааны саваа (байрлал, оройн өндөр).
+                double[] st0 = null;
+                if (!kv.ContainsKey("nostarter"))
+                    foreach (BbColumnGenItem fit in st.Where(x => x.Skip == null && x.Input.Below == BbBelow.Foundation))
+                    {
+                        fit.Input.Starters = Starters(fit, starterBars ?? (starterBars = StarterBars(doc)));
+                        if (fit.Input.Starters.Count > 0)
+                        {
+                            var tops = fit.Input.Starters.Select(q => Math.Round(q[2] / 10) * 10).Distinct().OrderBy(v => v).ToList();
+                            st0 = new[] { tops.First(), tops.Last() };
+                        }
+                    }
                 // Хорогдолгүй урт: муфтэн залгаасын өндрийг босоо мөрөөр гинжлэн тооцно (stock=0 бол унтраана).
                 int stockChanged = 0;
                 if (!kv.ContainsKey("nostock"))
@@ -109,7 +159,7 @@ namespace MglBb.Gate
                     {
                         double[] hs = chain.Select(x => x.AboveItem != null ? (x.AboveItem.Z0 - x.Z0) * 304.8 : x.Input.Height).ToArray();
                         double[] df = chain.Select(x => BbColumnPresets.StaggerZ(x.Input.Height, p0.StaggerByH)).ToArray();
-                        BbColumnStock.Chain(hs, df, out double[][] ss, out double[][] ee, out stockChanged);
+                        BbColumnStock.Chain(hs, df, out double[][] ss, out double[][] ee, out stockChanged, st0 != null && chain[0].Input.Below == BbBelow.Foundation && st0[1] > st0[0] ? st0 : null);
                         for (int i = 0; i < chain.Count; i++)
                         {
                             // Суурь / огтлол огцом өөрчлөгдсөн эхлэлийг үүсгэгч өөрөө тогтооно (гарц, суулгалт) — зөвхөн үргэлжилсэн савааны эхлэл.
