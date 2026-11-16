@@ -2175,6 +2175,12 @@ namespace MglBb.Gate
                 case "secdump":
                     sb.Append(GateSlab.SecDump(doc, kv));
                     break;
+                case "raftfill":
+                    sb.Append(GateRaft.Fill(doc, kv));
+                    break;
+                case "raftprobe":
+                    sb.Append(GateRaft.Probe(doc, kv));
+                    break;
                 case "slabprobe":
                     sb.Append(GateSlab.Probe(doc, kv));
                     break;

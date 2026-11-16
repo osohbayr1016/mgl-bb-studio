@@ -55,6 +55,7 @@ namespace MglBb.Ai
                 case "bb_drawings_generate": return Drawings(doc, a);
                 case "bb_set_mark": return SetMark(doc, a);
                 case "bb_slab_rebar_generate": return SlabRebar(doc, a);
+                case "bb_raft_vertical_fill": return RaftVertical(doc, a);
                 default: return BbAiHttp.Error("Үл мэдэгдэх хэрэгсэл «" + name + "».");
             }
         }
@@ -288,6 +289,42 @@ namespace MglBb.Ai
         }
 
         /// <summary>Тэмдэгтэй хучилтад доод / дээд үеийн тэгш тор (Ø, алхам).  Хучилт бүр тусдаа гүйлгээ.</summary>
+        /// <summary>Хавтан суурийн босоо нэмэлт арматурыг гүйцээх: төлөвлөгөөн дээр инженерийн зурсан битүү хүрээн доторх хоосон талбайг Ø d, step×step-ээр.</summary>
+        private static string RaftVertical(Document doc, Dictionary<string, object> a)
+        {
+            string sheet = Str(a, "sheet_number"), vname = Str(a, "view_name");
+            View plan = null;
+            if (!string.IsNullOrEmpty(vname)) plan = new FilteredElementCollector(doc).OfClass(typeof(ViewPlan)).Cast<View>().FirstOrDefault(v => !v.IsTemplate && v.Name == vname);
+            else if (!string.IsNullOrEmpty(sheet))
+            {
+                ViewSheet sh = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().FirstOrDefault(x => x.SheetNumber == sheet);
+                plan = sh?.GetAllViewports().Select(id => doc.GetElement((doc.GetElement(id) as Viewport)?.ViewId ?? ElementId.InvalidElementId)).OfType<ViewPlan>().FirstOrDefault();
+            }
+            if (plan == null) return BbAiHttp.Error("sheet_number (жишээ нь \"2-15\") эсвэл view_name — босоо нэмэлт арматурын төлөвлөгөөг заана уу.");
+            int d = (int)Num(a, "d", 12);
+            double step = Num(a, "step", 200);
+            if (d < 6 || d > 40 || step < 50 || step > 600) return BbAiHttp.Error("Диаметр 6…40, алхам 50…600 мм байна.");
+            bool dry = Bool(a, "dry_run", false);
+            var o = new BbBeamRebarGen.Outcome();
+            BbRaftVertGen.Result r;
+            string status = "dry";
+            using (var t = new Transaction(doc, "MGL ББ AI: суурийн босоо нэмэлт арматур"))
+            {
+                t.Start();
+                MglBb.Flows.FlowCommon.Swallow(t);
+                r = BbRaftVertGen.Fill(doc, plan, d, step, dry, o);
+                if (dry) t.RollBack(); else status = t.Commit().ToString();
+            }
+            return Ok(new Dictionary<string, object>
+            {
+                { "view", plan.Name }, { "dry_run", dry }, { "transaction", status }, { "outlines", r.Loops }, { "open_outlines", r.OpenChains }, { "existing_vertical_bars", r.ExistingBars },
+                { "new_sets", r.Sets }, { "new_bars", r.Bars }, { "failed_sets", r.Failed }, { "bar_type", r.BarType }, { "partition", r.Partition },
+                { "skipped_near_existing", r.SkippedExisting }, { "skipped_under_columns_walls", r.SkippedSupport }, { "skipped_no_concrete", r.SkippedNoConcrete },
+                { "zones", r.Zones.Select(z => (object)z).ToList() }, { "notes", r.Notes.Concat(o.Notes).Distinct().Take(40).Select(z => (object)z).ToList() },
+                { "undo", "Нэг гүйлгээ «MGL ББ AI: суурийн босоо нэмэлт арматур» — Ctrl+Z-оор буцаана." },
+            });
+        }
+
         private static string SlabRebar(Document doc, Dictionary<string, object> a)
         {
             List<string> marks = List(a, "marks");

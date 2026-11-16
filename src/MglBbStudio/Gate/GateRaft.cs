@@ -1,0 +1,175 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
+using MglBb.Core;
+using MglBb.RevitSide;
+
+namespace MglBb.Gate
+{
+    /// <summary>Gate: хавтан суурийн БОСОО НЭМЭЛТ арматур — одоо байгаа олонлог (хуудсын харагдацаар) ба LIRA даалгаврын бүсүүдийн хамрагдалт (юу ч өөрчлөхгүй).</summary>
+    internal static class GateRaft
+    {
+        private const double M = 0.3048;
+        private static string F(double ft) { return (ft * 304.8).ToString("0", CultureInfo.InvariantCulture); }
+
+        /// <summary>raftfill:sheet=2-15[;d=12;step=200][;dry=1] — тасархай хүрээн доторх хоосон талбайг босоо ширхгээр дүүргэнэ.</summary>
+        public static string Fill(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string num = kv.TryGetValue("sheet", out string n) ? n : "2-15";
+            ViewSheet sh = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().FirstOrDefault(x => x.SheetNumber == num);
+            View plan = sh?.GetAllViewports().Select(id => doc.GetElement((doc.GetElement(id) as Viewport)?.ViewId ?? ElementId.InvalidElementId)).OfType<ViewPlan>().FirstOrDefault();
+            if (plan == null) return "sheet " + num + ": төлөвлөгөө алга";
+            int d = kv.TryGetValue("d", out string ds) ? int.Parse(ds) : 12;
+            double step = kv.TryGetValue("step", out string ss) ? double.Parse(ss, CultureInfo.InvariantCulture) : 200;
+            bool dry = kv.ContainsKey("dry");
+            var o = new BbBeamRebarGen.Outcome();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            BbRaftVertGen.Result r;
+            using (var t = new Transaction(doc, "MGL ББ: суурийн босоо нэмэлт арматур"))
+            {
+                t.Start();
+                MglBb.Flows.FlowCommon.Swallow(t);
+                if (kv.ContainsKey("fixview")) { sb.AppendLine("unobscured " + BbRaftVertGen.Unobscure(doc, plan) + " " + t.Commit()); return sb.ToString(); }
+                r = BbRaftVertGen.Fill(doc, plan, d, step, dry, o);
+                if (dry) t.RollBack(); else sb.AppendLine("commit " + t.Commit());
+            }
+            sb.AppendLine("view «" + plan.Name + "» loops " + r.Loops + " open " + r.OpenChains + " existing bars " + r.ExistingBars + " → points " + r.Points + " sets " + r.Sets + " bars " + r.Bars + " failed " + r.Failed +
+                " | skipped: existing " + r.SkippedExisting + " support " + r.SkippedSupport + " no concrete " + r.SkippedNoConcrete + " | type «" + r.BarType + "» part «" + r.Partition + "» · " + sw.ElapsedMilliseconds + " ms");
+            foreach (string z in r.Zones) sb.AppendLine("  " + z);
+            foreach (string z in r.Notes.Concat(o.Notes).Distinct().Take(20)) sb.AppendLine("  note " + z);
+            return sb.ToString();
+        }
+
+        /// <summary>raftprobe:sheet=2-15;dir=даалгаврын хавтас[;title=Босоо нэмэлт][;sets=1]</summary>
+        public static string Probe(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string num = kv.TryGetValue("sheet", out string n) ? n : "2-15";
+            ViewSheet sh = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().FirstOrDefault(x => x.SheetNumber == num);
+            if (sh == null) return "sheet " + num + " алга";
+            View plan = null;
+            foreach (ElementId id in sh.GetAllViewports())
+            {
+                if (!(doc.GetElement(id) is Viewport vp) || !(doc.GetElement(vp.ViewId) is View v)) continue;
+                sb.AppendLine("VP «" + v.Name + "» " + v.ViewType + " 1:" + v.Scale + " tpl «" + doc.GetElement(v.ViewTemplateId)?.Name + "» right (" + v.RightDirection.X.ToString("0.##") + "," + v.RightDirection.Y.ToString("0.##") + ") level «" + (v as ViewPlan)?.GenLevel?.Name + "»");
+                if (v is ViewPlan && plan == null) plan = v;
+            }
+            if (plan == null) return sb + "no plan";
+            // Тэмдэглэгээ / бүс: харагдацын эзэмшдэг зүйлс.
+            foreach (var g in new FilteredElementCollector(doc).OwnedByView(plan.Id).WhereElementIsNotElementType().GroupBy(e => (e.Category?.Name ?? e.GetType().Name) + " | " + (doc.GetElement(e.GetTypeId())?.Name ?? "")).OrderByDescending(g => g.Count()).Take(30))
+                sb.AppendLine("  OWNED " + g.Key + " ×" + g.Count());
+            var bars = new List<Rebar>(new FilteredElementCollector(doc, plan.Id).OfClass(typeof(Rebar)).Cast<Rebar>());
+            sb.AppendLine("REBAR visible in plan " + bars.Count);
+            // Босоо олонлог: эхний ширхгийн хамгийн урт шулуун хэсэг Z дагуу.
+            var vert = new List<Rebar>();
+            foreach (Rebar r in bars)
+            {
+                try
+                {
+                    Line ln = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0).OfType<Line>().OrderByDescending(l => l.Length).FirstOrDefault();
+                    if (ln != null && Math.Abs(ln.Direction.Z) > 0.9) vert.Add(r);
+                }
+                catch { }
+            }
+            sb.AppendLine("VERTICAL sets " + vert.Count + " bars " + vert.Sum(r => r.Quantity));
+            Func<Rebar, string> key = r =>
+            {
+                Element host = doc.GetElement(r.GetHostId());
+                return "host " + host?.Category?.Name + " " + r.GetHostId().Value + " «" + BbGeom.Mark(host) + "» | " + doc.GetElement(r.GetTypeId())?.Name + " | shape " + (doc.GetElement(r.GetShapeId())?.Name ?? "?") +
+                    " | hooks " + (doc.GetElement(r.GetHookTypeId(0))?.Name ?? "-") + "/" + (doc.GetElement(r.GetHookTypeId(1))?.Name ?? "-") + " | part «" + (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") +
+                    "» | L " + F(r.get_Parameter(BuiltInParameter.REBAR_ELEM_LENGTH)?.AsDouble() ?? 0) + " | rule " + r.LayoutRule + " s " + F(r.MaxSpacing) + " | workset " + doc.GetWorksetTable().GetWorkset(r.WorksetId)?.Name;
+            };
+            foreach (var g in vert.GroupBy(key).OrderByDescending(g => g.Count()))
+                sb.AppendLine("  GROUP " + g.Key + " : sets " + g.Count() + " bars " + g.Sum(r => r.Quantity) + " e.g. " + g.First().Id.Value);
+            foreach (var g in bars.Except(vert).GroupBy(r => doc.GetElement(r.GetHostId())?.Category?.Name + " | " + doc.GetElement(r.GetTypeId())?.Name + " | part «" + (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") + "»").OrderByDescending(g => g.Count()).Take(12))
+                sb.AppendLine("  OTHER " + g.Key + " : sets " + g.Count());
+            // Босоо ширхэг бүрийн XY (мм) ба диаметр.
+            var pts = new List<double[]>();
+            foreach (Rebar r in vert)
+            {
+                double d = (doc.GetElement(r.GetTypeId()) as RebarBarType)?.BarNominalDiameter * 304.8 ?? 0;
+                int cnt = r.NumberOfBarPositions;
+                var first = new List<string>();
+                for (int i = 0; i < cnt; i++)
+                {
+                    try
+                    {
+                        if (!r.DoesBarExistAtPosition(i)) continue;
+                        Line ln = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, i).OfType<Line>().OrderByDescending(l => l.Length).FirstOrDefault();
+                        if (ln == null) continue;
+                        XYZ p = ln.GetEndPoint(0), q = ln.GetEndPoint(1);
+                        pts.Add(new[] { p.X, p.Y, d, Math.Min(p.Z, q.Z), Math.Max(p.Z, q.Z), r.Id.Value });
+                        if (i == 0 || i == cnt - 1) first.Add("(" + F(p.X) + "," + F(p.Y) + " z " + F(Math.Min(p.Z, q.Z)) + ".." + F(Math.Max(p.Z, q.Z)) + ")");
+                    }
+                    catch { }
+                }
+                if (kv.ContainsKey("sets"))
+                {
+                    var cs = r.GetTransformedCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                    sb.AppendLine("  SET " + r.Id.Value + " Ø" + d.ToString("0") + " n " + r.Quantity + " s " + F(r.MaxSpacing) + " " + string.Join(" → ", first) + " curves " + string.Join(" ", cs.Select(c => c.GetType().Name[0] + F(c.Length))));
+                }
+            }
+            // Хост: суурийн хавтан.
+            foreach (var g in vert.GroupBy(r => r.GetHostId().Value))
+            {
+                Element host = doc.GetElement(new ElementId(g.Key));
+                BoundingBoxXYZ hb = host?.get_BoundingBox(null);
+                sb.AppendLine("HOST " + g.Key + " " + host?.Category?.Name + " «" + host?.Name + "» type «" + doc.GetElement(host?.GetTypeId() ?? ElementId.InvalidElementId)?.Name + "» bbox x " + F(hb.Min.X) + ".." + F(hb.Max.X) + " y " + F(hb.Min.Y) + ".." + F(hb.Max.Y) + " z " + F(hb.Min.Z) + ".." + F(hb.Max.Z) + " sets " + g.Count());
+            }
+            // Зураг давхарлах өгөгдөл: ширхгүүд, харагдацын шугамууд, хавтангийн хүрээ, баганууд.
+            if (kv.TryGetValue("dump", out string dumpPath))
+            {
+                var o = new StringBuilder();
+                foreach (double[] p in pts) o.AppendLine("P " + F(p[0]) + " " + F(p[1]) + " " + p[2].ToString("0") + " " + F(p[3]) + " " + F(p[4]) + " " + p[5].ToString("0"));
+                foreach (CurveElement ce in new FilteredElementCollector(doc).OwnedByView(plan.Id).OfClass(typeof(CurveElement)).Cast<CurveElement>())
+                {
+                    Curve c = ce.GeometryCurve;
+                    if (c == null) continue;
+                    o.AppendLine("L " + F(c.GetEndPoint(0).X) + " " + F(c.GetEndPoint(0).Y) + " " + F(c.GetEndPoint(1).X) + " " + F(c.GetEndPoint(1).Y) + " " + (ce.LineStyle?.Name ?? "").Replace(' ', '_'));
+                }
+                foreach (long hid in vert.Select(r => r.GetHostId().Value).Distinct())
+                {
+                    if (!(doc.GetElement(new ElementId(hid)) is Floor fl) || !(doc.GetElement(fl.SketchId) is Sketch sk)) continue;
+                    foreach (CurveArray loop in sk.Profile) foreach (Curve c in loop) o.AppendLine("F " + F(c.GetEndPoint(0).X) + " " + F(c.GetEndPoint(0).Y) + " " + F(c.GetEndPoint(1).X) + " " + F(c.GetEndPoint(1).Y) + " " + hid);
+                }
+                BoundingBoxXYZ pb = plan.CropBox;
+                foreach (Element e in new FilteredElementCollector(doc, plan.Id).WhereElementIsNotElementType().Where(x => x.Category != null && (x.Category.Id.Value == (long)BuiltInCategory.OST_StructuralColumns || x.Category.Id.Value == (long)BuiltInCategory.OST_Walls)))
+                {
+                    BoundingBoxXYZ eb = e.get_BoundingBox(null);
+                    if (eb != null) o.AppendLine("C " + F(eb.Min.X) + " " + F(eb.Min.Y) + " " + F(eb.Max.X) + " " + F(eb.Max.Y) + " " + (e is Wall ? "W" : "K") + " " + F(eb.Min.Z) + " " + F(eb.Max.Z));
+                }
+                foreach (Grid g in new FilteredElementCollector(doc, plan.Id).OfClass(typeof(Grid)).Cast<Grid>())
+                    if (g.Curve is Line gl) o.AppendLine("G " + F(gl.GetEndPoint(0).X) + " " + F(gl.GetEndPoint(0).Y) + " " + F(gl.GetEndPoint(1).X) + " " + F(gl.GetEndPoint(1).Y) + " " + g.Name);
+                System.IO.File.WriteAllText(dumpPath, o.ToString(), new UTF8Encoding(false));
+                sb.AppendLine("dump " + dumpPath);
+            }
+            if (!kv.TryGetValue("dir", out string dir)) return sb.ToString();
+            BbLiraTask task = BbLiraTask.Load(dir);
+            BbLiraLink link = BbLiraLink.Build(doc, task);
+            sb.AppendLine("LINK " + link.Describe());
+            string title = kv.TryGetValue("title", out string tt) ? tt : "Босоо нэмэлт";
+            LiraSheet ls = task.Sheets.FirstOrDefault(s => s.Title == title);
+            if (ls == null) return sb + "task sheet «" + title + "» алга: " + string.Join(", ", task.Sheets.Select(s => s.Title).Take(8));
+            int zi = 0;
+            foreach (LiraMark m in ls.Marks)
+            {
+                LiraSpec sp = ls.Spec(m.SpecId);
+                double x0 = (m.Xs.Min() + link.Dx) / M, x1 = (m.Xs.Max() + link.Dx) / M, y0 = (m.Ys.Min() + link.Dy) / M, y1 = (m.Ys.Max() + link.Dy) / M;
+                var inside = pts.Where(p => p[0] > x0 - 0.05 && p[0] < x1 + 0.05 && p[1] > y0 - 0.05 && p[1] < y1 + 0.05).ToList();
+                double want = Math.Max(1, Math.Round((x1 - x0) * 304.8 / Math.Max(50, sp?.Step ?? 200)) + 1) * Math.Max(1, Math.Round((y1 - y0) * 304.8 / Math.Max(50, sp?.Step ?? 200)) + 1);
+                if (kv.ContainsKey("dump")) System.IO.File.AppendAllText(kv["dump"], "Z " + F(x0) + " " + F(y0) + " " + F(x1) + " " + F(y1) + " " + sp?.D + " " + zi + Environment.NewLine);
+                sb.AppendLine("ZONE " + (zi++) + " Ø" + sp?.D + " a" + sp?.Step + " shape " + m.Shape + " n" + m.Xs.Length + " revit x " + F(x0) + ".." + F(x1) + " y " + F(y0) + ".." + F(y1) + " | bars inside " + inside.Count + " of ≈" + want +
+                    " | Ø " + string.Join(",", inside.GroupBy(p => p[2].ToString("0")).Select(g => g.Key + "×" + g.Count())));
+            }
+            // Бүсийн гадна байгаа босоо ширхэг.
+            int outside = pts.Count(p => !ls.Marks.Any(m => p[0] > (m.Xs.Min() + link.Dx) / M - 0.05 && p[0] < (m.Xs.Max() + link.Dx) / M + 0.05 && p[1] > (m.Ys.Min() + link.Dy) / M - 0.05 && p[1] < (m.Ys.Max() + link.Dy) / M + 0.05));
+            sb.AppendLine("bars outside all zones " + outside + " of " + pts.Count);
+            return sb.ToString();
+        }
+    }
+}
