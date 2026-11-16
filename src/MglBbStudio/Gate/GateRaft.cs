@@ -16,6 +16,75 @@ namespace MglBb.Gate
         private const double M = 0.3048;
         private static string F(double ft) { return (ft * 304.8).ToString("0", CultureInfo.InvariantCulture); }
 
+        /// <summary>sheetdump:like=ГАРГАЛГАА[;out=файл] — нэрэндээ like агуулсан харагдацтай хуудсууд (хүрээ, viewport, түүвэр, тэмдэглэл; мм, хүрээний зүүн доод булангаас) ба хуудсанд ороогүй ийм харагдацууд.</summary>
+        public static string SheetDump(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string like = kv.TryGetValue("like", out string lk) ? lk : "ГАРГАЛГАА";
+            Func<double, string> N = v => (v * 304.8).ToString("0.#", CultureInfo.InvariantCulture);
+            sb.AppendLine("DOC " + doc.Title);
+            var placed = new HashSet<long>();
+            foreach (ViewSheet sh in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().OrderBy(x => x.SheetNumber, StringComparer.Ordinal))
+            {
+                var vps = sh.GetAllViewports().Select(id => doc.GetElement(id) as Viewport).Where(x => x != null).ToList();
+                foreach (Viewport vp in vps) placed.Add(vp.ViewId.Value);
+                if (!vps.Any(vp => (doc.GetElement(vp.ViewId)?.Name ?? "").IndexOf(like, StringComparison.OrdinalIgnoreCase) >= 0) && sh.Name.IndexOf(like, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                FamilyInstance tb = new FilteredElementCollector(doc, sh.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().OfType<FamilyInstance>().FirstOrDefault();
+                BoundingBoxXYZ tbb = tb?.get_BoundingBox(sh);
+                double ox = tbb?.Min.X ?? 0, oy = tbb?.Min.Y ?? 0;
+                sb.AppendLine("SHEET " + sh.SheetNumber + " | " + sh.Name + " | tb " + tb?.Symbol.FamilyName + " : " + tb?.Symbol.Name + " | size " + (tbb == null ? "?" : N(tbb.Max.X - tbb.Min.X) + " x " + N(tbb.Max.Y - tbb.Min.Y)));
+                foreach (Parameter q in sh.Parameters.Cast<Parameter>().Where(q => q.StorageType == StorageType.String && !string.IsNullOrEmpty(q.AsString()) && (q.Definition.Name.StartsWith("*") || q.Definition.Name.Contains("By") || q.Definition.Name.Contains("Date"))).OrderBy(q => q.Definition.Name))
+                    sb.AppendLine("  PARAM " + q.Definition.Name + " = " + q.AsString());
+                foreach (Viewport vp in vps)
+                {
+                    View v = doc.GetElement(vp.ViewId) as View;
+                    XYZ c = vp.GetBoxCenter();
+                    Outline bo = vp.GetBoxOutline();
+                    string lab = "";
+                    try { lab = " label (" + N(vp.LabelOffset.X) + "," + N(vp.LabelOffset.Y) + ") len " + N(vp.LabelLineLength); } catch { }
+                    sb.AppendLine("  VP «" + v?.Name + "» " + v?.ViewType + " 1:" + v?.Scale + " vft «" + doc.GetElement(v?.GetTypeId() ?? ElementId.InvalidElementId)?.Name + "» tpl «" + doc.GetElement(v?.ViewTemplateId ?? ElementId.InvalidElementId)?.Name + "» vptype «" + doc.GetElement(vp.GetTypeId())?.Name +
+                        "» centre (" + N(c.X - ox) + "," + N(c.Y - oy) + ") box " + N(bo.MinimumPoint.X - ox) + ".." + N(bo.MaximumPoint.X - ox) + " / " + N(bo.MinimumPoint.Y - oy) + ".." + N(bo.MaximumPoint.Y - oy) + " rot " + vp.Rotation + " no " + (vp.get_Parameter(BuiltInParameter.VIEWPORT_DETAIL_NUMBER)?.AsString() ?? "") +
+                        " title «" + (v?.get_Parameter(BuiltInParameter.VIEW_DESCRIPTION)?.AsString() ?? "") + "»" + lab);
+                }
+                foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+                {
+                    if (si.IsTitleblockRevisionSchedule) continue;
+                    BoundingBoxXYZ b2 = si.get_BoundingBox(sh);
+                    sb.AppendLine("  SCHED «" + doc.GetElement(si.ScheduleId)?.Name + "» point (" + N(si.Point.X - ox) + "," + N(si.Point.Y - oy) + ")" + (b2 == null ? "" : " box " + N(b2.Min.X - ox) + ".." + N(b2.Max.X - ox) + " / " + N(b2.Min.Y - oy) + ".." + N(b2.Max.Y - oy)));
+                }
+                foreach (var g in new FilteredElementCollector(doc).OwnedByView(sh.Id).WhereElementIsNotElementType().Where(e => !(e is Viewport) && !(e is ScheduleSheetInstance) && e.Category != null && e.Category.Id.Value != (long)BuiltInCategory.OST_TitleBlocks).GroupBy(e => e.Category.Name + " | " + (doc.GetElement(e.GetTypeId())?.Name ?? "")))
+                    sb.AppendLine("  OTHER " + g.Key + " ×" + g.Count() + (g.First() is TextNote tn ? " «" + tn.Text.Trim().Replace((char)13, (char)47) + "»" : ""));
+            }
+            foreach (View v in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(x => !x.IsTemplate && !(x is ViewSheet) && (x.Name ?? "").IndexOf(like, StringComparison.OrdinalIgnoreCase) >= 0).OrderBy(x => x.Name, StringComparer.Ordinal))
+            {
+                string size = "";
+                try { BoundingBoxXYZ cb = v.CropBox; if (v.CropBoxActive) size = " crop " + N(cb.Max.X - cb.Min.X) + " x " + N(cb.Max.Y - cb.Min.Y); } catch { }
+                sb.AppendLine((placed.Contains(v.Id.Value) ? "VIEW on-sheet " : "VIEW FREE     ") + "«" + v.Name + "» " + v.ViewType + " 1:" + v.Scale + " vft «" + doc.GetElement(v.GetTypeId())?.Name + "» tpl «" + doc.GetElement(v.ViewTemplateId)?.Name + "»" + size + " sheet " + (v.get_Parameter(BuiltInParameter.VIEWPORT_SHEET_NUMBER)?.AsString() ?? "-"));
+            }
+            foreach (ViewSchedule vs in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().Where(x => !x.IsTemplate && ((x.Name ?? "").IndexOf(like, StringComparison.OrdinalIgnoreCase) >= 0 || (x.Name ?? "").IndexOf("БГ", StringComparison.Ordinal) >= 0)).Take(60))
+                sb.AppendLine("SCHEDULE «" + vs.Name + "»");
+            if (kv.TryGetValue("out", out string op)) System.IO.File.WriteAllText(op, sb.ToString(), new UTF8Encoding(false));
+            return sb.ToString();
+        }
+
+        /// <summary>bgsheets:[dry=1] — баганын гаргалгааг (БГ-n) A блокийн загвараар хуудсанд байрлуулна.</summary>
+        public static string BgSheets(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            BbStarterSheets.Result r;
+            using (var t = new Transaction(doc, "MGL ББ: баганын гаргалгааг хуудсанд"))
+            {
+                t.Start();
+                MglBb.Flows.FlowCommon.Swallow(t);
+                r = BbStarterSheets.Layout(doc, kv.ContainsKey("dry"));
+                if (kv.ContainsKey("dry")) t.RollBack(); else sb.AppendLine("commit " + t.Commit());
+            }
+            sb.AppendLine("views " + r.Views + " schedules " + r.Schedules + " sheets " + string.Join(",", r.SheetIds));
+            foreach (string s in r.Sheets) sb.AppendLine("  " + s);
+            foreach (string s in r.Notes) sb.AppendLine("  note " + s);
+            return sb.ToString();
+        }
+
         /// <summary>raftfill:sheet=2-15[;d=12;step=200][;dry=1] — тасархай хүрээн доторх хоосон талбайг босоо ширхгээр дүүргэнэ.</summary>
         public static string Fill(Document doc, Dictionary<string, string> kv)
         {

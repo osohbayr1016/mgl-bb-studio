@@ -56,6 +56,7 @@ namespace MglBb.Ai
                 case "bb_set_mark": return SetMark(doc, a);
                 case "bb_slab_rebar_generate": return SlabRebar(doc, a);
                 case "bb_raft_vertical_fill": return RaftVertical(doc, a);
+                case "bb_starter_sheets": return StarterSheets(doc, a);
                 default: return BbAiHttp.Error("Үл мэдэгдэх хэрэгсэл «" + name + "».");
             }
         }
@@ -289,6 +290,29 @@ namespace MglBb.Ai
         }
 
         /// <summary>Тэмдэгтэй хучилтад доод / дээд үеийн тэгш тор (Ø, алхам).  Хучилт бүр тусдаа гүйлгээ.</summary>
+        /// <summary>Баганын гаргалгаа (БГ-n)-ны дэлгээс, огтлол, түүврийг GATEWAY A блокийн загвараар хуудсанд байрлуулна.</summary>
+        private static string StarterSheets(Document doc, Dictionary<string, object> a)
+        {
+            bool dry = Bool(a, "dry_run", false);
+            BbStarterSheets.Result r;
+            string status = "dry";
+            // Өөрчлөгдөх хуудас нээлттэй байж болно — viewport нэмэх / устгахад саадгүй.
+            using (var t = new Transaction(doc, "MGL ББ AI: баганын гаргалгааг хуудсанд"))
+            {
+                t.Start();
+                MglBb.Flows.FlowCommon.Swallow(t);
+                r = BbStarterSheets.Layout(doc, dry);
+                if (dry) t.RollBack(); else status = t.Commit().ToString();
+            }
+            return Ok(new Dictionary<string, object>
+            {
+                { "dry_run", dry }, { "transaction", status }, { "views_placed", r.Views }, { "schedules_placed", r.Schedules },
+                { "sheets", r.Sheets.Select(z => (object)z).ToList() }, { "sheet_ids", r.SheetIds.Select(z => (object)z).ToList() },
+                { "notes", r.Notes.Select(z => (object)z).ToList() },
+                { "undo", "Нэг гүйлгээ «MGL ББ AI: баганын гаргалгааг хуудсанд» — Ctrl+Z-оор буцаана." },
+            });
+        }
+
         /// <summary>Хавтан суурийн босоо нэмэлт арматурыг гүйцээх: төлөвлөгөөн дээр инженерийн зурсан битүү хүрээн доторх хоосон талбайг Ø d, step×step-ээр.</summary>
         private static string RaftVertical(Document doc, Dictionary<string, object> a)
         {

@@ -2175,6 +2175,12 @@ namespace MglBb.Gate
                 case "secdump":
                     sb.Append(GateSlab.SecDump(doc, kv));
                     break;
+                case "sheetlayout":
+                    sb.Append(GateRaft.SheetDump(doc, kv));
+                    break;
+                case "bgsheets":
+                    sb.Append(GateRaft.BgSheets(doc, kv));
+                    break;
                 case "raftfill":
                     sb.Append(GateRaft.Fill(doc, kv));
                     break;

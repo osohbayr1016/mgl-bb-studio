@@ -229,6 +229,18 @@ def bb_raft_vertical_fill(sheet_number: str = "", view_name: str = "", d: int = 
 
 
 @mcp.tool()
+def bb_starter_sheets(dry_run: bool = False) -> dict[str, Any]:
+    """Place the raft-foundation column starter-bar details («баганын гаргалгаа БГ-n») on sheets, GATEWAY A block layout.
+
+    Three БГ per A2 sheet, each in its own column: elevation «БАГАНЫН ГАРГАЛГАА БГ-n …» (1:50) on top, section «БГ-n S 1»
+    (1:25) below it, and at the bottom the schedules «101 … БГ-n ГАРГАЛГАА», «106 … НЭГДСЭН БГ-n» and (right aligned)
+    «105 … ХЭСГИЙН ТОДОРХОЙЛОЛТ БГ-n». Existing «… БАГАНЫН ГАРГАЛГАА БГ-…» sheets are reused and renamed, an extra sheet
+    gets the number "<last>.1" so later sheet numbers stay. dry_run=True only reports what would go where.
+    """
+    return _call("bb_starter_sheets", {"dry_run": dry_run}, timeout=LONG)
+
+
+@mcp.tool()
 def bb_issues(open_only: bool = True, limit: int = 100) -> dict[str, Any]:
     """Rows of the project's «Асуудал – Шийдэл» Excel (what BB Studio could not do and its proposal)."""
     return _call("bb_issues", {"open_only": open_only, "limit": limit})

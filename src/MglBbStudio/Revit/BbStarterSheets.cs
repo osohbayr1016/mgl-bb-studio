@@ -1,0 +1,307 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Autodesk.Revit.DB;
+using MglBb.Core;
+
+namespace MglBb.RevitSide
+{
+    /// <summary>
+    /// Хавтан суурийн БАГАНЫН ГАРГАЛГАА (БГ-n)-г хуудсанд GATEWAY A блокийн 2-18 … 2-23 хуудасны загвараар байрлуулна (хэрэглэгч 2026-11-16, хэмжсэн):
+    /// A2 хуудсанд 3 БГ, багана бүр ≈ 189.6 мм өргөн (x0 = 20 / 209.8 / 399.4 мм, хүрээний зүүн доод булангаас):
+    ///   · дэлгээс «БАГАНЫН ГАРГАЛГАА БГ-n …» (1:50) дээд хэсэгт — төв (x0 + 74, 319), viewport «Гарчиг - Доогуур зураас»;
+    ///   · огтлол «БГ-n S 1» (1:25) түүний доор — төв (x0 + 62, 190), viewport «Гарчиг - Огтлол»;
+    ///   · түүвэр «101 … БГ-n ГАРГАЛГАА» доод ирмэг 44.8 мм-т, «106 … НЭГДСЭН БГ-n» (x0, 46.5)-д, «105 … ХЭСГИЙН ТОДОРХОЙЛОЛТ БГ-n» 101-ийн баруун
+    ///     ирмэгтэй тэгшилж, 101-ийн дээд ирмэгээс 2 мм доороос дээш;
+    ///   · баганын хооронд босоо зааг шугам; хуудасны нэр «ХАВТАН СУУРИЙН БАГАНЫН ГАРГАЛГАА БГ-a, БГ-b, БГ-c».
+    /// Одоо байгаа «… БАГАНЫН ГАРГАЛГАА БГ-…» хуудсуудыг дахин ашиглана (түүвэр, зааг шугамыг шинэ байрлалд), дутвал ижил хүрээтэй шинэ хуудас.
+    /// ⚠️ Нээлттэй Transaction ДОТОР.
+    /// </summary>
+    internal static class BbStarterSheets
+    {
+        static double Ft(double mm) { return BbGeom.Ft(mm); }
+        static double Mm(double ft) { return BbGeom.ToMm(ft); }
+
+        public sealed class Result
+        {
+            public readonly List<string> Sheets = new List<string>();
+            public readonly List<string> Notes = new List<string>();
+            public readonly List<long> SheetIds = new List<long>();
+            public int Views, Schedules;
+        }
+
+        sealed class Bg
+        {
+            public int N;
+            public View Elev, Sec;
+            public ViewSchedule S101, S105, S106;
+        }
+
+        static readonly double[] X0 = { 20, 209.8, 399.4 };
+
+        public static Result Layout(Document doc, bool dry)
+        {
+            var res = new Result();
+            // ── БГ-үүд.
+            var bgs = new SortedDictionary<int, Bg>();
+            Func<int, Bg> at = n => { if (!bgs.TryGetValue(n, out Bg b)) bgs[n] = b = new Bg { N = n }; return b; };
+            var rxElev = new Regex(@"^БАГАНЫН ГАРГАЛГАА БГ-(\d+)(\s|$)");
+            var rxSec = new Regex(@"^БГ-(\d+)\s*S\s*\d*$");
+            var rxAny = new Regex(@"БГ-(\d+)(?!\d)");
+            foreach (View v in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(x => !x.IsTemplate && !(x is ViewSheet) && !(x is ViewSchedule) && !(x is View3D)))
+            {
+                string nm = v.Name ?? "";
+                Match m = rxElev.Match(nm);
+                if (m.Success) { Bg b = at(int.Parse(m.Groups[1].Value)); if (b.Elev == null || nm.Length < b.Elev.Name.Length) b.Elev = v; continue; }
+                m = rxSec.Match(nm);
+                if (m.Success) { Bg b = at(int.Parse(m.Groups[1].Value)); if (b.Sec == null || string.CompareOrdinal(nm, b.Sec.Name) < 0) b.Sec = v; }
+            }
+            // Түүвэр: хуудсанд аль хэдийн тавигдсан нь давуу, эс бөгөөс богино нэртэй нь.
+            var placedSched = new HashSet<long>(new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Select(i => i.ScheduleId.Value));
+            foreach (ViewSchedule s in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().Where(x => !x.IsTemplate && !x.IsTitleblockRevisionSchedule)
+                .OrderBy(x => placedSched.Contains(x.Id.Value) ? 0 : 1).ThenBy(x => (x.Name ?? "").Length))
+            {
+                string nm = s.Name ?? "";
+                if (nm.IndexOf("ББ.СУУРЬ", StringComparison.Ordinal) < 0) continue;
+                Match m = rxAny.Match(nm);
+                if (!m.Success) continue;
+                int n = int.Parse(m.Groups[1].Value);
+                if (!bgs.ContainsKey(n)) continue;
+                Bg b = bgs[n];
+                string t = nm.TrimStart();
+                if (t.StartsWith("101", StringComparison.Ordinal)) { if (b.S101 == null) b.S101 = s; }
+                else if (t.StartsWith("105", StringComparison.Ordinal)) { if (b.S105 == null) b.S105 = s; }
+                else if (t.StartsWith("106", StringComparison.Ordinal)) { if (b.S106 == null) b.S106 = s; }
+            }
+            var list = bgs.Values.Where(b => b.Elev != null || b.Sec != null).ToList();
+            if (list.Count == 0) { res.Notes.Add("«БАГАНЫН ГАРГАЛГАА БГ-n …» дэлгээс / «БГ-n S 1» огтлол олдсонгүй."); return res; }
+
+            // ── Одоо байгаа БГ-ийн хуудсууд (нэрээр), дугаараар эрэмбэлсэн.
+            var old = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>()
+                .Where(s => (s.Name ?? "").IndexOf("БАГАНЫН ГАРГАЛГАА БГ-", StringComparison.Ordinal) >= 0).OrderBy(s => SheetKey(s.SheetNumber)).ToList();
+            int need = (list.Count + 2) / 3;
+            for (int si = 0; si < need; si++)
+            {
+                var part = list.Skip(si * 3).Take(3).ToList();
+                string name = "ХАВТАН СУУРИЙН БАГАНЫН ГАРГАЛГАА " + string.Join(", ", part.Select(b => "БГ-" + b.N));
+                res.Sheets.Add((si < old.Count ? old[si].SheetNumber : "шинэ") + " «" + name + "»: " + string.Join("; ", part.Select(b => "БГ-" + b.N + " дэлгээс " + (b.Elev != null ? "✓" : "—") + " огтлол " + (b.Sec != null ? "✓" : "—") +
+                    " түүвэр " + new[] { b.S101, b.S105, b.S106 }.Count(x => x != null) + "/3")));
+            }
+            if (dry) return res;
+
+            // Эдгээр хуудаснаас БГ-ийн түүврийн тавилт, БГ-ийн харагдацын viewport, зааг шугамыг авна (шинэ байрлалд дахин тавина).
+            var bgSched = new HashSet<long>(list.SelectMany(b => new[] { b.S101, b.S105, b.S106 }).Where(x => x != null).Select(x => x.Id.Value));
+            var bgViews = new HashSet<long>(list.SelectMany(b => new[] { b.Elev, b.Sec }).Where(x => x != null).Select(x => x.Id.Value));
+            ElementId lineStyle = null;
+            var carry = new List<KeyValuePair<int, ElementId>>();      // БГ-ийн дугаар → бусад (3D) харагдац, тэр БГ-ийн хуудсанд дахин тавина
+            foreach (ViewSheet sh in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().ToList())
+            {
+                bool mine = old.Any(o => o.Id == sh.Id);
+                foreach (ScheduleSheetInstance i in new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().ToList())
+                    if (bgSched.Contains(i.ScheduleId.Value)) doc.Delete(i.Id);
+                foreach (ElementId vid in sh.GetAllViewports().ToList())
+                {
+                    if (!(doc.GetElement(vid) is Viewport vp)) continue;
+                    if (bgViews.Contains(vp.ViewId.Value)) { doc.Delete(vid); continue; }
+                    if (!mine) continue;
+                    Match m = rxAny.Match(doc.GetElement(vp.ViewId)?.Name ?? "");
+                    if (m.Success) { carry.Add(new KeyValuePair<int, ElementId>(int.Parse(m.Groups[1].Value), vp.ViewId)); doc.Delete(vid); }
+                }
+                if (!mine) continue;
+                foreach (CurveElement ce in new FilteredElementCollector(doc).OwnedByView(sh.Id).OfClass(typeof(CurveElement)).Cast<CurveElement>().ToList())
+                {
+                    if (lineStyle == null) lineStyle = ce.LineStyle?.Id;
+                    doc.Delete(ce.Id);
+                }
+            }
+            doc.Regenerate();
+
+            ElementId vpElev = VpType(doc, "Гарчиг - Доогуур зураас"), vpSec = VpType(doc, "Гарчиг - Огтлол"), vpFree = VpType(doc, "Гарчиг - Доогуур зураас масштабгүй");
+            ElementId tbId = null;
+            ViewSheet proto = old.FirstOrDefault();
+            if (proto != null) tbId = new FilteredElementCollector(doc, proto.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().OfType<FamilyInstance>().FirstOrDefault()?.Symbol.Id;
+            if (tbId == null) tbId = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_TitleBlocks).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>().FirstOrDefault(s => s.Name.IndexOf("A2", StringComparison.Ordinal) >= 0)?.Id;
+            for (int si = 0; si < need; si++)
+            {
+                var part = list.Skip(si * 3).Take(3).ToList();
+                ViewSheet sh;
+                if (si < old.Count) sh = old[si];
+                else
+                {
+                    if (tbId == null) { res.Notes.Add("Хуудасны хүрээ олдсонгүй — БГ-" + part[0].N + "… хуудас үүсээгүй."); break; }
+                    sh = ViewSheet.Create(doc, tbId);
+                    // Дугаар: сүүлийн БГ хуудасны дараагийн чөлөөт («2-22» → «2-22.1») — дараагийн хуудсуудын дугаарыг хөндөхгүй.
+                    string baseNo = (si > 0 && res.SheetIds.Count > 0 ? (doc.GetElement(new ElementId(res.SheetIds[res.SheetIds.Count - 1])) as ViewSheet)?.SheetNumber : null) ?? "2-0";
+                    var taken = new HashSet<string>(new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => x.Id != sh.Id).Select(x => x.SheetNumber));
+                    string root = baseNo.Split('.')[0];
+                    for (int k = 1; k < 50; k++) { string cand = root + "." + k; if (!taken.Contains(cand)) { try { sh.SheetNumber = cand; } catch { } break; } }
+                    if (proto != null)
+                        foreach (Parameter q in proto.Parameters.Cast<Parameter>().Where(q => q.StorageType == StorageType.String && !q.IsReadOnly && !string.IsNullOrEmpty(q.AsString())))
+                        {
+                            if (q.Id.Value == (long)BuiltInParameter.SHEET_NUMBER || q.Id.Value == (long)BuiltInParameter.SHEET_NAME) continue;
+                            try { Parameter t = sh.get_Parameter(q.Definition); if (t != null && !t.IsReadOnly) t.Set(q.AsString()); } catch { }
+                        }
+                    res.Notes.Add("Шинэ хуудас «" + sh.SheetNumber + "» үүсгэв (дараагийн хуудсуудын дугаарыг өөрчлөөгүй).");
+                }
+                try { sh.Name = "ХАВТАН СУУРИЙН БАГАНЫН ГАРГАЛГАА " + string.Join(", ", part.Select(b => "БГ-" + b.N)); } catch { }
+                doc.Regenerate();
+                FamilyInstance tb = new FilteredElementCollector(doc, sh.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().OfType<FamilyInstance>().FirstOrDefault();
+                BoundingBoxXYZ tbb = tb?.get_BoundingBox(sh);
+                double ox = tbb?.Min.X ?? 0, oy = tbb?.Min.Y ?? 0;
+                Func<double, double, XYZ> P = (x, y) => new XYZ(ox + Ft(x), oy + Ft(y), 0);
+                int no = 0;
+                for (int k = 0; k < part.Count; k++)
+                {
+                    Bg b = part[k];
+                    double x0 = X0[k];
+                    // Түүвэр.
+                    double top101 = 98.8, right101 = x0 + 190;
+                    if (b.S101 != null)
+                    {
+                        ScheduleSheetInstance i = ScheduleSheetInstance.Create(doc, sh.Id, b.S101.Id, P(x0, 100));
+                        doc.Regenerate();
+                        BoundingBoxXYZ bb = i.get_BoundingBox(sh);
+                        if (bb != null)
+                        {
+                            // Доод ирмэг 44.8 мм-т.
+                            ElementTransformUtils.MoveElement(doc, i.Id, new XYZ(0, oy + Ft(44.8) - bb.Min.Y, 0));
+                            doc.Regenerate();
+                            bb = i.get_BoundingBox(sh);
+                            top101 = Mm(bb.Max.Y - oy); right101 = Mm(bb.Max.X - ox);
+                        }
+                        res.Schedules++;
+                    }
+                    if (b.S106 != null) { ScheduleSheetInstance.Create(doc, sh.Id, b.S106.Id, P(x0, 46.5)); res.Schedules++; }
+                    if (b.S105 != null)
+                    {
+                        ScheduleSheetInstance i = ScheduleSheetInstance.Create(doc, sh.Id, b.S105.Id, P(x0 + 148.3, top101 + 80));
+                        doc.Regenerate();
+                        BoundingBoxXYZ bb = i.get_BoundingBox(sh);
+                        if (bb != null) ElementTransformUtils.MoveElement(doc, i.Id, new XYZ(ox + Ft(right101) - bb.Max.X, oy + Ft(top101 - 2) - bb.Min.Y, 0));
+                        res.Schedules++;
+                    }
+                    // Огтлол (дугаар 1, 2, 3), дэлгээс (11, 12, 13) — A блокийн дугаарлалт.  Гарчиг харагдацын ДЭЭР, голлуулж (A: crop-ын дээд ирмэгээс ≈ 16.5 мм).
+                    double hE = b.Elev != null ? CropMm(b.Elev)[1] : 112, hS = b.Sec != null ? CropMm(b.Sec)[1] : 46;
+                    double cyE = Math.Min(319, 383 - hE / 2);
+                    double cyS = Math.Min(190, cyE - hE / 2 - 22 - hS / 2);
+                    if (b.Sec != null)
+                    {
+                        Viewport vp = Place(doc, sh, b.Sec, P(x0 + 62, cyS), vpSec, (k + 1).ToString(), res);
+                        if (vp != null) { res.Views++; Label(doc, vp, ox + Ft(x0 + 62 - 21.5), oy + Ft(cyS + hS / 2 + 17)); }
+                    }
+                    if (b.Elev != null)
+                    {
+                        Viewport vp = Place(doc, sh, b.Elev, P(x0 + 74, cyE), vpElev, (11 + k).ToString(), res);
+                        if (vp != null)
+                        {
+                            res.Views++;
+                            double len = 110;
+                            try { len = Math.Min(140, Math.Max(40, Mm(vp.LabelLineLength))); } catch { }
+                            Label(doc, vp, ox + Ft(Math.Max(x0 + 2, x0 + 74 - len / 2)), oy + Ft(Math.Min(399, cyE + hE / 2 + 16.5)));
+                        }
+                    }
+                    no++;
+                }
+                // Энэ хуудасны БГ-д хамаарах бусад харагдац (3D «ХАРАГДАХ БАЙДАЛ»): сул баганад.
+                int free = part.Count;
+                foreach (var kv in carry.Where(c => part.Any(b => b.N == c.Key)).ToList())
+                {
+                    if (free >= 3) { res.Notes.Add("«" + doc.GetElement(kv.Value)?.Name + "» хуудсанд зайгүй — тавиагүй (Project Browser-т хэвээр)."); continue; }
+                    if (doc.GetElement(kv.Value) is View cv)
+                    {
+                        // Сул хэсгийн голд (үлдсэн бүх баганын өргөнөөр), гарчиг доор нь голлуулж.
+                        double cx = (X0[free] + 586) / 2;
+                        Viewport vp = Place(doc, sh, cv, P(cx, 235), vpFree, (21 + free).ToString(), res);
+                        if (vp != null)
+                        {
+                            res.Views++;
+                            double len = 110;
+                            try { len = Math.Min(160, Math.Max(40, Mm(vp.LabelLineLength))); } catch { }
+                            Outline bo = vp.GetBoxOutline();
+                            Label(doc, vp, ox + Ft(cx - len / 2), Math.Max(oy + Ft(62), bo.MinimumPoint.Y - Ft(6)));
+                            free = 3;
+                        }
+                    }
+                    carry.Remove(kv);
+                }
+                // Зааг шугам: баганын хооронд.
+                for (int k = 1; k < part.Count + (free > part.Count ? 1 : 0) && k < 3; k++)
+                {
+                    try
+                    {
+                        DetailCurve dc = doc.Create.NewDetailCurve(sh, Line.CreateBound(P(X0[k] - 2.1, 38.9), P(X0[k] - 2.1, 414)));
+                        if (lineStyle != null && doc.GetElement(lineStyle) is GraphicsStyle gs) dc.LineStyle = gs;
+                    }
+                    catch (Exception ex) { res.Notes.Add(sh.SheetNumber + ": зааг шугам — " + ex.Message.Split((char)10)[0]); }
+                }
+                res.SheetIds.Add(sh.Id.Value);
+            }
+            foreach (var kv in carry) res.Notes.Add("«" + doc.GetElement(kv.Value)?.Name + "» хуудаснаас авсан боловч дахин тавиагүй (БГ-" + kv.Key + " хуудас алга).");
+            // Илүүдсэн хуучин хуудас (хоосон болсон) үлдвэл мэдэгдэнэ — устгахгүй.
+            foreach (ViewSheet extra in old.Skip(need)) res.Notes.Add("Хуудас «" + extra.SheetNumber + " " + extra.Name + "» хэрэггүй болсон байж магадгүй — устгаагүй.");
+            return res;
+        }
+
+        /// <summary>Crop-ын хэмжээ цаасан дээр (мм): өргөн, өндөр.</summary>
+        static double[] CropMm(View v)
+        {
+            try { BoundingBoxXYZ cb = v.CropBox; double sc = Math.Max(1, v.Scale); return new[] { Mm(cb.Max.X - cb.Min.X) / sc, Mm(cb.Max.Y - cb.Min.Y) / sc }; }
+            catch { return new[] { 60.0, 110.0 }; }
+        }
+
+        /// <summary>Viewport-ын гарчгийн зүүн үзүүрийг хуудасны (x, y) цэгт (фут).</summary>
+        static void Label(Document doc, Viewport vp, double x, double y)
+        {
+            try
+            {
+                doc.Regenerate();
+                Outline bo = vp.GetBoxOutline();
+                vp.LabelOffset = new XYZ(x - bo.MinimumPoint.X, y - bo.MinimumPoint.Y, 0);
+            }
+            catch { }
+        }
+
+        static Viewport Place(Document doc, ViewSheet sh, View v, XYZ centre, ElementId type, string number, Result res)
+        {
+            try
+            {
+                if (!Viewport.CanAddViewToSheet(doc, sh.Id, v.Id)) { res.Notes.Add("«" + v.Name + "» өөр хуудсанд байгаа тул тавьж чадсангүй."); return null; }
+                Viewport vp = Viewport.Create(doc, sh.Id, v.Id, centre);
+                if (vp == null) return null;
+                if (type != null && type != ElementId.InvalidElementId) { try { vp.ChangeTypeId(type); } catch { } }
+                doc.Regenerate();
+                // Төвийг crop-ын (загварын хүрээ) төвөөр тааруулна — viewport-ын хүрээ тэмдэглэгээнээс болж тэгш бус.
+                try
+                {
+                    IList<TransformWithBoundary> ts = v.GetModelToProjectionTransforms();
+                    if (ts != null && ts.Count > 0 && v.CropBoxActive)
+                    {
+                        BoundingBoxXYZ cb = v.CropBox;
+                        XYZ mid = cb.Transform.OfPoint((cb.Min + cb.Max) / 2);
+                        XYZ pr = ts[0].GetModelToProjectionTransform().OfPoint(mid);
+                        XYZ on = vp.GetProjectionToSheetTransform().OfPoint(new XYZ(pr.X, pr.Y, 0));
+                        XYZ bc = vp.GetBoxCenter();
+                        vp.SetBoxCenter(new XYZ(bc.X + centre.X - on.X, bc.Y + centre.Y - on.Y, bc.Z));
+                    }
+                }
+                catch { }
+                // Дугаар давхцвал Revit өөрөө өгсөн дугаараа үлдээнэ.
+                try { vp.get_Parameter(BuiltInParameter.VIEWPORT_DETAIL_NUMBER)?.Set(number); } catch { }
+                return vp;
+            }
+            catch (Exception ex) { res.Notes.Add("«" + v.Name + "»: " + ex.Message.Split((char)10)[0]); return null; }
+        }
+
+        static ElementId VpType(Document doc, string name)
+        {
+            return new FilteredElementCollector(doc).OfClass(typeof(ElementType)).Cast<ElementType>().FirstOrDefault(e => e.FamilyName == "Viewport" && e.Name == name)?.Id;
+        }
+
+        static double SheetKey(string number)
+        {
+            Match m = Regex.Match(number ?? "", @"(\d+)\D+(\d+)(?:\.(\d+))?");
+            return m.Success ? int.Parse(m.Groups[1].Value) * 10000 + int.Parse(m.Groups[2].Value) + (m.Groups[3].Success ? int.Parse(m.Groups[3].Value) / 100.0 : 0) : 1e9;
+        }
+    }
+}
