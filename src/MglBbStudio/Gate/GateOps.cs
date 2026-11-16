@@ -2211,6 +2211,9 @@ namespace MglBb.Gate
                 case "colgen":
                     sb.Append(GateCols.ColGen(doc, kv));
                     break;
+                case "colkeepone":
+                    sb.Append(GateCols.ColKeepOne(doc, kv));
+                    break;
                 case "colstyle":
                     sb.Append(GateCols.ColStyle(doc, kv));
                     break;

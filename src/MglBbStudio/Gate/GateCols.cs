@@ -194,6 +194,79 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>
+        /// colkeepone:[dry=1] — ижил тэмдэгтэй хэд хэдэн босоо мөрөөс НЭГИЙГ нь л арматуртай үлдээнэ (хэрэглэгч 2026-11-17: «Б-1 марктай 3 багана
+        /// байгаа боловч 1-ийг арматурчлахад болно … ижил марктай бол арматурчлах шаардлагагүй, хэрэглэгч хүсээгүй бол»).  Үлдээх мөр = ажлын
+        /// зурагт («БАГАНА Б-n …» харагдацын шошгоор) зурагдсан мөр; зураггүй бол хамгийн их арматуртай нь.  Бусад мөрөөс зөвхөн BB-ийн үүсгэсэн
+        /// арматурыг устгана (гараар тавьсныг хөндөхгүй).
+        /// </summary>
+        public static string ColKeepOne(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            bool dry = kv.ContainsKey("dry");
+            var cols = BbColumnRebarGen.AllColumns(doc).Where(c => BbGeom.Mark(c).Length > 0).ToList();
+            // Босоо мөр = планд ойролцоо (төв хоорондоо <= 1.2 м) баганууд; огтлол давхар дамжин өөрчлөгдөхөд төв бага зэрэг шилждэг.
+            var centers = new List<XYZ>();
+            var posOf = new Dictionary<long, string>();
+            foreach (FamilyInstance c in cols)
+            {
+                BoundingBoxXYZ bb = c.get_BoundingBox(null);
+                XYZ m = bb == null ? XYZ.Zero : new XYZ((bb.Min.X + bb.Max.X) / 2, (bb.Min.Y + bb.Max.Y) / 2, 0);
+                int k = centers.FindIndex(q => q.DistanceTo(m) < 1200 / 304.8);
+                if (k < 0) { centers.Add(m); k = centers.Count - 1; }
+                posOf[c.Id.Value] = "#" + k + " (" + Math.Round(centers[k].X * 304.8) + ", " + Math.Round(centers[k].Y * 304.8) + ")";
+            }
+            Func<FamilyInstance, string> pos = c => posOf[c.Id.Value];
+            // Харагдацад шошголсон арматурын эзэн багана (ажлын зурагт зурагдсан мөрийг олоход).
+            var drawn = new Dictionary<long, int>();
+            foreach (IndependentTag t in new FilteredElementCollector(doc).OfClass(typeof(IndependentTag)).Cast<IndependentTag>())
+            {
+                View v = doc.GetElement(t.OwnerViewId) as View;
+                if (v == null || (v.Name ?? "").IndexOf("БАГАНА ", StringComparison.Ordinal) < 0) continue;
+                try
+                {
+                    foreach (Element e in t.GetTaggedLocalElements())
+                        if (e is Rebar r) { long h = r.GetHostId().Value; drawn[h] = (drawn.TryGetValue(h, out int q) ? q : 0) + 1; }
+                }
+                catch { }
+            }
+            var del = new List<ElementId>();
+            foreach (var g in cols.GroupBy(c => BbGeom.Mark(c)).OrderBy(g => g.Key, StringComparer.Ordinal))
+            {
+                var stacks = g.GroupBy(pos).Select(st => new
+                {
+                    key = st.Key,
+                    members = st.ToList(),
+                    tags = st.Sum(c => drawn.TryGetValue(c.Id.Value, out int q) ? q : 0),
+                    bars = st.Sum(c => BbBeamRebarGen.RebarsOf(doc, c).Count()),
+                }).OrderByDescending(x => x.tags).ThenByDescending(x => x.bars).ToList();
+                if (stacks.Count < 2) { sb.AppendLine(g.Key + ": 1 мөр — хэвээр"); continue; }
+                var keep = stacks[0];
+                sb.AppendLine(g.Key + ": " + stacks.Count + " мөр → үлдээх " + keep.key + " (шошго " + keep.tags + ", арматур " + keep.bars + ")");
+                foreach (var st in stacks.Skip(1))
+                {
+                    int own = 0, foreign = 0;
+                    foreach (FamilyInstance c in st.members)
+                        foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, c))
+                        {
+                            if (BbBeamRebarGen.IsOwn(r)) { del.Add(r.Id); own++; }
+                            else foreign++;
+                        }
+                    sb.AppendLine("     " + st.key + ": устгах " + own + (foreign > 0 ? ", гараар тавьсан " + foreign + " хэвээр" : "") + (st.tags > 0 ? "  ! энэ мөр зурагт шошготой (" + st.tags + ")" : ""));
+                }
+            }
+            sb.AppendLine("нийт устгах арматур " + del.Count);
+            if (dry || del.Count == 0) return sb.ToString();
+            using (var t = new Transaction(doc, "MGL ББ: ижил тэмдэгтэй баганын давхардсан арматурыг арилгах"))
+            {
+                t.Start();
+                BbFrameSectionFix.Quiet(t);
+                doc.Delete(del);
+                sb.AppendLine("commit " + t.Commit() + (BbFrameSectionFix.RollBackOnError.Last.Count > 0 ? " errors: " + string.Join(" | ", BbFrameSectionFix.RollBackOnError.Last.Take(3)) : ""));
+            }
+            return sb.ToString();
+        }
+
         /// <summary>colstyle:out=файл — загварын (гараар арматурласан) баганаас сурсан хэв маяг (BbRebarLearn.FromColumns) — JSON.</summary>
         public static string ColStyle(Document doc, Dictionary<string, string> kv)
         {
