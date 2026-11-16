@@ -2193,6 +2193,12 @@ namespace MglBb.Gate
                 case "beammark":
                     sb.Append(GateRaft.BeamMark(doc, kv));
                     break;
+                case "beamdump":
+                    sb.Append(GateRaft.BeamDump(doc, kv));
+                    break;
+                case "setmarks":
+                    sb.Append(GateRaft.SetMarks(doc, kv));
+                    break;
                 case "bgparams":
                     sb.Append(GateRaft.BgParams(doc, kv));
                     break;

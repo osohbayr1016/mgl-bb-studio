@@ -266,6 +266,70 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>beamdump:out=файл — framing бүр: id, Mark, давхар, төрөл, материал, z, төгсгөлүүд (мм), ойр параллель тэнхлэг; мөн тэнхлэгүүд (юу ч өөрчлөхгүй).</summary>
+        public static string BeamDump(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            var grids = new List<Tuple<string, XYZ, XYZ>>();
+            foreach (Grid g in new FilteredElementCollector(doc).OfClass(typeof(Grid)).Cast<Grid>())
+                if (g.Curve is Line gl) { grids.Add(Tuple.Create(g.Name, gl.GetEndPoint(0), gl.GetEndPoint(1))); sb.AppendLine("G\t" + g.Name + "\t" + F(gl.GetEndPoint(0).X) + "\t" + F(gl.GetEndPoint(0).Y) + "\t" + F(gl.GetEndPoint(1).X) + "\t" + F(gl.GetEndPoint(1).Y)); }
+            foreach (FamilyInstance f in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralFraming).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>())
+            {
+                if (!(f.Location is LocationCurve lc) || lc.Curve == null || !lc.Curve.IsBound) continue;
+                XYZ p0 = lc.Curve.GetEndPoint(0), p1 = lc.Curve.GetEndPoint(1);
+                Parameter lp = f.get_Parameter(BuiltInParameter.INSTANCE_REFERENCE_LEVEL_PARAM);
+                Level lv = lp == null ? null : doc.GetElement(lp.AsElementId()) as Level;
+                string grid = "";
+                XYZ d = new XYZ(p1.X - p0.X, p1.Y - p0.Y, 0);
+                if (d.GetLength() > 1e-6)
+                {
+                    d = d.Normalize(); XYZ mid = (p0 + p1) / 2; double best = 300 / 304.8;
+                    foreach (var g in grids)
+                    {
+                        XYZ gd = new XYZ(g.Item3.X - g.Item2.X, g.Item3.Y - g.Item2.Y, 0).Normalize();
+                        if (Math.Abs(gd.DotProduct(d)) < 0.9994) continue;
+                        double dist = Math.Abs((mid - g.Item2).DotProduct(new XYZ(-gd.Y, gd.X, 0)));
+                        if (dist < best) { best = dist; grid = g.Item1; }
+                    }
+                }
+                string cm = "";
+                try { cm = f.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() ?? ""; } catch { }
+                sb.AppendLine("B\t" + f.Id.Value + "\t" + BbGeom.Mark(f) + "\t" + (lv?.Name ?? "?") + "\t" + F(lv?.Elevation ?? 0) + "\t" + (doc.GetElement(f.GetTypeId())?.Name ?? "?") + "\t" + f.Symbol.FamilyName + "\t" + f.StructuralMaterialType
+                    + "\t" + F((p0.Z + p1.Z) / 2) + "\t" + F(p0.X) + "\t" + F(p0.Y) + "\t" + F(p1.X) + "\t" + F(p1.Y) + "\t" + (lc.Curve is Line ? "L" : "C") + "\t" + grid + "\t" + cm.Replace((char)10, ' ').Replace((char)13, ' '));
+            }
+            if (kv.TryGetValue("out", out string o)) { System.IO.File.WriteAllText(o, sb.ToString(), new UTF8Encoding(false)); return "written " + o + " lines " + sb.ToString().Split((char)10).Length; }
+            return sb.ToString();
+        }
+
+        /// <summary>setmarks:file=id-TAB-mark файл[;dry=1] — жагсаалтын дагуу framing элементийн Mark-ийг бичнэ (бусдын эзэмшлийнхийг алгасна).</summary>
+        public static string SetMarks(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            if (!kv.TryGetValue("file", out string file) || !System.IO.File.Exists(file)) return "file?";
+            int set = 0, same = 0, others = 0, missing = 0, bad = 0;
+            using (var t = new Transaction(doc, "MGL ББ: дамнурууны марк (A блокийн дүрэм)"))
+            {
+                t.Start();
+                BbFrameSectionFix.Quiet(t);
+                foreach (string line in System.IO.File.ReadAllLines(file, Encoding.UTF8))
+                {
+                    string[] p = line.Split((char)9);
+                    if (p.Length < 2 || !long.TryParse(p[0], out long id)) continue;
+                    Element e = doc.GetElement(new ElementId(id));
+                    if (e == null || e.Category == null || e.Category.Id.Value != (long)BuiltInCategory.OST_StructuralFraming) { missing++; continue; }
+                    if (BbGeom.Mark(e) == p[1].Trim()) { same++; continue; }
+                    if (doc.IsWorkshared && WorksharingUtils.GetCheckoutStatus(doc, e.Id) == CheckoutStatus.OwnedByOtherUser) { others++; continue; }
+                    Parameter q = e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK);
+                    if (q == null || q.IsReadOnly) { bad++; continue; }
+                    try { q.Set(p[1].Trim()); set++; } catch { bad++; }
+                }
+                if (kv.ContainsKey("dry")) { t.RollBack(); sb.AppendLine("dry"); }
+                else sb.AppendLine("commit " + t.Commit() + (BbFrameSectionFix.RollBackOnError.Last.Count > 0 ? " errors: " + string.Join(" | ", BbFrameSectionFix.RollBackOnError.Last.Take(3)) : ""));
+            }
+            sb.AppendLine("set " + set + " unchanged " + same + " owned-by-others " + others + " missing " + missing + " failed " + bad);
+            return sb.ToString();
+        }
+
         /// <summary>bgparams:[like=сөрөг] — БГ-ийн түүврийн талбарууд ба БГ бүрийн (Partition-оор) арматурын параметрийн утгууд (юу ч өөрчлөхгүй).</summary>
         public static string BgParams(Document doc, Dictionary<string, string> kv)
         {
