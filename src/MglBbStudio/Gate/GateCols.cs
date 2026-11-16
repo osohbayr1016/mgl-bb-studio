@@ -38,6 +38,13 @@ namespace MglBb.Gate
             return nb >= 2 && nh >= 2;
         }
 
+        private static double BarLen(BbColumnBar b)
+        {
+            double l = 0;
+            for (int i = 1; i < b.Path.Count; i++) l += Math.Sqrt(Math.Pow(b.Path[i][0] - b.Path[i - 1][0], 2) + Math.Pow(b.Path[i][1] - b.Path[i - 1][1], 2) + Math.Pow(b.Path[i][2] - b.Path[i - 1][2], 2));
+            return l;
+        }
+
         private sealed class Spec { public string Stack; public string Level; public int N, D; }
 
         private static Dictionary<long, Spec> Read(string file)
@@ -92,7 +99,26 @@ namespace MglBb.Gate
                     row.ByLevel.Clear();
                     foreach (var l in r.Value) row.ByLevel[l.Key] = l.Value;
                 }
-                sb.AppendLine("STACK " + st.Key + " marks " + string.Join(",", rows.Keys) + " elements " + st.Count());
+                // Хорогдолгүй урт: муфтэн залгаасын өндрийг босоо мөрөөр гинжлэн тооцно (stock=0 бол унтраана).
+                int stockChanged = 0;
+                if (!kv.ContainsKey("nostock"))
+                {
+                    List<BbColumnGenItem> chain = st.Where(x => x.Skip == null).OrderBy(x => x.Z0).ToList();
+                    BbColumnPreset p0 = chain.Count > 0 ? BbColumnRebarGen.PresetFor(book, chain[0], null) : null;
+                    if (p0 != null && p0.Couplers)
+                    {
+                        double[] hs = chain.Select(x => x.AboveItem != null ? (x.AboveItem.Z0 - x.Z0) * 304.8 : x.Input.Height).ToArray();
+                        double[] df = chain.Select(x => BbColumnPresets.StaggerZ(x.Input.Height, p0.StaggerByH)).ToArray();
+                        BbColumnStock.Chain(hs, df, out double[][] ss, out double[][] ee, out stockChanged);
+                        for (int i = 0; i < chain.Count; i++)
+                        {
+                            // Суурь / огтлол огцом өөрчлөгдсөн эхлэлийг үүсгэгч өөрөө тогтооно (гарц, суулгалт) — зөвхөн үргэлжилсэн савааны эхлэл.
+                            chain[i].Input.SpliceStart = i > 0 ? ss[i] : null;
+                            chain[i].Input.SpliceEnd = chain[i].AboveItem != null ? ee[i] : null;
+                        }
+                    }
+                }
+                sb.AppendLine("STACK " + st.Key + " stock-adjusted storeys " + stockChanged + " marks " + string.Join(",", rows.Keys) + " elements " + st.Count());
                 foreach (BbColumnGenItem it in st.OrderBy(x => x.Z0))
                 {
                     Spec s = spec[it.Column.Id.Value];
@@ -104,7 +130,7 @@ namespace MglBb.Gate
                     BbColumnRebar plan = BbColumnRebarPlan.Plan(it.Input, p);
                     int total = 2 * (plan.Nb + plan.Nh) - 4;
                     string line = "  " + it.Level + " " + it.Size + " → " + plan.Nb + "×" + plan.Nh + "Ø" + plan.D + " (=" + total + (total != s.N || plan.D != s.D ? " ≠ даалгавар " + s.N + "Ø" + s.D : "") + ") хомут Ø" + plan.TieD
-                        + " below " + it.Input.Below + (errs.Count > 0 ? " ERR " + string.Join("; ", errs) : "") + (plan.Warnings.Count > 0 ? " ⚠ " + string.Join("; ", plan.Warnings.Take(3)) : "");
+                        + " L " + string.Join("/", plan.Bars.Select(b => Math.Round(BarLen(b))).GroupBy(v => v).OrderByDescending(g => g.Count()).Take(4).Select(g => g.Key + "×" + g.Count())) + " below " + it.Input.Below + (errs.Count > 0 ? " ERR " + string.Join("; ", errs) : "") + (plan.Warnings.Count > 0 ? " ⚠ " + string.Join("; ", plan.Warnings.Take(3)) : "");
                     if (dry) { sb.AppendLine(line); continue; }
                     if (done >= max) { sb.AppendLine("  (max хүрсэн)"); break; }
                     BbColumnGenItem x = it;

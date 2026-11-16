@@ -32,6 +32,12 @@ namespace MglBb.Core
         /// </summary>
         public int AboveNb, AboveNh, BelowNb, BelowNh;
         public double AboveCc, BelowCc, BelowB, BelowH, BelowX0, BelowY0;
+        /// <summary>
+        /// Муфтэн залгаасын өндрийн засвар (бүлэг 0 / 1; null = хэв маягийн анхдагч): <see cref="SpliceStart"/> = энэ давхрын шалнаас савааны
+        /// эхлэл, <see cref="SpliceEnd"/> = дээд давхрын шалнаас савааны төгсгөл.  <see cref="BbColumnStock"/> савааны уртыг үйлдвэрийн 12 м-ийн
+        /// хуваагдал болгохоор тооцно (хэрэглэгч 2026-11-16: «ажлын арматурыг хорогдолгүй үүсгээрэй … 4.2 м бол 4 м»).
+        /// </summary>
+        public double[] SpliceStart, SpliceEnd;
         /// <summary>Хуучин нэр: доор багана байхгүй.</summary>
         public bool OnFoundation { get { return Below == BbBelow.Foundation; } set { if (value) Below = BbBelow.Foundation; else if (Below == BbBelow.Foundation) Below = BbBelow.Same; } }
     }
@@ -147,6 +153,50 @@ namespace MglBb.Core
         }
     }
 
+    /// <summary>
+    /// Савааны уртыг үйлдвэрийн урт (12 м)-ийн бүхэл хуваагдал (6, 4, 3, 2.4, 2 м) болгож хорогдлыг арилгана: муфтэн залгаасын өндрийг
+    /// <see cref="Tolerance"/>-аас ихгүй доошлуулна (хэрэглэгч 2026-11-16: 4.2 м → 4 м болно, 4.5 м-ийг хэвээр).  Босоо мөрийг доороос дээш
+    /// гинжээр тооцно: нэг давхрын төгсгөл = дээд давхрын эхлэл.
+    /// </summary>
+    public static class BbColumnStock
+    {
+        public const double Stock = 12000, Tolerance = 300, MinSplice = 500, MinGroupGap = 400;
+
+        /// <summary>L-ээс ихгүй хамгийн урт хуваагдал (12000 / k, k = 2…6); байхгүй бол 0.</summary>
+        public static double Fraction(double length)
+        {
+            for (int k = 2; k <= 6; k++) if (Stock / k <= length + 1e-6) return Stock / k;
+            return 0;
+        }
+
+        /// <summary>
+        /// heights[i] = i-р элементийн өндөр (шалнаас шал), def[i] = i-р давхрын залгаасын анхдагч өндөр (бүлэг 0; бүлэг 1 = 2×), fixedStart[i] =
+        /// энэ давхрын эхлэл засагдахгүй (суурь, огтлол өөрчлөгдсөн г.м.).  Буцаах: start[i][g], end[i][g] (end = дээд давхрын шалнаас).
+        /// </summary>
+        public static void Chain(double[] heights, double[] def, out double[][] start, out double[][] end, out int changed)
+        {
+            int n = heights.Length;
+            start = new double[n][]; end = new double[n][];
+            changed = 0;
+            for (int i = 0; i < n; i++) { start[i] = new[] { def[i], 2 * def[i] }; end[i] = i + 1 < n ? new[] { def[i + 1], 2 * def[i + 1] } : new[] { def[i], 2 * def[i] }; }
+            for (int i = 0; i + 1 < n; i++)
+            {
+                for (int g = 0; g < 2; g++)
+                {
+                    double len = heights[i] + end[i][g] - start[i][g], fr = Fraction(len), cut = len - fr;
+                    if (fr <= 0 || cut < 1 || cut > Tolerance + 1e-6) continue;
+                    double e = end[i][g] - cut;
+                    if (e < MinSplice - 1e-6) continue;
+                    end[i][g] = e;
+                }
+                // Хоёр бүлгийн залгаас шатлалтай хэвээр (бүлэг 1 дээр).
+                if (end[i][1] - end[i][0] < MinGroupGap - 1e-6) { end[i][0] = def[i + 1]; end[i][1] = 2 * def[i + 1]; }
+                if (Math.Abs(end[i][0] - def[i + 1]) > 1 || Math.Abs(end[i][1] - 2 * def[i + 1]) > 1) changed++;
+                start[i + 1][0] = end[i][0]; start[i + 1][1] = end[i][1];
+            }
+        }
+    }
+
     public struct BbColumnBar
     {
         public double X, Y;
@@ -194,6 +244,9 @@ namespace MglBb.Core
     /// </summary>
     public static class BbColumnRebarPlan
     {
+        static double ZS(BbColumnInput c, double zFloor, int g) { return c.SpliceStart != null && g < c.SpliceStart.Length && c.SpliceStart[g] > 0 ? c.SpliceStart[g] : zFloor * (g + 1); }
+        static double ZE(BbColumnInput c, double zUp, int g) { return c.SpliceEnd != null && g < c.SpliceEnd.Length && c.SpliceEnd[g] > 0 ? c.SpliceEnd[g] : zUp * (g + 1); }
+
         public static BbColumnRebar Plan(BbColumnInput c, BbColumnPreset p)
         {
             var r = new BbColumnRebar { D = p.D };
@@ -320,10 +373,10 @@ namespace MglBb.Core
                     Corner = (Math.Abs(x - x0) < 1e-6 || Math.Abs(x - x1) < 1e-6) && (Math.Abs(y - y0) < 1e-6 || Math.Abs(y - y1) < 1e-6),
                 };
                 // Доод төгсгөл.
-                double zs = c.Below == BbBelow.Different ? -embed : c.Below == BbBelow.Cranked || !p.Couplers ? 0 : zFloor * (g + 1);
+                double zs = c.Below == BbBelow.Different ? -embed : c.Below == BbBelow.Cranked || !p.Couplers ? 0 : ZS(c, zFloor, g);
                 if (fromBelow != null)
                 {
-                    zs = fromBelow[k] ? zFloor * (g + 1) : -embed;
+                    zs = fromBelow[k] ? ZS(c, zFloor, g) : -embed;
                     if (!fromBelow[k]) unmatchedDown++;
                 }
                 bar.Path.Add(new[] { x, y, zs });
@@ -341,7 +394,7 @@ namespace MglBb.Core
                         bar.Path.Add(new[] { ux, uy, c.Height });
                     }
                     else { ux = x; uy = y; }
-                    bar.Path.Add(new[] { ux, uy, c.Height + zUp * (upGrp[u] + 1) });
+                    bar.Path.Add(new[] { ux, uy, c.Height + ZE(c, zUp, upGrp[u]) });
                     r.Bars.Add(bar);
                     continue;
                 }
@@ -375,7 +428,7 @@ namespace MglBb.Core
                     bar.Path.Add(new[] { ux, uy, c.Height });
                     if (!p.Couplers) bar.Path.Add(new[] { ux, uy, c.Height + r.Lap });
                 }
-                else bar.Path.Add(new[] { x, y, c.Height + (p.Couplers ? zUp * (g + 1) : r.Lap) });
+                else bar.Path.Add(new[] { x, y, c.Height + (p.Couplers ? ZE(c, zUp, g) : r.Lap) });
                 r.Bars.Add(bar);
             }
             BbColumnBar b0 = r.Bars[0];
