@@ -147,6 +147,125 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>beamprobe: — дамнурууны тэмдэглэгээний байдал (юу ч өөрчлөхгүй): түвшин × төрөл, одоо байгаа Mark, шошго, нэрэнд ДН/РАМ орсон харагдац, хуудас.</summary>
+        public static string BeamProbe(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            var beams = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralFraming).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>().ToList();
+            sb.AppendLine("FRAMING " + beams.Count);
+            Func<FamilyInstance, string> lvl = f => { Parameter p = f.get_Parameter(BuiltInParameter.INSTANCE_REFERENCE_LEVEL_PARAM); Element l = p == null ? null : doc.GetElement(p.AsElementId()); return l?.Name ?? "?"; };
+            Func<FamilyInstance, double> lz = f => { Parameter p = f.get_Parameter(BuiltInParameter.INSTANCE_REFERENCE_LEVEL_PARAM); Level l = p == null ? null : doc.GetElement(p.AsElementId()) as Level; return l?.Elevation ?? 0; };
+            foreach (var g in beams.GroupBy(f => lvl(f)).OrderBy(g => lz(g.First())))
+            {
+                sb.AppendLine("LEVEL «" + g.Key + "» z " + F(lz(g.First())) + " n " + g.Count() + " marked " + g.Count(f => BbGeom.Mark(f).Length > 0));
+                foreach (var t in g.GroupBy(f => doc.GetElement(f.GetTypeId())?.Name ?? "?").OrderByDescending(t => t.Count()))
+                    sb.AppendLine("     " + t.Count() + " × «" + t.Key + "» fam «" + t.First().Symbol.FamilyName + "» usage " + t.First().StructuralUsage + " material " + t.First().StructuralMaterialType);
+            }
+            foreach (var g in beams.Where(f => BbGeom.Mark(f).Length > 0).GroupBy(f => BbGeom.Mark(f)).OrderBy(g => g.Key).Take(80))
+                sb.AppendLine("MARK «" + g.Key + "» " + g.Count() + " " + string.Join(",", g.Select(f => lvl(f)).Distinct().Take(4)));
+            // Тэмдэг байж болох бусад параметр (утга бөглөгдсөн текст параметр).
+            var pc = new Dictionary<string, HashSet<string>>();
+            foreach (FamilyInstance f in beams.Take(400))
+                foreach (Parameter q in f.Parameters)
+                {
+                    if (q.Definition == null || q.StorageType != StorageType.String) continue;
+                    string v = q.AsString();
+                    if (string.IsNullOrEmpty(v)) continue;
+                    if (!pc.TryGetValue(q.Definition.Name, out HashSet<string> hs)) pc[q.Definition.Name] = hs = new HashSet<string>();
+                    if (hs.Count < 8) hs.Add(v);
+                }
+            foreach (var p in pc.OrderBy(p => p.Key)) sb.AppendLine("PARAM «" + p.Key + "»: " + string.Join(" | ", p.Value.Select(x => x.Length > 40 ? x.Substring(0, 40) : x)));
+            // Шошго
+            foreach (var g in new FilteredElementCollector(doc).OfClass(typeof(IndependentTag)).Cast<IndependentTag>().Where(t => t.Category != null && t.Category.Id.Value == (long)BuiltInCategory.OST_StructuralFramingTags)
+                .GroupBy(t => (doc.GetElement(t.GetTypeId()) as FamilySymbol)?.FamilyName + " : " + doc.GetElement(t.GetTypeId())?.Name))
+            {
+                var texts = new List<string>();
+                foreach (IndependentTag t in g.Take(6)) { try { texts.Add(t.TagText); } catch { } }
+                sb.AppendLine("TAG «" + g.Key + "» " + g.Count() + " text: " + string.Join(" | ", texts) + " views: " + string.Join(", ", g.Select(t => doc.GetElement(t.OwnerViewId)?.Name).Distinct().Take(5)));
+            }
+            // Харагдац, хуудас
+            string[] keys = { "ДН", "ДАМНУРУУ", "РАМ", "Рам" };
+            var vs = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(v => !v.IsTemplate && !(v is ViewSheet) && keys.Any(k => (v.Name ?? "").IndexOf(k, StringComparison.Ordinal) >= 0)).OrderBy(v => v.Name, StringComparer.Ordinal).ToList();
+            sb.AppendLine("VIEWS " + vs.Count);
+            foreach (View v in vs.Take(int.TryParse(kv.TryGetValue("views", out string vn) ? vn : "70", out int n) ? n : 70))
+                sb.AppendLine("   " + v.ViewType + " «" + v.Name + "» sheet " + (v.get_Parameter(BuiltInParameter.VIEWER_SHEET_NUMBER)?.AsString() ?? ""));
+            foreach (ViewSheet sh in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(s => keys.Any(k => (s.Name ?? "").IndexOf(k, StringComparison.OrdinalIgnoreCase) >= 0)).OrderBy(s => s.SheetNumber, StringComparer.Ordinal).Take(60))
+                sb.AppendLine("SHEET " + sh.SheetNumber + " «" + sh.Name + "»");
+            foreach (var g in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>().GroupBy(r => r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").Where(g => g.Key.IndexOf("ДН", StringComparison.Ordinal) >= 0 || g.Key.IndexOf("ДАМНУРУУ", StringComparison.Ordinal) >= 0).OrderBy(g => g.Key).Take(40))
+                sb.AppendLine("PARTITION «" + g.Key + "» " + g.Count());
+            return sb.ToString();
+        }
+
+        /// <summary>beamprobe2: — баганын тэмдэг, байгуулалтын планы шошго/бичвэр, дамнурууны түүврийн талбар/шүүлтүүр (юу ч өөрчлөхгүй).</summary>
+        public static string BeamProbe2(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            var cols = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralColumns).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>().ToList();
+            sb.AppendLine("COLUMNS " + cols.Count + " marked " + cols.Count(c => BbGeom.Mark(c).Length > 0));
+            foreach (var g in cols.GroupBy(c => BbGeom.Mark(c)).OrderBy(g => g.Key, StringComparer.Ordinal).Take(60))
+                sb.AppendLine("  CMARK «" + g.Key + "» " + g.Count() + " types " + string.Join(", ", g.Select(c => doc.GetElement(c.GetTypeId())?.Name).Distinct().Take(5)));
+            foreach (View v in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(v => !v.IsTemplate && (v.Name ?? "").IndexOf("ДАМНУРУУНЫ БАЙГУУЛАЛТ", StringComparison.Ordinal) >= 0 && v.ViewType == ViewType.EngineeringPlan).OrderBy(v => v.Name, StringComparer.Ordinal))
+            {
+                sb.AppendLine("PLAN «" + v.Name + "» scale " + v.Scale + " template «" + (doc.GetElement(v.ViewTemplateId)?.Name ?? "") + "»");
+                foreach (var g in new FilteredElementCollector(doc, v.Id).WhereElementIsNotElementType().Where(e => e.Category != null && (e is IndependentTag || e is TextNote || e is Dimension || e.Category.CategoryType == CategoryType.Annotation))
+                    .GroupBy(e => e.Category.Name + " / " + (doc.GetElement(e.GetTypeId())?.Name ?? "")).OrderByDescending(g => g.Count()).Take(14))
+                {
+                    var texts = new List<string>();
+                    foreach (Element e in g.Take(8)) { try { if (e is IndependentTag t) texts.Add(t.TagText); else if (e is TextNote tn) texts.Add(tn.Text.Trim().Replace((char)13, ' ').Replace((char)10, ' ')); } catch { } }
+                    sb.AppendLine("     " + g.Count() + " × " + g.Key + (texts.Count > 0 ? "  : " + string.Join(" | ", texts.Select(x => x.Length > 30 ? x.Substring(0, 30) : x)) : ""));
+                }
+            }
+            foreach (ViewSchedule s in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().Where(x => !x.IsTemplate && ((x.Name ?? "").StartsWith("204.") || (x.Name ?? "").StartsWith("201.") || (x.Name ?? "").StartsWith("202.ББ.РАМ.АРМАТУР НЭГДСЭН ДН"))).OrderBy(x => x.Name))
+            {
+                ScheduleDefinition d = s.Definition;
+                sb.AppendLine("SCHEDULE «" + s.Name + "» cat " + Category.GetCategory(doc, d.CategoryId)?.Name);
+                sb.AppendLine("   fields " + string.Join(" ; ", Enumerable.Range(0, d.GetFieldCount()).Select(i => d.GetField(i).GetName())));
+                for (int i = 0; i < d.GetFilterCount(); i++)
+                {
+                    ScheduleFilter f = d.GetFilter(i);
+                    sb.AppendLine("   filter «" + d.GetField(f.FieldId).GetName() + "» " + f.FilterType + " " + (f.IsStringValue ? f.GetStringValue() : f.IsIntegerValue ? f.GetIntegerValue().ToString() : f.IsDoubleValue ? f.GetDoubleValue().ToString() : "?"));
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>beammark:[dry=1][;full=1][;main=ДН-][;aux=ТДН-] — тэмдэггүй ТБ дамнуруунд гинжээр нь Mark өгнө (BbBeamMarks).</summary>
+        public static string BeamMark(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            bool dry = kv.ContainsKey("dry");
+            BbBeamMarks.Result r = BbBeamMarks.Plan(doc, kv.TryGetValue("main", out string mp) ? mp : "ДН-", kv.TryGetValue("aux", out string ap) ? ap : "ТДН-");
+            if (kv.TryGetValue("dbg", out string dbg))
+            {
+                foreach (string ids in dbg.Split(','))
+                {
+                    BbBeamMarks.Chain c = r.Chains.FirstOrDefault(x => x.Members.Any(m => m.Id.Value.ToString() == ids.Trim()));
+                    if (c == null) { sb.AppendLine("dbg " + ids + " not found"); continue; }
+                    sb.AppendLine("DBG " + c.Mark + " z " + F(c.Z) + " A " + F(c.A.X) + "," + F(c.A.Y) + " B " + F(c.B.X) + "," + F(c.B.Y) + " members " + string.Join(",", c.Members.Select(m => m.Id.Value)));
+                    XYZ a = c.A, b = c.B;
+                    Func<XYZ, double> d = p => { double dx = b.X - a.X, dy = b.Y - a.Y, l2 = dx * dx + dy * dy, t = Math.Max(0, Math.Min(1, ((p.X - a.X) * dx + (p.Y - a.Y) * dy) / l2)); return Math.Sqrt(Math.Pow(a.X + t * dx - p.X, 2) + Math.Pow(a.Y + t * dy - p.Y, 2)); };
+                    foreach (var x in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralColumns).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>()
+                        .Select(col => new { col, bb = col.get_BoundingBox(null) }).Where(x => x.bb != null).Select(x => new { x.col, x.bb, dist = d(new XYZ((x.bb.Min.X + x.bb.Max.X) / 2, (x.bb.Min.Y + x.bb.Max.Y) / 2, 0)) })
+                        .Where(x => x.dist < 5).OrderBy(x => Math.Abs((x.bb.Min.Z + x.bb.Max.Z) / 2 - c.Z)).ThenBy(x => x.dist).Take(6))
+                        sb.AppendLine("   col #" + x.col.Id.Value + " dist " + F(x.dist) + " half " + F(Math.Min(x.bb.Max.X - x.bb.Min.X, x.bb.Max.Y - x.bb.Min.Y) / 2) + " z " + F(x.bb.Min.Z) + ".." + F(x.bb.Max.Z) + " cat " + x.col.Category.Name);
+                    foreach (var x in new FilteredElementCollector(doc).OfClass(typeof(Wall)).Cast<Wall>().Select(w => new { w, bb = w.get_BoundingBox(null) }).Where(x => x.bb != null && x.bb.Min.Z - 2 < c.Z && x.bb.Max.Z + 2 > c.Z)
+                        .Select(x => new { x.w, x.bb, dist = d(new XYZ((x.bb.Min.X + x.bb.Max.X) / 2, (x.bb.Min.Y + x.bb.Max.Y) / 2, 0)) }).OrderBy(x => x.dist).Take(4))
+                        sb.AppendLine("   wall #" + x.w.Id.Value + " middist " + F(x.dist) + " z " + F(x.bb.Min.Z) + ".." + F(x.bb.Max.Z) + " struct " + x.w.get_Parameter(BuiltInParameter.WALL_STRUCTURAL_SIGNIFICANT)?.AsInteger() + " w " + F(x.w.Width));
+                }
+                return sb.ToString();
+            }
+            if (!dry)
+                using (var t = new Transaction(doc, "MGL ББ: дамнурууны марк"))
+                {
+                    t.Start();
+                    BbFrameSectionFix.Quiet(t);
+                    BbBeamMarks.Apply(doc, r);
+                    sb.AppendLine("commit " + t.Commit() + (BbFrameSectionFix.RollBackOnError.Last.Count > 0 ? " errors: " + string.Join(" | ", BbFrameSectionFix.RollBackOnError.Last.Take(3)) : ""));
+                }
+            sb.Append(BbBeamMarks.Report(r, kv.ContainsKey("full")));
+            return sb.ToString();
+        }
+
         /// <summary>bgparams:[like=сөрөг] — БГ-ийн түүврийн талбарууд ба БГ бүрийн (Partition-оор) арматурын параметрийн утгууд (юу ч өөрчлөхгүй).</summary>
         public static string BgParams(Document doc, Dictionary<string, string> kv)
         {

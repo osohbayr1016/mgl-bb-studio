@@ -2184,6 +2184,15 @@ namespace MglBb.Gate
                 case "frfix":
                     sb.Append(GateRaft.FrameFix(doc, kv));
                     break;
+                case "beamprobe":
+                    sb.Append(GateRaft.BeamProbe(doc, kv));
+                    break;
+                case "beamprobe2":
+                    sb.Append(GateRaft.BeamProbe2(doc, kv));
+                    break;
+                case "beammark":
+                    sb.Append(GateRaft.BeamMark(doc, kv));
+                    break;
                 case "bgparams":
                     sb.Append(GateRaft.BgParams(doc, kv));
                     break;
