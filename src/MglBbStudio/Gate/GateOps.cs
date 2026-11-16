@@ -2217,6 +2217,40 @@ namespace MglBb.Gate
                 case "bgdump":
                     sb.Append(GateCols.BgDump(doc, kv));
                     break;
+                case "delsheets":
+                    {
+                        // delsheets:nums=4-2,4-3 — хуудас ба түүнд байрласан харагдацуудыг (түүврээс бусад) устгана (дахин үүсгэхийн өмнө).
+                        var nums = new HashSet<string>((kv.TryGetValue("nums", out string dn) ? dn : "").Split(',').Select(x => x.Trim()).Where(x => x.Length > 0));
+                        var del = new List<ElementId>();
+                        foreach (ViewSheet sh in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => nums.Contains(x.SheetNumber)))
+                        {
+                            foreach (ElementId vid in sh.GetAllPlacedViews()) if (!(doc.GetElement(vid) is ViewSchedule)) del.Add(vid);
+                            del.Add(sh.Id);
+                            sb.AppendLine("sheet " + sh.SheetNumber + " «" + sh.Name + "»");
+                        }
+                        using (var t = new Transaction(doc, "MGL ББ: хуудас устгах (дахин үүсгэхэд)"))
+                        {
+                            t.Start();
+                            BbFrameSectionFix.Quiet(t);
+                            int n = 0;
+                            foreach (ElementId id in del.Distinct().ToList()) { try { if (doc.GetElement(id) != null) { doc.Delete(id); n++; } } catch (Exception ex) { sb.AppendLine("  ! " + id.Value + " " + ex.Message); } }
+                            sb.AppendLine("deleted " + n + " commit " + t.Commit());
+                        }
+                        break;
+                    }
+                case "saveas":
+                    {
+                        // saveas:path=файл — төвөөс салгасан (хадгалаагүй) workshared загварыг шинэ төв файл болгон хадгална.
+                        var so = new SaveAsOptions { OverwriteExistingFile = true };
+                        if (doc.IsWorkshared) so.SetWorksharingOptions(new WorksharingSaveAsOptions { SaveAsCentral = true });
+                        doc.SaveAs(kv["path"], so);
+                        sb.AppendLine("saved as " + doc.PathName);
+                        break;
+                    }
+                case "save":
+                    doc.Save();
+                    sb.AppendLine("saved " + doc.PathName);
+                    break;
                 case "bgparams":
                     sb.Append(GateRaft.BgParams(doc, kv));
                     break;
