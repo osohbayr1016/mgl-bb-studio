@@ -1,0 +1,79 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    «MGL Арматурын шошго» — нэг товчтой ТУСДАА Revit нэмэлт: арматурын олонлогийн ЯГ сонгосон ширхэгт leader-тэй шошго тавина.
+
+    ⚠️ ББ Студи (MglBbStudio) болон үндсэн MGL plugin-ООС ТУСДАА: өөр assembly (MglRebarTag.dll), өөр AddInId, өөр манифест
+       (MglRebarTag.addin), өөрийн суулгагч.  Лиценз, тохиргоо, хөдөлгүүрийн хуулбар ШААРДАХГҮЙ — дангаараа ажиллана.
+       Ribbon: «MGL ББ» таб (ББ Студи суусан бол түүний хажууд нэг самбар нэмэгдэнэ, үгүй бол таб өөрөө үүснэ).
+
+      dotnet build MglRebarTag.csproj -c "Release R24" -p:Platform=x64
+  -->
+
+  <PropertyGroup>
+    <Configurations>Debug R24;Debug R27;Release R24;Release R25;Release R26;Release R27</Configurations>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>false</UseWindowsForms>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>MglRebarTag</AssemblyName>
+    <RootNamespace>MglRebarTag</RootNamespace>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <EnableDefaultPageItems>false</EnableDefaultPageItems>
+    <NoWarn>$(NoWarn);NU1510;CS1591;CA1416;CS0618</NoWarn>
+    <Version>0.2.0</Version>
+    <FileVersion>0.2.0.0</FileVersion>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <InformationalVersion>$(Version)</InformationalVersion>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="$(Configuration.Contains('R24'))">
+    <RevitVersion>2024</RevitVersion>
+    <TargetFramework>net48</TargetFramework>
+  </PropertyGroup>
+  <PropertyGroup Condition="$(Configuration.Contains('R25'))">
+    <RevitVersion>2025</RevitVersion>
+    <TargetFramework>net8.0-windows</TargetFramework>
+  </PropertyGroup>
+  <PropertyGroup Condition="$(Configuration.Contains('R26'))">
+    <RevitVersion>2026</RevitVersion>
+    <TargetFramework>net8.0-windows</TargetFramework>
+  </PropertyGroup>
+  <PropertyGroup Condition="$(Configuration.Contains('R27'))">
+    <RevitVersion>2027</RevitVersion>
+    <TargetFramework>net10.0-windows</TargetFramework>
+  </PropertyGroup>
+  <PropertyGroup Condition="$(Configuration.StartsWith('Release'))">
+    <Optimize>true</Optimize>
+    <DebugType>portable</DebugType>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' != 'net48'">
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);REVIT$(RevitVersion)</DefineConstants>
+  </PropertyGroup>
+
+  <!-- ББ Студитэй ИЖИЛ тогтмол API багц. -->
+  <PropertyGroup Condition="'$(RevitApiPackageVersion)' == ''">
+    <RevitApiPackageVersion Condition="'$(RevitVersion)' == '2024'">2024.0.0</RevitApiPackageVersion>
+    <RevitApiPackageVersion Condition="'$(RevitVersion)' == '2025'">2025.0.2</RevitApiPackageVersion>
+    <RevitApiPackageVersion Condition="'$(RevitVersion)' == '2026'">2026.0.4</RevitApiPackageVersion>
+    <RevitApiPackageVersion Condition="'$(RevitVersion)' == '2027'">2027.0.0</RevitApiPackageVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- «Tag align»-ийн логик ББ Студитэй НЭГ эх файл (зөвхөн Revit API-аас хамаарна). -->
+    <Compile Include="..\MglBbStudio\Revit\BbTagAlign.cs" Link="BbTagAlign.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="$(RevitApiPackageVersion)" ExcludeAssets="runtime" />
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="$(RevitApiPackageVersion)" ExcludeAssets="runtime" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

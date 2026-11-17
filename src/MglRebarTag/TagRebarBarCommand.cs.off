@@ -1,0 +1,271 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.Revit.Attributes;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
+using Autodesk.Revit.UI;
+using Autodesk.Revit.UI.Selection;
+
+namespace MglRebarTag
+{
+    /// <summary>
+    /// «Tag rebar bar»: арматур дээр дарна (олонлогоос дарсан цэгт хамгийн ойр ХАРАГДАЖ буй ширхэг) → шошгоны байрлал дээр дарна →
+    /// leader-тэй шошго тэр ширхэгт холбогдоно.  Давтагдана: шошгоны байрлалд Esc = өөр арматур сонгох, арматур сонгохдоо Esc = дуусгах.
+    /// Шошго бүр өөрийн transaction-д (Ctrl+Z нэг нэгээр).
+    ///
+    /// ⚠️ Дэлгээсэд <c>new Reference(rebar)</c> нь «The reference can not be tagged» гэж унадаг — гараар тавьсан шошго ширхгийн
+    ///    дэд-элементийн лавлагаа <c>&lt;uid&gt;:2000000+i:SUBELEMENT</c> ашигладаг (ББ Студийн хөдөлгүүрт хэмжсэн, RfRebarRefs.TagReferences).
+    ///    Огтлолд элементийн лавлагаа ажилладаг тул хоёуланг нь дарааллаар оролдож, шошго арматурт БОДИТООР холбогдсон эсэхийг шалгана.
+    /// ⚠️ <c>IndependentTag.Create(..., addLeader: true, ..., pnt)</c>-ийн <c>pnt</c> нь leader-ийн төгсгөл — толгойг дараа нь
+    ///    <c>TagHeadPosition</c>-оор зөөнө.
+    /// </summary>
+    [Transaction(TransactionMode.Manual)]
+    public sealed class TagRebarBarCommand : IExternalCommand
+    {
+        private const string Title = "Tag rebar bar";
+
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            UIDocument uidoc = commandData?.Application?.ActiveUIDocument;
+            Document doc = uidoc?.Document;
+            if (doc == null) { TaskDialog.Show(Title, "Revit-д төсөл нээгээгүй байна."); return Result.Cancelled; }
+            if (doc.IsFamilyDocument) { TaskDialog.Show(Title, "Family файлд ажиллахгүй — төслийн файл нээнэ үү."); return Result.Cancelled; }
+
+            View view = doc.ActiveView;
+            if (view == null || view is ViewSheet || view is ViewSchedule || view.ViewType == ViewType.Legend || view.ViewType == ViewType.DraftingView)
+            {
+                TaskDialog.Show(Title, "Арматур харагдаж буй план, огтлол, дэлгээс эсвэл detail харагдацыг идэвхжүүлнэ үү (хуудас, түүвэр биш).");
+                return Result.Cancelled;
+            }
+            try
+            {
+                if (view.GetCategoryHidden(new ElementId(BuiltInCategory.OST_RebarTags)))
+                {
+                    TaskDialog.Show(Title, "Арматурын шошгоны ангилал (Structural Rebar Tags) энэ харагдацад нуугдсан байна — Visibility/Graphics (VG)-ээс асаана уу.");
+                    return Result.Cancelled;
+                }
+            }
+            catch { /* уншигдахгүй — үргэлжлүүлнэ */ }
+
+            FamilySymbol tagType = ResolveTagType(doc);
+            if (tagType == null)
+            {
+                TaskDialog.Show(Title, "Төсөлд арматурын шошгоны family (Structural Rebar Tag) ачаалаагүй байна — Insert → Load Family-аар ачаална уу.");
+                return Result.Cancelled;
+            }
+
+            try
+            {
+                if (!Prepare(doc, view, tagType, out string why))
+                {
+                    TaskDialog.Show(Title, why);
+                    return Result.Failed;
+                }
+
+                Selection sel = uidoc.Selection;
+                int placed = 0;
+                var failures = new List<string>();
+                while (true)
+                {
+                    Reference picked;
+                    try { picked = sel.PickObject(ObjectType.Element, new RebarOnly(), "Tag rebar bar: арматурын ширхэг дээр дарна уу  (Esc — дуусгах)"); }
+                    catch (Autodesk.Revit.Exceptions.OperationCanceledException) { break; }
+
+                    if (!(doc.GetElement(picked) is Rebar rebar)) continue;
+                    XYZ onBar = picked.GlobalPoint;
+                    int bar = NearestBar(rebar, view, onBar);
+                    if (onBar == null) onBar = BarPoint(rebar, bar) ?? XYZ.Zero;
+
+                    XYZ head;
+                    try { head = sel.PickPoint("Tag rebar bar: шошгоны байрлал дээр дарна уу  (Esc — өөр арматур сонгох)"); }
+                    catch (Autodesk.Revit.Exceptions.OperationCanceledException) { continue; }
+
+                    using (var t = new Transaction(doc, Title))
+                    {
+                        t.Start();
+                        IndependentTag tag = Place(doc, view, tagType.Id, rebar, bar, onBar, head, out string err);
+                        if (tag == null)
+                        {
+                            t.RollBack();
+                            failures.Add(err);
+                            TaskDialog.Show(Title, "Энэ арматурт шошго тавьж чадсангүй:\n" + err + "\n\nӨөр арматур сонгох эсвэл Esc дарж дуусгана уу.");
+                            continue;
+                        }
+                        t.Commit();
+                        placed++;
+                    }
+                }
+                return placed > 0 || failures.Count == 0 ? Result.Succeeded : Result.Failed;
+            }
+            catch (Exception ex)
+            {
+                var td = new TaskDialog(Title)
+                {
+                    MainInstruction = "Хэрэгсэл алдаатай зогслоо — тавьсан шошгууд хэвээр, сүүлийнх нь буцаагдсан.",
+                    MainContent = ex.Message,
+                    ExpandedContent = ex.ToString(),
+                };
+                td.Show();
+                return Result.Failed;
+            }
+        }
+
+        /// <summary>Revit-ийн өгөгдмөл Structural Rebar Tag төрөл (Tag by Category-д сүүлд хэрэглэсэн), үгүй бол ачаалсан эхнийх.</summary>
+        internal static FamilySymbol ResolveTagType(Document doc)
+        {
+            try
+            {
+                ElementId id = doc.GetDefaultFamilyTypeId(new ElementId(BuiltInCategory.OST_RebarTags));
+                if (doc.GetElement(id) is FamilySymbol fs) return fs;
+            }
+            catch { }
+            return new FilteredElementCollector(doc).OfClass(typeof(FamilySymbol)).OfCategory(BuiltInCategory.OST_RebarTags)
+                .Cast<FamilySymbol>().FirstOrDefault();
+        }
+
+        /// <summary>
+        /// Шошгоны төрлийг идэвхжүүлж, огтлол/дэлгээсэд ажлын хавтгай байхгүй бол харагдацын хавтгайгаар үүсгэнэ — үгүй бол
+        /// <c>PickPoint</c> «work plane шаардлагатай» гэж унаж, хэрэгсэл сонгох горимд гацсан мэт болдог.
+        /// </summary>
+        internal static bool Prepare(Document doc, View view, FamilySymbol tagType, out string why)
+        {
+            why = null;
+            bool needPlane = view.SketchPlane == null && (view.ViewType == ViewType.Section || view.ViewType == ViewType.Elevation || view.ViewType == ViewType.Detail);
+            if (tagType.IsActive && !needPlane) return true;
+            using (var t = new Transaction(doc, Title + " — бэлтгэл"))
+            {
+                t.Start();
+                try
+                {
+                    if (!tagType.IsActive) tagType.Activate();
+                    if (needPlane) view.SketchPlane = SketchPlane.Create(doc, Plane.CreateByNormalAndOrigin(view.ViewDirection, view.Origin));
+                    t.Commit();
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    t.RollBack();
+                    why = "Харагдацыг бэлтгэж чадсангүй (ажлын хавтгай / шошгоны төрөл): " + ex.Message;
+                    return false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Дарсан цэгт харагдацын хавтгайд хамгийн ойр, энэ харагдацад харагдаж буй ширхгийн индекс.  Олонлог биш бол 0.
+        /// </summary>
+        internal static int NearestBar(Rebar rebar, View view, XYZ p)
+        {
+            int n;
+            try { n = rebar.NumberOfBarPositions; } catch { return 0; }
+            if (n <= 1 || p == null) return 0;
+            XYZ dir = view.ViewDirection;
+            int best = 0;
+            double bestDist = double.MaxValue;
+            for (int i = 0; i < n; i++)
+            {
+                try
+                {
+                    if (!rebar.DoesBarExistAtPosition(i)) continue;
+                    if (rebar.IsBarHidden(view, i)) continue;
+                    foreach (Curve c in rebar.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, i))
+                    {
+                        double d = DistanceInView(c, p, dir);
+                        if (d < bestDist) { bestDist = d; best = i; }
+                    }
+                }
+                catch { /* энэ ширхгийн геометр уншигдсангүй — алгасна */ }
+            }
+            return best;
+        }
+
+        /// <summary>Муруйн хугарсан шугамаас цэг хүртэлх зай, харагдацын чиглэлийг хассан (дэлгэц дээр харагдах зай).</summary>
+        private static double DistanceInView(Curve c, XYZ p, XYZ dir)
+        {
+            IList<XYZ> pts = c.Tessellate();
+            XYZ Flat(XYZ x) { XYZ v = x - p; return v - dir * v.DotProduct(dir); }
+            if (pts.Count == 1) return Flat(pts[0]).GetLength();
+            double best = double.MaxValue;
+            for (int k = 0; k + 1 < pts.Count; k++)
+            {
+                XYZ a = Flat(pts[k]), b = Flat(pts[k + 1]), ab = b - a;
+                double len2 = ab.DotProduct(ab);
+                double s = len2 < 1e-12 ? 0 : Math.Max(0, Math.Min(1, -a.DotProduct(ab) / len2));
+                best = Math.Min(best, (a + ab * s).GetLength());
+            }
+            return best;
+        }
+
+        internal static XYZ BarPoint(Rebar rebar, int bar)
+        {
+            try
+            {
+                Curve c = rebar.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, bar).FirstOrDefault();
+                return c?.Evaluate(0.5, true);
+            }
+            catch { return null; }
+        }
+
+        /// <summary>
+        /// Лавлагааны нэр дэвшигч бүрээр SubTransaction-д оролдоно; шошго арматурт холбогдоогүй бол буцааж дараагийнхыг үзнэ.
+        /// </summary>
+        internal static IndependentTag Place(Document doc, View view, ElementId typeId, Rebar rebar, int bar, XYZ onBar, XYZ head, out string err)
+        {
+            err = null;
+            foreach (Reference r in Candidates(rebar, bar))
+            {
+                using (var st = new SubTransaction(doc))
+                {
+                    st.Start();
+                    try
+                    {
+                        IndependentTag tag = IndependentTag.Create(doc, typeId, view.Id, r, true, TagOrientation.Horizontal, onBar);
+                        if (tag == null) { st.RollBack(); continue; }
+                        tag.TagHeadPosition = head;
+                        doc.Regenerate();
+                        if (!tag.GetTaggedLocalElementIds().Contains(rebar.Id))
+                        {
+                            st.RollBack();
+                            err = "шошго үүссэн боловч арматурт холбогдсонгүй";
+                            continue;
+                        }
+                        st.Commit();
+                        return tag;
+                    }
+                    catch (Exception ex)
+                    {
+                        st.RollBack();
+                        err = ex.Message;
+                    }
+                }
+            }
+            if (err == null) err = "арматурын лавлагаа үүсгэж чадсангүй";
+            return null;
+        }
+
+        /// <summary>Олонлогт ширхгийн дэд-элементийн лавлагааг эхэлж (яг тэр ширхэг), дараа нь элементийнх; ганц ширхэгт эсрэгээр.</summary>
+        internal static List<Reference> Candidates(Rebar rebar, int bar)
+        {
+            int n = 1;
+            try { n = rebar.NumberOfBarPositions; } catch { }
+            var subs = new List<Reference>();
+            foreach (int k in bar > 0 ? new[] { bar, 0 } : new[] { 0 })
+            {
+                try { subs.Add(Reference.ParseFromStableRepresentation(rebar.Document, rebar.UniqueId + ":" + (2000000 + k) + ":SUBELEMENT")); }
+                catch { /* энэ ширхэг байхгүй */ }
+            }
+            var list = new List<Reference>();
+            if (n > 1) list.AddRange(subs);
+            try { list.Add(new Reference(rebar)); } catch { }
+            if (n <= 1) list.AddRange(subs);
+            return list;
+        }
+
+        private sealed class RebarOnly : ISelectionFilter
+        {
+            public bool AllowElement(Element elem) { return elem is Rebar; }
+            public bool AllowReference(Reference reference, XYZ position) { return true; }
+        }
+    }
+}
