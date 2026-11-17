@@ -374,7 +374,7 @@ namespace MglBb.RevitSide
             }
             // Ар араасаа байрласан саваанууд дэлгээст нэг цэгт давхцана — нэг харагдах цэгт (чиглэл бүрд) НЭГ тэмдэг (хэрэглэгч 2026-11-17:
             // «маш их generic annotations үүсэж байна … нэг байхад л хангалттай»).
-            int dropped = DedupeCouplers(doc, view, true);
+            int dropped = BbRebarRules.Current.ColCouplerOnePerSpot ? DedupeCouplers(doc, view, true) : 0;
             if (dropped > 0) { placed -= dropped; log.AppendLine("  coupler duplicates removed " + dropped); }
             List<Element> fresh = ToolSymbolIds(doc, view).Where(id => !existing.Contains(id)).Select(id => doc.GetElement(new ElementId(id))).Where(e => e != null).ToList();
             if (fresh.Count > 0)
