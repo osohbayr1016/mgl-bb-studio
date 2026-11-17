@@ -2193,6 +2193,36 @@ namespace MglBb.Gate
                 case "beammark":
                     sb.Append(GateRaft.BeamMark(doc, kv));
                     break;
+                case "tagalign":
+                    {
+                        // Сонгосон (эсвэл id=) олон leader-тэй шошго: засаж тавьсан leader-ээр бусдыг тэгшлэнэ.  dump=1 — зөвхөн унших; master=auto|first|last|N.
+                        var ids = new List<ElementId>();
+                        if (kv.TryGetValue("id", out string tid)) ids.AddRange(tid.Split(',').Select(x => new ElementId(long.Parse(x.Trim()))));
+                        else ids.AddRange(app.ActiveUIDocument.Selection.GetElementIds());
+                        bool dump = kv.ContainsKey("dump");
+                        string ms = kv.TryGetValue("master", out string mm) ? mm : "auto";
+                        sb.AppendLine("selected " + ids.Count);
+                        using (var t = new Transaction(doc, "Tag align"))
+                        {
+                            t.Start();
+                            int changed = 0;
+                            foreach (ElementId id in ids)
+                            {
+                                if (!(doc.GetElement(id) is IndependentTag tag)) { sb.AppendLine(id + " " + (doc.GetElement(id)?.GetType().Name ?? "null") + " — шошго биш"); continue; }
+                                BbTagAlign.Info inf = BbTagAlign.Read(doc, tag);
+                                sb.Append(BbTagAlign.Dump(inf));
+                                if (dump || inf.Leaders.Count < 2) continue;
+                                int m = ms == "first" ? 0 : ms == "last" ? inf.Leaders.Count - 1 : ms == "auto" ? (inf.Clear ? inf.Master : -1) : int.Parse(ms) - 1;
+                                if (m < 0) { sb.AppendLine("  skipped (master тодорхойгүй)"); continue; }
+                                int n = BbTagAlign.Apply(doc, inf, m);
+                                changed += n;
+                                sb.AppendLine("  applied master " + (m + 1) + " → " + n + " leader");
+                                sb.Append(BbTagAlign.Dump(BbTagAlign.Read(doc, tag)));
+                            }
+                            if (dump || changed == 0) t.RollBack(); else t.Commit();
+                        }
+                        break;
+                    }
                 case "beamdump":
                     sb.Append(GateRaft.BeamDump(doc, kv));
                     break;
@@ -2229,6 +2259,32 @@ namespace MglBb.Gate
                 case "bgdump":
                     sb.Append(GateCols.BgDump(doc, kv));
                     break;
+                case "renumcols":
+                    {
+                        // renumcols:prefix=4-;start=2[;dry=1] — «БАГАНА Б-n …» хуудсуудыг тэмдгийн дугаараар, дотроо одоогийн дарааллаар prefix+start-аас дараалуулж дугаарлана.
+                        string pre = kv.TryGetValue("prefix", out string rp) ? rp : "4-";
+                        int next = kv.TryGetValue("start", out string rs) ? int.Parse(rs) : 2;
+                        var rx = new System.Text.RegularExpressions.Regex(@"^БАГАНА Б-(\d+) ");
+                        Func<string, int> tail = n => { int i = n.LastIndexOf('-'); return int.TryParse(n.Substring(i + 1), out int k) ? k : 0; };
+                        var list = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => rx.IsMatch(x.Name ?? "") && x.SheetNumber.StartsWith(pre, StringComparison.Ordinal))
+                            .OrderBy(x => int.Parse(rx.Match(x.Name).Groups[1].Value)).ThenBy(x => tail(x.SheetNumber)).ToList();
+                        var taken = new HashSet<string>(new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => !list.Any(l => l.Id == x.Id)).Select(x => x.SheetNumber), StringComparer.Ordinal);
+                        using (var t = new Transaction(doc, "MGL ББ: баганын хуудсын дугаарлалт"))
+                        {
+                            t.Start();
+                            BbFrameSectionFix.Quiet(t);
+                            for (int i = 0; i < list.Count; i++) list[i].SheetNumber = "tmp-col-" + i;
+                            foreach (ViewSheet sh in list)
+                            {
+                                while (taken.Contains(pre + next)) next++;
+                                sh.SheetNumber = pre + next;
+                                taken.Add(pre + next);
+                                sb.AppendLine(sh.SheetNumber + " «" + sh.Name + "»");
+                            }
+                            if (kv.ContainsKey("dry")) t.RollBack(); else sb.AppendLine("commit " + t.Commit());
+                        }
+                        break;
+                    }
                 case "delsheets":
                     {
                         // delsheets:nums=4-2,4-3 — хуудас ба түүнд байрласан харагдацуудыг (түүврээс бусад) устгана (дахин үүсгэхийн өмнө).
