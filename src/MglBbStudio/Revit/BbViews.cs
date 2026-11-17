@@ -23,6 +23,11 @@ namespace MglBb.RevitSide
         public string SlabParts = "all";
         /// <summary>Аль хэдийн ижил нэртэй харагдац байвал: skip | new (нэрийн ард (2)).</summary>
         public string Existing = "skip";
+        /// <summary>
+        /// Багана: дэлгээсийг АРМАТУРТАЙ ДАВХАР БҮРЭЭР (GATEWAY A-ийн бодит зураг — «БАГАНА Б-1 АРМАТУРЧЛАЛ /+4.10 ÷ +8.60/», давтагдах давхруудыг
+        /// нэг давхраар «/+21.50 ÷ +43.10/»): арматургүй (давтагдах) давхарт дэлгээс үүсгэхгүй.  Хэрэглэгч 2026-11-17.
+        /// </summary>
+        public bool ColumnPerStorey;
         /// <summary>Шинэ харагдацад бусад гишүүний арматурыг нуух (зөвхөн тэр харагдацыг засна).</summary>
         public bool HideForeignRebar = true;
         /// <summary>Хөрш хана/хучилтын арматурыг «Middle» болгох — БУСДЫН арматурын элементийг засдаг (workshared-д sync нэхнэ).</summary>

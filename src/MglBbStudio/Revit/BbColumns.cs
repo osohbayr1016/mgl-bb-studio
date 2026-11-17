@@ -133,12 +133,34 @@ namespace MglBb.RevitSide
                 }
                 // A2-ын өндөрт багтах (400 мм − гарчиг, давхрын тэмдэглэгээ, crop-ын нэмэлт) — сурсан утга (p90 ≈ 412) хуудаснаас урт гарч байв (Б-5, хэмжсэн).
                 List<BbSpan> parts = BbLayoutMath.SplitParts(extent, joints, Math.Min(ms.ElevMaxPartPaperMm, 330) * Math.Max(1, ms.ElevScale), ms.ElevOverlapMm);
-                if (parts.Count > 1) res.Notes.Add(mark + ": дэлгээс " + parts.Count + " хэсэгт (өндөр " + (extent.Length / 1000).ToString("0.0", CultureInfo.InvariantCulture) + " м)");
+                List<string> partNames = null;
+                if (opt.ColumnPerStorey)
+                {
+                    // Арматуртай элемент бүрд нэг дэлгээс: ёроолоос дээд давхрын залгаас хүртэл; нэр = энэ элементийн ёроол ÷ дараагийн арматуртай
+                    // элементийн ёроол (давтагдах давхруудыг нэг дэлгээс төлөөлнө).
+                    var withBars = new List<int>();
+                    for (int i = 0; i < st.Members.Count; i++) if (BbGeom.RebarCount(st.Members[i]) > 0) withBars.Add(i);
+                    if (withBars.Count > 0)
+                    {
+                        parts = new List<BbSpan>();
+                        partNames = new List<string>();
+                        for (int k = 0; k < withBars.Count; k++)
+                        {
+                            BoundingBoxXYZ b = st.Members[withBars[k]].get_BoundingBox(null);
+                            double top = k + 1 < withBars.Count ? st.Members[withBars[k + 1]].get_BoundingBox(null).Min.Z : st.Top;
+                            double zb = BbGeom.ToMm(b.Min.Z) - 100, zt = Math.Min(BbGeom.ToMm(b.Max.Z) + 2700, BbGeom.ToMm(st.Top) + BbGeom.ToMm(vert));
+                            parts.Add(new BbSpan(zb, zt));
+                            partNames.Add(BbNames.LevelText(BbGeom.ToMm(b.Min.Z)) + " ÷ " + BbNames.LevelText(BbGeom.ToMm(top)));
+                        }
+                        res.Notes.Add(mark + ": дэлгээс арматуртай давхар бүрээр — " + parts.Count + " (нийт " + st.Members.Count + " давхраас)");
+                    }
+                }
+                if (parts.Count > 1 && partNames == null) res.Notes.Add(mark + ": дэлгээс " + parts.Count + " хэсэгт (өндөр " + (extent.Length / 1000).ToString("0.0", CultureInfo.InvariantCulture) + " м)");
                 for (int i = 0; i < parts.Count; i++)
                 {
                     double z0 = BbGeom.Ft(parts[i].A), z1 = BbGeom.Ft(parts[i].B);
                     // ЖИШЭЭ-1: олон хэсэгтэй баганын дэлгээсийн нэр түвшний мужтай — «БАГАНА  Б-5 АРМАТУРЧЛАЛ   /+4.93-+21.43/».
-                    string name = (parts.Count > 1 ? ms.ElevName(mark, 1) + "   /" + LevelRange(doc, st, z0, z1) + "/" : ms.ElevName(mark, 1)) + opt.NameSuffix;
+                    string name = (partNames != null ? ms.ElevName(mark, 1) + "   /" + partNames[i] + "/" : parts.Count > 1 ? ms.ElevName(mark, 1) + "   /" + LevelRange(doc, st, z0, z1) + "/" : ms.ElevName(mark, 1)) + opt.NameSuffix;
                     if (Exists(doc, name) && opt.Existing == "skip") { res.Notes.Add("«" + name + "» аль хэдийн байгаа — алгасав."); continue; }
                     XYZ o = new XYZ(st.Center.X, st.Center.Y, (z0 + z1) / 2) + R * ((r0 + r1) / 2) + V * planeV;
                     double hw = (r1 - r0) / 2, hh = (z1 - z0) / 2;
@@ -166,6 +188,7 @@ namespace MglBb.RevitSide
                     BoundingBoxXYZ b = m.get_BoundingBox(null);
                     if (b == null) continue;
                     double zc = (b.Min.Z + b.Max.Z) / 2;
+                    if (opt.ColumnPerStorey && BbGeom.RebarCount(m) == 0) continue;   // давтагдах (арматургүй) давхарт огтлол хэрэггүй
                     string sig = Signature(doc, st, zc);
                     if (ms.SecSkipDuplicates && opt.SectionMode == "auto" && sig.Length > 0 && !seen.Add(sig)) { res.SkippedDuplicates++; continue; }
                     n++;

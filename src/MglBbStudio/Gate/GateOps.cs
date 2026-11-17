@@ -1438,7 +1438,7 @@ namespace MglBb.Gate
                             items.Add(new MglBb.Generate.GenerateFlow.Item { Mark = fl.LevelText, Frame = fl, Text = MglBb.Generate.GenerateFlow.FrameText(fl) });
                         }
                         foreach (var it in items) sb.AppendLine("  " + it.Text);
-                        var opt = new BbGenOptions { SlabParts = kv.TryGetValue("parts", out string sp6) ? sp6 : "all", NameSuffix = kv.TryGetValue("suffix", out string suf6) ? suf6 : "", Existing = kv.TryGetValue("existing", out string ex6) ? ex6 : "new", SectionMode = kv.TryGetValue("mode", out string md6) ? md6 : "auto" };
+                        var opt = new BbGenOptions { SlabParts = kv.TryGetValue("parts", out string sp6) ? sp6 : "all", NameSuffix = kv.TryGetValue("suffix", out string suf6) ? suf6 : "", Existing = kv.TryGetValue("existing", out string ex6) ? ex6 : "new", SectionMode = kv.TryGetValue("mode", out string md6) ? md6 : "auto", ColumnPerStorey = kv.ContainsKey("perstorey") };
                         var g = MglBb.Generate.GenerateFlow.Execute(doc, items, std, opt, true, !kv.ContainsKey("nosheet"));
                         sb.AppendLine("дэлгээс " + g.Elevs + ", огтлол " + g.Secs + ", хуудас " + g.Sheets + " · " + g.Watch.ElapsedMilliseconds + " ms · асуудал " + g.Issues.Count + " · тэмдэглэгээ: хэмж " + g.Rep.SecDims + " гинж " + g.Rep.BarChains + " шошго " + (g.Rep.SecTags + g.Rep.ElevTags) + " MRA " + g.Rep.ElevMras);
                         string xl = Path.Combine(outDir, "issues-" + DateTime.Now.ToString("HHmmss") + ".xlsx");
