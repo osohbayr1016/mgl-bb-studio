@@ -2246,6 +2246,12 @@ namespace MglBb.Gate
                 case "coldump":
                     sb.Append(GateRaft.ColDump(doc, kv));
                     break;
+                case "colclear":
+                    sb.Append(GateCols.ColClear(doc, kv));
+                    break;
+                case "colschedfix":
+                    sb.Append(GateCols.ColSchedFix(doc, kv));
+                    break;
                 case "colgen":
                     sb.Append(GateCols.ColGen(doc, kv));
                     break;
@@ -2306,10 +2312,10 @@ namespace MglBb.Gate
                         // renumcols:prefix=4-;start=2[;dry=1] — «БАГАНА Б-n …» хуудсуудыг тэмдгийн дугаараар, дотроо одоогийн дарааллаар prefix+start-аас дараалуулж дугаарлана.
                         string pre = kv.TryGetValue("prefix", out string rp) ? rp : "4-";
                         int next = kv.TryGetValue("start", out string rs) ? int.Parse(rs) : 2;
-                        var rx = new System.Text.RegularExpressions.Regex(@"^БАГАНА Б-(\d+) ");
+                        var rx = new System.Text.RegularExpressions.Regex(@"^БАГАНА Б-(\d+)(?:-(\d+))? ");
                         Func<string, int> tail = n => { int i = n.LastIndexOf('-'); return int.TryParse(n.Substring(i + 1), out int k) ? k : 0; };
                         var list = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => rx.IsMatch(x.Name ?? "") && x.SheetNumber.StartsWith(pre, StringComparison.Ordinal))
-                            .OrderBy(x => int.Parse(rx.Match(x.Name).Groups[1].Value)).ThenBy(x => tail(x.SheetNumber)).ToList();
+                            .OrderBy(x => int.Parse(rx.Match(x.Name).Groups[1].Value)).ThenBy(x => rx.Match(x.Name).Groups[2].Success ? int.Parse(rx.Match(x.Name).Groups[2].Value) : 0).ThenBy(x => tail(x.SheetNumber)).ToList();
                         var taken = new HashSet<string>(new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => !list.Any(l => l.Id == x.Id)).Select(x => x.SheetNumber), StringComparer.Ordinal);
                         using (var t = new Transaction(doc, "MGL ББ: баганын хуудсын дугаарлалт"))
                         {

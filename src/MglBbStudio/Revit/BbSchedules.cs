@@ -221,8 +221,28 @@ namespace MglBb.RevitSide
             }
         }
 
+        /// <summary>
+        /// «Бүлэглэл»-ээр шүүсэн хуулбар (баганын A зохиомжийн бүлэглэл бүрийн түүвэр «… Б-1 /0.00 ÷ 4.50/») — гишүүний түүврийн ЭХ ЗАГВАР биш.
+        /// Үүнийг загвар болгон авахад дараагийн тэмдгийн түүвэр «… Б-2 /0.00 ÷ 4.50/» нэртэй, Б-1-ийн бүлэглэлээр шүүгдсэн хоосон гарч байв (2026-11-17).
+        /// </summary>
+        internal static string GroupFilterValue(ViewSchedule vs)
+        {
+            try
+            {
+                ScheduleDefinition d = vs.Definition;
+                for (int i = 0; i < d.GetFilterCount(); i++)
+                {
+                    ScheduleFilter f = d.GetFilter(i);
+                    if (f.IsStringValue && d.GetField(f.FieldId).GetName() == BbRebarBuilder.GroupParam) return f.GetStringValue() ?? "";
+                }
+            }
+            catch { }
+            return null;
+        }
+
         private static bool FiltersMention(ViewSchedule vs, string mark)
         {
+            if (GroupFilterValue(vs) != null) return false;
             try
             {
                 ScheduleDefinition d = vs.Definition;

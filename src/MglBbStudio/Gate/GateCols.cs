@@ -82,6 +82,84 @@ namespace MglBb.Gate
             return res;
         }
 
+        /// <summary>
+        /// colclear:file=spec.tsv;stacks=CY2/CX3[,…][;dry=1] — тухайн босоо мөрийн баганын ББ-ийн арматурыг group-ээс гаргаж устгана
+        /// (тэмдэг өөрчлөгдсөн мөрийг шинээр арматурлахын өмнө), хоосон үлдсэн group type-ийг цэвэрлэнэ.
+        /// </summary>
+        public static string ColClear(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            if (!kv.TryGetValue("file", out string file) || !File.Exists(file)) return "file?";
+            bool dry = kv.ContainsKey("dry");
+            var stacks = new HashSet<string>((kv.TryGetValue("stacks", out string ss) ? ss : "").Split(',').Select(x => x.Trim()).Where(x => x.Length > 0), StringComparer.Ordinal);
+            Dictionary<long, Spec> spec = Read(file);
+            List<FamilyInstance> cols = BbColumnRebarGen.AllColumns(doc).Where(c => spec.TryGetValue(c.Id.Value, out Spec sp) && stacks.Contains(sp.Stack)).ToList();
+            var del = new List<ElementId>(); int foreign = 0;
+            foreach (FamilyInstance c in cols)
+                foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, c)) { if (BbBeamRebarGen.IsOwn(r)) del.Add(r.Id); else foreign++; }
+            sb.AppendLine("багана " + cols.Count + ", ББ арматур " + del.Count + ", гараар тавьсан (хэвээр) " + foreign);
+            if (dry) return sb.ToString();
+            using (var t = new Transaction(doc, "MGL ББ: баганын мөрийн арматур устгах"))
+            {
+                t.Start();
+                BbFrameSectionFix.Quiet(t);
+                int ug = BbColumnRules.Ungroup(doc, cols);
+                doc.Regenerate();
+                int n = 0;
+                foreach (ElementId id in del.Distinct().ToList()) { try { if (doc.GetElement(id) != null) { doc.Delete(id); n++; } } catch (Exception ex) { sb.AppendLine("  ! " + id + " " + ex.Message.Split((char)10)[0]); } }
+                doc.Regenerate();
+                int gt = 0;
+                foreach (GroupType g in new FilteredElementCollector(doc).OfClass(typeof(GroupType)).Cast<GroupType>().ToList())
+                {
+                    try { if (g.Groups.Size == 0 && (g.Name ?? "").StartsWith("БАГАНА ", StringComparison.Ordinal)) { doc.Delete(g.Id); gt++; } } catch { }
+                }
+                sb.AppendLine("group задлав " + ug + ", устгав " + n + ", хоосон group type " + gt + ", commit " + t.Commit());
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// colschedfix:marks=Б-2,Б-3[;dry=1] — буруу эх загвараас (Б-1-ийн бүлэглэлийн хуулбар) үүссэн «201/205 … ‹тэмдэг› /…/» түүврийг устгаж,
+        /// тэмдгийн үндсэн түүврүүдийг (201, 202, 203, 205) зөв загвараас үүсгэнэ.  Дараа нь colsheetsa хуудсанд бүлэглэлээр байрлуулна.
+        /// </summary>
+        public static string ColSchedFix(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            bool dry = kv.ContainsKey("dry");
+            var marks = (kv.TryGetValue("marks", out string ms) ? ms : "").Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+            var allMarks = BbColumnRebarGen.AllColumns(doc).Select(c => BbGeom.Mark(c)).Where(m => m.Length > 0).Distinct().ToList();
+            using (var t = new Transaction(doc, "MGL ББ: баганын түүвэр засах"))
+            {
+                t.Start();
+                BbFrameSectionFix.Quiet(t);
+                int del = 0;
+                foreach (ViewSchedule vs in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().Where(v => !v.IsTemplate).ToList())
+                {
+                    string gv = BbSchedules.GroupFilterValue(vs);
+                    if (gv == null) continue;
+                    string nm = vs.Name ?? "";
+                    string mk = marks.FirstOrDefault(m => BbSchedules.TokenIndex(nm, m) >= 0);
+                    if (mk == null) continue;   // тэмдгийн бүх бүлэглэлийн хуулбар — colsheetsa зөв загвараас дахин үүсгэнэ
+                    sb.AppendLine("  буруу «" + nm + "» (бүлэглэл «" + gv + "»)");
+                    if (!dry) { try { doc.Delete(vs.Id); del++; } catch (Exception ex) { sb.AppendLine("    ! " + ex.Message.Split((char)10)[0]); } }
+                }
+                doc.Regenerate();
+                List<BbSchedules.Role> roles = BbSchedules.OnePerFamily(BbSchedules.RolesAnywhere(doc, allMarks)
+                    .Where(x => BbCompanyRules.IsRequiredSchedule(x.Pattern) && x.Pattern.IndexOf("РАМ", StringComparison.OrdinalIgnoreCase) >= 0));
+                foreach (BbSchedules.Role r in roles) sb.AppendLine("  загвар «" + r.Pattern + "» ← «" + r.Template.Name + "»");
+                var issues = new List<BbIssue>(); var notes = new List<string>();
+                if (!dry)
+                    foreach (string m in marks)
+                    {
+                        List<ViewSchedule> made = BbSchedules.ForMember(doc, m, roles, issues, notes);
+                        sb.AppendLine("  " + m + ": " + string.Join(" · ", made.Select(x => x.Name)));
+                    }
+                foreach (string nn in notes.Take(20)) sb.AppendLine("  note " + nn);
+                sb.AppendLine("устгав " + del + " " + (dry ? "dry " + t.RollBack() : "commit " + t.Commit()));
+            }
+            return sb.ToString();
+        }
+
         private sealed class Spec { public string Stack; public string Level; public int N, D; }
 
         private static Dictionary<long, Spec> Read(string file)
