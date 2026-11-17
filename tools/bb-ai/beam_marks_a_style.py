@@ -64,7 +64,7 @@ for lz, lv in levels:
         return i
     def union(a, b): par[find(a.id)] = find(b.id)
     # main = on a grid line, or column-supported in the support test (old ДН mark) with width >= 400
-    for b in bs: b.main = bool(b.grid) or (b.old.startswith('ДН') and b.w >= 400)
+    for b in bs: b.main = bool(b.grid) or ((b.old.startswith('ДН') or b.old.startswith('ДДН')) and b.w >= 400)
     for i, a in enumerate(bs):
         for b in bs[i + 1:]:
             if a.main != b.main: continue
@@ -89,9 +89,10 @@ for lz, lv in levels:
     runs_by_level[lv] = runs
 
 def order(runs, main):
-    if main:   # A block: lines along X bottom -> top, then lines along Y left -> right
-        return sorted(runs, key=lambda r: (0, round(r.cy / 300), r.cx) if r.horiz else (1, round(r.cx / 300), r.cy))
-    return sorted(runs, key=lambda r: (0, round(r.cx / 300), r.cy) if not r.horiz else (1, round(r.cy / 300), r.cx))
+    # user 2026-11-17: grids in ASCENDING order — CY0, CY1 … CY5 (y decreases), then CX1 … CX4 (x increases)
+    if main:
+        return sorted(runs, key=lambda r: (0, -round(r.cy / 300), r.cx) if r.horiz else (1, round(r.cx / 300), -r.cy))
+    return sorted(runs, key=lambda r: (0, round(r.cx / 300), -r.cy) if not r.horiz else (1, -round(r.cy / 300), r.cx))
 
 # repeating floors: consecutive floors whose runs match (same line / position and sections)
 lvnames = [lv for _, lv in levels]
