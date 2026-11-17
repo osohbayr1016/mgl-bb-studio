@@ -183,14 +183,11 @@ namespace MglBb.RevitSide
                 XYZ sV = XYZ.BasisZ, sR = R, sU = sV.CrossProduct(sR).Normalize();
                 var seen = new HashSet<string>(StringComparer.Ordinal);
                 int n = 0;
-                foreach (FamilyInstance m in st.Members)
+                foreach (double zc in SectionStations(doc, st, opt))
                 {
-                    BoundingBoxXYZ b = m.get_BoundingBox(null);
-                    if (b == null) continue;
-                    double zc = (b.Min.Z + b.Max.Z) / 2;
-                    if (opt.ColumnPerStorey && BbGeom.RebarCount(m) == 0) continue;   // давтагдах (арматургүй) давхарт огтлол хэрэггүй
                     string sig = Signature(doc, st, zc);
-                    if (ms.SecSkipDuplicates && opt.SectionMode == "auto" && sig.Length > 0 && !seen.Add(sig)) { res.SkippedDuplicates++; continue; }
+                    // Бүлэглэл бүрд огтлол (давхар бүрээр горим): ижил огтлолтой ч алгасахгүй.
+                    if (!opt.ColumnPerStorey && ms.SecSkipDuplicates && opt.SectionMode == "auto" && sig.Length > 0 && !seen.Add(sig)) { res.SkippedDuplicates++; continue; }
                     n++;
                     string name = ms.SecName(mark, n) + opt.NameSuffix;
                     if (Exists(doc, name) && opt.Existing == "skip") { res.Notes.Add("«" + name + "» аль хэдийн байгаа — алгасав."); continue; }
@@ -257,6 +254,39 @@ namespace MglBb.RevitSide
         }
 
         /// <summary>Хэсэгт хамгийн их орсон давхруудын суурь/дээд түвшний өндөр (м, тэмдэгтэй): «+4.93-+21.43».</summary>
+        /// <summary>
+        /// Огтлолын өндрүүд.  Ердийн горим: элемент бүрийн дунд.  Давхар бүрээр горим (хэрэглэгч 2026-11-17: «огтлолыг тухайн бүлэглэлээр
+        /// үүсгэснийг харуулах … 1-1 дээр баганын гаргалгаа, 2-2 дээр БАГАНА Б-1 /-9.20 ÷ -4.50/, гаргалгаа харагдахгүй байрлалд»): арматуртай
+        /// элемент бүрд ЗӨВХӨН тэр бүлэглэлийн саваа зүсэгдэх өндөр — өөрийн бүх савааны эхлэлээс (муфтэн залгаас, гаргалгааны орой) дээш,
+        /// оройн тахир / зангилаанаас доош.  Хамгийн доод элементэд гаргалгааны бүсэд (савааны эхлэлээс доош) нэмэлт огтлол түрүүлж орно.
+        /// </summary>
+        private static List<double> SectionStations(Document doc, BbColumnStack st, BbGenOptions opt)
+        {
+            var res = new List<double>();
+            for (int i = 0; i < st.Members.Count; i++)
+            {
+                FamilyInstance m = st.Members[i];
+                BoundingBoxXYZ b = m.get_BoundingBox(null);
+                if (b == null) continue;
+                if (!opt.ColumnPerStorey) { res.Add((b.Min.Z + b.Max.Z) / 2); continue; }
+                var starts = new List<double>();
+                foreach (Autodesk.Revit.DB.Structure.Rebar r in BbBeamRebarGen.RebarsOf(doc, m))
+                {
+                    if (r.get_Parameter(BuiltInParameter.REBAR_ELEM_HOOK_STYLE)?.AsInteger() != (int)Autodesk.Revit.DB.Structure.RebarStyle.Standard) continue;
+                    BoundingBoxXYZ rb = r.get_BoundingBox(null);
+                    if (rb != null && rb.Max.Z - rb.Min.Z > BbGeom.Ft(1000)) starts.Add(rb.Min.Z);
+                }
+                if (starts.Count == 0) continue;   // давтагдах (арматургүй) давхар
+                double lo = starts.Max() + BbGeom.Ft(300), hi = b.Max.Z - BbGeom.Ft(1000);
+                double z = lo <= hi ? Math.Min(hi, lo + BbGeom.Ft(200)) : (starts.Max() + b.Max.Z) / 2;
+                // Гаргалгааны огтлол: хамгийн доод элемент, саваанууд ёроолоос 0.6 м-ээс дээш эхэлдэг бол (доор нь суурийн гаргалгаа).
+                double first = starts.Where(v => v > b.Min.Z + BbGeom.Ft(100)).DefaultIfEmpty(b.Min.Z).Min();
+                if (i == 0 && first - b.Min.Z > BbGeom.Ft(600)) res.Add(b.Min.Z + (first - b.Min.Z) / 2);
+                res.Add(z);
+            }
+            return res;
+        }
+
         private static string LevelRange(Document doc, BbColumnStack st, double z0, double z1)
         {
             double lo = double.MaxValue, hi = double.MinValue;
