@@ -18,10 +18,10 @@ namespace MglBb.RevitSide
     {
         private static double Mm(double mm) { return mm / 304.8; }
 
-        public static string Run(Document doc, string mark, bool dry, bool dropStarter = false)
+        public static string Run(Document doc, string mark, bool dry, bool dropStarter = false, string elevName = null, string elevVpType = null, string secVpType = null)
         {
             var sb = new StringBuilder();
-            string elevPrefix = "БАГАНА " + mark + " АРМАТУРЧЛАЛ";
+            string elevPrefix = string.IsNullOrWhiteSpace(elevName) ? "БАГАНА " + mark + " АРМАТУРЧЛАЛ" : elevName.Trim();
             // ── дэлгээс (давхар бүрийн) ба огтлол: одоогийн хуудсуудаас
             var sheets = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>()
                 .Where(s => (s.Name ?? "").StartsWith(elevPrefix, StringComparison.Ordinal)).OrderBy(s => SheetOrder(s.SheetNumber)).ToList();
@@ -125,7 +125,7 @@ namespace MglBb.RevitSide
                     while (draw.Count <= idx) draw.Add(doc.GetElement(draw.Last().Duplicate(SheetDuplicateOption.DuplicateEmptySheet)) as ViewSheet);
                     return draw[idx];
                 };
-                ElementId vtElev = VpType(doc, "Гарчиг - Доогуур зураас"), vtSec = VpType(doc, "Гарчиг - Огтлол") ?? vtElev;
+                ElementId vtElev = VpType(doc, string.IsNullOrEmpty(elevVpType) ? "Гарчиг - Доогуур зураас" : elevVpType), vtSec = VpType(doc, string.IsNullOrEmpty(secVpType) ? "Гарчиг - Огтлол" : secVpType) ?? vtElev;
                 double pad = Mm(3), gap = Mm(4);
                 bool kvDebug = false;
                 int slot = 0, made = 0, wideCount = 0;

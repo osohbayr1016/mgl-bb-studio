@@ -75,6 +75,11 @@ namespace MglBb.Core
         public bool ReplaceForeign;
         public readonly List<BbRebarRow> Rows = new List<BbRebarRow>();
         public readonly List<BbColumnRow> Cols = new List<BbColumnRow>();
+        /// <summary>
+        /// Баганын арматурын дүрмүүд (хэрэглэгч 2026-11-16…17): ижил тэмдэгтэй мөрүүдээс нэгийг; давтагдах давхрын цувааны эхний ба сүүлийнхийг;
+        /// гаргалгааг дагах; савааны уртыг 12 м-ийн хуваагдал болгох; арматурыг «Бүлэглэл»-ээр Revit Group болгох.
+        /// </summary>
+        public bool ColOnePerMark = true, ColSkipRepeats = true, ColFollowStarters = true, ColStockLengths = true, ColGroupByName = true;
 
         public BbColumnRow Col(string mark)
         {
@@ -237,6 +242,7 @@ namespace MglBb.Core
                 { "company", Company }, { "concrete", Concrete }, { "steel", Steel.ToString() }, { "exposure", Exposure.ToString() },
                 { "replace", ReplaceForeign }, { "hostCover", UseHostCover }, { "tieHook", (double)TieHookDeg }, { "learn", LearnStyle }, { "barStyle", BarStyle }, { "style", Style?.ToJson() }, { "colStyle", ColStyle?.ToJson() }, { "rows", Rows.Select(r => (object)r.ToJson()).ToList() },
                 { "cols", Cols.Select(r => (object)r.ToJson()).ToList() },
+                { "colOnePerMark", ColOnePerMark }, { "colSkipRepeats", ColSkipRepeats }, { "colFollowStarters", ColFollowStarters }, { "colStockLengths", ColStockLengths }, { "colGroupByName", ColGroupByName },
             };
         }
 
@@ -247,6 +253,8 @@ namespace MglBb.Core
                 Company = BbJson.Bool(o, "company", true), Concrete = BbJson.Str(o, "concrete", "B25"), ReplaceForeign = BbJson.Bool(o, "replace", false),
                 UseHostCover = BbJson.Bool(o, "hostCover", true), TieHookDeg = (int)BbJson.Num(o, "tieHook", 135), LearnStyle = BbJson.Bool(o, "learn", true), BarStyle = BbJson.Str(o, "barStyle", ""),
             };
+            b.ColOnePerMark = BbJson.Bool(o, "colOnePerMark", true); b.ColSkipRepeats = BbJson.Bool(o, "colSkipRepeats", true); b.ColFollowStarters = BbJson.Bool(o, "colFollowStarters", true);
+            b.ColStockLengths = BbJson.Bool(o, "colStockLengths", true); b.ColGroupByName = BbJson.Bool(o, "colGroupByName", true);
             BbSteel st;
             if (Enum.TryParse(BbJson.Str(o, "steel", "A500"), out st)) b.Steel = st;
             BbExposure ex;

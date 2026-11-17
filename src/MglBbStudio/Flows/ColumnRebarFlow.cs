@@ -30,6 +30,7 @@ namespace MglBb.BeamRebar
             Document doc = uidoc.Document;
             List<FamilyInstance> cols = uidoc.Selection.GetElementIds().Select(id => doc.GetElement(id)).OfType<FamilyInstance>()
                 .Where(IsColumn).ToList();
+            bool explicitSelection = cols.Count > 0;
             if (cols.Count == 0)
             {
                 var td = new TaskDialog(Title) { MainInstruction = "Аль баганад арматур үүсгэх вэ?" };
@@ -44,6 +45,7 @@ namespace MglBb.BeamRebar
                     {
                         cols = uidoc.Selection.PickObjects(ObjectType.Element, new ColumnFilter(), "Багана сонгоод Finish дарна уу")
                             .Select(r => doc.GetElement(r)).OfType<FamilyInstance>().ToList();
+                        explicitSelection = true;
                     }
                     catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
                 }
@@ -66,11 +68,39 @@ namespace MglBb.BeamRebar
             int made = 0, done = 0, failed = 0;
             var notes = new List<string>();
             var steps = new List<RebarJobHost.Step>();
+            // Дүрмүүд: ижил тэмдэгтэй мөрүүдээс нэг, давтагдах давхар, гаргалгаа, хорогдолгүй урт (дэвтрийн сонголтоор).
+            List<BbColumnGenItem> allItems = items;
+            BbColumnRules.Plan rules = BbColumnRules.Prepare(doc, items.Where(x => book.Col(x.Mark).Enabled).ToList(), book, explicitSelection);
+            notes.AddRange(rules.Notes);
+            items = rules.Generate;
             // Хуучин арматуртай хамт устах шошго / хэмжээс (бусдынх ч) — үүсгэхээс өмнө нэг удаа асууна.
             HashSet<string> spared = BbDeleteImpact.Confirm(doc, Title, items
                 .Where(x => book.Col(x.Mark).Enabled && x.Skip == null && !(x.Foreign > 0 && !book.ReplaceForeign))
-                .Select(x => new KeyValuePair<string, List<ElementId>>(x.Mark + " (" + x.Level + ")", BbColumnRebarGen.DeleteSet(doc, x, book.ReplaceForeign))));
+                .Select(x => new KeyValuePair<string, List<ElementId>>(x.Mark + " (" + x.Level + ")", BbColumnRebarGen.DeleteSet(doc, x, book.ReplaceForeign)))
+                .Concat(rules.RemoveRebar.Count > 0 ? new[] { new KeyValuePair<string, List<ElementId>>(RemoveTag, rules.RemoveRebar) } : new KeyValuePair<string, List<ElementId>>[0]));
             if (spared == null) return Result.Cancelled;
+            // Эхний алхам: group-ийг задлах (гишүүнийг нь солих боломжгүй), арматурлахгүй болсон мөр / давхрын хуучин арматурыг арилгах.
+            bool removeOk = rules.RemoveRebar.Count > 0 && !spared.Contains(RemoveTag);
+            if (rules.RemoveRebar.Count > 0 && !removeOk) notes.Add(RemoveTag + ": шошго / хэмжээс хамт устах байсан — хуучин арматурыг үлдээв.");
+            steps.Add(new RebarJobHost.Step
+            {
+                Text = "Бэлтгэл",
+                Run = () =>
+                {
+                    using (var t = new Transaction(doc, "Баганын арматур — бэлтгэл"))
+                    {
+                        FailureHandlingOptions fh = t.GetFailureHandlingOptions();
+                        fh.SetFailuresPreprocessor(new BbSwallowWarnings(keepAnnotations: true));
+                        t.SetFailureHandlingOptions(fh);
+                        t.Start();
+                        int ug = BbColumnRules.Ungroup(doc, allItems.Select(x => x.Column).Where(c => c.IsValidObject));
+                        int rm = 0;
+                        if (removeOk) { var ids = rules.RemoveRebar.Where(id => doc.GetElement(id) != null).ToList(); if (ids.Count > 0) { doc.Delete(ids); rm = ids.Count; } }
+                        if (t.Commit() != TransactionStatus.Committed) return "✗ Бэлтгэл — Revit буцаалаа";
+                        return "✓ Бэлтгэл" + (ug > 0 ? " — " + ug + " group задлав" : "") + (rm > 0 ? " — арматурлахгүй мөр / давхраас " + rm + " арматур авав" : "");
+                    }
+                },
+            });
             foreach (BbColumnGenItem item in items)
             {
                 BbColumnGenItem it = item;
@@ -107,7 +137,17 @@ namespace MglBb.BeamRebar
                     },
                 });
             }
-            if (steps.Count == 0)
+            if (book.ColGroupByName && steps.Count > 1)
+                steps.Add(new RebarJobHost.Step
+                {
+                    Text = "Бүлэглэлээр group",
+                    Run = () =>
+                    {
+                        int n = BbColumnRules.GroupByName(doc, allItems.Select(x => x.Column), notes);
+                        return "✓ Арматурыг «Бүлэглэл»-ийн нэрээр group болгов — " + n;
+                    },
+                });
+            if (steps.Count <= 1)
             {
                 TaskDialog.Show(Title, "Үүсгэх багана алга." + (items.Any(x => x.Skip == null && x.Foreign > 0) && !book.ReplaceForeign
                     ? "  Гараар тавьсан арматуртайг солих бол цонхны «Гараар тавьсан арматурыг устгаж солих»-ыг тэмдэглэнэ үү." : "") + (notes.Count > 0 ? Environment.NewLine + string.Join(Environment.NewLine, notes.Take(20)) : ""));
@@ -118,6 +158,8 @@ namespace MglBb.BeamRebar
                 () => notes.Distinct().Take(300).ToList());
             return Result.Succeeded;
         }
+
+        private const string RemoveTag = "Арматурлахгүй мөр / давтагдах давхрын хуучин арматур";
 
         static bool IsColumn(Element e) { return e?.Category != null && e.Category.Id.Value == (long)BuiltInCategory.OST_StructuralColumns; }
 
@@ -208,7 +250,23 @@ namespace MglBb.BeamRebar
             _hostCover.Checked += (s, e) => { _book.UseHostCover = true; Preview(); };
             _hostCover.Unchecked += (s, e) => { _book.UseHostCover = false; Preview(); };
             opts.Children.Add(_hostCover);
+            // Баганын дүрмүүд (хэрэглэгч 2026-11-16…17) — дэвтэрт хадгалагдана.
+            var rulesPanel = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            DockPanel.SetDock(rulesPanel, Dock.Top);
+            Action<string, string, bool, Action<bool>> rule = (text, tip, on, set) =>
+            {
+                var cb = new CheckBox { Content = text, ToolTip = tip, IsChecked = on, Margin = new Thickness(0, 4, 18, 4) };
+                cb.Checked += (s, e) => set(true);
+                cb.Unchecked += (s, e) => set(false);
+                rulesPanel.Children.Add(cb);
+            };
+            rule("Ижил тэмдэгтэй баганаас нэгийг л арматурлах", "Нэг тэмдэг хэд хэдэн босоо мөртэй бол нэгийг нь (арматуртай байгааг эсвэл эхнийхийг).  Багануудыг өөрөө сонгосон үед үйлчлэхгүй.", book.ColOnePerMark, v => _book.ColOnePerMark = v);
+            rule("Давтагдах давхрыг алгасах", "Огтлол, өндөр, арматур ижил дараалсан давхруудын эхний ба сүүлийнхийг л арматурлана (GATEWAY A-ийн ажлын зураг).", book.ColSkipRepeats, v => _book.ColSkipRepeats = v);
+            rule("Гаргалгааг дагах", "Суурь дээрх баганын саваа байгаа гаргалгааны орой, тэнхлэгээс үргэлжилнэ.", book.ColFollowStarters, v => _book.ColFollowStarters = v);
+            rule("Хорогдолгүй урт (12 м)", "Муфтэн залгаасын өндрийг 300 мм хүртэл доошлуулж савааг 6 / 4 / 3 / 2.4 / 2 м болгоно.", book.ColStockLengths, v => _book.ColStockLengths = v);
+            rule("«Бүлэглэл»-ээр group хийх", "Үүсгэсний дараа арматурыг Бүлэглэлийн нэртэй Revit Group болгоно.", book.ColGroupByName, v => _book.ColGroupByName = v);
             root.Children.Add(BbTheme.Card("Систем ба материал", opts, Dock.Top));
+            root.Children.Add(BbTheme.Card("Дүрэм", rulesPanel, Dock.Top));
             if (book.ColStyle != null && !book.ColStyle.Empty)
             {
                 var learn = new CheckBox

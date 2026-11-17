@@ -251,6 +251,11 @@ namespace MglBb.Ai
 
             var skipped = new List<object>();
             var notes = new List<string>();
+            // Баганын дүрмүүд (нэг тэмдэгт нэг мөр, давтагдах давхар, гаргалгаа, хорогдолгүй урт) — «Баганын арматур» цонхтой ижил.
+            List<BbColumnGenItem> allCols = cols;
+            BbColumnRules.Plan colRules = BbColumnRules.Prepare(doc, cols.Where(x => x.Skip == null).ToList(), book, false);
+            notes.AddRange(colRules.Notes);
+            cols = cols.Where(x => x.Skip != null).Concat(colRules.Generate).ToList();
             // Бусдын тэмдэглэгээ устах эсэх — загвар өөрчлөгдөхгүй (RollBack).  Устах бол алгасна; агент давж чадахгүй.
             List<BbDeleteImpact.Hit> hits = BbDeleteImpact.Scan(doc, beams.Where(x => x.Skip == null && !(x.Foreign > 0 && !book.ReplaceForeign))
                 .Select(x => new KeyValuePair<string, List<ElementId>>(x.Key, BbBeamRebarGen.DeleteSet(doc, x, book)))
@@ -267,6 +272,25 @@ namespace MglBb.Ai
                 BbBeamGenItem x = it;
                 done.Add(TaskDrawFlow.Step(doc, "MGL ББ AI: арматур " + x.Key, x.Key, d => BbBeamRebarGen.Generate(d, x, book, notes), ref made, ref failed, ref kept, notes));
             }
+            if (allCols.Count > 0)
+            {
+                int ug = 0, rm = 0;
+                using (var t = new Transaction(doc, "MGL ББ AI: баганын арматур — бэлтгэл"))
+                {
+                    FailureHandlingOptions fh = t.GetFailureHandlingOptions();
+                    fh.SetFailuresPreprocessor(new BbSwallowWarnings(keepAnnotations: true));
+                    t.SetFailureHandlingOptions(fh);
+                    t.Start();
+                    ug = BbColumnRules.Ungroup(doc, allCols.Select(x => x.Column));
+                    if (colRules.RemoveRebar.Count > 0 && BbDeleteImpact.Scan(doc, new[] { new KeyValuePair<string, List<ElementId>>("remove", colRules.RemoveRebar) }).Count == 0)
+                    {
+                        var ids = colRules.RemoveRebar.Where(id => doc.GetElement(id) != null).ToList();
+                        if (ids.Count > 0) { doc.Delete(ids); rm = ids.Count; }
+                    }
+                    t.Commit();
+                }
+                if (ug + rm > 0) notes.Add("багана: " + ug + " group задлав, арматурлахгүй мөр / давхраас " + rm + " арматур авав");
+            }
             foreach (BbColumnGenItem it in cols)
             {
                 string tag = ColTag(it);
@@ -276,6 +300,7 @@ namespace MglBb.Ai
                 BbColumnGenItem x = it;
                 done.Add(TaskDrawFlow.Step(doc, "MGL ББ AI: арматур " + x.Mark, tag, d => BbColumnRebarGen.Generate(d, x, BbColumnRebarGen.PresetFor(book, x, notes), book.ReplaceForeign), ref made, ref failed, ref kept, notes));
             }
+            if (book.ColGroupByName && allCols.Count > 0) { int gn = BbColumnRules.GroupByName(doc, allCols.Select(x => x.Column), notes); if (gn > 0) notes.Add("багана: арматурыг «Бүлэглэл»-ээр " + gn + " group болгов"); }
             return Ok(new Dictionary<string, object>
             {
                 { "created", made }, { "kept_unchanged", kept }, { "failed", failed }, { "members", done }, { "skipped", skipped },
@@ -513,6 +538,7 @@ namespace MglBb.Ai
                 SlabParts = Pick(Str(a, "slab_parts"), new[] { "all", "form" }, "all"),
                 Existing = Str(a, "existing") == "new" ? "new" : Str(a, "existing") == "replace" ? "replace" : "skip",
                 HideForeignRebar = ch.HideForeignRebar, ForeignMarks = ch.ForeignMarks, NeighbourMiddle = ch.NeighbourMiddle, Datums = ch.Datums,
+                ColumnPerStorey = Bool(a, "column_per_storey", ch.ColumnPerStorey),
             };
             if (opt.Existing == "replace" && _ud != null)
             {

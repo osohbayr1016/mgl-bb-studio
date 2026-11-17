@@ -2109,6 +2109,14 @@ namespace MglBb.Gate
                 case "rebarprobe":
                     sb.Append(GateRebar.Probe(doc, kv));
                     break;
+                case "aitool":
+                    {
+                        // AI хэрэгслийг (bb_rebar_generate, bb_drawings_generate …) шинэ DLL-ээс шууд дуудна: aitool:name=…;args=<json файл>
+                        string an = kv.TryGetValue("name", out string an0) ? an0 : "bb_status";
+                        var aa = kv.TryGetValue("args", out string af0) && File.Exists(af0) ? BbJson.Parse(File.ReadAllText(af0)) as Dictionary<string, object> : null;
+                        sb.AppendLine(MglBb.Ai.BbAiTools.Run(app, an, aa ?? new Dictionary<string, object>()));
+                        break;
+                    }
                 case "ping":
                     {
                         // Арын ажил явж байхад өөр команд (хэрэглэгчийн ажил) гүйцэтгэгдэж байгааг шалгана.

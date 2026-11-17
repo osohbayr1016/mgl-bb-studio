@@ -322,6 +322,7 @@ namespace MglBb.Generate
 
             // Бусад гишүүн / түвшин / тэнхлэгт хүрэх алхмууд — хэрэглэгч шийднэ (workshared-д бусдын элементийг засвал Revit sync нэхдэг, 2026-10-28).
             Choices ch = Choices.Load();
+            var cColA = dlg.Check("Багана: давхар бүрээр дэлгээс, A блокийн хуудасны зохиомж", ch.ColumnPerStorey, "Арматуртай давхар бүрд нэг дэлгээс + огтлол, тэр бүлэглэлийн хэсгийн тодорхойлолт ба материалын түүвэртэй; нэг хуудсанд 4 хүртэл давхар (GATEWAY A 4-2).  Давтагдах давхрыг нэг дэлгээс төлөөлнө.");
             bool syncRisk = ch.ForeignMarks == "all" || ch.NeighbourMiddle || ch.Datums;
             dlg.Group("Бусад гишүүн, түвшин, тэнхлэг" + (doc.IsWorkshared && syncRisk ? "  —  ⚠ sync нэхэж болно" : ""));
             var cHideBars = dlg.Check("Бусад гишүүний арматурыг шинэ зурагт нуух", ch.HideForeignRebar, "Зөвхөн шинэ харагдацыг засна — sync нэхэхгүй.");
@@ -370,8 +371,9 @@ namespace MglBb.Generate
                 ForeignMarks = new[] { "new", "all", "none" }[Math.Max(0, marks.SelectedIndex)],
                 NeighbourMiddle = cNeighbour != null ? cNeighbour.IsChecked == true : ch.NeighbourMiddle,
                 Datums = cDatums.IsChecked == true,
+                ColumnPerStorey = cColA.IsChecked == true,
             };
-            new Choices { HideForeignRebar = opt.HideForeignRebar, ForeignMarks = opt.ForeignMarks, NeighbourMiddle = opt.NeighbourMiddle, Datums = opt.Datums }.Save();
+            new Choices { HideForeignRebar = opt.HideForeignRebar, ForeignMarks = opt.ForeignMarks, NeighbourMiddle = opt.NeighbourMiddle, Datums = opt.Datums, ColumnPerStorey = opt.ColumnPerStorey }.Save();
             bool annotate = cAnn.IsChecked == true;
             bool onSheet = cSheet.IsChecked == true;
             if (tbPicked != null) std.Sheet.TitleBlock = tbPicked;
@@ -416,6 +418,8 @@ namespace MglBb.Generate
         internal sealed class Choices
         {
             public bool HideForeignRebar = true, NeighbourMiddle = true, Datums = true;
+            /// <summary>Багана: давхар бүрээр дэлгээс + GATEWAY A-ийн хуудасны зохиомж (хэрэглэгч 2026-11-17).</summary>
+            public bool ColumnPerStorey = true;
             public string ForeignMarks = "all";
 
             static string File { get { return System.IO.Path.Combine(Paths.Root, "gen-choices.txt"); } }
@@ -434,6 +438,7 @@ namespace MglBb.Generate
                         if (k == "hideRebar") c.HideForeignRebar = v != "0";
                         else if (k == "neighbourMiddle") c.NeighbourMiddle = v != "0";
                         else if (k == "datums") c.Datums = v != "0";
+                        else if (k == "colPerStorey") c.ColumnPerStorey = v != "0";
                         else if (k == "marks" && (v == "new" || v == "all" || v == "none")) c.ForeignMarks = v;
                     }
                 }
@@ -451,6 +456,7 @@ namespace MglBb.Generate
                         "marks=" + ForeignMarks,
                         "neighbourMiddle=" + (NeighbourMiddle ? "1" : "0"),
                         "datums=" + (Datums ? "1" : "0"),
+                        "colPerStorey=" + (ColumnPerStorey ? "1" : "0"),
                     });
                 }
                 catch { }
@@ -718,6 +724,25 @@ namespace MglBb.Generate
                                 g.Sheets += sh.Count;
                                 g.CreatedSheets.AddRange(sh);
                                 if (sh.Count > 0) g.First = sh[0];
+                            }
+                            // Багана: GATEWAY A-ийн хуудасны зохиомж (давхар бүрээр горимд) — хуудсуудыг дахин байрлуулна, бүлэглэл бүрийн түүвэртэй.
+                            if (it.Kind == BbMemberKind.Column && opt.ColumnPerStorey && schedules && !string.IsNullOrEmpty(it.Mark))
+                            {
+                                try
+                                {
+                                    var before = new HashSet<ElementId>(new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).ToElementIds());
+                                    string log = BbColumnSheetsA.Run(doc, it.Mark, false, false, std.Column.ElevName(it.Mark, 1), std.Sheet.ElevViewportType, std.Sheet.SecViewportType);
+                                    g.CreatedSheets.RemoveAll(x => x == null || !x.IsValidObject);
+                                    // Зохиомж хуудсыг шинээр үүсгэж / устгадаг — жагсаалт ба хуучин түүврийн хуудасны тэмдэглэлийг шинэчилнэ.
+                                    foreach (ViewSheet ns in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => !before.Contains(x.Id)).OrderBy(x => x.SheetNumber, StringComparer.Ordinal))
+                                        if (!g.CreatedSheets.Any(x => x.Id == ns.Id)) g.CreatedSheets.Add(ns);
+                                    string mk = it.Mark;
+                                    notes.RemoveAll(x => x != null && x.IndexOf("үүвэр", StringComparison.Ordinal) >= 0 && (x.Contains(" " + mk + "»") || x.StartsWith(mk + ":", StringComparison.Ordinal)));
+                                    notes.Add(mk + ": GATEWAY A-ийн хуудасны зохиомж — бүлэглэл бүрийн хэсгийн тодорхойлолт, материалын түүвэртэй.");
+                                    if (g.First != null && !g.First.IsValidObject) g.First = g.CreatedSheets.FirstOrDefault();
+                                    foreach (string ln in log.Split((char)10).Where(l => l.Contains("!"))) notes.Add(it.Mark + ": " + ln.Trim());
+                                }
+                                catch (Exception ex) { notes.Add(it.Mark + ": A блокийн хуудасны зохиомж — " + ex.Message); }
                             }
                         }
                     }

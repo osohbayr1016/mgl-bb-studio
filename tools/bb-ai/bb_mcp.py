@@ -142,6 +142,7 @@ def bb_drawings_generate(
     slab_parts: str = "all",
     touch_others: bool = False,
     level: str | None = None,
+    column_per_storey: bool | None = None,
 ) -> dict[str, Any]:
     """Make working drawings like «Ажлын зураг үүсгэх»: elevations, sections, dims, tags, MRA, sheets, schedules.
 
@@ -151,13 +152,14 @@ def bb_drawings_generate(
     section_mode: auto|all|mid|supports. existing: skip|new (same-named views); for marked slabs also "replace" =
     delete the plans / overlay sections / sheets BB generated before for that slab and make them again.
     In a workshared model other people's elements (grids, levels, neighbour rebar) are not edited unless touch_others=true -
-    ask the engineer first. Returns sheets with view ids (use bb_view_image to look at them) and open issues.
+    ask the engineer first. column_per_storey (columns): one elevation + section per reinforced storey and the GATEWAY A sheet layout
+    with per-group schedules; default = the choice saved in the dialog. Returns sheets with view ids (use bb_view_image to look at them) and open issues.
     """
     return _call(
         "bb_drawings_generate",
         {
             "marks": _marks(marks), "levels": levels, "frames": frames, "sheets": sheets, "annotate": annotate,
-            "schedules": schedules, "section_mode": section_mode, "existing": existing, "slab_parts": slab_parts, "touch_others": touch_others, "level": level,
+            "schedules": schedules, "section_mode": section_mode, "existing": existing, "slab_parts": slab_parts, "touch_others": touch_others, "level": level, "column_per_storey": column_per_storey,
         },
         timeout=LONG,
     )
