@@ -2220,6 +2220,9 @@ namespace MglBb.Gate
                 case "colgroup":
                     sb.Append(GateCols.ColGroup(doc, kv));
                     break;
+                case "viewwhy":
+                    sb.Append(GateCols.ViewWhy(app, doc, kv));
+                    break;
                 case "colstyle":
                     sb.Append(GateCols.ColStyle(doc, kv));
                     break;

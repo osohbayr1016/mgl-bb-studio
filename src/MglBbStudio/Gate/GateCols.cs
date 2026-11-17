@@ -408,6 +408,36 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>viewwhy:[view=нэр] — идэвхтэй (эсвэл нэрлэсэн) харагдацад багана / дамнуруу яагаад харагдахгүй байгааг оношилно (юу ч өөрчлөхгүй).</summary>
+        public static string ViewWhy(Autodesk.Revit.UI.UIApplication app, Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            View v = kv.TryGetValue("view", out string vn)
+                ? new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => !x.IsTemplate && x.Name == vn)
+                : app.ActiveUIDocument?.ActiveView;
+            if (v == null) return "view?";
+            sb.AppendLine("VIEW «" + v.Name + "» type " + v.ViewType + " template «" + (doc.GetElement(v.ViewTemplateId)?.Name ?? "") + "» discipline " + v.Discipline + " detail " + v.DetailLevel
+                + " tempHide " + v.IsInTemporaryViewMode(TemporaryViewMode.TemporaryHideIsolate) + " phase «" + (doc.GetElement(v.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId() ?? ElementId.InvalidElementId)?.Name ?? "")
+                + "» phaseFilter «" + (doc.GetElement(v.get_Parameter(BuiltInParameter.VIEW_PHASE_FILTER)?.AsElementId() ?? ElementId.InvalidElementId)?.Name ?? "") + "»");
+            if (v is View3D v3) sb.AppendLine("  sectionBox " + v3.IsSectionBoxActive);
+            foreach (BuiltInCategory bic in new[] { BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_StructuralFraming, BuiltInCategory.OST_Rebar, BuiltInCategory.OST_Floors, BuiltInCategory.OST_Walls })
+            {
+                var all = new FilteredElementCollector(doc).OfCategory(bic).WhereElementIsNotElementType().ToList();
+                int inView = new FilteredElementCollector(doc, v.Id).OfCategory(bic).WhereElementIsNotElementType().GetElementCount();
+                int hiddenEl = all.Count(e => { try { return e.IsHidden(v); } catch { return false; } });
+                bool catHidden = false;
+                try { catHidden = v.GetCategoryHidden(new ElementId(bic)); } catch { }
+                var ws = all.GroupBy(e => doc.IsWorkshared ? (doc.GetWorksetTable().GetWorkset(e.WorksetId)?.Name ?? "?") : "-").Select(g => g.Key + ":" + g.Count());
+                sb.AppendLine("  " + bic + ": model " + all.Count + ", visible in view " + inView + ", category hidden " + catHidden + ", element-hidden " + hiddenEl + " | worksets " + string.Join(", ", ws));
+            }
+            if (doc.IsWorkshared)
+                foreach (Workset w in new FilteredWorksetCollector(doc).OfKind(WorksetKind.UserWorkset))
+                    sb.AppendLine("  workset «" + w.Name + "» open " + w.IsOpen + " visibleByDefault " + w.IsVisibleByDefault + " inView " + v.GetWorksetVisibility(w.Id));
+            foreach (ElementId fid in v.GetFilters())
+                sb.AppendLine("  filter «" + doc.GetElement(fid)?.Name + "» visible " + v.GetFilterVisibility(fid));
+            return sb.ToString();
+        }
+
         /// <summary>colstyle:out=файл — загварын (гараар арматурласан) баганаас сурсан хэв маяг (BbRebarLearn.FromColumns) — JSON.</summary>
         public static string ColStyle(Document doc, Dictionary<string, string> kv)
         {

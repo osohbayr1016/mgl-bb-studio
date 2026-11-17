@@ -26,6 +26,15 @@ namespace MglBb.Gate
                 UIDocument ud = app.OpenAndActivateDocument(ModelPathUtils.ConvertUserVisiblePathToModelPath(args.Substring("opendetach:".Length).Trim()), oo, false);
                 return "opened detached «" + ud.Document.Title + "» workshared " + ud.Document.IsWorkshared;
             }
+            // Локал файлыг БҮХ workset-ийг нээж нээх (хаалттай workset-ийн элемент харагдахгүй — «модель устсан» мэт): openall:<файл>
+            if ((args ?? "").StartsWith("openall:", StringComparison.Ordinal))
+            {
+                var oo = new OpenOptions();
+                oo.SetOpenWorksetsConfiguration(new WorksetConfiguration(WorksetConfigurationOption.OpenAllWorksets));
+                UIDocument ud = app.OpenAndActivateDocument(ModelPathUtils.ConvertUserVisiblePathToModelPath(args.Substring("openall:".Length).Trim()), oo, false);
+                return "opened «" + ud.Document.Title + "» worksets open " + new FilteredWorksetCollector(ud.Document).OfKind(WorksetKind.UserWorkset).Count(w => w.IsOpen)
+                    + " / " + new FilteredWorksetCollector(ud.Document).OfKind(WorksetKind.UserWorkset).Count();
+            }
             Document doc = app.ActiveUIDocument?.Document;
             if (doc == null) return "no active document";
             Directory.CreateDirectory(outDir);
