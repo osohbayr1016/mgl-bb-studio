@@ -2217,6 +2217,9 @@ namespace MglBb.Gate
                 case "colrepeat":
                     sb.Append(GateCols.ColRepeat(doc, kv));
                     break;
+                case "colgroup":
+                    sb.Append(GateCols.ColGroup(doc, kv));
+                    break;
                 case "colstyle":
                     sb.Append(GateCols.ColStyle(doc, kv));
                     break;
@@ -2228,7 +2231,7 @@ namespace MglBb.Gate
                         // delsheets:nums=4-2,4-3 — хуудас ба түүнд байрласан харагдацуудыг (түүврээс бусад) устгана (дахин үүсгэхийн өмнө).
                         var nums = new HashSet<string>((kv.TryGetValue("nums", out string dn) ? dn : "").Split(',').Select(x => x.Trim()).Where(x => x.Length > 0));
                         var del = new List<ElementId>();
-                        foreach (ViewSheet sh in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => nums.Contains(x.SheetNumber)))
+                        foreach (ViewSheet sh in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => nums.Contains(x.SheetNumber) && (!kv.ContainsKey("name") || (x.Name ?? "").IndexOf(kv["name"], StringComparison.Ordinal) >= 0)))
                         {
                             foreach (ElementId vid in sh.GetAllPlacedViews()) if (!(doc.GetElement(vid) is ViewSchedule)) del.Add(vid);
                             del.Add(sh.Id);

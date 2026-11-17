@@ -335,6 +335,79 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>
+        /// colgroup:[dry=1][;max=N][;like=нэрийн хэсэг] — баганын арматурыг «Бүлэглэл» параметрийн утгаар Revit-ийн Group болгоно (хэрэглэгч
+        /// 2026-11-17: «Бүлэглэлийн нэрээр нь арматурыг group хийгээрэй»); Group-ийн нэр = Бүлэглэлийн утга.  Аль хэдийн group-т байгааг алгасна.
+        /// Тэмдэглэгээ (шошго, MRA, хэмжээс) алдагдсан эсэхийг өмнө / дараа тоогоор шалгаж, алдагдвал тухайн group-ийг буцаана.
+        /// </summary>
+        public static string ColGroup(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            bool dry = kv.ContainsKey("dry");
+            int max = kv.TryGetValue("max", out string mx) ? int.Parse(mx) : int.MaxValue;
+            string like = kv.TryGetValue("like", out string lk) ? lk : "";
+            var byName = new Dictionary<string, List<ElementId>>(StringComparer.Ordinal);
+            int grouped = 0;
+            foreach (FamilyInstance c in BbColumnRebarGen.AllColumns(doc))
+                foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, c))
+                {
+                    if (!BbBeamRebarGen.IsOwn(r)) continue;
+                    if (r.GroupId != ElementId.InvalidElementId) { grouped++; continue; }
+                    string g = (r.LookupParameter(BbRebarBuilder.GroupParam)?.AsString() ?? "").Trim();
+                    if (g.Length == 0 || (like.Length > 0 && g.IndexOf(like, StringComparison.Ordinal) < 0)) continue;
+                    if (!byName.TryGetValue(g, out List<ElementId> l)) byName[g] = l = new List<ElementId>();
+                    l.Add(r.Id);
+                }
+            sb.AppendLine("бүлэглэл " + byName.Count + ", арматур " + byName.Values.Sum(v => v.Count) + ", аль хэдийн group-т " + grouped);
+            Func<int> annos = () => new FilteredElementCollector(doc).OfClass(typeof(IndependentTag)).GetElementCount()
+                + new FilteredElementCollector(doc).OfClass(typeof(MultiReferenceAnnotation)).GetElementCount()
+                + new FilteredElementCollector(doc).OfClass(typeof(Dimension)).GetElementCount();
+            var existing = new HashSet<string>(new FilteredElementCollector(doc).OfClass(typeof(GroupType)).Select(x => x.Name), StringComparer.Ordinal);
+            int made = 0, lost = 0, failed = 0;
+            foreach (var kvp in byName.OrderBy(x => x.Key, StringComparer.Ordinal))
+            {
+                if (made >= max) break;
+                // Revit-ийн нэрэнд хориотой тэмдэгтийг солино; олон зайг нэг болгоно.
+                string name = System.Text.RegularExpressions.Regex.Replace(kvp.Key, @"\s+", " ");
+                foreach (char ch in new[] { '\\', ':', '{', '}', '[', ']', '|', ';', '<', '>', '?', '`', '~' }) name = name.Replace(ch, '_');
+                if (dry) { sb.AppendLine("  «" + name + "» " + kvp.Value.Count); continue; }
+                using (var t = new Transaction(doc, "MGL ББ: арматурын group «" + name + "»"))
+                {
+                    t.Start();
+                    BbFrameSectionFix.Quiet(t);
+                    try
+                    {
+                        int before = annos();
+                        Group grp = doc.Create.NewGroup(kvp.Value);
+                        string nm = name;
+                        for (int i = 2; existing.Contains(nm); i++) nm = name + " (" + i + ")";
+                        grp.GroupType.Name = nm;
+                        doc.Regenerate();
+                        int after = annos();
+                        if (after < before)
+                        {
+                            t.RollBack();
+                            lost++;
+                            sb.AppendLine("  ✗ «" + name + "»: тэмдэглэгээ " + (before - after) + " алдагдах байсан — group хийсэнгүй");
+                            continue;
+                        }
+                        if (t.Commit() != TransactionStatus.Committed) { failed++; sb.AppendLine("  ✗ «" + name + "»: Revit буцаалаа " + string.Join(" | ", BbFrameSectionFix.RollBackOnError.Last.Take(2))); continue; }
+                        existing.Add(nm);
+                        made++;
+                        sb.AppendLine("  ✓ «" + nm + "» " + kvp.Value.Count);
+                    }
+                    catch (Exception ex)
+                    {
+                        if (t.GetStatus() == TransactionStatus.Started) t.RollBack();
+                        failed++;
+                        sb.AppendLine("  ✗ «" + name + "»: " + ex.Message);
+                    }
+                }
+            }
+            sb.AppendLine("group " + made + ", тэмдэглэгээ алдагдах байсан " + lost + ", алдаа " + failed);
+            return sb.ToString();
+        }
+
         /// <summary>colstyle:out=файл — загварын (гараар арматурласан) баганаас сурсан хэв маяг (BbRebarLearn.FromColumns) — JSON.</summary>
         public static string ColStyle(Document doc, Dictionary<string, string> kv)
         {
