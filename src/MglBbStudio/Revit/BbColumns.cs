@@ -280,8 +280,7 @@ namespace MglBb.RevitSide
                 double lo = starts.Max() + BbGeom.Ft(300), hi = b.Max.Z - BbGeom.Ft(1000);
                 double z = lo <= hi ? Math.Min(hi, lo + BbGeom.Ft(200)) : (starts.Max() + b.Max.Z) / 2;
                 // Гаргалгааны огтлол: хамгийн доод элемент, саваанууд ёроолоос 0.6 м-ээс дээш эхэлдэг бол (доор нь суурийн гаргалгаа).
-                double first = starts.Where(v => v > b.Min.Z + BbGeom.Ft(100)).DefaultIfEmpty(b.Min.Z).Min();
-                if (i == 0 && first - b.Min.Z > BbGeom.Ft(600)) res.Add(b.Min.Z + (first - b.Min.Z) / 2);
+                // (Гаргалгааны бүсийн нэмэлт огтлолыг хэрэглэгч 2026-11-17-нд хассан: «Баганын гаргалгаан дээр огтлол шаардлагагүй».)
                 res.Add(z);
             }
             return res;

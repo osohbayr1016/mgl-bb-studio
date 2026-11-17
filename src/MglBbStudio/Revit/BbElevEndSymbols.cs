@@ -283,6 +283,36 @@ namespace MglBb.RevitSide
         /// баганын ДОТОРХ үзүүрүүдэд л (хамгийн доод/дээд үзүүр — суурь, дээвэрт — тэмдэггүй): арматур бүрээр Эхлэл/Төгсгөл/Хоёулаа.
         /// Тэмдэг нь хэрэгслийн бүртгэлтэй тул «Төгсгөлийн тэмдэг» хэрэгслээр шинэчлэх/устгах боломжтой; plugin-ий бүртгэлд ч нэмнэ.
         /// </summary>
+        /// <summary>
+        /// Харагдацын «MGL_Муфт» тэмдгүүдээс нэг цэгт (≤ 15 мм), нэг чиглэлд давхцсаныг нэг болгоно.  <paramref name="ownTransaction"/> = өөрөө
+        /// Transaction нээнэ.  Буцаах: устгасан тоо.
+        /// </summary>
+        internal static int DedupeCouplers(Document doc, View view, bool ownTransaction)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var del = new List<ElementId>();
+            XYZ R = view.RightDirection, U = view.UpDirection;
+            foreach (FamilyInstance fi in new FilteredElementCollector(doc, view.Id).OfCategory(BuiltInCategory.OST_GenericAnnotation).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>())
+            {
+                if ((fi.Symbol?.FamilyName ?? "").IndexOf("Муфт", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if (!(fi.Location is LocationPoint lp)) continue;
+                XYZ p = lp.Point;
+                double ang = 0;
+                try { XYZ by = fi.GetTransform().BasisY; ang = Math.Round(Math.Atan2(by.DotProduct(U), by.DotProduct(R)) * 180 / Math.PI / 30) * 30; } catch { }
+                string key = Math.Round(p.DotProduct(R) * 304.8 / 15) + ":" + Math.Round(p.DotProduct(U) * 304.8 / 15) + ":" + ang;
+                if (!seen.Add(key)) del.Add(fi.Id);
+            }
+            if (del.Count == 0) return 0;
+            if (!ownTransaction) { doc.Delete(del); return del.Count; }
+            using (var t = new Transaction(doc, "MGL ББ: давхардсан муфтны тэмдэг"))
+            {
+                t.Start();
+                doc.Delete(del);
+                t.Commit();
+            }
+            return del.Count;
+        }
+
         private static int ColumnArrows(Document doc, ViewSection view, IList<Element> hosts, BbAnnoReport rep, string mark, System.Text.StringBuilder log)
         {
             var notes = new List<string>();
@@ -342,6 +372,10 @@ namespace MglBb.RevitSide
                     catch (Exception ex) { log.AppendLine("  col rebar " + rb.Id.Value + " EXCEPTION " + ex.Message); }
                 }
             }
+            // Ар араасаа байрласан саваанууд дэлгээст нэг цэгт давхцана — нэг харагдах цэгт (чиглэл бүрд) НЭГ тэмдэг (хэрэглэгч 2026-11-17:
+            // «маш их generic annotations үүсэж байна … нэг байхад л хангалттай»).
+            int dropped = DedupeCouplers(doc, view, true);
+            if (dropped > 0) { placed -= dropped; log.AppendLine("  coupler duplicates removed " + dropped); }
             List<Element> fresh = ToolSymbolIds(doc, view).Where(id => !existing.Contains(id)).Select(id => doc.GetElement(new ElementId(id))).Where(e => e != null).ToList();
             if (fresh.Count > 0)
                 using (var t = new Transaction(doc, "MGL ББ: муфтны тэмдгийн бүртгэл"))

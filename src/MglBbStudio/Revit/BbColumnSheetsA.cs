@@ -18,7 +18,7 @@ namespace MglBb.RevitSide
     {
         private static double Mm(double mm) { return mm / 304.8; }
 
-        public static string Run(Document doc, string mark, bool dry)
+        public static string Run(Document doc, string mark, bool dry, bool dropStarter = false)
         {
             var sb = new StringBuilder();
             string elevPrefix = "БАГАНА " + mark + " АРМАТУРЧЛАЛ";
@@ -89,6 +89,15 @@ namespace MglBb.RevitSide
             {
                 t.Start();
                 BbFrameSectionFix.Quiet(t);
+                // 0) гаргалгааны огтлол (эхний дэлгээсийн хамгийн доод огтлол, хоёр ба түүнээс олон байвал) — хэрэглэгч 2026-11-17: шаардлагагүй
+                if (dropStarter && secsOf[elevs[0].Id.Value].Count >= 2)
+                {
+                    View st = secsOf[elevs[0].Id.Value].OrderBy(v => v.Origin.Z).First();
+                    secsOf[elevs[0].Id.Value].Remove(st);
+                    secs.Remove(st);
+                    sb.AppendLine("  гаргалгааны огтлол «" + st.Name + "» устлаа");
+                    doc.Delete(st.Id);
+                }
                 // 1) хуудсуудыг хоослох (viewport, түүврийн тавилт, өмнөх хуваах шугам)
                 var vpTypes = new Dictionary<long, ElementId>();
                 foreach (ViewSheet s0 in sheets)
@@ -118,7 +127,7 @@ namespace MglBb.RevitSide
                 };
                 ElementId vtElev = VpType(doc, "Гарчиг - Доогуур зураас"), vtSec = VpType(doc, "Гарчиг - Огтлол") ?? vtElev;
                 double pad = Mm(3), gap = Mm(4);
-                bool kvDebug = true;
+                bool kvDebug = false;
                 int slot = 0, made = 0, wideCount = 0;
                 var onSheet = new Dictionary<int, List<View>>();
                 var rowWide = new Dictionary<int, bool>();   // sheet * 2 + row → бүтэн мөр
@@ -260,6 +269,26 @@ namespace MglBb.RevitSide
                 var extra = draw.Skip(usedSheets).Select(s => s.Id).Concat(schedSheets.Select(s => s.Id)).ToList();
                 draw = draw.Take(usedSheets).ToList();
                 if (extra.Count > 0) doc.Delete(extra);
+                // огтлолын дугаар ба нэр: тэмдгийн хэмжээнд доороос дээш 1, 2, 3 … («ОГТЛОЛ n - n», харагдац «Б-1 S n»)
+                try
+                {
+                    var ordered = elevs.SelectMany(ev => secsOf[ev.Id.Value].OrderBy(v => v.Origin.Z)).ToList();
+                    var vpOf = new Dictionary<long, Viewport>();
+                    foreach (ViewSheet sh in draw)
+                        foreach (ElementId vpid in sh.GetAllViewports())
+                            if (doc.GetElement(vpid) is Viewport vp1) vpOf[vp1.ViewId.Value] = vp1;
+                    int tmp = 0;
+                    foreach (Viewport vp1 in vpOf.Values) { try { vp1.get_Parameter(BuiltInParameter.VIEWPORT_DETAIL_NUMBER)?.Set("~" + (++tmp)); } catch { } }
+                    for (int q = 0; q < ordered.Count; q++) { try { ordered[q].Name = "~colA-" + mark + "-" + q; } catch { } }
+                    for (int q = 0; q < ordered.Count; q++)
+                    {
+                        if (vpOf.TryGetValue(ordered[q].Id.Value, out Viewport vp1)) { try { vp1.get_Parameter(BuiltInParameter.VIEWPORT_DETAIL_NUMBER)?.Set((q + 1).ToString()); } catch { } }
+                        try { ordered[q].Name = BbGeom.UniqueViewName(doc, mark + " S " + (q + 1)); } catch { }
+                    }
+                    int en = 100;
+                    foreach (View ev in elevs) if (vpOf.TryGetValue(ev.Id.Value, out Viewport vp1)) { try { vp1.get_Parameter(BuiltInParameter.VIEWPORT_DETAIL_NUMBER)?.Set((++en).ToString()); } catch { } }
+                }
+                catch (Exception ex) { sb.AppendLine("  ! огтлолын дугаарлалт: " + ex.Message); }
                 // хуудасны дугаар: эхний хуудасны дугаараас дараалуулна (хуулбар хуудас «4-4 (1)» гэх мэт нэр авдаг)
                 try
                 {
@@ -279,6 +308,38 @@ namespace MglBb.RevitSide
                     + (BbFrameSectionFix.RollBackOnError.Last.Count > 0 ? " errors: " + string.Join(" | ", BbFrameSectionFix.RollBackOnError.Last.Take(3)) : ""));
             }
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// «Хэсгийн тодорхойлолт» (205) түүвэрт шулуун арматур (хэлбэр «00») харагдахгүй — Shape ≠ 00 шүүлтүүр (хэрэглэгч 2026-11-17:
+        /// «Хэсгийн тодорхойлолтонд 00 буюу шулуун арматурыг харагдуулахгүй, filter дээр shape 00 харагдахгүй болго»).
+        /// </summary>
+        private static void HideStraight(Document doc, ViewSchedule vs, StringBuilder sb)
+        {
+            if (!(vs.Name ?? "").StartsWith("205.", StringComparison.Ordinal)) return;
+            try
+            {
+                Element shape = new FilteredElementCollector(doc).OfClass(typeof(RebarShape)).FirstOrDefault(x => x.Name == "00");
+                if (shape == null) return;
+                ScheduleDefinition d = vs.Definition;
+                ScheduleFieldId fid = null;
+                for (int i = 0; i < d.GetFieldCount(); i++) if (d.GetField(i).ParameterId.Value == (long)BuiltInParameter.REBAR_SHAPE) fid = d.GetField(i).FieldId;
+                if (fid == null)
+                {
+                    SchedulableField sf = d.GetSchedulableFields().FirstOrDefault(x => x.ParameterId.Value == (long)BuiltInParameter.REBAR_SHAPE);
+                    if (sf == null) return;
+                    ScheduleField f = d.AddField(sf);
+                    f.IsHidden = true;
+                    fid = f.FieldId;
+                }
+                for (int i = 0; i < d.GetFilterCount(); i++)
+                {
+                    ScheduleFilter f0 = d.GetFilter(i);
+                    if (f0.FieldId == fid && f0.FilterType == ScheduleFilterType.NotEqual) return;   // аль хэдийн байгаа
+                }
+                d.AddFilter(new ScheduleFilter(fid, ScheduleFilterType.NotEqual, shape.Id));
+            }
+            catch (Exception ex) { sb.AppendLine("  ! «" + vs.Name + "»: шулуун арматурын шүүлтүүр — " + ex.Message); }
         }
 
         private static int SheetOrder(string no) { int i = no.LastIndexOf('-'); return int.TryParse(no.Substring(i + 1), out int k) ? k : int.MaxValue; }
@@ -311,7 +372,7 @@ namespace MglBb.RevitSide
             int k = tail.IndexOf('/');
             string name = src.Name + " " + (k >= 0 ? tail.Substring(k) : tail);
             ViewSchedule have = new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().FirstOrDefault(x => x.Name == name);
-            if (have != null) return have;
+            if (have != null) { HideStraight(doc, have, sb); return have; }
             ViewSchedule vs = doc.GetElement(src.Duplicate(ViewDuplicateOption.Duplicate)) as ViewSchedule;
             try { vs.Name = name; } catch { }
             ScheduleDefinition d = vs.Definition;
@@ -326,6 +387,7 @@ namespace MglBb.RevitSide
                 fid = f.FieldId;
             }
             d.AddFilter(new ScheduleFilter(fid, ScheduleFilterType.Equal, group));
+            HideStraight(doc, vs, sb);
             return vs;
         }
     }

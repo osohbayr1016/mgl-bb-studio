@@ -2254,8 +2254,39 @@ namespace MglBb.Gate
                     sb.Append(GateCols.ViewWhy(app, doc, kv));
                     break;
                 case "colsheetsa":
-                    sb.Append(BbColumnSheetsA.Run(doc, kv.TryGetValue("mark", out string cam) ? cam : "", kv.ContainsKey("dry")));
+                    sb.Append(BbColumnSheetsA.Run(doc, kv.TryGetValue("mark", out string cam) ? cam : "", kv.ContainsKey("dry"), kv.ContainsKey("dropstarter")));
                     break;
+                case "viewannos":
+                    {
+                        // viewannos:like=нэрийн эхлэл — харагдац бүрийн тэмдэглэгээний тоо (шошго, MRA, хэмжээс, generic annotation) ба харагдах арматур.
+                        string vl = kv.TryGetValue("like", out string val) ? val : "БАГАНА Б-1 ";
+                        foreach (View v in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(x => !x.IsTemplate && (x.Name ?? "").StartsWith(vl, StringComparison.Ordinal)).OrderBy(x => x.Origin.Z))
+                            sb.AppendLine(v.Name + " | id " + v.Id.Value + " sheet " + (v.get_Parameter(BuiltInParameter.VIEWER_SHEET_NUMBER)?.AsString() ?? "") + " tags " + new FilteredElementCollector(doc, v.Id).OfClass(typeof(IndependentTag)).GetElementCount()
+                                + " mra " + new FilteredElementCollector(doc, v.Id).OfClass(typeof(MultiReferenceAnnotation)).GetElementCount() + " dims " + new FilteredElementCollector(doc, v.Id).OfClass(typeof(Dimension)).GetElementCount()
+                                + " generic " + new FilteredElementCollector(doc, v.Id).OfCategory(BuiltInCategory.OST_GenericAnnotation).WhereElementIsNotElementType().GetElementCount()
+                                + " rebar " + new FilteredElementCollector(doc, v.Id).OfCategory(BuiltInCategory.OST_Rebar).WhereElementIsNotElementType().GetElementCount());
+                        break;
+                    }
+                case "coupdedupe":
+                    {
+                        // coupdedupe:[like=БАГАНА Б-] — баганын дэлгээсүүдийн давхардсан муфтны тэмдгийг нэг болгоно.
+                        string cl = kv.TryGetValue("like", out string cdl) ? cdl : "БАГАНА Б-";
+                        int views = 0, removed = 0, left = 0;
+                        using (var t = new Transaction(doc, "MGL ББ: давхардсан муфтны тэмдэг"))
+                        {
+                            t.Start();
+                            BbFrameSectionFix.Quiet(t);
+                            foreach (View v in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<View>().Where(x => !x.IsTemplate && (x.Name ?? "").StartsWith(cl, StringComparison.Ordinal)).ToList())
+                            {
+                                int n = BbElevEndSymbols.DedupeCouplers(doc, v, false);
+                                if (n > 0) views++;
+                                removed += n;
+                                left += new FilteredElementCollector(doc, v.Id).OfCategory(BuiltInCategory.OST_GenericAnnotation).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>().Count(x => (x.Symbol?.FamilyName ?? "").IndexOf("Муфт", StringComparison.OrdinalIgnoreCase) >= 0);
+                            }
+                            sb.AppendLine("views " + views + " removed " + removed + " left " + left + " commit " + t.Commit());
+                        }
+                        break;
+                    }
                 case "colstyle":
                     sb.Append(GateCols.ColStyle(doc, kv));
                     break;
