@@ -267,6 +267,74 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>
+        /// colrepeat:[dry=1] — ДАВТАГДАХ давхрын арматурыг арилгана (хэрэглэгч 2026-11-17: «давтагдах давхрын арматурыг бас устгая, А блок дээр
+        /// хийсэн ажлын зурагтай адил»).  GATEWAY A-д ижил давхруудын цувааны ЭХНИЙ ба СҮҮЛИЙН давхар л арматуртай (Б-1: 6 ба 12, 13 ба 17, 19 ба
+        /// 23): эхнийх нь ердийн давхрыг, сүүлийнх нь дараагийн огтлол руу шилжилтийг харуулна.  Цуваа = босоо мөрөнд дараалсан, огтлол, давхрын
+        /// өндөр, ажлын арматурын ширхэг × Ø ижил элементүүд.  Зөвхөн BB-ийн үүсгэсэн арматурыг устгана.
+        /// </summary>
+        public static string ColRepeat(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            bool dry = kv.ContainsKey("dry");
+            var cols = BbColumnRebarGen.AllColumns(doc).ToList();
+            var centers = new List<XYZ>();
+            var stacks = new Dictionary<int, List<FamilyInstance>>();
+            foreach (FamilyInstance c in cols)
+            {
+                BoundingBoxXYZ bb = c.get_BoundingBox(null);
+                if (bb == null) continue;
+                XYZ m = new XYZ((bb.Min.X + bb.Max.X) / 2, (bb.Min.Y + bb.Max.Y) / 2, 0);
+                int k = centers.FindIndex(q => q.DistanceTo(m) < 1200 / 304.8);
+                if (k < 0) { centers.Add(m); k = centers.Count - 1; stacks[k] = new List<FamilyInstance>(); }
+                stacks[k].Add(c);
+            }
+            var del = new List<ElementId>();
+            foreach (var st in stacks.Values.OrderBy(v => BbGeom.Mark(v[0]), StringComparer.Ordinal))
+            {
+                var items = st.OrderBy(c => c.get_BoundingBox(null).Min.Z).Select(c =>
+                {
+                    BoundingBoxXYZ bb = c.get_BoundingBox(null);
+                    var own = BbBeamRebarGen.RebarsOf(doc, c).Where(BbBeamRebarGen.IsOwn).ToList();
+                    var main = new Dictionary<double, int>();
+                    foreach (Rebar r in own)
+                    {
+                        if (r.get_Parameter(BuiltInParameter.REBAR_ELEM_HOOK_STYLE)?.AsInteger() != (int)RebarStyle.Standard) continue;
+                        var bt = doc.GetElement(r.GetTypeId()) as RebarBarType;
+                        double d = Math.Round((bt?.BarModelDiameter ?? 0) * 304.8);
+                        main[d] = (main.TryGetValue(d, out int q) ? q : 0) + r.Quantity;
+                    }
+                    string sig = own.Count == 0 ? "" : (doc.GetElement(c.GetTypeId())?.Name ?? "") + "|H" + Math.Round((bb.Max.Z - bb.Min.Z) * 304.8 / 50) * 50 + "|" + string.Join(",", main.OrderBy(x => x.Key).Select(x => x.Value + "Ø" + x.Key));
+                    return new { c, own, sig, level = doc.GetElement(c.LevelId)?.Name ?? "" };
+                }).ToList();
+                if (items.All(x => x.own.Count == 0)) continue;
+                var line = new List<string>();
+                int i = 0;
+                while (i < items.Count)
+                {
+                    int j = i;
+                    while (j + 1 < items.Count && items[i].sig.Length > 0 && items[j + 1].sig == items[i].sig) j++;
+                    if (j - i >= 2)
+                    {
+                        for (int k = i + 1; k < j; k++) del.AddRange(items[k].own.Select(r => r.Id));
+                        line.Add(items[i].level.Replace("Давхар ", "") + "…" + items[j].level.Replace("Давхар ", "") + " [" + items[i].sig.Split('|')[2] + "] дундын " + (j - i - 1) + " давхар");
+                    }
+                    i = j + 1;
+                }
+                sb.AppendLine(BbGeom.Mark(st[0]) + " (" + items.Count + " элемент): " + (line.Count > 0 ? string.Join("; ", line) : "давтагдах цуваа алга"));
+            }
+            sb.AppendLine("нийт устгах арматур " + del.Count);
+            if (dry || del.Count == 0) return sb.ToString();
+            using (var t = new Transaction(doc, "MGL ББ: давтагдах давхрын баганын арматурыг арилгах"))
+            {
+                t.Start();
+                BbFrameSectionFix.Quiet(t);
+                doc.Delete(del);
+                sb.AppendLine("commit " + t.Commit() + (BbFrameSectionFix.RollBackOnError.Last.Count > 0 ? " errors: " + string.Join(" | ", BbFrameSectionFix.RollBackOnError.Last.Take(3)) : ""));
+            }
+            return sb.ToString();
+        }
+
         /// <summary>colstyle:out=файл — загварын (гараар арматурласан) баганаас сурсан хэв маяг (BbRebarLearn.FromColumns) — JSON.</summary>
         public static string ColStyle(Document doc, Dictionary<string, string> kv)
         {
