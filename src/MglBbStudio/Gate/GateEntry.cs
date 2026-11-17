@@ -26,6 +26,28 @@ namespace MglBb.Gate
                 UIDocument ud = app.OpenAndActivateDocument(ModelPathUtils.ConvertUserVisiblePathToModelPath(args.Substring("opendetach:".Length).Trim()), oo, false);
                 return "opened detached «" + ud.Document.Title + "» workshared " + ud.Document.IsWorkshared;
             }
+            // Төв файлаас ШИНЭ локал үүсгэж бүх workset-тэй нээх (хэрэглэгчийн нээлттэй локалд хүрэхгүйгээр зэрэг ажиллахад): newlocal:<төв>|<локал>
+            if ((args ?? "").StartsWith("newlocal:", StringComparison.Ordinal))
+            {
+                string[] pp = args.Substring("newlocal:".Length).Split('|');
+                if (System.IO.File.Exists(pp[1].Trim())) System.IO.File.Delete(pp[1].Trim());
+                WorksharingUtils.CreateNewLocal(ModelPathUtils.ConvertUserVisiblePathToModelPath(pp[0].Trim()), ModelPathUtils.ConvertUserVisiblePathToModelPath(pp[1].Trim()));
+                var oo = new OpenOptions();
+                oo.SetOpenWorksetsConfiguration(new WorksetConfiguration(WorksetConfigurationOption.OpenAllWorksets));
+                UIDocument ud = app.OpenAndActivateDocument(ModelPathUtils.ConvertUserVisiblePathToModelPath(pp[1].Trim()), oo, false);
+                return "new local «" + ud.Document.Title + "» worksets open " + new FilteredWorksetCollector(ud.Document).OfKind(WorksetKind.UserWorkset).Count(w => w.IsOpen);
+            }
+            // Төвтэй синк (эзэмшлийг хадгална): syncnow:<тайлбар>
+            if ((args ?? "").StartsWith("syncnow:", StringComparison.Ordinal))
+            {
+                Document d0 = app.ActiveUIDocument?.Document;
+                if (d0 == null || !d0.IsWorkshared) return "no workshared document";
+                var tw = new TransactWithCentralOptions();
+                var so = new SynchronizeWithCentralOptions { Comment = args.Substring("syncnow:".Length).Trim(), SaveLocalBefore = true, SaveLocalAfter = true };
+                so.SetRelinquishOptions(new RelinquishOptions(false));
+                d0.SynchronizeWithCentral(tw, so);
+                return "synced «" + d0.Title + "»";
+            }
             // Локал файлыг БҮХ workset-ийг нээж нээх (хаалттай workset-ийн элемент харагдахгүй — «модель устсан» мэт): openall:<файл>
             if ((args ?? "").StartsWith("openall:", StringComparison.Ordinal))
             {

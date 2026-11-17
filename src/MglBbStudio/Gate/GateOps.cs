@@ -2253,6 +2253,9 @@ namespace MglBb.Gate
                 case "viewwhy":
                     sb.Append(GateCols.ViewWhy(app, doc, kv));
                     break;
+                case "colsheetsa":
+                    sb.Append(BbColumnSheetsA.Run(doc, kv.TryGetValue("mark", out string cam) ? cam : "", kv.ContainsKey("dry")));
+                    break;
                 case "colstyle":
                     sb.Append(GateCols.ColStyle(doc, kv));
                     break;
