@@ -2482,6 +2482,27 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "slabsteel":
+                    {
+                        // slabsteel — тэмдэгтэй, арматуртай хучилт бүрийн бетоны эзлэхүүн, арматурын жин (үеэр), кг/м³, кг/м².  Юу ч өөрчлөхгүй.
+                        foreach (Floor ff in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>()
+                            .Where(x => BbGeom.Mark(x).Length > 0).OrderBy(x => x.get_BoundingBox(null)?.Max.Z ?? 0))
+                        {
+                            var rb = BbBeamRebarGen.RebarsOf(doc, ff).Where(r => (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").StartsWith("ХУЧИЛТ ", StringComparison.Ordinal)).ToList();
+                            if (rb.Count == 0) continue;
+                            double vol = (ff.get_Parameter(BuiltInParameter.HOST_VOLUME_COMPUTED)?.AsDouble() ?? 0) * 0.0283168466, area = (ff.get_Parameter(BuiltInParameter.HOST_AREA_COMPUTED)?.AsDouble() ?? 0) * 0.09290304;
+                            double bot = 0, top = 0; int nb = 0;
+                            foreach (Autodesk.Revit.DB.Structure.Rebar r in rb)
+                            {
+                                double d = ((doc.GetElement(r.GetTypeId()) as Autodesk.Revit.DB.Structure.RebarBarType)?.BarModelDiameter ?? 0) * 304.8;
+                                double kg = r.TotalLength * 0.3048 * 0.00616538 * d * d;
+                                if ((r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").IndexOf("ДЭЭД", StringComparison.Ordinal) >= 0) top += kg; else bot += kg;
+                                nb += r.Quantity;
+                            }
+                            sb.AppendLine(BbGeom.Mark(ff) + "	" + ff.Id.Value + "	" + (doc.GetElement(ff.LevelId) as Level)?.Name + "	V " + vol.ToString("0.00") + "	A " + area.ToString("0.0") + "	bot " + bot.ToString("0") + "	top " + top.ToString("0") + "	bars " + nb);
+                        }
+                        break;
+                    }
                 case "floormark":
                     {
                         // floormark:ids=1|2;mark=68.30 — хучилтад Mark тавина (давхардсан Mark-ийн анхааруулгыг залгина).
