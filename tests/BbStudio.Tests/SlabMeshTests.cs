@@ -1,0 +1,103 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using MglBb.Core;
+
+namespace MglBb.Tests
+{
+    /// <summary>Рам-холбоост системийн хучилтын тор (GATEWAY A-ийн хэв маяг) — <see cref="BbSlabMeshPlan"/>.</summary>
+    public static class SlabMeshTests
+    {
+        static BbSlabInput Poly(params double[] xy)
+        {
+            var p = new BbSlabInput();
+            var l = new List<double[]>();
+            for (int i = 0; i + 1 < xy.Length; i += 2) l.Add(new[] { xy[i], xy[i + 1] });
+            p.Loops.Add(l);
+            return p;
+        }
+
+        static BbSlabSupport Beam(double x0, double y0, double x1, double y1, double w = 400, bool main = true)
+        {
+            return new BbSlabSupport { X0 = x0, Y0 = y0, X1 = x1, Y1 = y1, W = w, Main = main };
+        }
+
+        [Test]
+        public static void RectangleWithoutSupportsFourPlainSets()
+        {
+            BbSlabRebar r = BbSlabMeshPlan.Plan(Poly(0, 0, 6000, 0, 6000, 4000, 0, 4000), new List<BbSlabSupport>(), 800);
+            Assert.Eq(4, r.Sets.Count);
+            Assert.True(r.Sets.All(s => !s.Varying));
+            BbSlabBarSet bx = r.Sets.Single(s => !s.Top && s.AlongX);
+            Assert.Near(25, bx.A0, 1e-9);
+            Assert.Near(5975, bx.A1, 1e-9);
+            Assert.Eq(20, bx.Count);
+            // Дээд үе хоёр үзүүртээ хөлтэй: 160 − 15 − 15 − 12 = 118 → 120.
+            BbSlabBarSet tx = r.Sets.Single(s => s.Top && s.AlongX);
+            Assert.Near(120, tx.Leg0, 1e-9);
+            Assert.Near(120, tx.Leg1, 1e-9);
+            Assert.True(r.Sets.Where(s => !s.Top).All(s => s.Leg0 == 0 && s.Leg1 == 0));
+        }
+
+        [Test]
+        public static void LapsSitOnMainSupportsWhenBarsExceedStock()
+        {
+            // 18 м × 4 м, x = 9000 дээр хөндлөн үндсэн дамнуруу: X саваа 2 хэсэг, зөрүүлэг 800 дамнурууны тэнхлэгт төвлөрнө.
+            var sup = new List<BbSlabSupport> { Beam(9000, -500, 9000, 4500) };
+            BbSlabRebar r = BbSlabMeshPlan.Plan(Poly(0, 0, 18000, 0, 18000, 4000, 0, 4000), sup, 800);
+            List<BbSlabBarSet> bx = r.Sets.Where(s => !s.Top && s.AlongX).OrderBy(s => s.A0).ToList();
+            Assert.Eq(2, bx.Count);
+            Assert.Near(9400, bx[0].A1, 1e-9);
+            Assert.Near(8600, bx[1].A0, 1e-9);
+            Assert.True(bx.All(s => s.A1 - s.A0 <= 11700));
+        }
+
+        [Test]
+        public static void ParallelBeamAxisSplitsTheSets()
+        {
+            // y = 2000 дээр саваатай зэрэгцээ (X чигийн) туслах дамнуруу: X саваа хоёр олонлог болно (A блок: олонлог дамнуруу бүрээр тасарна).
+            var sup = new List<BbSlabSupport> { Beam(-500, 2000, 6500, 2000, 300, false) };
+            BbSlabRebar r = BbSlabMeshPlan.Plan(Poly(0, 0, 6000, 0, 6000, 4000, 0, 4000), sup, 800);
+            Assert.Eq(2, r.Sets.Count(s => !s.Top && s.AlongX));
+            Assert.Eq(1, r.Sets.Count(s => !s.Top && !s.AlongX));
+        }
+
+        [Test]
+        public static void SkewEdgeGivesOneVaryingSet()
+        {
+            // Баруун ирмэг ташуу: x = 6000 (y = 0) → 6800 (y = 4000).  X саваа нэг олонлог, төгсгөл нь саваа бүрд 200 × 800 / 4000 = 40 мм-ээр уртсана.
+            BbSlabRebar r = BbSlabMeshPlan.Plan(Poly(0, 0, 6000, 0, 6800, 4000, 0, 4000), new List<BbSlabSupport>(), 800);
+            BbSlabBarSet bx = r.Sets.Single(s => !s.Top && s.AlongX);
+            Assert.True(bx.Varying);
+            Assert.Near(0, bx.D0, 1e-6);
+            Assert.Near(40, bx.D1, 1e-6);
+            Assert.Eq(20, bx.Count);
+            // Y саваа: ташуу ирмэгийн доорх 800 мм зурваст саваа бүр 1000 мм-ээр өөрчлөгдөнө — тусдаа хувьсах олонлог.
+            Assert.True(r.Sets.Any(s => !s.Top && !s.AlongX && s.Varying));
+            Assert.True(r.Sets.Any(s => !s.Top && !s.AlongX && !s.Varying));
+        }
+
+        [Test]
+        public static void OpeningInterruptsBars()
+        {
+            BbSlabInput p = Poly(0, 0, 8000, 0, 8000, 6000, 0, 6000);
+            p.Loops.Add(new List<double[]> { new[] { 3000.0, 2000 }, new[] { 5000.0, 2000 }, new[] { 5000.0, 4000 }, new[] { 3000.0, 4000 } });
+            BbSlabRebar r = BbSlabMeshPlan.Plan(p, new List<BbSlabSupport>(), 800);
+            // Нүхний өндөрт X саваа хоёр хэсэг (нүхний хоёр тал), бусад нь бүтэн.
+            List<BbSlabBarSet> bx = r.Sets.Where(s => !s.Top && s.AlongX).ToList();
+            Assert.True(bx.Any(s => Math.Abs(s.A1 - 2975) < 1));
+            Assert.True(bx.Any(s => Math.Abs(s.A0 - 5025) < 1));
+            Assert.True(bx.Any(s => Math.Abs(s.A0 - 25) < 1 && Math.Abs(s.A1 - 7975) < 1));
+        }
+
+        [Test]
+        public static void EmbedMeasuresAlongTheBarThroughASkewBeam()
+        {
+            // 400 өргөн, 45° ташуу дамнуруу: тэнхлэг дээрх цэгээс X чигт цаад нүүр хүртэл 200 / sin45 ≈ 283.
+            var sup = new List<BbSlabSupport> { Beam(0, 0, 10000, 10000, 400) };
+            double e = BbSlabMeshPlan.Embed(sup, true, 5000 - 30, 5000, +1);
+            Assert.Near(283, e, 2);
+            Assert.Near(0, BbSlabMeshPlan.Embed(sup, true, 9000, 5000, +1), 1e-9);
+        }
+    }
+}
