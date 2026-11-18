@@ -27,26 +27,42 @@ namespace MglBb.Gate
             string num = kv.TryGetValue("sheet", out string sn) ? sn : "";
             int maxBars = kv.TryGetValue("bars", out string mb) ? int.Parse(mb) : 400;
             ViewSheet sh = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().FirstOrDefault(x => x.SheetNumber == num);
-            if (sh == null) return "sheet?";
-            sb.AppendLine("SHEET " + sh.SheetNumber + " «" + sh.Name + "»");
-            foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Where(x => !x.IsTitleblockRevisionSchedule))
-                sb.AppendLine("  SCHEDULE «" + si.Name + "»");
-            foreach (ElementId vid in sh.GetAllPlacedViews())
+            // view=<нэр>: яг тэр нэртэй (эсвэл нэрэнд нь орсон эхний) харагдацыг шууд судална — хуудсанд байрлаагүй ч болно.
+            var vids = new List<ElementId>();
+            if (sh == null && kv.TryGetValue("view", out string vname))
+            {
+                var cand = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(x => !x.IsTemplate && !(x is ViewSheet) && !(x is ViewSchedule) && (x.Name ?? "").IndexOf(vname, StringComparison.Ordinal) >= 0).ToList();
+                View vv = cand.FirstOrDefault(x => x.Name == vname) ?? cand.OrderBy(x => x.Name.Length).FirstOrDefault();
+                if (vv != null) vids.Add(vv.Id);
+            }
+            else if (sh != null)
+            {
+                sb.AppendLine("SHEET " + sh.SheetNumber + " «" + sh.Name + "»");
+                foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Where(x => !x.IsTitleblockRevisionSchedule))
+                    sb.AppendLine("  SCHEDULE «" + si.Name + "»");
+                vids.AddRange(sh.GetAllPlacedViews());
+            }
+            if (vids.Count == 0) return "sheet / view?";
+            foreach (ElementId vid in vids)
             {
                 View v = doc.GetElement(vid) as View;
                 if (v == null || v is ViewSchedule) continue;
                 string vt = (doc.GetElement(v.GetTypeId()) as ElementType)?.Name ?? "?";
                 string tpl = (doc.GetElement(v.ViewTemplateId) as View)?.Name ?? "—";
                 sb.AppendLine("VIEW «" + v.Name + "» " + v.ViewType + " type «" + vt + "» template «" + tpl + "» 1:" + v.Scale + " detail " + v.DetailLevel + " discipline " + v.Discipline);
-                if (!(v is ViewPlan vp)) continue;
-                sb.AppendLine("  level «" + (vp.GenLevel?.Name ?? "?") + "» elev " + F((vp.GenLevel?.ProjectElevation ?? 0) * 304.8));
-                try
+                // Төлөвлөгөө биш (огтлол, дэлгээс) харагдацад түвшин / view range байхгүй — арматур, тэмдэглэгээг адилхан жагсаана.
+                if (v is ViewPlan vp)
                 {
-                    PlanViewRange pr = vp.GetViewRange();
-                    foreach (PlanViewPlane pl in new[] { PlanViewPlane.TopClipPlane, PlanViewPlane.CutPlane, PlanViewPlane.BottomClipPlane, PlanViewPlane.ViewDepthPlane })
-                        sb.AppendLine("  range " + pl + " level «" + ((doc.GetElement(pr.GetLevelId(pl)) as Level)?.Name ?? pr.GetLevelId(pl).Value.ToString()) + "» offset " + F(pr.GetOffset(pl) * 304.8));
+                    sb.AppendLine("  level «" + (vp.GenLevel?.Name ?? "?") + "» elev " + F((vp.GenLevel?.ProjectElevation ?? 0) * 304.8));
+                    try
+                    {
+                        PlanViewRange pr = vp.GetViewRange();
+                        foreach (PlanViewPlane pl in new[] { PlanViewPlane.TopClipPlane, PlanViewPlane.CutPlane, PlanViewPlane.BottomClipPlane, PlanViewPlane.ViewDepthPlane })
+                            sb.AppendLine("  range " + pl + " level «" + ((doc.GetElement(pr.GetLevelId(pl)) as Level)?.Name ?? pr.GetLevelId(pl).Value.ToString()) + "» offset " + F(pr.GetOffset(pl) * 304.8));
+                    }
+                    catch (Exception ex) { sb.AppendLine("  range ERR " + ex.Message); }
                 }
-                catch (Exception ex) { sb.AppendLine("  range ERR " + ex.Message); }
+                else { try { sb.AppendLine("  dir right " + P(v.RightDirection) + " up " + P(v.UpDirection) + " view " + P(v.ViewDirection) + " origin " + P(v.Origin)); } catch { } }
                 foreach (ElementId fid in v.GetFilters())
                 {
                     try { sb.AppendLine("  filter «" + doc.GetElement(fid).Name + "» visible " + v.GetFilterVisibility(fid)); } catch { }

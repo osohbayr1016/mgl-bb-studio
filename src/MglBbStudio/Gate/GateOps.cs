@@ -2180,6 +2180,46 @@ namespace MglBb.Gate
                 case "slabrebar":
                     sb.Append(GateSlab.Rebar(doc, kv));
                     break;
+                case "viewfind":
+                    {
+                        // viewfind:like=<нэрийн хэсэг> — нэрэнд нь like орсон харагдац / хуудас / түүвэр: төрөл, харагдацын төрлийн нэр, загвар, масштаб, байрласан хуудас.
+                        string vl = kv.TryGetValue("like", out string vl0) ? vl0 : "";
+                        var vps = new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().ToList();
+                        foreach (View vv in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(x => !x.IsTemplate && (x.Name ?? "").IndexOf(vl, StringComparison.Ordinal) >= 0).OrderBy(x => x.Name).Take(120))
+                        {
+                            Viewport vp1 = vps.FirstOrDefault(x => x.ViewId == vv.Id);
+                            string shn = vv is ViewSheet vs1 ? vs1.SheetNumber : vp1 != null ? (doc.GetElement(vp1.SheetId) as ViewSheet)?.SheetNumber : "";
+                            sb.AppendLine(vv.ViewType + " «" + vv.Name + "» type «" + ((doc.GetElement(vv.GetTypeId()) as ElementType)?.Name ?? "") + "» tpl «" + ((doc.GetElement(vv.ViewTemplateId) as View)?.Name ?? "—") + "» 1:" + vv.Scale + " sheet " + shn + " id " + vv.Id.Value);
+                        }
+                        foreach (ScheduleSheetInstance si1 in new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Where(x => (x.Name ?? "").IndexOf(vl, StringComparison.Ordinal) >= 0).Take(60))
+                            sb.AppendLine("SCHED on sheet " + ((doc.GetElement(si1.OwnerViewId) as ViewSheet)?.SheetNumber ?? "?") + " «" + si1.Name + "»");
+                        break;
+                    }
+                case "wallrebar":
+                    {
+                        // wallrebar:mark=ЦХ-1[;ids=1|2][;d=16;s=200;tie=8;ta=800;tu=400][;dry=1] — ханын хоёр нүүрний тор + C хомут (BbWallRebarGen, A блокийн ЦХ-1 хэв маяг).
+                        Func<string, double, double> WN = (k, dflt) => kv.TryGetValue(k, out string v) ? double.Parse(v, System.Globalization.CultureInfo.InvariantCulture) : dflt;
+                        var ws = new List<Wall>();
+                        if (kv.TryGetValue("ids", out string wid)) ws.AddRange(wid.Split('|').Select(x => doc.GetElement(new ElementId(long.Parse(x.Trim()))) as Wall).Where(x => x != null));
+                        else if (kv.TryGetValue("mark", out string wmk)) ws.AddRange(new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>().Where(x => BbGeom.Mark(x) == wmk));
+                        foreach (Wall ww in ws)
+                        {
+                            var sw = System.Diagnostics.Stopwatch.StartNew();
+                            using (var t = new Transaction(doc, "MGL ББ: ханын арматур " + BbGeom.Mark(ww)))
+                            {
+                                t.Start();
+                                MglBb.Flows.FlowCommon.Swallow(t);
+                                BbBeamRebarGen.Outcome wo = BbWallRebarGen.Generate(doc, ww, (int)WN("d", 16), WN("s", 200), (int)WN("tie", 8), WN("ta", 800), WN("tu", 400), kv.TryGetValue("group", out string wg) ? wg : null);
+                                TransactionStatus st = kv.ContainsKey("dry") ? t.RollBack() : t.Commit();
+                                sb.AppendLine("#" + ww.Id.Value + " «" + BbGeom.Mark(ww) + "»: " + st + " created " + wo.Created + " deleted " + wo.Deleted + " failed " + wo.Failed + " · " + sw.ElapsedMilliseconds + " ms");
+                                foreach (string nn in wo.Notes.Distinct().Take(20)) sb.AppendLine("   note " + nn);
+                            }
+                        }
+                        break;
+                    }
+                case "walldump":
+                    sb.Append(GateSlab.WallDump(doc, kv));
+                    break;
                 case "slabsingles":
                     sb.Append(GateSlab.Singles(doc, kv));
                     break;

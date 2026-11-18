@@ -277,11 +277,69 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>walldump:[rebar=1] — ханыг төрөл / бүтээцийн үүрэг / түвшнээр бүлэглэж: тоо, урт, өндөр, тэмдэг, арматурын тоо (ханын арматурчлалын судалгаа).</summary>
+        public static string WallDump(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            var walls = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>().ToList();
+            foreach (var g in walls.GroupBy(w => (w.WallType?.Name ?? "?") + " | " + w.StructuralUsage + " | t " + F(w.Width)).OrderByDescending(g => g.Count()))
+            {
+                double len = g.Sum(w => (w.Location as LocationCurve)?.Curve.Length ?? 0);
+                int reb = g.Sum(w => BbBeamRebarGen.RebarsOf(doc, w).Count());
+                var hs = g.Select(w => w.get_Parameter(BuiltInParameter.WALL_USER_HEIGHT_PARAM)?.AsDouble() ?? 0).ToList();
+                sb.AppendLine("TYPE «" + g.Key + "» n " + g.Count() + " len " + (len * 0.3048).ToString("0.0") + " m  h " + F(hs.Min()) + ".." + F(hs.Max()) + " rebar " + reb
+                    + " marks [" + string.Join(",", g.Select(w => BbGeom.Mark(w)).Distinct().Take(8)) + "] levels [" + string.Join(",", g.Select(w => (doc.GetElement(w.LevelId) as Level)?.Name ?? "?").Distinct().Take(25)) + "]");
+            }
+            if (kv.TryGetValue("mark", out string wm))
+                foreach (Wall w in walls.Where(x => BbGeom.Mark(x) == wm))
+                {
+                    Curve c = (w.Location as LocationCurve)?.Curve;
+                    BoundingBoxXYZ wb = w.get_BoundingBox(null);
+                    Level bl = doc.GetElement(w.LevelId) as Level;
+                    sb.AppendLine("  WALL " + w.Id.Value + " " + (c?.GetType().Name ?? "?") + " (" + F(c.GetEndPoint(0).X) + "," + F(c.GetEndPoint(0).Y) + ")-(" + F(c.GetEndPoint(1).X) + "," + F(c.GetEndPoint(1).Y) + ") L " + F(c.Length)
+                        + " z " + F(wb.Min.Z) + ".." + F(wb.Max.Z) + " level «" + bl?.Name + "» base off " + F(w.get_Parameter(BuiltInParameter.WALL_BASE_OFFSET)?.AsDouble() ?? 0) + " top «" + (doc.GetElement(w.get_Parameter(BuiltInParameter.WALL_HEIGHT_TYPE)?.AsElementId() ?? ElementId.InvalidElementId)?.Name ?? "unconnected")
+                        + "» flipped " + w.Flipped + " orient (" + w.Orientation.X.ToString("0.00") + "," + w.Orientation.Y.ToString("0.00") + ") inserts " + w.FindInserts(true, true, true, true).Count
+                        + " covers ext " + F(BbBeamRebarGen.HostCover(doc, w, BuiltInParameter.CLEAR_COVER_EXTERIOR) / 304.8) + " int " + F(BbBeamRebarGen.HostCover(doc, w, BuiltInParameter.CLEAR_COVER_INTERIOR) / 304.8) + " other " + F(BbBeamRebarGen.HostCover(doc, w, BuiltInParameter.CLEAR_COVER_OTHER) / 304.8)
+                        + " rebar " + BbBeamRebarGen.RebarsOf(doc, w).Count() + " profile " + (w.SketchId != ElementId.InvalidElementId));
+                }
+            if (kv.ContainsKey("rebar"))
+                foreach (Wall w in walls.Where(x => BbBeamRebarGen.RebarsOf(doc, x).Any()).Take(40))
+                {
+                    var rs = BbBeamRebarGen.RebarsOf(doc, w).ToList();
+                    sb.AppendLine("  WALL " + w.Id.Value + " «" + BbGeom.Mark(w) + "» " + w.WallType?.Name + " rebar " + rs.Count + " parts [" + string.Join(" | ", rs.Select(r => r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").Distinct().Take(4)) + "] types [" +
+                        string.Join(", ", rs.GroupBy(r => doc.GetElement(r.GetTypeId())?.Name + " " + (doc.GetElement(r.GetShapeId())?.Name ?? "?") + " a" + SafeSp(r)).OrderByDescending(x => x.Count()).Take(6).Select(x => x.Key + "×" + x.Count())) + "]");
+                }
+            return sb.ToString();
+        }
+
+        static string SafeSp(Rebar r) { try { return F(r.MaxSpacing); } catch { return "-"; } }
+
         public static string Ref(Document doc, Dictionary<string, string> kv)
         {
             var sb = new StringBuilder();
             string part = kv.TryGetValue("part", out string pp) ? pp : null;
             int dump = kv.TryGetValue("dump", out string dd) ? int.Parse(dd) : 0;
+            if (kv.TryGetValue("host", out string h0) && doc.GetElement(new ElementId(long.Parse(h0))) is Element hh)
+            {
+                // slabref:host=<id> — аливаа хостын (хана г.м.) арматур: эхний / сүүлийн савааны 3D үзүүр, тоо, алхам, хэлбэр, дэгээ, Partition, Бүлэглэл.
+                BoundingBoxXYZ hb = hh.get_BoundingBox(null);
+                Curve hc = (hh.Location as LocationCurve)?.Curve;
+                sb.AppendLine("HOST " + hh.Id.Value + " «" + BbGeom.Mark(hh) + "» " + hh.Name + " bbox (" + F(hb.Min.X) + "," + F(hb.Min.Y) + "," + F(hb.Min.Z) + ")-(" + F(hb.Max.X) + "," + F(hb.Max.Y) + "," + F(hb.Max.Z) + ")"
+                    + (hc != null ? " axis (" + F(hc.GetEndPoint(0).X) + "," + F(hc.GetEndPoint(0).Y) + ")-(" + F(hc.GetEndPoint(1).X) + "," + F(hc.GetEndPoint(1).Y) + ")" : ""));
+                foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, hh).OrderBy(x => x.Id.Value))
+                {
+                    string sp = "-";
+                    try { sp = F(r.MaxSpacing); } catch { }
+                    var c0 = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                    var c1 = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, r.NumberOfBarPositions - 1);
+                    Func<XYZ, string> Q = q => "(" + F(q.X) + "," + F(q.Y) + "," + F(q.Z) + ")";
+                    Func<IList<Curve>, string> E = cc => cc.Count == 0 ? "?" : string.Join(" ", cc.Select(c => Q(c.GetEndPoint(0)))) + " " + Q(cc[cc.Count - 1].GetEndPoint(1));
+                    sb.AppendLine(r.Id.Value + " «" + (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") + "» grp «" + (r.LookupParameter(BbRebarBuilder.GroupParam)?.AsString() ?? "") + "» " + doc.GetElement(r.GetTypeId())?.Name
+                        + " shape " + (doc.GetElement(r.GetShapeId())?.Name ?? "?") + " hooks " + (doc.GetElement(r.GetHookTypeId(0))?.Name ?? "-") + "/" + (doc.GetElement(r.GetHookTypeId(1))?.Name ?? "-")
+                        + " n " + r.Quantity + " s " + sp + " rule " + r.LayoutRule + " host " + r.GetHostId().Value + " first " + E(c0) + " | last " + (c1.Count == 0 ? "?" : Q(c1[0].GetEndPoint(0))));
+                }
+                return sb.ToString();
+            }
             if (kv.TryGetValue("floor", out string fl0) && doc.GetElement(new ElementId(long.Parse(fl0))) is Floor ff)
             {
                 // slabref:floor=<id>[;minid=<n>] — хавтангийн арматур бүр: эхний / сүүлийн савааны үзүүр, тоо, алхам, өөрийн эсэх (хэрэглэгчийн гар засварыг унших).
