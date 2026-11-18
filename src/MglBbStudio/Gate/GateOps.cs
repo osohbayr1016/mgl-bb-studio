@@ -2372,6 +2372,26 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "floormark":
+                    {
+                        // floormark:ids=1|2;mark=68.30 — хучилтад Mark тавина (давхардсан Mark-ийн анхааруулгыг залгина).
+                        using (var t = new Transaction(doc, "MGL ББ: хучилтын тэмдэг"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            foreach (string id in kv["ids"].Split('|'))
+                            {
+                                Element fe = doc.GetElement(new ElementId(long.Parse(id.Trim())));
+                                Parameter mp = fe?.get_Parameter(BuiltInParameter.ALL_MODEL_MARK);
+                                if (mp == null || mp.IsReadOnly) { sb.AppendLine(id + ": Mark тавигдахгүй"); continue; }
+                                string was = mp.AsString() ?? "";
+                                mp.Set(kv["mark"]);
+                                sb.AppendLine(id + ": «" + was + "» → «" + kv["mark"] + "»");
+                            }
+                            sb.AppendLine("commit " + t.Commit());
+                        }
+                        break;
+                    }
                 case "sheetrenum":
                     {
                         // sheetrenum:prefix=7-;from=28;to=12;count=16 — «prefix+from…» хуудсуудыг «prefix+to…» болгож дараалан дугаарлана (зорилтот дугаар чөлөөтэй байх).
