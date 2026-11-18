@@ -362,7 +362,7 @@ namespace MglBb.RevitSide
                 }
                 if (best == null) { DebugLog.Add(ht + ": тохирох нүүр алга (hosts " + hosts.Count + " [" + string.Join(",", hosts.Select(x => x.Value)) + "], others " + (others == null ? -1 : others.Count) + " has35604975 " + (others != null && others.Any(x => x.Id.Value == 35604975)) + ", cands " + cands.Count + ")"); continue; }
                 DebugLog.Add(ht + ": dist " + Mm(bestD).ToString("0") + " cover " + bestCover);
-#if REVIT2027
+#if REVIT2027 || REVIT2026
                 try { cm.SetPreferredConstraint(best); done++; } catch (Exception ex) { DebugLog.Add(ht + ": set " + ex.Message.Split((char)10)[0]); }
 #else
                 try { cm.SetPreferredConstraintForHandle(h, best); done++; } catch { }
@@ -374,7 +374,7 @@ namespace MglBb.RevitSide
         /// <summary>Олонлогийг «урт нь хувьсах» болгоно (R27: accessor-ийн шинж; өмнөх хувилбарт Rebar.DistributionType).</summary>
         static bool SetVarying(Rebar r)
         {
-#if REVIT2027
+#if REVIT2027 || REVIT2026
             RebarShapeDrivenAccessor acc = r.GetShapeDrivenAccessor();
             if (acc == null) return false;
             acc.UseRebarConstraintsToProduceVaryingBars = true;

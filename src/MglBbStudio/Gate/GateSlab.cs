@@ -62,7 +62,7 @@ namespace MglBb.Gate
         /// </summary>
         public static string VaryTest(Document doc, Dictionary<string, string> kv)
         {
-#if REVIT2027
+#if REVIT2027 || REVIT2026
             var sb = new StringBuilder();
             Func<string, double, double> N = (k, d) => kv.TryGetValue(k, out string v) ? double.Parse(v, CultureInfo.InvariantCulture) : d;
             Floor f = doc.GetElement(new ElementId((long)N("id", 0))) as Floor;
