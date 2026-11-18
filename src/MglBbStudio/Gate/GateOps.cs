@@ -2494,6 +2494,9 @@ namespace MglBb.Gate
                 case "sheetlist":
                     sb.Append(GatePlates.SheetList(doc, kv));
                     break;
+                case "slabonesheet":
+                    sb.Append(BbSlabOneSheet.Run(doc, kv.TryGetValue("mark", out string som) ? som : "", kv.TryGetValue("group", out string sog) ? sog : null, kv.ContainsKey("dry")));
+                    break;
                 case "plates":
                     sb.Append(GatePlates.Probe(doc, kv));
                     break;
