@@ -34,6 +34,8 @@ namespace MglBb.RevitSide
         public string SlabMark = "", Zone = "";
         /// <summary>Түвшний тоогоор тэмдэглэсэн хавтангуудын нэгдсэн байгуулалт (нэр = тэмдгүүд, «+» нэмэхгүй).</summary>
         public bool Combined;
+        /// <summary>Налуу хавтан (пандус) — төлөвлөгөөг хавтангийн оройн яг дээгүүр огтолно (дээрх давхрын хучилт халхлахгүй).</summary>
+        public bool Sloped;
         /// <summary>Жагсаалт / асуудлын нэр: «-0.75 /X4-X9/» эсвэл түвшин.</summary>
         public string Title { get { return SlabMark.Length > 0 ? SlabMark : LevelText; } }
         /// <summary>Энгийн каркасын (дээд арматур тулгуур дээр) хучилт — зургийн дүрэм өөр (<c>BbPlateStandard.FrameSlab…</c>).</summary>
@@ -273,6 +275,16 @@ namespace MglBb.RevitSide
             try { s.RebarCount = RebarHostData.GetRebarHostData(seed)?.GetRebarsInHost().Count ?? 0; } catch { }
             BoundingBoxXYZ bb = seed.get_BoundingBox(null);
             if (bb != null) { s.X0 = bb.Min.X; s.Y0 = bb.Min.Y; s.X1 = bb.Max.X; s.Y1 = bb.Max.Y; }
+            // Налуу хавтан (пандус): нэрэнд Level-ийн биш, хавтангийн оройн доод ÷ дээд түвшин («-4.50 ÷ -1.80 … /Пандус/»); харагдацын view range-ийг
+            // хавтангийн өндөрт тааруулна (хэрэглэгч 2026-11-18: «пандус ажлын зураг хий»).
+            double th = seed.get_Parameter(BuiltInParameter.FLOOR_ATTR_THICKNESS_PARAM)?.AsDouble() ?? 0;
+            if (bb != null && th > 0 && bb.Max.Z - bb.Min.Z > th + BbGeom.Ft(50))
+            {
+                s.Sloped = true;
+                Func<double, string> E = z => (z * 0.3048).ToString("0.00", CultureInfo.InvariantCulture);
+                s.LevelText = E(bb.Min.Z + th) + " ÷ " + E(bb.Max.Z);
+                s.Combined = true;      // нэрэнд «+» нэмэхгүй, дахин үүсгэхэд нэрээр нь олно
+            }
             return s;
         }
 
@@ -481,6 +493,21 @@ namespace MglBb.RevitSide
                 if (pr.GetLevelId(pl) != sl.Level.Id && pr.GetLevelId(pl) != PlanViewRange.Current) continue;
                 double want = pl == PlanViewPlane.ViewDepthPlane ? need - BbGeom.Ft(300) : need;
                 if (pr.GetOffset(pl) > want) { pr.SetOffset(pl, want); changed = true; }
+            }
+            // Налуу хавтан Level-ээс хол доор бол (пандус −1.80 … −4.50, Level 0.00): огтлох хавтгайг хавтангийн оройгоос 500 дээш тавина — дээрх
+            // давхрын хучилт (−0.70) зурагт орохгүй.
+            if (sl.Sloped)
+            {
+                double highest = double.MinValue;
+                foreach (Floor f in sl.Floors) { BoundingBoxXYZ bb = f.get_BoundingBox(null); if (bb != null) highest = Math.Max(highest, bb.Max.Z); }
+                double cut = highest - sl.Level.ProjectElevation + BbGeom.Ft(500);
+                if (highest > double.MinValue && pr.GetOffset(PlanViewPlane.CutPlane) > cut + BbGeom.Ft(200) &&
+                    (pr.GetLevelId(PlanViewPlane.CutPlane) == sl.Level.Id || pr.GetLevelId(PlanViewPlane.CutPlane) == PlanViewRange.Current))
+                {
+                    pr.SetOffset(PlanViewPlane.CutPlane, cut);
+                    if (pr.GetLevelId(PlanViewPlane.TopClipPlane) == sl.Level.Id || pr.GetLevelId(PlanViewPlane.TopClipPlane) == PlanViewRange.Current) pr.SetOffset(PlanViewPlane.TopClipPlane, cut + BbGeom.Ft(100));
+                    changed = true;
+                }
             }
             if (changed) v.SetViewRange(pr);
         }

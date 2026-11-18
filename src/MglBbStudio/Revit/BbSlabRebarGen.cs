@@ -285,11 +285,14 @@ namespace MglBb.RevitSide
                         if (bt == null) continue;
                         XYZ along = s.AlongX ? ax : ay, across = s.AlongX ? ay : ax;
                         XYZ norm = sloped ? InPlane(across) : across;
-                        double step3 = s.Step / Math.Max(0.5, norm.DotProduct(across));
+                        // Налуугийн дагуу тархах олонлог: алхам хавтангийн хавтгайд яг s.Step (шошгонд «200»; төлөвлөгөөнд ялимгүй нягт).
+                        double step3 = s.Step;
+                        bool crossSlope = sloped && norm.DotProduct(across) < 0.9999;
                         Func<double, double, XYZ> P = (a, z) => s.AlongX ? Pt(a, s.Across0, z) : Pt(s.Across0, a, z);
                         var pts = new List<XYZ>();
                         // Ташуу ирмэг рүү харсан (урт нь хувьсах) үзүүр хөлгүй: хөлний бариулыг Revit ташуу нүүрэнд бэхэлдэггүй.
-                        bool leg0 = s.Leg0 > 0 && !(s.Count > 1 && Math.Abs(s.D0) > 0.5), leg1 = s.Leg1 > 0 && !(s.Count > 1 && Math.Abs(s.D1) > 0.5);
+                        // Налуу хавтангийн хөндлөн чигийн дээд саваа хөлгүй: хавтанд перпендикуляр хөлтэй саваанд төлөвлөгөөн дээр MRA хэмжээс тавигддаггүй.
+                        bool leg0 = !crossSlope && s.Leg0 > 0 && !(s.Count > 1 && Math.Abs(s.D0) > 0.5), leg1 = !crossSlope && s.Leg1 > 0 && !(s.Count > 1 && Math.Abs(s.D1) > 0.5);
                         if (leg0) pts.Add(P(s.A0, s.Z) - legDir * Ft(s.Leg0));
                         pts.Add(P(s.A0, s.Z));
                         pts.Add(P(s.A1, s.Z));
@@ -382,7 +385,7 @@ namespace MglBb.RevitSide
                             if (s.Leg1 > 0 && Math.Abs(s.D1) < 0.5) pts.Add(P(a1, s.Z) - legDir * Ft(s.Leg1));
                             string what = (s.Top ? "дээд" : "доод") + " үе Ø" + s.D + (s.AlongX ? " X" : " Y") + " (шаталсан)";
                             Rebar nr = pts.Count > 2 ? bld.CreatePath(bt, f, norm, pts, s.D, what) : bld.Create(RebarStyle.Standard, bt, null, null, f, norm, BbRebarBuilder.Poly(pts), what);
-                            bld.Layout(nr, cnt, s.Step / Math.Max(0.5, norm.DotProduct(across)));
+                            bld.Layout(nr, cnt, s.Step);
                         }
                     }
                     catch { bad++; }
