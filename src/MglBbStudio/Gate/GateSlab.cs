@@ -62,6 +62,7 @@ namespace MglBb.Gate
         /// </summary>
         public static string VaryTest(Document doc, Dictionary<string, string> kv)
         {
+#if REVIT2027
             var sb = new StringBuilder();
             Func<string, double, double> N = (k, d) => kv.TryGetValue(k, out string v) ? double.Parse(v, CultureInfo.InvariantCulture) : d;
             Floor f = doc.GetElement(new ElementId((long)N("id", 0))) as Floor;
@@ -151,6 +152,9 @@ namespace MglBb.Gate
                 sb.AppendLine("rollback " + t.RollBack());
             }
             return sb.ToString();
+#else
+            return "varytest: зөвхөн Revit 2027";
+#endif
         }
 
         /// <summary>slabrebar:marks=A|B;bd=12;bs=200;td=12;ts=200 — тэмдэгтэй хучилтад торон арматур.</summary>
