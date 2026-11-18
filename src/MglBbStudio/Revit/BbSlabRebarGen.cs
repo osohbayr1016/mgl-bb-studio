@@ -152,9 +152,38 @@ namespace MglBb.RevitSide
             BoundingBoxXYZ bb = f.get_BoundingBox(null);
             Sketch sk = doc.GetElement(f.SketchId) as Sketch;
             double t = f.get_Parameter(BuiltInParameter.FLOOR_ATTR_THICKNESS_PARAM)?.AsDouble() ?? 0;
-            string why = bb == null || sk == null ? "хүрээ (sketch) уншигдсангүй" : t <= 0 ? "зузаан тодорхойгүй" : bb.Max.Z - bb.Min.Z > t + Ft(5) ? "налуу / шаталсан хучилт — автоматаар арматурлахгүй" : null;
+            string why = bb == null || sk == null ? "хүрээ (sketch) уншигдсангүй" : t <= 0 ? "зузаан тодорхойгүй" : null;
+            // Дээд нүүр: хавтгай (тэгш эсвэл нэг чигт налуу — пандус, хэрэглэгч 2026-11-18).  Саваа төлөвлөгөөний X / Y чигт, өндөр нь нүүрийг дагана.
+            XYZ topN = XYZ.BasisZ, topQ = bb == null ? XYZ.Zero : new XYZ(0, 0, bb.Max.Z);
+            if (why == null && bb.Max.Z - bb.Min.Z > t + Ft(5))
+            {
+                PlanarFace best = null;
+                try
+                {
+                    foreach (Solid so in Solids(f.get_Geometry(new Options())))
+                        foreach (Face fc in so.Faces)
+                            if (fc is PlanarFace pf && pf.FaceNormal.Z > 0.5 && (best == null || pf.Area > best.Area)) best = pf;
+                }
+                catch { }
+                if (best == null) why = "муруй / шаталсан хучилт — автоматаар арматурлахгүй";
+                else if (Math.Abs(best.FaceNormal.X) > 1e-3 && Math.Abs(best.FaceNormal.Y) > 1e-3) why = "хоёр чигт налуу хучилт — автоматаар арматурлахгүй";
+                else { topN = best.FaceNormal; topQ = best.Origin; }
+            }
             if (why != null) { o.Failed++; o.Notes.Add("Хучилт «" + Name(f) + "»: " + why + "."); return o; }
             XYZ origin = new XYZ(0, 0, bb.Min.Z), ax = XYZ.BasisX, ay = XYZ.BasisY;
+            bool sloped = topN.Z < 0.99999;
+            double tMm = Math.Round(Mm(t), 1);
+            // (x, y) мм, zLocal = хавтангийн ёроолоос дээш (нормалийн дагуу) мм → 3D цэг.
+            Func<double, double, double, XYZ> Pt = (xm, ym, zl) =>
+            {
+                double x = Ft(xm), y = Ft(ym);
+                double zTop = topQ.Z - (topN.X * (x - topQ.X) + topN.Y * (y - topQ.Y)) / topN.Z;
+                return new XYZ(x, y, zTop - Ft(tMm - zl) / topN.Z);
+            };
+            // Тархалтын чиг: хөндлөн чигийг хавтангийн хавтгайд буулгана; алхмыг төлөвлөгөөний алхам хэвээр байхаар томруулна.
+            // Дээд үеийн савааны хөл хавтанд перпендикуляр (налуу хавтанд босоо биш) — тархалтын чигтэй перпендикуляр байх ёстой.
+            XYZ legDir = sloped ? topN : XYZ.BasisZ;
+            Func<XYZ, XYZ> InPlane = c => { XYZ v = c - topN * c.DotProduct(topN); return v.Normalize(); };
             var p = new BbSlabInput { Thickness = Math.Round(Mm(t), 1), BottomD = bottomD, BottomStep = bottomStep, TopD = topD, TopStep = topStep };
             foreach (CurveArray loop in sk.Profile)
             {
@@ -235,6 +264,7 @@ namespace MglBb.RevitSide
             o.Notes.AddRange(plan.Warnings);
             if (dump != null)
             {
+                dump.Add("   top n (" + topN.X.ToString("0.0000") + "," + topN.Y.ToString("0.0000") + "," + topN.Z.ToString("0.0000") + ") q (" + Mm(topQ.X).ToString("0") + "," + Mm(topQ.Y).ToString("0") + "," + Mm(topQ.Z).ToString("0") + ") bbox z " + Mm(bb.Min.Z).ToString("0") + ".." + Mm(bb.Max.Z).ToString("0") + " P(first) " + Mm(Pt(p.Loops[0][0][0], p.Loops[0][0][1], tMm).Z).ToString("0"));
                 dump.Add("slab «" + Name(f) + "» t " + p.Thickness + " loops " + p.Loops.Count + " supports " + sup.Count + " (main " + sup.Count(x => x.Main) + ") sets " + plan.Sets.Count + " bars " + plan.Sets.Sum(x => x.Count));
                 foreach (var g in plan.Sets.GroupBy(x => (x.Top ? "top" : "bot") + (x.AlongX ? " X" : " Y")))
                     dump.Add("   " + g.Key + ": sets " + g.Count() + " bars " + g.Sum(x => x.Count) + " L " + g.Min(x => x.A1 - x.A0).ToString("0") + ".." + g.Max(x => x.A1 - x.A0).ToString("0") + " count " + g.Min(x => x.Count) + ".." + g.Max(x => x.Count));
@@ -254,17 +284,19 @@ namespace MglBb.RevitSide
                         RebarBarType bt = bld.BarType(s.D, "main");
                         if (bt == null) continue;
                         XYZ along = s.AlongX ? ax : ay, across = s.AlongX ? ay : ax;
-                        Func<double, double, XYZ> P = (a, z) => origin + along * Ft(a) + across * Ft(s.Across0) + XYZ.BasisZ * Ft(z);
+                        XYZ norm = sloped ? InPlane(across) : across;
+                        double step3 = s.Step / Math.Max(0.5, norm.DotProduct(across));
+                        Func<double, double, XYZ> P = (a, z) => s.AlongX ? Pt(a, s.Across0, z) : Pt(s.Across0, a, z);
                         var pts = new List<XYZ>();
                         // Ташуу ирмэг рүү харсан (урт нь хувьсах) үзүүр хөлгүй: хөлний бариулыг Revit ташуу нүүрэнд бэхэлдэггүй.
                         bool leg0 = s.Leg0 > 0 && !(s.Count > 1 && Math.Abs(s.D0) > 0.5), leg1 = s.Leg1 > 0 && !(s.Count > 1 && Math.Abs(s.D1) > 0.5);
-                        if (leg0) pts.Add(P(s.A0, s.Z - s.Leg0));
+                        if (leg0) pts.Add(P(s.A0, s.Z) - legDir * Ft(s.Leg0));
                         pts.Add(P(s.A0, s.Z));
                         pts.Add(P(s.A1, s.Z));
-                        if (leg1) pts.Add(P(s.A1, s.Z - s.Leg1));
+                        if (leg1) pts.Add(P(s.A1, s.Z) - legDir * Ft(s.Leg1));
                         string what = (top ? "дээд" : "доод") + " үе Ø" + s.D + (s.AlongX ? " X" : " Y");
-                        Rebar r = pts.Count > 2 ? bld.CreatePath(bt, f, across, pts, s.D, what) : bld.Create(RebarStyle.Standard, bt, null, null, f, across, BbRebarBuilder.Poly(pts), what);
-                        bld.Layout(r, s.Count, s.Step);
+                        Rebar r = pts.Count > 2 ? bld.CreatePath(bt, f, norm, pts, s.D, what) : bld.Create(RebarStyle.Standard, bt, null, null, f, norm, BbRebarBuilder.Poly(pts), what);
+                        bld.Layout(r, s.Count, step3);
                     }
                 }
             });
@@ -281,7 +313,10 @@ namespace MglBb.RevitSide
                 foreach (Curve c in c0) foreach (XYZ q in new[] { c.GetEndPoint(0), c.GetEndPoint(1) })
                 { minX = Math.Min(minX, q.X); maxX = Math.Max(maxX, q.X); minY = Math.Min(minY, q.Y); maxY = Math.Max(maxY, q.Y); maxZ = Math.Max(maxZ, q.Z); }
                 bool rx = maxX - minX > maxY - minY;
-                double lo = Mm(rx ? minX : minY), hi = Mm(rx ? maxX : maxY), ac = Mm(rx ? minY : minX), zz = Mm(maxZ - origin.Z);
+                Curve longest = c0.OrderByDescending(c => c.Length).First();
+                XYZ mid = (longest.GetEndPoint(0) + longest.GetEndPoint(1)) / 2;
+                double zTopMid = topQ.Z - (topN.X * (mid.X - topQ.X) + topN.Y * (mid.Y - topQ.Y)) / topN.Z;
+                double lo = Mm(rx ? minX : minY), hi = Mm(rx ? maxX : maxY), ac = Mm(rx ? minY : minX), zz = tMm - Mm(zTopMid - mid.Z) * topN.Z;
                 BbSlabBarSet hit = plan.Sets.FirstOrDefault(x => x.Varying && x.Count > 1 && x.AlongX == rx && Math.Abs(x.Across0 - ac) < 8 && Math.Abs(x.A0 - lo) < 12 && Math.Abs(x.A1 - hi) < 12 && Math.Abs(x.Z - zz) < 8);
                 if (hit != null) varying.Add(new KeyValuePair<Rebar, BbSlabBarSet>(r, hit));
             }
@@ -339,14 +374,15 @@ namespace MglBb.RevitSide
                             double a0 = Math.Max(s.A0 + s.D0 * k0, s.A0 + s.D0 * k1), a1 = Math.Min(s.A1 + s.D1 * k0, s.A1 + s.D1 * k1);
                             if (a1 - a0 < 300) continue;
                             double c0 = s.Across0 + k0 * s.Step;
-                            Func<double, double, XYZ> P = (a, z) => origin + along * Ft(a) + across * Ft(c0) + XYZ.BasisZ * Ft(z);
+                            XYZ norm = sloped ? InPlane(across) : across;
+                            Func<double, double, XYZ> P = (a, z) => s.AlongX ? Pt(a, c0, z) : Pt(c0, a, z);
                             var pts = new List<XYZ>();
-                            if (s.Leg0 > 0 && Math.Abs(s.D0) < 0.5) pts.Add(P(a0, s.Z - s.Leg0));
+                            if (s.Leg0 > 0 && Math.Abs(s.D0) < 0.5) pts.Add(P(a0, s.Z) - legDir * Ft(s.Leg0));
                             pts.Add(P(a0, s.Z)); pts.Add(P(a1, s.Z));
-                            if (s.Leg1 > 0 && Math.Abs(s.D1) < 0.5) pts.Add(P(a1, s.Z - s.Leg1));
+                            if (s.Leg1 > 0 && Math.Abs(s.D1) < 0.5) pts.Add(P(a1, s.Z) - legDir * Ft(s.Leg1));
                             string what = (s.Top ? "дээд" : "доод") + " үе Ø" + s.D + (s.AlongX ? " X" : " Y") + " (шаталсан)";
-                            Rebar nr = pts.Count > 2 ? bld.CreatePath(bt, f, across, pts, s.D, what) : bld.Create(RebarStyle.Standard, bt, null, null, f, across, BbRebarBuilder.Poly(pts), what);
-                            bld.Layout(nr, cnt, s.Step);
+                            Rebar nr = pts.Count > 2 ? bld.CreatePath(bt, f, norm, pts, s.D, what) : bld.Create(RebarStyle.Standard, bt, null, null, f, norm, BbRebarBuilder.Poly(pts), what);
+                            bld.Layout(nr, cnt, s.Step / Math.Max(0.5, norm.DotProduct(across)));
                         }
                     }
                     catch { bad++; }

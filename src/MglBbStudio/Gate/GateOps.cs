@@ -2372,6 +2372,21 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "rebarz":
+                    {
+                        // rebarz:id=<host>[;n=6] — хостын арматурын эхний савааны бодит (transformed) төгсгөлүүд ба хостын bbox.
+                        Element he = doc.GetElement(new ElementId(long.Parse(kv["id"])));
+                        BoundingBoxXYZ hb = he.get_BoundingBox(null);
+                        sb.AppendLine("host bbox z " + (hb.Min.Z * 304.8).ToString("0") + ".." + (hb.Max.Z * 304.8).ToString("0"));
+                        int kz = 0, nz = kv.TryGetValue("n", out string nzs) ? int.Parse(nzs) : 6;
+                        foreach (Autodesk.Revit.DB.Structure.Rebar rr in BbBeamRebarGen.RebarsOf(doc, he))
+                        {
+                            if (kz++ >= nz) break;
+                            var cz = rr.GetTransformedCenterlineCurves(false, true, true, Autodesk.Revit.DB.Structure.MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                            sb.AppendLine(rr.Id.Value + " " + (rr.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") + ": " + string.Join(" → ", cz.SelectMany(c => new[] { c.GetEndPoint(0), c.GetEndPoint(1) }).Select(q => "(" + (q.X * 304.8).ToString("0") + "," + (q.Y * 304.8).ToString("0") + "," + (q.Z * 304.8).ToString("0") + ")").Distinct()));
+                        }
+                        break;
+                    }
                 case "floormark":
                     {
                         // floormark:ids=1|2;mark=68.30 — хучилтад Mark тавина (давхардсан Mark-ийн анхааруулгыг залгина).
