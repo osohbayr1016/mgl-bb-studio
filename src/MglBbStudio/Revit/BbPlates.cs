@@ -793,7 +793,8 @@ namespace MglBb.RevitSide
         public static List<ElementId> Generated(Document doc, BbSlabLevel sl, BbPlateStandard ps)
         {
             var res = new List<ElementId>();
-            if (sl.SlabMark.Length == 0) return res;
+            // Түвшний тэмдгээр нэгтгэсэн байгуулалт («4.10, 4.40 …») ч дахин үүсгэгдэнэ — нэр нь тэмдгүүдээр тул инженерийн «+4.50 …» хуудастай давхцахгүй.
+            if (sl.SlabMark.Length == 0 && !sl.Combined) return res;
             string zone = sl.Zone.Length > 0 ? " " + sl.Zone : "";
             var names = new[] { ps.SlabFormName, ps.SlabBottomName, ps.SlabTopName }.Select(n => n.Replace("{level}", sl.LevelText) + zone).ToList();
             string secPrefix = sl.LevelText + " ХУЧИЛТЫН ХЭВНИЙ ОГТЛОЛ" + zone + " ";

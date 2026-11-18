@@ -154,8 +154,9 @@ namespace MglBb.Core
                         double a0In = Math.Max(a0f, a0l), a0Out = Math.Min(a0f, a0l), a1In = Math.Min(a1f, a1l), a1Out = Math.Max(a1f, a1l);
                         if (a1In - a0In < 300) continue;
                         double s0 = Embed(sup, alongX, (a0f + a0l) / 2, cg, -1), s1 = Embed(sup, alongX, (a1f + a1l) / 2, cg, +1);
-                        // Ташуу үзүүр: хучилтын ирмэгийн нүүрний хамгаалалтад бэхлэгдэнэ (тулгуур руу сунгахгүй).
-                        double e0 = v0 != 0 ? -p.CoverSide : s0 > 0 ? Math.Max(0, s0 - SupportCover) : -p.CoverSide, e1 = v1 != 0 ? -p.CoverSide : s1 > 0 ? Math.Max(0, s1 - SupportCover) : -p.CoverSide;
+                        // Ташуу (урт нь хувьсах) үзүүр ч тулгуур руу зоогдоно (хэрэглэгч 2026-11-18: «variable арматур дамнуруунд зоож хий»): ташуу дамнурууны
+                        // цаад нүүр ирмэгтэй параллель тул савааны дагуух зоолт бүх саваанд ижил — үзүүр тэр нүүрнээс тогтмол зайд бэхлэгдэнэ.
+                        double e0 = s0 > 0 ? Math.Max(0, s0 - SupportCover) : -p.CoverSide, e1 = s1 > 0 ? Math.Max(0, s1 - SupportCover) : -p.CoverSide;
                         double slack0 = a0In - a0Out, slack1 = a1Out - a1In;
                         // Дотор талын (хамгийн богино) саваагаар хэсэглэнэ; хувьсах үзүүрийн хэсэг хамгийн урт саваанд савааны уртаас хэтэрвэл л нөөцтэй.
                         double stock = p.StockMm - 2 * leg;
@@ -234,11 +235,12 @@ namespace MglBb.Core
                 if (len < 1) continue;
                 ux /= len; uy /= len;
                 double t = (qx - s.X0) * ux + (qy - s.Y0) * uy, w = -(qx - s.X0) * uy + (qy - s.Y0) * ux, half = s.W / 2 + 1;
-                if (t < -half || t > len + half || Math.Abs(w) > half) continue;
+                // Төгсгөлөөс цааш зөвхөн 50 мм (зангилааны завсар): өргөний талаар сунгавал хажуугийн дамнурууны «сунгасан» бие саваа бетоноос гаргана.
+                if (t < -50 || t > len + 50 || Math.Abs(w) > half) continue;
                 // Туяаны дагуу тулгуурын тэгш өнцөгтөөс гарах зай.
                 double dt = dx * ux + dy * uy, dw = -dx * uy + dy * ux, exit = double.MaxValue;
                 if (dw > 1e-9) exit = Math.Min(exit, (half - w) / dw); else if (dw < -1e-9) exit = Math.Min(exit, (-half - w) / dw);
-                if (dt > 1e-9) exit = Math.Min(exit, (len + half - t) / dt); else if (dt < -1e-9) exit = Math.Min(exit, (-half - t) / dt);
+                if (dt > 1e-9) exit = Math.Min(exit, (len + 50 - t) / dt); else if (dt < -1e-9) exit = Math.Min(exit, (-50 - t) / dt);
                 if (exit == double.MaxValue) continue;
                 best = Math.Max(best, Math.Min(30 + exit, 1000));
             }

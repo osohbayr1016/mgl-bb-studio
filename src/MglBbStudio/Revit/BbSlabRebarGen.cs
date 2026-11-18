@@ -109,6 +109,16 @@ namespace MglBb.RevitSide
             return p;
         }
 
+        static IEnumerable<Solid> Solids(GeometryElement ge)
+        {
+            if (ge == null) yield break;
+            foreach (GeometryObject go in ge)
+            {
+                if (go is Solid so && so.Volume > 1e-6) yield return so;
+                else if (go is GeometryInstance gi) foreach (Solid x in Solids(gi.GetInstanceGeometry())) yield return x;
+            }
+        }
+
         /// <summary>
         /// «Бүлэглэл»: түвшний тоогоор тэмдэглэсэн хавтангуудад нэг давхрын бүх хавтан (уналттайг оролцуулан), хоёр үед ижил
         /// «ЦУТГАМАЛ ХУЧИЛТ /‹хамгийн дээд тэмдэг›/» (GATEWAY A: 3.80 ба 4.40 → «ЦУТГАМАЛ ХУЧИЛТ /4.40/»; хэрэглэгч 2026-11-18).  Бусад = null.
@@ -194,7 +204,32 @@ namespace MglBb.RevitSide
                 }
                 if (w < 50) w = 300;
                 bool main = cat == (long)BuiltInCategory.OST_Walls || !BbGeom.IsAuxMark(BbGeom.Mark(e));
-                sup.Add(new BbSlabSupport { X0 = Mm(a.X), Y0 = Mm(a.Y), X1 = Mm(b.X), Y1 = Mm(b.Y), W = w, Main = main });
+                // Биеийн жинхэнэ хажуугийн хязгаар (тэнхлэг шугамаасаа шилжсэн дамнуруу — GATEWAY C ДН-3-6): геометрийн оройнуудыг тэнхлэгт
+                // перпендикуляр чигт проекцлоно.  Уншигдахгүй бол тэнхлэгтээ төвлөрсөн гэж үзнэ.
+                XYZ ua = new XYZ(b.X - a.X, b.Y - a.Y, 0);
+                if (ua.GetLength() < Ft(100)) continue;
+                ua = ua.Normalize();
+                XYZ un = new XYZ(-ua.Y, ua.X, 0);
+                double smin = double.MaxValue, smax = double.MinValue;
+                try
+                {
+                    foreach (Solid so in Solids(e.get_Geometry(new Options())))
+                        foreach (Edge ed in so.Edges)
+                            foreach (XYZ q in ed.Tessellate())
+                            {
+                                if (q.Z < bb.Min.Z - Ft(50) || q.Z > bb.Max.Z + Ft(50)) continue;      // хучилтын өндрийн орчмын хэсэг
+                                double sv = (q - a).DotProduct(un);
+                                smin = Math.Min(smin, sv); smax = Math.Max(smax, sv);
+                            }
+                }
+                catch { }
+                XYZ a2 = a, b2 = b;
+                if (smax > smin && smax - smin > Ft(50) && smax - smin < Ft(3000))
+                {
+                    XYZ sh = un * ((smin + smax) / 2);
+                    a2 = a + sh; b2 = b + sh; w = Mm(smax - smin);
+                }
+                sup.Add(new BbSlabSupport { X0 = Mm(a2.X), Y0 = Mm(a2.Y), X1 = Mm(b2.X), Y1 = Mm(b2.Y), W = w, Main = main });
             }
             BbSlabRebar plan = BbSlabMeshPlan.Plan(p, sup, lapMm);
             o.Notes.AddRange(plan.Warnings);
