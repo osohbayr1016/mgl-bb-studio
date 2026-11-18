@@ -2180,6 +2180,9 @@ namespace MglBb.Gate
                 case "slabrebar":
                     sb.Append(GateSlab.Rebar(doc, kv));
                     break;
+                case "slabsingles":
+                    sb.Append(GateSlab.Singles(doc, kv));
+                    break;
                 case "slabref":
                     sb.Append(GateSlab.Ref(doc, kv));
                     break;

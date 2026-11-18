@@ -322,6 +322,21 @@ namespace MglBb.Core
                 }
                 return false;
             };
+            Func<double, double, bool> inSupAlong = (a, c) =>
+            {
+                double x = alongX ? a : c, y = alongX ? c : a;
+                foreach (BbSlabSupport s in sup)
+                {
+                    if (!s.Main) continue;
+                    double ux = s.X1 - s.X0, uy = s.Y1 - s.Y0, len = Math.Sqrt(ux * ux + uy * uy);
+                    if (len < 1000) continue;
+                    ux /= len; uy /= len;
+                    if (Math.Abs(alongX ? uy : ux) > 0.26) continue;     // саваатай 15°-аас их өнцөгтэй — «дагуу» биш
+                    double tt = (x - s.X0) * ux + (y - s.Y0) * uy, w = -(x - s.X0) * uy + (y - s.Y0) * ux;
+                    if (tt >= -50 && tt <= len + 50 && Math.Abs(w) <= s.W / 2 + 100) return true;
+                }
+                return false;
+            };
             for (int guard = 0; guard < 2000; guard++)
             {
                 List<BbSlabBarSet> all = L();
@@ -349,6 +364,16 @@ namespace MglBb.Core
                     int inside = 0, total = 0;
                     for (int i = 0; i < t.Count; i++) { double[] te = at(t, i); for (double a = te[0] + 50; a < te[1]; a += 100) { total++; if (inSup(a, t.Across0 + i * step)) inside++; } }
                     bool onBeam = total > 0 && inside >= 0.7 * total;
+                    // Ганц (single) саваа зэрэгцээ үндсэн дамнурууны (тэнхлэг дээрх) өргөн дотор 1 м-ээс урт хэвтсэн бол тавихгүй (хэрэглэгч 2026-11-18:
+                    // «Тэнхлэг дээрхи дамнурууны дан буюу single арматуруудыг устга»).
+                    if (!onBeam && t.Count == 1)
+                    {
+                        // Саваатай ойролцоо зэрэгцээ (≤ 15°, ташуу тэнхлэгийн дамнуруу ч) үндсэн тулгуурын бие дотор хэвтсэн урт.
+                        // Дамнурууны хажуугаас 100 мм доторх саваа ч «дамнуруун дээр» — уртынх нь талаас илүү нь тэнд байвал.
+                        int near = 0, cnt2 = 0;
+                        for (double a = t.A0 + 50; a < t.A1; a += 100) { cnt2++; if (inSupAlong(a, t.Across0)) near++; }
+                        onBeam = cnt2 > 0 && near >= 0.5 * cnt2;
+                    }
                     if (onBeam) { res.Sets.Remove(t); changed = true; break; }
                     List<BbSlabBarSet> sib = all.Where(x => plain(x) && Math.Abs(x.Across0 - t.Across0) < 1 && x.Count == t.Count).ToList();
                     foreach (bool after in new[] { true, false })

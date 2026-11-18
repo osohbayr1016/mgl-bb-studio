@@ -193,6 +193,90 @@ namespace MglBb.Gate
         }
 
         /// <summary>slabref:[part=…;dump=N] — жишээ загварын хучилтын арматур: Partition-оор хураангуй, сонгосон Partition-ий олонлогуудын геометр.</summary>
+        /// <summary>
+        /// slabsingles:[ids=1|2][;dry=1][;min=1000] — тэмдэгтэй хучилтуудын ганц (Quantity = 1) саваанаас саваатай зэрэгцээ үндсэн дамнурууны
+        /// (туслах биш) өргөн дотор min мм-ээс урт хэвтсэнийг устгана (хэрэглэгч 2026-11-18: «Тэнхлэг дээрхи дамнурууны дан буюу single
+        /// арматуруудыг устга»).  Шошго / MRA нь саваатайгаа устана.
+        /// </summary>
+        public static string Singles(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            double min = kv.TryGetValue("min", out string mn) ? double.Parse(mn, CultureInfo.InvariantCulture) : 1000;
+            var floors = new List<Floor>();
+            if (kv.TryGetValue("ids", out string ids)) floors.AddRange(ids.Split('|').Select(x => doc.GetElement(new ElementId(long.Parse(x.Trim()))) as Floor).Where(x => x != null));
+            else floors.AddRange(new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>().Where(x => BbGeom.Mark(x).Length > 0));
+            var del = new List<ElementId>();
+            foreach (Floor f in floors)
+            {
+                BoundingBoxXYZ fb = f.get_BoundingBox(null);
+                if (fb == null) continue;
+                // Үндсэн дамнурууны ул мөр: тэнхлэгийн хэрчим + биеийн жинхэнэ хажуугийн хязгаар (геометрээс — тэнхлэгээсээ шилжсэн дамнуруу ч зөв).
+                var beams = new List<double[]>();   // {x0, y0, ux, uy, len, wmin, wmax}
+                var ol = new Outline(new XYZ(fb.Min.X - 3, fb.Min.Y - 3, fb.Min.Z - 4), new XYZ(fb.Max.X + 3, fb.Max.Y + 3, fb.Max.Z + 1));
+                foreach (Element e in new FilteredElementCollector(doc).WherePasses(new BoundingBoxIntersectsFilter(ol)).WhereElementIsNotElementType())
+                {
+                    long cat = e.Category?.Id.Value ?? 0;
+                    if (cat != (long)BuiltInCategory.OST_StructuralFraming) continue;
+                    if (BbGeom.IsAuxMark(BbGeom.Mark(e))) continue;
+                    Curve lc = (e.Location as LocationCurve)?.Curve;
+                    BoundingBoxXYZ eb = e.get_BoundingBox(null);
+                    if (lc == null || eb == null || eb.Max.Z < fb.Min.Z - 0.1 || eb.Min.Z > fb.Max.Z) continue;
+                    XYZ a = lc.GetEndPoint(0), d = lc.GetEndPoint(1) - a;
+                    double len = Math.Sqrt(d.X * d.X + d.Y * d.Y);
+                    if (len < 3) continue;
+                    double ux = d.X / len, uy = d.Y / len, wmin = double.MaxValue, wmax = double.MinValue;
+                    try
+                    {
+                        foreach (GeometryObject go in e.get_Geometry(new Options()))
+                        {
+                            var sols = new List<Solid>();
+                            if (go is Solid so0 && so0.Volume > 1e-6) sols.Add(so0);
+                            else if (go is GeometryInstance gi) foreach (GeometryObject g2 in gi.GetInstanceGeometry()) if (g2 is Solid so1 && so1.Volume > 1e-6) sols.Add(so1);
+                            foreach (Solid so in sols) foreach (Edge ed in so.Edges) foreach (XYZ q in ed.Tessellate())
+                            { double w = -(q.X - a.X) * uy + (q.Y - a.Y) * ux; wmin = Math.Min(wmin, w); wmax = Math.Max(wmax, w); }
+                        }
+                    }
+                    catch { }
+                    if (wmax <= wmin || wmax - wmin > 10) { wmin = -0.5; wmax = 0.5; }
+                    beams.Add(new[] { a.X, a.Y, ux, uy, len, wmin, wmax });
+                }
+                int n = 0;
+                foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, f))
+                {
+                    if (r.Quantity != 1) continue;
+                    var cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                    if (cs.Count == 0) continue;
+                    Curve lg = cs.OrderByDescending(c => c.Length).First();
+                    XYZ p0 = lg.GetEndPoint(0), p1 = lg.GetEndPoint(1);
+                    XYZ bd = (p1 - p0).Normalize();
+                    double L = p0.DistanceTo(p1), inside = 0, stepFt = 100 / 304.8;
+                    for (double t = stepFt / 2; t < L; t += stepFt)
+                    {
+                        XYZ q = p0 + bd * t;
+                        foreach (double[] bm in beams)
+                        {
+                            if (Math.Abs(bd.X * bm[2] + bd.Y * bm[3]) < 0.966) continue;      // саваатай 15°-аас их өнцөгтэй дамнуруу — «дагуу» биш
+                            double tt = (q.X - bm[0]) * bm[2] + (q.Y - bm[1]) * bm[3], w = -(q.X - bm[0]) * bm[3] + (q.Y - bm[1]) * bm[2];
+                            if (tt >= -0.2 && tt <= bm[4] + 0.2 && w >= bm[5] - 0.33 && w <= bm[6] + 0.33) { inside += stepFt; break; }
+                        }
+                    }
+                    if (inside * 304.8 < min || inside < 0.5 * L) continue;   // уртынх нь талаас илүү нь дамнуруун дээр (хажуугаас 100 мм дотор)
+                    del.Add(r.Id); n++;
+                    sb.AppendLine("  " + BbGeom.Mark(f) + " #" + r.Id.Value + " «" + (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") + "» (" + F(p0.X) + "," + F(p0.Y) + ")-(" + F(p1.X) + "," + F(p1.Y) + ") дамнуруун дотор " + F(inside) + " / " + F(L));
+                }
+                sb.AppendLine(BbGeom.Mark(f) + " #" + f.Id.Value + ": " + n);
+            }
+            if (kv.ContainsKey("dry")) { sb.AppendLine("dry: " + del.Count); return sb.ToString(); }
+            using (var t = new Transaction(doc, "MGL ББ: дамнуруун дээрх ганц саваа устгах"))
+            {
+                t.Start();
+                MglBb.Flows.FlowCommon.Swallow(t);
+                doc.Delete(del);
+                sb.AppendLine("deleted " + del.Count + " " + t.Commit());
+            }
+            return sb.ToString();
+        }
+
         public static string Ref(Document doc, Dictionary<string, string> kv)
         {
             var sb = new StringBuilder();
