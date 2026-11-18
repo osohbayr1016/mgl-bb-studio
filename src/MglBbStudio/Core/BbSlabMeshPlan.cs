@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -74,6 +74,7 @@ namespace MglBb.Core
             // Хөндлөн чигийн хил: хучилтын зах + саваатай зэрэгцээ тулгуурын тэнхлэг (A блок: олонлог дамнуруу бүрээр тасарна).  Хүрээний
             // орой дээр зурвас таслахгүй — савааны үзүүрийн хууль өөрчлөгдөхөд бүлэг өөрөө тасарна.
             var axes = new List<double>();
+            var par = new List<double[]>();   // саваатай зэрэгцээ үндсэн тулгуур: {тэнхлэгийн хөндлөн координат, дагуу эхлэл, дагуу төгсгөл}
             foreach (BbSlabSupport s in sup)
             {
                 double dx = s.X1 - s.X0, dy = s.Y1 - s.Y0, len = Math.Sqrt(dx * dx + dy * dy);
@@ -81,6 +82,7 @@ namespace MglBb.Core
                 double sin = Math.Abs(alongX ? dy : dx) / len;       // савааны чигээс хазайлт
                 if (sin > 0.035) continue;                            // ≈ 2°
                 double c = alongX ? (s.Y0 + s.Y1) / 2 : (s.X0 + s.X1) / 2;
+                par.Add(new[] { c, Math.Min(alongX ? s.X0 : s.Y0, alongX ? s.X1 : s.Y1), Math.Max(alongX ? s.X0 : s.Y0, alongX ? s.X1 : s.Y1) });
                 if (c > cMin + MinBand && c < cMax - MinBand) axes.Add(Math.Round(c));
             }
             axes.Sort();
@@ -88,13 +90,21 @@ namespace MglBb.Core
             foreach (double c in axes) if (c - cs[cs.Count - 1] >= MinBand) cs.Add(c);
             cs.Add(cMax);
 
+            // Саваанууд хучилтын бүх өргөнд НЭГ жигд алхамтай (зурвас бүрд тусдаа төвлөрүүлэхгүй) — зурвасын хил дээр дамнуруу байхгүй хэсэгт
+            // зэргэлдээ хоёр зурвасын ижил хэсгүүд нэг олонлог болж нийлнэ (хэрэглэгч 2026-11-18: «24 дугаартай арматур хэт олон тусдаа үүсээд
+            // байна, үндсэн дамнуруу хооронд 1 үүсгэ» — шат, лифтний богино хана байхгүй газартаа ч олонлогийг хэрчиж байв).
+            if (cMax - cMin < 2 * EdgeGap) return;
+            int nAll = (int)Math.Floor((cMax - cMin - 2 * EdgeGap) / step) + 1;
+            double firstAll = cMin + (cMax - cMin - (nAll - 1) * step) / 2;
+            var open = new Dictionary<string, BbSlabBarSet>();   // хэсэг → үргэлжилж буй олонлог (зурвас дамжина)
             for (int b = 0; b + 1 < cs.Count; b++)
             {
                 double c0 = cs[b], c1 = cs[b + 1], cm = (c0 + c1) / 2;
-                if (c1 - c0 < 2 * EdgeGap) continue;
-                int n = (int)Math.Floor((c1 - c0 - 2 * EdgeGap) / step) + 1;
+                int i0 = b == 0 ? 0 : Math.Max(0, (int)Math.Ceiling((c0 - firstAll) / step - 1e-9));
+                int i1 = b + 2 == cs.Count ? nAll - 1 : Math.Min(nAll - 1, (int)Math.Ceiling((c1 - firstAll) / step - 1e-9) - 1);
+                int n = i1 - i0 + 1;
                 if (n < 1) continue;
-                double first = c0 + (c1 - c0 - (n - 1) * step) / 2;
+                double first = firstAll + i0 * step;
                 // Зөрүүлгийн төв.  Доод үе: саваатай огтлолцох үндсэн тулгуурын тэнхлэг (зурвасын дунд шугам дээр).  Дээд үе: огтлолцох зэргэлдээ
                 // хоёр тулгуурын (үндсэн, туслах) дунд цэг — тулгуур дээр дээд саваа тасралтгүй өнгөрнө.
                 var laps = new List<double>();
@@ -127,7 +137,6 @@ namespace MglBb.Core
                 double stockFull = p.StockMm - 2 * leg, stockSig = stockFull - EmbedReserve;
                 var sig = rows.Select(rw => rw.Select(iv => string.Join(",", Pieces(Math.Round(iv[0]), Math.Round(iv[1]), laps, lap, stockSig).Skip(1).Select(x => x.Lo.ToString("0")))).ToList()).ToList();
                 int g0 = 0;
-                var open = new Dictionary<string, BbSlabBarSet>();   // тогтмол хэсэг → үргэлжилж буй олонлог
                 while (g0 < n)
                 {
                     int m = rows[g0].Count, g1 = g0;
@@ -212,6 +221,22 @@ namespace MglBb.Core
                         if (ps[0].Hi - ps[0].Lo + slack0 > stock || ps[ps.Count - 1].Hi - ps[ps.Count - 1].Lo + slack1 > stock || (ps.Count == 1 && ps[0].Hi - ps[0].Lo + slack0 + slack1 > stock))
                         {
                             ps = Pieces(Math.Round(a0In - e0), Math.Round(a1In + e1), lapsJ, lap, stock);
+                            // Хувьсах үзүүрийн хэсэг хамгийн урт саваанд савааны уртаас хэтэрвэл тэр хэсгийг л хоёр хуваана: тогтмол урттай хэсэг +
+                            // үзүүрийн богино (≥ 1.5 м) хувьсах хэсэг.  Савааны уртыг бүхэлд нь багасгаж олон богино хэсэг үүсгэхээс дээр.
+                            Piece pl = ps[ps.Count - 1];
+                            if (pl.Hi - pl.Lo + slack1 > stock && pl.Hi - pl.Lo >= 2500 && 1500 + slack1 <= stock)
+                            {
+                                double cut = pl.Hi - 1500;
+                                ps.Add(new Piece { Lo = cut, Hi = pl.Hi });
+                                pl.Hi = cut + lap;
+                            }
+                            Piece pf = ps[0];
+                            if (pf.Hi - pf.Lo + slack0 > stock && pf.Hi - pf.Lo >= 2500 && 1500 + slack0 <= stock)
+                            {
+                                double cut = pf.Lo + 1500;
+                                ps.Insert(0, new Piece { Lo = pf.Lo, Hi = cut });
+                                pf.Lo = cut - lap;
+                            }
                             if (ps[0].Hi - ps[0].Lo + slack0 > stock || ps[ps.Count - 1].Hi - ps[ps.Count - 1].Lo + slack1 > stock || (ps.Count == 1 && ps[0].Hi - ps[0].Lo + slack0 + slack1 > stock))
                                 ps = Pieces(Math.Round(a0In - e0), Math.Round(a1In + e1), lapsJ, lap, stock - slack0 - slack1);
                         }
@@ -219,28 +244,60 @@ namespace MglBb.Core
                         {
                             bool vary0 = k == 0 && (v0 != 0 || arc0), vary1 = k == ps.Count - 1 && (v1 != 0 || arc1);
                             double A0 = k == 0 ? Math.Round(a0f - e0) : ps[k].Lo, A1 = k == ps.Count - 1 ? Math.Round(a1f + e1) : ps[k].Hi;
-                            string key = vary0 || vary1 ? null : j + "|" + A0.ToString("0") + "|" + A1.ToString("0");
-                            if (key != null)
+                            // Өмнөх бүлгийн (эсвэл өмнөх зурвасын) ижил хэсэгтэй бол нэг олонлог болгож үргэлжлүүлнэ: тогтмол үзүүр ижил, хувьсах
+                            // үзүүр нэг хуулиар (шулуун: ижил алхам, нум: гөлгөр) үргэлжилж байх, дунд нь зэрэгцээ үндсэн тулгуур байхгүй байх.
+                            string key = (vary0 || vary1 ? j + ":" : "") + k + "/" + ps.Count + "|" + (vary0 ? (arc0 ? "arc" : "lin") : A0.ToString("0")) + "|" + (vary1 ? (arc1 ? "arc" : "lin") : A1.ToString("0"));
+                            double[] ne0 = null, ne1 = null;
+                            if (vary0 && arc0) { ne0 = new double[cnt]; for (int q = 0; q < cnt; q++) ne0[q] = Math.Round(rows[g0 + q][j][0] - e0); }
+                            if (vary1 && arc1) { ne1 = new double[cnt]; for (int q = 0; q < cnt; q++) ne1[q] = Math.Round(rows[g0 + q][j][1] + e1); }
+                            seen.Add(key);
+                            if (open.TryGetValue(key, out BbSlabBarSet prev) && Math.Abs(cFirst - (prev.Hi + step)) < 1 && !Separated(par, prev.Hi, cFirst, Math.Min(A0, prev.A0), Math.Max(A1, prev.A1))
+                                && Continues(prev.E0, ne0, prev.A0, prev.D0, prev.Count, A0, vary0 && !arc0 ? v0 : 0, vary0) && Continues(prev.E1, ne1, prev.A1, prev.D1, prev.Count, A1, vary1 && !arc1 ? v1 : 0, vary1))
                             {
-                                seen.Add(key);
-                                // Өмнөх бүлгийн яг ижил хэсэгтэй (дотор талын алгасал) бол нэг олонлог болгож үргэлжлүүлнэ.
-                                if (open.TryGetValue(key, out BbSlabBarSet prev)) { prev.Count += cnt; prev.Hi = cFirst + (cnt - 1) * step; continue; }
+                                if (ne0 != null) prev.E0 = prev.E0.Concat(ne0).ToArray();
+                                if (ne1 != null) prev.E1 = prev.E1.Concat(ne1).ToArray();
+                                prev.Count += cnt; prev.Hi = cFirst + (cnt - 1) * step;
+                                continue;
                             }
                             var set = new BbSlabBarSet
                             {
                                 Top = top, AlongX = alongX, D = d, A0 = A0, A1 = A1, Across0 = cFirst, Count = cnt, Step = step, Z = z,
                                 Leg0 = leg, Leg1 = leg, Lo = cFirst, Hi = cFirst + (cnt - 1) * step, D0 = vary0 && !arc0 ? v0 : 0, D1 = vary1 && !arc1 ? v1 : 0,
                             };
-                            if (vary0 && arc0) { set.E0 = new double[cnt]; for (int q = 0; q < cnt; q++) set.E0[q] = Math.Round(rows[g0 + q][j][0] - e0); }
-                            if (vary1 && arc1) { set.E1 = new double[cnt]; for (int q = 0; q < cnt; q++) set.E1[q] = Math.Round(rows[g0 + q][j][1] + e1); }
+                            set.E0 = ne0; set.E1 = ne1;
                             res.Sets.Add(set);
-                            if (key != null) open[key] = set;
+                            open[key] = set;
                         }
                     }
                     foreach (string k in open.Keys.Where(k => !seen.Contains(k)).ToList()) open.Remove(k);
                     g0 = g1 + 1;
                 }
             }
+        }
+
+        /// <summary>prevHi ба cFirst мөрийн хооронд [a0, a1] хэрчимтэй 1 м-ээс илүү давхцах зэрэгцээ үндсэн тулгуур байгаа эсэх.</summary>
+        static bool Separated(List<double[]> par, double prevHi, double cFirst, double a0, double a1)
+        {
+            foreach (double[] s in par)
+            {
+                if (s[0] < prevHi - 1 || s[0] > cFirst + 1) continue;
+                if (Math.Min(a1, s[2]) - Math.Max(a0, s[1]) >= 1000) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Шинэ бүлгийн үзүүр өмнөх олонлогийн хуулийг үргэлжлүүлж байгаа эсэх (тогтмол үзүүрт түлхүүр нь ижил тул үнэн).</summary>
+        static bool Continues(double[] prevE, double[] newE, double prevA, double prevD, int prevCount, double a, double d, bool vary)
+        {
+            if (!vary) return prevE == null && Math.Abs(prevD) < 0.5;
+            if (newE != null)
+            {
+                if (prevE == null) return false;
+                int n = prevE.Length;
+                if (Math.Abs(newE[0] - prevE[n - 1]) > ArcJump) return false;
+                return n < 3 || Math.Abs(newE[0] - (3 * prevE[n - 1] - 3 * prevE[n - 2] + prevE[n - 3])) <= ArcSmooth;
+            }
+            return prevE == null && Math.Abs(prevD) > 0.5 && Math.Abs(prevD - d) < 0.5 && Math.Abs(prevA + prevD * prevCount - a) <= 40;
         }
 
         /// <summary>a, b, c мөрийн үзүүрээс (квадрат экстраполяц) t мөрийн үзүүр ArcSmooth дотор таарч байгаа эсэх.</summary>
