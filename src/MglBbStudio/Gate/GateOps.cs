@@ -2387,6 +2387,101 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "floorparams":
+                    {
+                        // floorparams:[set=<param>;value=<v>;ids=1|2] — маркласан хучилтуудын Mark, «# Тоо ширхэг», Бүлэглэл, Comments, түвшин; set = параметр тавих.
+                        if (kv.ContainsKey("set"))
+                            using (var t = new Transaction(doc, "MGL ББ: хучилтын параметр"))
+                            {
+                                t.Start();
+                                MglBb.Flows.FlowCommon.Swallow(t);
+                                foreach (string id in kv["ids"].Split('|'))
+                                {
+                                    Element fe = doc.GetElement(new ElementId(long.Parse(id.Trim())));
+                                    Parameter pp = fe?.LookupParameter(kv["set"]);
+                                    if (pp == null || pp.IsReadOnly) { sb.AppendLine(id + ": «" + kv["set"] + "» тавигдахгүй"); continue; }
+                                    if (pp.StorageType == StorageType.Integer) pp.Set(int.Parse(kv["value"]));
+                                    else if (pp.StorageType == StorageType.Double) pp.Set(double.Parse(kv["value"], System.Globalization.CultureInfo.InvariantCulture));
+                                    else pp.Set(kv["value"]);
+                                }
+                                sb.AppendLine("commit " + t.Commit());
+                            }
+                        foreach (Floor ff in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>().Where(x => BbGeom.Mark(x).Length > 0 && BbBeamRebarGen.RebarsOf(doc, x).Any()).OrderBy(x => x.get_BoundingBox(null)?.Max.Z ?? 0))
+                        {
+                            Func<string, string> PV = nm => { Parameter q = ff.LookupParameter(nm); return q == null ? "—" : (q.AsValueString() ?? q.AsString() ?? "") + "(" + q.StorageType + ")"; };
+                            sb.AppendLine(ff.Id.Value + " mark «" + BbGeom.Mark(ff) + "» level «" + (doc.GetElement(ff.LevelId) as Level)?.Name + "» тоо «" + PV("# Тоо ширхэг") + "» бүлэглэл «" + PV("Бүлэглэл") + "» comments «" + PV("Comments") + "»");
+                        }
+                        break;
+                    }
+                case "rebarlen":
+                    {
+                        // rebarlen:part=<Partition>;pos=<Арматур поз> — тэр позицийн арматуруудын уртын параметрүүд (түүврийн «Арматурын урт» юунаас бүрддэгийг харах).
+                        string rp = kv.TryGetValue("part", out string rp0) ? rp0 : "", rq = kv.TryGetValue("pos", out string rq0) ? rq0 : "";
+                        int rk = 0;
+                        foreach (Autodesk.Revit.DB.Structure.Rebar rr in new FilteredElementCollector(doc).OfClass(typeof(Autodesk.Revit.DB.Structure.Rebar)).Cast<Autodesk.Revit.DB.Structure.Rebar>())
+                        {
+                            if ((rr.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") != rp) continue;
+                            if (rq.Length > 0 && (rr.LookupParameter(BbRebarPos.Param)?.AsString() ?? rr.LookupParameter(BbRebarPos.Param)?.AsValueString() ?? "") != rq) continue;
+                            if (rk++ >= 8) break;
+                            Func<string, string> PV = nm => { Parameter q = rr.LookupParameter(nm); return q == null ? "—" : "«" + (q.AsValueString() ?? q.AsString() ?? "") + "» " + q.StorageType + (q.IsReadOnly ? " ro" : ""); };
+                            Element rt = doc.GetElement(rr.GetTypeId());
+                            sb.AppendLine(rr.Id.Value + " qty " + rr.Quantity + " L/ш " + (rr.TotalLength / Math.Max(1, rr.Quantity) * 304.8).ToString("0") + " BarLength " + PV("Bar Length") + " | Арматурын Урт " + PV("Арматурын Урт") + " | Тооцоолох " + PV("Арматурын Урт Тооцоолох")
+                                + " | поз " + PV(BbRebarPos.Param) + " | RebarNumber " + PV("Rebar Number") + " | type.Урт тодорхоогүй " + (rt?.LookupParameter("Урт тодорхоогүй")?.AsValueString() ?? "—"));
+                        }
+                        break;
+                    }
+                case "slabrenum":
+                    {
+                        // slabrenum:prefix=7-;start=12[;dry=1] — хучилтын арматурчлал / түүврийн хуудсуудыг түвшний өсөх дарааллаар (давхар бүрд: доод үе, дээд үе,
+                        // материалын түүвэр), бүсийн тэмдэгтэй (пандус г.м.) хуудсыг төгсгөлд дугаарлана.  Хэвний байгуулалтын хуудсыг хөндөхгүй.
+                        string pre = kv.TryGetValue("prefix", out string sp1) ? sp1 : "7-";
+                        int next = kv.TryGetValue("start", out string ss1) ? int.Parse(ss1) : 12;
+                        var rxn = new System.Text.RegularExpressions.Regex(@"^\s*([+\-]?\d+(?:[.,]\d+)?)");
+                        Func<string, int> tail = x => { int i = x.LastIndexOf('-'); return int.TryParse(x.Substring(i + 1).Split('.')[0], out int k) ? k : 0; };
+                        Func<ViewSheet, int> kindOf = x => x.Name.IndexOf("МАТЕРИАЛЫН ТҮҮВЭР", StringComparison.Ordinal) >= 0 ? 2 : x.Name.IndexOf("ДЭЭД ҮЕИЙН", StringComparison.Ordinal) >= 0 && x.Name.IndexOf("ДООД", StringComparison.Ordinal) < 0 ? 1 : 0;
+                        var all = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().ToList();
+                        var list = all.Where(x => (x.SheetNumber ?? "").StartsWith(pre, StringComparison.Ordinal) && (x.Name ?? "").IndexOf("ТҮВШНИЙ ХУЧИЛТЫН", StringComparison.Ordinal) >= 0
+                                && (x.Name.IndexOf("ҮЕИЙН АРМАТУРЧЛАЛ", StringComparison.Ordinal) >= 0 || x.Name.IndexOf("МАТЕРИАЛЫН ТҮҮВЭР", StringComparison.Ordinal) >= 0))
+                            .OrderBy(x => x.Name.IndexOf('/') >= 0 ? 1 : 0)
+                            .ThenBy(x => { var m = rxn.Match(x.Name); return m.Success ? double.Parse(m.Groups[1].Value.Replace(',', '.'), System.Globalization.CultureInfo.InvariantCulture) : 1e9; })
+                            .ThenBy(kindOf).ThenBy(x => tail(x.SheetNumber)).ToList();
+                        using (var t = new Transaction(doc, "MGL ББ: хучилтын хуудсын дугаарлалт"))
+                        {
+                            t.Start();
+                            BbFrameSectionFix.Quiet(t);
+                            for (int i = 0; i < list.Count; i++) list[i].SheetNumber = pre + "tmp" + i;
+                            var taken = new HashSet<string>(all.Where(x => !list.Any(l => l.Id == x.Id)).Select(x => x.SheetNumber), StringComparer.Ordinal);
+                            foreach (ViewSheet sh in list)
+                            {
+                                while (taken.Contains(pre + next)) next++;
+                                sh.SheetNumber = pre + next;
+                                sb.AppendLine(pre + next + " «" + sh.Name + "»");
+                                next++;
+                            }
+                            sb.AppendLine(kv.ContainsKey("dry") ? "dry " + t.RollBack() : "commit " + t.Commit());
+                        }
+                        break;
+                    }
+                case "slabnum":
+                    {
+                        // slabnum:[ids=1|2][;tol=500][;dry=1] — хучилтын арматурыг уртын бүлгээр дахин дугаарлана (ids-гүй бол BB торон арматуртай бүх тэмдэгтэй хавтан).
+                        double tol = kv.TryGetValue("tol", out string tl) ? double.Parse(tl, System.Globalization.CultureInfo.InvariantCulture) : BbSlabRebarGen.PosTolMm;
+                        var fl = new List<Floor>();
+                        if (kv.TryGetValue("ids", out string fid)) fl.AddRange(fid.Split('|').Select(x => doc.GetElement(new ElementId(long.Parse(x.Trim()))) as Floor).Where(x => x != null));
+                        else fl.AddRange(new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>()
+                            .Where(x => BbGeom.Mark(x).Length > 0 && BbBeamRebarGen.RebarsOf(doc, x).Any(r => (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").StartsWith("ХУЧИЛТ ", StringComparison.Ordinal))));
+                        using (var t = new Transaction(doc, "MGL ББ: хучилтын арматурын дугаарлалт"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            var nn = new List<string>();
+                            int tot = 0;
+                            foreach (Floor ff in fl.GroupBy(x => BbGeom.Mark(x)).Select(g => g.First())) tot += BbSlabRebarGen.NumberByLength(doc, ff, tol, nn);
+                            foreach (string l in nn) sb.AppendLine("  " + l);
+                            sb.AppendLine("өөрчилсөн " + tot + " " + (kv.ContainsKey("dry") ? "dry " + t.RollBack() : "commit " + t.Commit()));
+                        }
+                        break;
+                    }
                 case "floormark":
                     {
                         // floormark:ids=1|2;mark=68.30 — хучилтад Mark тавина (давхардсан Mark-ийн анхааруулгыг залгина).
@@ -2496,6 +2591,9 @@ namespace MglBb.Gate
                     break;
                 case "slabonesheet":
                     sb.Append(BbSlabOneSheet.Run(doc, kv.TryGetValue("mark", out string som) ? som : "", kv.TryGetValue("group", out string sog) ? sog : null, kv.ContainsKey("dry")));
+                    break;
+                case "slabsched":
+                    sb.Append(BbSlabSchedules.RunLevel(doc, kv.TryGetValue("level", out string ssl) ? ssl : "", LoadStd(kv, outDir), kv.ContainsKey("dry")));
                     break;
                 case "plates":
                     sb.Append(GatePlates.Probe(doc, kv));

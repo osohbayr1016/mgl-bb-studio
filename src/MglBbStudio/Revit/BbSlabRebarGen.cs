@@ -15,6 +15,8 @@ namespace MglBb.RevitSide
     internal static class BbSlabRebarGen
     {
         static double Ft(double mm) { return BbGeom.Ft(mm); }
+        /// <summary>Нэг позицид орох саваануудын уртын зөрүү (мм) — рам-холбоост торын дугаарлалт.</summary>
+        public const double PosTolMm = 500;
         const double VaryTol = 130;   // хувьсах урттай олонлогийн сүүлийн савааны үзүүрийн хүлцэл (мм)
         static double Mm(double ft) { return BbGeom.ToMm(ft); }
 
@@ -118,6 +120,75 @@ namespace MglBb.RevitSide
                 else if (go is GeometryInstance gi) foreach (Solid x in Solids(gi.GetInstanceGeometry())) yield return x;
             }
         }
+
+        /// <summary>
+        /// Хучилтын арматурын позицийн дугаарлалт (хэрэглэгч 2026-11-18: «хучилтуудын арматур дугаарлаад түүврийг зас»; GATEWAY A: «7130 ... 7230» нэг
+        /// позиц): диаметр + хэлбэр ижил, урт нь ойролцоо (<paramref name="tolMm"/> дотор) саваанууд НЭГ позиц — түүвэрт уртын хязгаараар гарна.
+        /// Олонлог бүр ялимгүй өөр урттай тул урт бүрд тусдаа дугаар өгөхөд нэг давхарт 100+ позиц, 3–6 хуудас түүвэр болж байв.
+        /// Partition бүрд 1-ээс; урт нь буурах дарааллаар.  Өөрчлөгдөөгүй утгыг хөндөхгүй.  Нээлттэй Transaction дотор.
+        /// </summary>
+        public static int NumberByLength(Document doc, Floor f, double tolMm, List<string> notes)
+        {
+            int set = 0;
+            foreach (bool top in new[] { false, true })
+            {
+                string part = Partition(f, top);
+                var items = new List<PosItem>();
+                // Ижил тэмдэгтэй хавтангууд (4.10-ын тойрог ба жижиг хавтан) нэг Partition хуваалцдаг — дугаарлалт Partition-ий хэмжээнд нэг.
+                string fm = BbGeom.Mark(f);
+                var hosts = fm.Length == 0 ? new List<Floor> { f } : new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>().Where(x => BbGeom.Mark(x) == fm).ToList();
+                foreach (Rebar r in hosts.SelectMany(h => BbBeamRebarGen.RebarsOf(doc, h)))
+                {
+                    if ((r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") != part) continue;
+                    Parameter pp = r.LookupParameter(BbRebarPos.Param);
+                    if (pp == null || pp.IsReadOnly) continue;
+                    double lo = double.MaxValue, hi = double.MinValue;
+                    try
+                    {
+                        int np = Math.Max(1, r.NumberOfBarPositions);
+                        foreach (int i in new[] { 0, np - 1 }.Distinct())
+                        {
+                            double len = 0;
+                            foreach (Curve c in r.GetTransformedCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, i)) len += c.Length;
+                            if (len <= 0) continue;
+                            lo = Math.Min(lo, len); hi = Math.Max(hi, len);
+                        }
+                    }
+                    catch { }
+                    if (lo > hi) { lo = hi = r.TotalLength / Math.Max(1, r.Quantity); }
+                    double dia = (doc.GetElement(r.GetTypeId()) as RebarBarType)?.BarModelDiameter ?? 0;
+                    items.Add(new PosItem { R = r, P = pp, Lo = Mm(lo), Hi = Mm(hi), Key = Math.Round(Mm(dia)).ToString("0") + "|" + (doc.GetElement(r.GetShapeId())?.Name ?? "") });
+                }
+                if (items.Count == 0) continue;
+                int next = 1;
+                // Диаметр буурах, хэлбэрээр, урт буурах дарааллаар; нэг позицийн хамгийн урт ба богино савааны зөрүү tolMm-ээс хэтрэхгүй.
+                foreach (var g in items.GroupBy(x => x.Key).OrderByDescending(x => double.Parse(x.Key.Split('|')[0])).ThenBy(x => x.Key, StringComparer.Ordinal))
+                {
+                    double binHi = double.NaN;
+                    foreach (PosItem it in g.OrderByDescending(x => x.Hi).ThenByDescending(x => x.Lo))
+                    {
+                        if (double.IsNaN(binHi)) binHi = it.Hi;
+                        else if (binHi - it.Lo > tolMm) { next++; binHi = it.Hi; }
+                        string want = next.ToString();
+                        string have = it.P.StorageType == StorageType.String ? (it.P.AsString() ?? "") : it.P.StorageType == StorageType.Integer ? it.P.AsInteger().ToString() : Math.Round(it.P.AsDouble()).ToString("0");
+                        if (have == want) continue;
+                        try
+                        {
+                            if (it.P.StorageType == StorageType.String) it.P.Set(want);
+                            else if (it.P.StorageType == StorageType.Integer) it.P.Set(next);
+                            else it.P.Set((double)next);
+                            set++;
+                        }
+                        catch (Exception ex) { notes?.Add("«" + BbRebarPos.Param + "» бичигдсэнгүй — " + ex.Message); return set; }
+                    }
+                    next++;
+                }
+                notes?.Add(part + ": позиц " + (next - 1) + " (олонлог " + items.Count + ")");
+            }
+            return set;
+        }
+
+        private sealed class PosItem { public Rebar R; public Parameter P; public double Lo, Hi; public string Key; }
 
         /// <summary>
         /// «Бүлэглэл»: түвшний тоогоор тэмдэглэсэн хавтангуудад нэг давхрын бүх хавтан (уналттайг оролцуулан), хоёр үед ижил
@@ -393,7 +464,8 @@ namespace MglBb.RevitSide
                 if (failedVary.Count > 0) o.Notes.Add("Хучилт «" + Name(f) + "»: " + failedVary.Count + " / " + varying.Count + " ташуу ирмэгийн олонлог Revit-ийн хувьсах уртаар хүрээг дагаагүй тул шаталсан жижиг олонлогоор сольсон.");
                 if (bad > 0) o.Notes.Add("Хучилт «" + Name(f) + "»: " + bad + " хувьсах урттай олонлогийг шалгах шаардлагатай.");
             }
-            foreach (bool top in new[] { false, true }) BbRebarPosApply.Apply(doc, Partition(f, top), o.Notes);
+            doc.Regenerate();
+            NumberByLength(doc, f, PosTolMm, null);
             return o;
         }
 
