@@ -491,7 +491,7 @@ namespace MglBb.Core
         }
 
         /// <summary>Хөндлөн координат <paramref name="c"/> дээрх савааны шугам хүрээн дотор байх хэрчмүүд (тэгш-сондгой).</summary>
-        static List<double[]> Intervals(BbSlabInput p, bool alongX, double c, bool nudged = false)
+        internal static List<double[]> Intervals(BbSlabInput p, bool alongX, double c, bool nudged = false)
         {
             var hh = new List<double[]>();   // {дагуу координат, нум ирмэг эсэх}
             foreach (List<double[]> l in p.Loops)

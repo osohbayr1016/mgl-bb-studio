@@ -290,6 +290,26 @@ namespace MglBb.Gate
                 sb.AppendLine("TYPE «" + g.Key + "» n " + g.Count() + " len " + (len * 0.3048).ToString("0.0") + " m  h " + F(hs.Min()) + ".." + F(hs.Max()) + " rebar " + reb
                     + " marks [" + string.Join(",", g.Select(w => BbGeom.Mark(w)).Distinct().Take(8)) + "] levels [" + string.Join(",", g.Select(w => (doc.GetElement(w.LevelId) as Level)?.Name ?? "?").Distinct().Take(25)) + "]");
             }
+            if (kv.ContainsKey("stacks"))
+            {
+                // Нэг шугам дээр давхарласан ханануудыг (тэнхлэгийн дунд цэг, чиг, урт ойролцоо) нэг босоо бүлэг болгож: давхрын тоо, өндөр, зузаан, нээлхий.
+                Func<Wall, string> key = w =>
+                {
+                    Curve c = (w.Location as LocationCurve)?.Curve;
+                    if (!(c is Line)) return "curved";
+                    XYZ m = (c.GetEndPoint(0) + c.GetEndPoint(1)) / 2, d = (c.GetEndPoint(1) - c.GetEndPoint(0)).Normalize();
+                    if (d.X < -1e-6 || (Math.Abs(d.X) < 1e-6 && d.Y < 0)) d = d.Negate();
+                    return Math.Round(m.X * 304.8 / 200) + "|" + Math.Round(m.Y * 304.8 / 200) + "|" + Math.Round(Math.Atan2(d.Y, d.X) * 180 / Math.PI / 2) + "|" + Math.Round(c.Length * 304.8 / 200);
+                };
+                foreach (var g in walls.GroupBy(key).OrderByDescending(g => g.Count()).ThenByDescending(g => g.Sum(w => (w.Location as LocationCurve)?.Curve.Length ?? 0)).Take(60))
+                {
+                    Wall f0 = g.First();
+                    Curve c = (f0.Location as LocationCurve)?.Curve;
+                    double zmin = g.Min(w => w.get_BoundingBox(null).Min.Z), zmax = g.Max(w => w.get_BoundingBox(null).Max.Z);
+                    sb.AppendLine("STACK n " + g.Count() + " L " + F(c.Length) + " z " + F(zmin) + ".." + F(zmax) + " t [" + string.Join(",", g.Select(w => F(w.Width)).Distinct()) + "] inserts " + g.Sum(w => w.FindInserts(true, true, true, true).Count)
+                        + " profile " + g.Count(w => w.SketchId != ElementId.InvalidElementId) + " marks [" + string.Join(",", g.Select(w => BbGeom.Mark(w)).Distinct()) + "] mid (" + F(((c.GetEndPoint(0) + c.GetEndPoint(1)) / 2).X) + "," + F(((c.GetEndPoint(0) + c.GetEndPoint(1)) / 2).Y) + ") dir (" + (c.GetEndPoint(1) - c.GetEndPoint(0)).Normalize().X.ToString("0.00") + "," + (c.GetEndPoint(1) - c.GetEndPoint(0)).Normalize().Y.ToString("0.00") + ") ids " + string.Join("|", g.OrderBy(w => w.get_BoundingBox(null).Min.Z).Select(w => w.Id.Value)));
+                }
+            }
             if (kv.TryGetValue("mark", out string wm))
                 foreach (Wall w in walls.Where(x => BbGeom.Mark(x) == wm))
                 {

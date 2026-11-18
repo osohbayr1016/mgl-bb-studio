@@ -2202,6 +2202,16 @@ namespace MglBb.Gate
                         var ws = new List<Wall>();
                         if (kv.TryGetValue("ids", out string wid)) ws.AddRange(wid.Split('|').Select(x => doc.GetElement(new ElementId(long.Parse(x.Trim()))) as Wall).Where(x => x != null));
                         else if (kv.TryGetValue("mark", out string wmk)) ws.AddRange(new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>().Where(x => BbGeom.Mark(x) == wmk));
+                        // setmark=<тэмдэг>: ids-ээр өгсөн хануудад эхлээд Mark бичнэ (тэмдэггүй өндөр ханын босоо бүлэг — туршилтын файлд).
+                        if (kv.TryGetValue("setmark", out string smk) && ws.Count > 0)
+                            using (var t = new Transaction(doc, "MGL ББ: ханын тэмдэг " + smk))
+                            {
+                                t.Start();
+                                MglBb.Flows.FlowCommon.Swallow(t);   // «Elements have duplicate Mark values» анхааруулга цонх гаргаж гүүрийг түгждэг
+                                int nm = 0;
+                                foreach (Wall ww in ws) { Parameter mp = ww.get_Parameter(BuiltInParameter.ALL_MODEL_MARK); if (mp != null && !mp.IsReadOnly) { mp.Set(smk); nm++; } }
+                                sb.AppendLine("mark «" + smk + "» → " + nm + " хана " + t.Commit());
+                            }
                         foreach (Wall ww in ws)
                         {
                             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -2214,6 +2224,49 @@ namespace MglBb.Gate
                                 sb.AppendLine("#" + ww.Id.Value + " «" + BbGeom.Mark(ww) + "»: " + st + " created " + wo.Created + " deleted " + wo.Deleted + " failed " + wo.Failed + " · " + sw.ElapsedMilliseconds + " ms");
                                 foreach (string nn in wo.Notes.Distinct().Take(20)) sb.AppendLine("   note " + nn);
                             }
+                        }
+                        break;
+                    }
+                case "wallmarkcore":
+                    {
+                        // wallmarkcore:x0=;x1=;y0=;y1=[;prefix=ЦХ-;start=3][;dry=1] — мужид (мм) байгаа ханануудыг нэг шугам дээрхээр нь бүлэглэж тэмдэг өгнө: шугам дээр
+                        // аль хэдийн тэмдэгтэй хана байвал тэр тэмдгийг, үгүй бол prefix + дараагийн дугаар.  Туршилтын файлд цөмийн ханыг тэмдэглэхэд.
+                        Func<string, double, double> CN = (k, dflt) => kv.TryGetValue(k, out string v) ? double.Parse(v, System.Globalization.CultureInfo.InvariantCulture) : dflt;
+                        double cx0 = CN("x0", -1e9), cx1 = CN("x1", 1e9), cy0 = CN("y0", -1e9), cy1 = CN("y1", 1e9);
+                        string pre = kv.TryGetValue("prefix", out string pr0) ? pr0 : "ЦХ-";
+                        int next = (int)CN("start", 2);
+                        var cw = new List<Wall>();
+                        foreach (Wall ww in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>())
+                        {
+                            Line ln = (ww.Location as LocationCurve)?.Curve as Line;
+                            if (ln == null || ln.Length < 1) continue;
+                            XYZ m = (ln.GetEndPoint(0) + ln.GetEndPoint(1)) / 2;
+                            double mx = m.X * 304.8, my = m.Y * 304.8;
+                            if (mx < cx0 || mx > cx1 || my < cy0 || my > cy1) continue;
+                            cw.Add(ww);
+                        }
+                        Func<Wall, string> lineKey = ww =>
+                        {
+                            Line ln = (Line)(ww.Location as LocationCurve).Curve;
+                            XYZ dd = (ln.GetEndPoint(1) - ln.GetEndPoint(0)); dd = new XYZ(dd.X, dd.Y, 0).Normalize();
+                            if (dd.X < -1e-6 || (Math.Abs(dd.X) < 1e-6 && dd.Y < 0)) dd = dd.Negate();
+                            XYZ nn = new XYZ(-dd.Y, dd.X, 0);
+                            return Math.Round(Math.Atan2(dd.Y, dd.X) * 180 / Math.PI / 3) + "|" + Math.Round(ln.GetEndPoint(0).DotProduct(nn) * 304.8 / 250);
+                        };
+                        using (var t = new Transaction(doc, "MGL ББ: цөмийн ханын тэмдэг"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            foreach (var g in cw.GroupBy(lineKey).OrderByDescending(g => g.Count()))
+                            {
+                                string mk = g.Select(x => BbGeom.Mark(x)).FirstOrDefault(x => x.Length > 0);
+                                if (mk == null) { while (new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>().Any(x => BbGeom.Mark(x) == pre + next)) next++; mk = pre + next; next++; }
+                                int nm = 0;
+                                foreach (Wall ww in g) if (BbGeom.Mark(ww) != mk) { Parameter mp = ww.get_Parameter(BuiltInParameter.ALL_MODEL_MARK); if (mp != null && !mp.IsReadOnly) { mp.Set(mk); nm++; } }
+                                sb.AppendLine(mk + ": " + g.Count() + " хана (шинээр " + nm + "), z " + (g.Min(x => x.get_BoundingBox(null).Min.Z) * 304.8).ToString("0") + ".." + (g.Max(x => x.get_BoundingBox(null).Max.Z) * 304.8).ToString("0")
+                                    + " t [" + string.Join(",", g.Select(x => (x.Width * 304.8).ToString("0")).Distinct()) + "] нээлхий " + g.Sum(x => x.FindInserts(true, true, true, true).Count));
+                            }
+                            sb.AppendLine(kv.ContainsKey("dry") ? "dry " + t.RollBack() : "commit " + t.Commit());
                         }
                         break;
                     }
