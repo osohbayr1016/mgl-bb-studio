@@ -33,6 +33,7 @@ namespace MglBb.Core
         public const double GroupTol = 150;
         const double LinTol = 3;         // үзүүр шулуун шугамаас
         const double MinBand = 450;      // зурвасын хамгийн бага өргөн
+        const double ArcTol = 300;       // нум ирмэг дээр нэг олонлогт орох саваануудын үзүүрийн зөрүү
 
         public static BbSlabRebar Plan(BbSlabInput p, IList<BbSlabSupport> sup, double lapMm)
         {
@@ -110,20 +111,37 @@ namespace MglBb.Core
                 {
                     int m = rows[g0].Count, g1 = g0;
                     var d0 = new double[m]; var d1 = new double[m];
+                    // Нум ирмэг дээрх үзүүр: шулуун хуульгүй — үзүүрүүд ArcTol дотор байх саваануудыг нэг (тогтмол, хамгийн богино урттай) олонлогт.
+                    var in0 = new double[m]; var out0 = new double[m]; var in1 = new double[m]; var out1 = new double[m];
+                    for (int j = 0; j < m; j++) { in0[j] = out0[j] = rows[g0][j][0]; in1[j] = out1[j] = rows[g0][j][1]; }
                     if (g0 + 1 < n && rows[g0 + 1].Count == m)
-                        for (int j = 0; j < m; j++) { d0[j] = rows[g0 + 1][j][0] - rows[g0][j][0]; d1[j] = rows[g0 + 1][j][1] - rows[g0][j][1]; }
+                        for (int j = 0; j < m; j++)
+                        {
+                            if (rows[g0][j][2] < 0.5) d0[j] = rows[g0 + 1][j][0] - rows[g0][j][0];
+                            if (rows[g0][j][3] < 0.5) d1[j] = rows[g0 + 1][j][1] - rows[g0][j][1];
+                        }
                     while (g1 + 1 < n && rows[g1 + 1].Count == m)
                     {
                         bool ok = true;
                         int q = g1 + 1 - g0;
                         for (int j = 0; j < m && ok; j++)
                         {
-                            if (Math.Abs(rows[g1 + 1][j][0] - (rows[g0][j][0] + q * d0[j])) > LinTol || Math.Abs(rows[g1 + 1][j][1] - (rows[g0][j][1] + q * d1[j])) > LinTol) ok = false;
+                            double[] nx = rows[g1 + 1][j], fs = rows[g0][j];
+                            if (nx[2] != fs[2] || nx[3] != fs[3]) { ok = false; break; }
+                            if (fs[2] > 0.5) { if (Math.Max(in0[j], nx[0]) - Math.Min(out0[j], nx[0]) > ArcTol) ok = false; }
+                            else if (Math.Abs(nx[0] - (fs[0] + q * d0[j])) > LinTol) ok = false;
+                            if (fs[3] > 0.5) { if (Math.Max(out1[j], nx[1]) - Math.Min(in1[j], nx[1]) > ArcTol) ok = false; }
+                            else if (Math.Abs(nx[1] - (fs[1] + q * d1[j])) > LinTol) ok = false;
                             // Зөрүүлгийн байрлалууд бүлгийн бүх саваанд ижил байх ёстой (урт нь хувьсах үзүүр тулгуур давбал бүлэг тасарна).
-                            else if (Centres(rows[g1 + 1][j][0], rows[g1 + 1][j][1], laps, lap) != Centres(rows[g0][j][0], rows[g0][j][1], laps, lap)) ok = false;
+                            if (ok && Centres(nx[0], nx[1], laps, lap) != Centres(fs[0], fs[1], laps, lap)) ok = false;
                         }
                         if (!ok) break;
                         g1++;
+                        for (int j = 0; j < m; j++)
+                        {
+                            double[] nx = rows[g1][j];
+                            in0[j] = Math.Max(in0[j], nx[0]); out0[j] = Math.Min(out0[j], nx[0]); in1[j] = Math.Min(in1[j], nx[1]); out1[j] = Math.Max(out1[j], nx[1]);
+                        }
                     }
                     int cnt = g1 - g0 + 1;
                     double cg = first + (g0 + g1) / 2.0 * step, cFirst = first + g0 * step;
@@ -131,7 +149,8 @@ namespace MglBb.Core
                     for (int j = 0; j < m; j++)
                     {
                         double v0 = cnt < 2 || Math.Abs(d0[j]) < 0.5 ? 0 : d0[j], v1 = cnt < 2 || Math.Abs(d1[j]) < 0.5 ? 0 : d1[j];
-                        double a0f = rows[g0][j][0], a1f = rows[g0][j][1], a0l = a0f + (cnt - 1) * v0, a1l = a1f + (cnt - 1) * v1;
+                        // Нум ирмэгийн үзүүр = бүлгийн хамгийн дотор талын утга (тогтмол).
+                        double a0f = rows[g0][j][2] > 0.5 ? in0[j] : rows[g0][j][0], a1f = rows[g0][j][3] > 0.5 ? in1[j] : rows[g0][j][1], a0l = a0f + (cnt - 1) * v0, a1l = a1f + (cnt - 1) * v1;
                         double a0In = Math.Max(a0f, a0l), a0Out = Math.Min(a0f, a0l), a1In = Math.Min(a1f, a1l), a1Out = Math.Max(a1f, a1l);
                         if (a1In - a0In < 300) continue;
                         double s0 = Embed(sup, alongX, (a0f + a0l) / 2, cg, -1), s1 = Embed(sup, alongX, (a1f + a1l) / 2, cg, +1);
@@ -140,9 +159,10 @@ namespace MglBb.Core
                         double slack0 = a0In - a0Out, slack1 = a1Out - a1In;
                         // Дотор талын (хамгийн богино) саваагаар хэсэглэнэ; хувьсах үзүүрийн хэсэг хамгийн урт саваанд савааны уртаас хэтэрвэл л нөөцтэй.
                         double stock = p.StockMm - 2 * leg;
-                        List<Piece> ps = Pieces(Math.Round(a0In - e0), Math.Round(a1In + e1), laps, lap, stock);
+                        List<double> lapsJ = laps;
+                        List<Piece> ps = Pieces(Math.Round(a0In - e0), Math.Round(a1In + e1), lapsJ, lap, stock);
                         if (ps[0].Hi - ps[0].Lo + slack0 > stock || ps[ps.Count - 1].Hi - ps[ps.Count - 1].Lo + slack1 > stock || (ps.Count == 1 && ps[0].Hi - ps[0].Lo + slack0 + slack1 > stock))
-                            ps = Pieces(Math.Round(a0In - e0), Math.Round(a1In + e1), laps, lap, stock - slack0 - slack1);
+                            ps = Pieces(Math.Round(a0In - e0), Math.Round(a1In + e1), lapsJ, lap, stock - slack0 - slack1);
                         for (int k = 0; k < ps.Count; k++)
                         {
                             bool vary0 = k == 0 && v0 != 0, vary1 = k == ps.Count - 1 && v1 != 0;
@@ -172,16 +192,17 @@ namespace MglBb.Core
         /// <summary>Хөндлөн координат <paramref name="c"/> дээрх савааны шугам хүрээн дотор байх хэрчмүүд (тэгш-сондгой).</summary>
         static List<double[]> Intervals(BbSlabInput p, bool alongX, double c)
         {
-            var hits = new List<double>();
+            var hh = new List<double[]>();   // {дагуу координат, нум ирмэг эсэх}
             foreach (List<double[]> l in p.Loops)
                 for (int i = 0; i < l.Count; i++)
                 {
                     double[] u = l[i], v = l[(i + 1) % l.Count];
                     double cu = alongX ? u[1] : u[0], cv = alongX ? v[1] : v[0], au = alongX ? u[0] : u[1], av = alongX ? v[0] : v[1];
                     if ((cu <= c) == (cv <= c)) continue;
-                    hits.Add(au + (av - au) * (c - cu) / (cv - cu));
+                    hh.Add(new[] { au + (av - au) * (c - cu) / (cv - cu), u.Length > 2 ? u[2] : 0 });
                 }
-            hits.Sort();
+            hh.Sort((x, y) => x[0].CompareTo(y[0]));
+            var hits = hh.Select(x => x[0]).ToList();
             var res = new List<double[]>();
             for (int h = 0; h + 1 < hits.Count; h += 2)
             {
@@ -197,7 +218,7 @@ namespace MglBb.Core
                         double o0 = Math.Max(Math.Min(au, av), hits[h]), o1 = Math.Min(Math.Max(au, av), hits[h + 1]);
                         if (o1 - o0 > 300) inCover = true;
                     }
-                if (!inCover) res.Add(new[] { hits[h], hits[h + 1] });
+                if (!inCover) res.Add(new[] { hits[h], hits[h + 1], hh[h][1], hh[h + 1][1] });
             }
             return res;
         }

@@ -32,6 +32,8 @@ namespace MglBb.RevitSide
         public int RebarCount;
         /// <summary>Тэмдэгтэй ганц хучилт (MODERN LIFE «-0.75 /X4-X9/», 2026-11-15): тэмдэг ба нэрэнд залгах бүс («/X4-X9/»); хоосон = түвшний бүх хучилт.</summary>
         public string SlabMark = "", Zone = "";
+        /// <summary>Түвшний тоогоор тэмдэглэсэн хавтангуудын нэгдсэн байгуулалт (нэр = тэмдгүүд, «+» нэмэхгүй).</summary>
+        public bool Combined;
         /// <summary>Жагсаалт / асуудлын нэр: «-0.75 /X4-X9/» эсвэл түвшин.</summary>
         public string Title { get { return SlabMark.Length > 0 ? SlabMark : LevelText; } }
         /// <summary>Энгийн каркасын (дээд арматур тулгуур дээр) хучилт — зургийн дүрэм өөр (<c>BbPlateStandard.FrameSlab…</c>).</summary>
@@ -221,11 +223,45 @@ namespace MglBb.RevitSide
             return s;
         }
 
+        /// <summary>Тэмдэг нь түвшний тоо («4.40», «-0.10», «17.90÷64.70») эсэх — бүс («-0.75 /X4-X9/») биш.</summary>
+        public static bool IsLevelMark(string mark)
+        {
+            return System.Text.RegularExpressions.Regex.IsMatch((mark ?? "").Trim(), @"^[+\-]?\d+([.,]\d+)?(\s*[÷\-–]\s*[+\-]?\d+([.,]\d+)?)?$");
+        }
+
+        static double MarkValue(string mark)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match((mark ?? "").Trim(), @"^[+\-]?\d+([.,]\d+)?");
+            return m.Success && double.TryParse(m.Value.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : 0;
+        }
+
+        /// <summary>
+        /// Түвшний тоогоор тэмдэглэсэн хавтангууд (GATEWAY A / C: нэг Level дээр «4.40» ба уналттай «4.10») = НЭГ байгуулалт, нэр нь тэмдгүүдээр
+        /// «4.10, 4.40 ТҮВШНИЙ ХУЧИЛТЫН …» (хэрэглэгч 2026-11-18: «давхрын уналттай ч нэг байгуулалтанд»; A блокийн 7-10, 7-11 хуудас).
+        /// </summary>
+        public static BbSlabLevel SlabLevelMarks(Document doc, Floor seed)
+        {
+            var s = new BbSlabLevel { Level = doc.GetElement(seed.LevelId) as Level, Combined = true };
+            s.X0 = s.Y0 = double.MaxValue; s.X1 = s.Y1 = double.MinValue;
+            foreach (Floor f in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>())
+            {
+                if (f.LevelId != seed.LevelId || !IsLevelMark(BbGeom.Mark(f))) continue;
+                s.Floors.Add(f);
+                try { s.RebarCount += RebarHostData.GetRebarHostData(f)?.GetRebarsInHost().Count ?? 0; } catch { }
+                BoundingBoxXYZ bb = f.get_BoundingBox(null);
+                if (bb == null) continue;
+                s.X0 = Math.Min(s.X0, bb.Min.X); s.Y0 = Math.Min(s.Y0, bb.Min.Y); s.X1 = Math.Max(s.X1, bb.Max.X); s.Y1 = Math.Max(s.Y1, bb.Max.Y);
+            }
+            s.LevelText = string.Join(", ", s.Floors.Select(f => BbGeom.Mark(f).Trim()).Distinct().OrderBy(MarkValue));
+            return s;
+        }
+
         /// <summary>Тэмдэгтэй хучилт = тусдаа зураг (зөвхөн тэр хавтан); тэмдэггүй бол түвшний бүх хучилт.</summary>
         public static BbSlabLevel SlabOf(Document doc, Floor seed)
         {
             string mark = BbGeom.Mark(seed);
             if (mark.Length == 0) return SlabLevel(doc, seed);
+            if (IsLevelMark(mark)) return SlabLevelMarks(doc, seed);
             var s = new BbSlabLevel { Level = doc.GetElement(seed.LevelId) as Level, SlabMark = mark };
             s.LevelText = LevelText(s.Level);
             // «-0.75 /X4-X9/» → бүс «/X4-X9/»; түвшнээр эхлээгүй бол тэмдгийг бүтнээр нь хаалтад.
@@ -376,9 +412,10 @@ namespace MglBb.RevitSide
             })
             {
                 if (formOnly && spec.Role != RoleSlabForm) continue;
+                if (opt.SlabParts == "rebar" && spec.Role == RoleSlabForm) continue;
                 // Төслийн байгаа хуудсууд «+4.50  ТҮВШНИЙ ХУЧИЛТЫН …» гэж нэмэх тэмдэгтэй бол эерэг түвшинд «+» (GATEWAY C).
                 string lvText = sl.LevelText;
-                if (!lvText.StartsWith("-", StringComparison.Ordinal) && !lvText.StartsWith("+", StringComparison.Ordinal) && lvText != "0.00" &&
+                if (!sl.Combined && !lvText.StartsWith("-", StringComparison.Ordinal) && !lvText.StartsWith("+", StringComparison.Ordinal) && lvText != "0.00" &&
                     new FilteredElementCollector(doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>().Any(x => !x.IsTemplate && (x.Name ?? "").StartsWith("+", StringComparison.Ordinal) && x.Name.IndexOf("ТҮВШНИЙ ХУЧИЛТЫН", StringComparison.Ordinal) > 0))
                     lvText = "+" + lvText;
                 string name = spec.Name.Replace("{level}", lvText) + (sl.Zone.Length > 0 ? " " + sl.Zone : "") + opt.NameSuffix;
@@ -416,6 +453,7 @@ namespace MglBb.RevitSide
                     }
                     catch (Exception ex) { res.Notes.Add(mark + ": crop тавигдсангүй (" + ex.Message + ")"); }
                 }
+                if (sl.Combined) { try { IncludeFloors(doc, v, sl); } catch (Exception ex) { res.Notes.Add(mark + ": view range тавигдсангүй (" + ex.Message + ")"); } }
                 res.Plans.Add(v);
                 roles[v.Id.Value] = spec.Role;
             }
@@ -425,6 +463,112 @@ namespace MglBb.RevitSide
             res.Notes.Add(mark + ": хучилтын огтлолын байрлалыг (ЖИШЭЭ-1 «ОГТЛОЛ 1-1 …», 1:20) инженер сонгоно — автоматаар үүсгээгүй.");
             return res;
         }
+
+        /// <summary>
+        /// Уналттай хавтан (түвшнээс −300 … −600) төлөвлөгөөнд харагдахаар view range-ийн доод хавтгай / гүнийг доошлуулна (GATEWAY A 7-11: доод −1200,
+        /// гүн −1800).  Template view range-ийг барьдаг бол хөндөхгүй.
+        /// </summary>
+        static void IncludeFloors(Document doc, ViewPlan v, BbSlabLevel sl)
+        {
+            double lowest = double.MaxValue;
+            foreach (Floor f in sl.Floors) { BoundingBoxXYZ bb = f.get_BoundingBox(null); if (bb != null) lowest = Math.Min(lowest, bb.Min.Z); }
+            if (lowest == double.MaxValue || sl.Level == null) return;
+            double need = lowest - sl.Level.ProjectElevation - BbGeom.Ft(300);     // хавтангийн ёроолоос 300 доош
+            PlanViewRange pr = v.GetViewRange();
+            bool changed = false;
+            foreach (PlanViewPlane pl in new[] { PlanViewPlane.BottomClipPlane, PlanViewPlane.ViewDepthPlane })
+            {
+                if (pr.GetLevelId(pl) != sl.Level.Id && pr.GetLevelId(pl) != PlanViewRange.Current) continue;
+                double want = pl == PlanViewPlane.ViewDepthPlane ? need - BbGeom.Ft(300) : need;
+                if (pr.GetOffset(pl) > want) { pr.SetOffset(pl, want); changed = true; }
+            }
+            if (changed) v.SetViewRange(pr);
+        }
+
+        /// <summary>
+        /// Зөрүүлэгтэй зэргэлдээ олонлогуудын харуулах савааг зөрүүлнэ (GATEWAY A 7-10 / 7-11: нэг нь «Middle», залгаа нь «Select» — зөрүүлгийн бүсэд
+        /// хоёр саваа нэг шугамд давхцахгүй, нэг алхмын зайтай зэрэгцэж харагдана; хэрэглэгч 2026-11-18: «арматурын select show … А блокоос суралц»).
+        /// </summary>
+        private static int StaggerLaps(Document doc, View view, IList<Element> hosts)
+        {
+            var hostIds = new HashSet<long>(hosts.Select(h => h.Id.Value));
+            var items = new List<LapItem>();
+            foreach (Rebar r in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Rebar)).Cast<Rebar>())
+            {
+                try
+                {
+                    if (!hostIds.Contains(r.GetHostId().Value)) continue;
+                    int n = r.NumberOfBarPositions;
+                    if (n < 2) continue;
+                    RebarPresentationMode pm = r.GetPresentationMode(view);
+                    if (pm != RebarPresentationMode.Middle) continue;
+                    var it = new LapItem { R = r, N = n };
+                    foreach (int i in new[] { 0, n - 1 })
+                    {
+                        double x0 = double.MaxValue, x1 = double.MinValue, y0 = double.MaxValue, y1 = double.MinValue;
+                        foreach (Curve c in r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, i))
+                            foreach (XYZ q in new[] { c.GetEndPoint(0), c.GetEndPoint(1) }) { x0 = Math.Min(x0, q.X); x1 = Math.Max(x1, q.X); y0 = Math.Min(y0, q.Y); y1 = Math.Max(y1, q.Y); }
+                        if (x0 > x1) { it = null; break; }
+                        if (i == 0) { it.AlongX = x1 - x0 > y1 - y0; it.A0 = it.AlongX ? x0 : y0; it.A1 = it.AlongX ? x1 : y1; it.C0 = it.AlongX ? (y0 + y1) / 2 : (x0 + x1) / 2; }
+                        else { it.CN = it.AlongX ? (y0 + y1) / 2 : (x0 + x1) / 2; it.A0 = Math.Min(it.A0, it.AlongX ? x0 : y0); it.A1 = Math.Max(it.A1, it.AlongX ? x1 : y1); }
+                    }
+                    if (it == null) continue;
+                    it.Step = (it.CN - it.C0) / (n - 1);
+                    it.Shown = n / 2;
+                    items.Add(it);
+                }
+                catch { }
+            }
+            int changed = 0;
+            double minLap = BbGeom.Ft(150), maxLap = BbGeom.Ft(2500), near = BbGeom.Ft(150);
+            foreach (bool ax in new[] { true, false })
+            {
+                var done = new List<LapItem>();
+                foreach (LapItem it in items.Where(x => x.AlongX == ax).OrderBy(x => x.A0).ThenBy(x => Math.Min(x.C0, x.CN)))
+                {
+                    double lo = Math.Min(it.C0, it.CN), hi = Math.Max(it.C0, it.CN);
+                    // Аль хэдийн шийдсэн, зөрүүлэгтэй (дагуу чигт 150 … 2500 мм давхцсан, хөндлөн чигт зурвас нь давхцсан) хөршүүдийн харуулсан саваа.
+                    var taken = new List<double>();
+                    foreach (LapItem o in done)
+                    {
+                        double ov = Math.Min(it.A1, o.A1) - Math.Max(it.A0, o.A0);
+                        if (ov < minLap || ov > maxLap) continue;
+                        double olo = Math.Min(o.C0, o.CN), ohi = Math.Max(o.C0, o.CN);
+                        if (Math.Min(hi, ohi) - Math.Max(lo, olo) < -near) continue;
+                        taken.Add(o.C0 + o.Step * o.Shown);
+                    }
+                    if (taken.Count > 0)
+                    {
+                        // Дундаас хамгийн ойр, хөршийн харуулсан савааг 0.8 алхмаас ойртохгүй саваа.
+                        double gap = Math.Abs(it.Step) * 0.8;
+                        int best = -1;
+                        for (int d = 0; d < it.N && best < 0; d++)
+                            foreach (int i in new[] { it.N / 2 + d, it.N / 2 - d })
+                            {
+                                if (i < 0 || i >= it.N) continue;
+                                double c = it.C0 + it.Step * i;
+                                if (taken.All(t => Math.Abs(t - c) >= gap)) { best = i; break; }
+                            }
+                        if (best >= 0 && best != it.Shown)
+                        {
+                            try
+                            {
+                                it.R.SetPresentationMode(view, RebarPresentationMode.Select);
+                                for (int i = 0; i < it.N; i++) it.R.SetBarHiddenStatus(view, i, i != best);
+                                it.Shown = best;
+                                changed++;
+                            }
+                            catch { }
+                        }
+                    }
+                    done.Add(it);
+                }
+            }
+            if (changed > 0) doc.Regenerate();
+            return changed;
+        }
+
+        private sealed class LapItem { public Rebar R; public int N, Shown; public bool AlongX; public double A0, A1, C0, CN, Step; }
 
         // ── Тэмдэглэх ───────────────────────────────────────────────────
 
@@ -474,6 +618,7 @@ namespace MglBb.RevitSide
                 if (role == RoleSlabBottom || role == RoleSlabTop) HideOtherFloorBars(doc, view, hosts);
                 if (slab) HideLinks(doc, view);
                 if (role == RoleRebar || role == RoleSlabBottom || role == RoleSlabTop) made += MiddlePresentation(doc, view, hosts, neighbourMiddle);
+                if ((role == RoleSlabBottom || role == RoleSlabTop) && ps.SlabStaggerShownBars) { int st = StaggerLaps(doc, view, hosts); if (st > 0) rep.Notes.Add(mark + " «" + view.Name + "»: зөрүүлэгтэй " + st + " олонлогийн харуулах савааг зөрүүлэв (Select)."); }
                 foreach (Element h in rebar ? hosts : new List<Element>())
                 {
                     try

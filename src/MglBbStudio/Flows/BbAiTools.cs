@@ -535,7 +535,7 @@ namespace MglBb.Ai
             var opt = new BbGenOptions
             {
                 SectionMode = Pick(Str(a, "section_mode"), new[] { "auto", "all", "mid", "supports" }, "auto"),
-                SlabParts = Pick(Str(a, "slab_parts"), new[] { "all", "form" }, "all"),
+                SlabParts = Pick(Str(a, "slab_parts"), new[] { "all", "form", "rebar" }, "all"),
                 Existing = Str(a, "existing") == "new" ? "new" : Str(a, "existing") == "replace" ? "replace" : "skip",
                 HideForeignRebar = ch.HideForeignRebar, ForeignMarks = ch.ForeignMarks, NeighbourMiddle = ch.NeighbourMiddle, Datums = ch.Datums,
                 ColumnPerStorey = Bool(a, "column_per_storey", ch.ColumnPerStorey),

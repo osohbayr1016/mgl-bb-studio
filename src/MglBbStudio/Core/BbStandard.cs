@@ -515,6 +515,8 @@ namespace MglBb.Core
         public string SlabFormName = "{level} ТҮВШНИЙ ХУЧИЛТЫН ХЭВНИЙ БАЙГУУЛАЛТ";
         public string SlabBottomName = "{level} ТҮВШНИЙ ХУЧИЛТЫН ДООД ҮЕИЙН АРМАТУРЧЛАЛ";
         public string SlabTopName = "{level} ТҮВШНИЙ ХУЧИЛТЫН ДЭЭД ҮЕИЙН АРМАТУРЧЛАЛ";
+        /// <summary>Зөрүүлэгтэй зэргэлдээ олонлогуудын харуулах савааг зөрүүлэх (GATEWAY A; хэрэглэгч 2026-11-18).</summary>
+        public bool SlabStaggerShownBars = true;
         public int SlabScale = 120;
         public double SlabCropMm = 2000;
         public string SlabMraType = "(Поз)Тоо/ш-⌀Диаметр-Алхам";

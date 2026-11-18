@@ -7,7 +7,7 @@ namespace MglBb.Core
     /// <summary>Хучилтын торон арматурын оролт (мм, хучилтын орон нутгийн X/Y — ирмэгүүд тэнхлэгийн дагуу).</summary>
     public sealed class BbSlabInput
     {
-        /// <summary>Хүрээний гогцоонууд (гадна + нүх), орой бүр {x, y}.</summary>
+        /// <summary>Хүрээний гогцоонууд (гадна + нүх), орой бүр {x, y} эсвэл {x, y, 1} — 1 = энэ оройгоос эхлэх ирмэг нумын хэсэг.</summary>
         public List<List<double[]>> Loops = new List<List<double[]>>();
         public double Thickness = 160;
         public double CoverTop = 15, CoverBottom = 15, CoverSide = 25;

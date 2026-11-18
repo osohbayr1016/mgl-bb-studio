@@ -133,7 +133,7 @@ namespace MglBb.RevitSide
                     else
                     {
                         int k = Math.Max(2, (int)Math.Ceiling(Mm(c.Length) / 500));
-                        for (int i = 0; i < k; i++) { XYZ q = c.Evaluate((double)i / k, true); pts.Add(new[] { Mm(q.X), Mm(q.Y) }); }
+                        for (int i = 0; i < k; i++) { XYZ q = c.Evaluate((double)i / k, true); pts.Add(new[] { Mm(q.X), Mm(q.Y), 1.0 }); }
                     }
                 }
                 if (pts.Count >= 3) p.Loops.Add(pts);
