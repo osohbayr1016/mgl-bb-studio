@@ -64,7 +64,16 @@ namespace MglBb.Core
         /// Урт нь хувьсах олонлог (ташуу ирмэг): дараагийн саваа бүрд эхлэл / төгсгөл хэдээр шилжих (мм; 0 = тогтмол).  A0 / A1 = эхний савааных.
         /// </summary>
         public double D0, D1;
-        public bool Varying { get { return Math.Abs(D0) > 0.5 || Math.Abs(D1) > 0.5; } }
+        /// <summary>
+        /// Нум ирмэг рүү харсан үзүүр: саваа бүрийн эхлэл / төгсгөлийн координат (Count урттай; null = нум биш).  Шулуун хуульгүй тул D0 / D1 = 0.
+        /// </summary>
+        public double[] E0, E1;
+        public bool Vary0 { get { return Count > 1 && (Math.Abs(D0) > 0.5 || E0 != null); } }
+        public bool Vary1 { get { return Count > 1 && (Math.Abs(D1) > 0.5 || E1 != null); } }
+        public bool Varying { get { return Math.Abs(D0) > 0.5 || Math.Abs(D1) > 0.5 || E0 != null || E1 != null; } }
+        /// <summary>k дугаар савааны эхлэл / төгсгөл.</summary>
+        public double Start(int k) { return E0 != null ? E0[Math.Min(k, E0.Length - 1)] : A0 + D0 * k; }
+        public double End(int k) { return E1 != null ? E1[Math.Min(k, E1.Length - 1)] : A1 + D1 * k; }
     }
 
     public sealed class BbSlabRebar

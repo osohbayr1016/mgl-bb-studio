@@ -39,14 +39,16 @@ namespace MglBb.Gate
                 {
                     t.Start();
                     MglBb.Flows.FlowCommon.Swallow(t);
+                    // group заагаагүй бол хавтангийн одоогийн арматурын «Бүлэглэл»-ийг хадгална (дахин үүсгэхэд түүвэр / шүүлтүүр хэвээр).
+                    string grp = group ?? BbBeamRebarGen.RebarsOf(doc, f).Select(r => r.LookupParameter(BbRebarBuilder.GroupParam)?.AsString()).FirstOrDefault(x => !string.IsNullOrEmpty(x));
                     if (kv.ContainsKey("fresh") && !dry)
                     {
                         var old = BbBeamRebarGen.RebarsOf(doc, f).Select(r => r.Id).ToList();
                         if (old.Count > 0) { doc.Delete(old); doc.Regenerate(); sb.AppendLine("   хуучин арматур " + old.Count + " устгав"); }
                     }
-                    BbBeamRebarGen.Outcome o = BbSlabRebarGen.GenerateMesh(doc, f, (int)N("d", 12), N("s", 200), (int)N("d", 12), N("s", 200), kv.ContainsKey("replace"), group, N("lap", 800), dump);
+                    BbBeamRebarGen.Outcome o = BbSlabRebarGen.GenerateMesh(doc, f, (int)N("d", 12), N("s", 200), (int)N("d", 12), N("s", 200), kv.ContainsKey("replace"), grp, N("lap", 800), dump);
                     TransactionStatus st = dry ? t.RollBack() : t.Commit();
-                    sb.AppendLine(BbSlabRebarGen.Name(f) + " #" + f.Id.Value + ": " + st + " created " + o.Created + " kept " + o.Kept + " deleted " + o.Deleted + " failed " + o.Failed + " · " + sw.ElapsedMilliseconds + " ms");
+                    sb.AppendLine(BbSlabRebarGen.Name(f) + " #" + f.Id.Value + " «" + grp + "»: " + st + " created " + o.Created + " kept " + o.Kept + " deleted " + o.Deleted + " failed " + o.Failed + " · " + sw.ElapsedMilliseconds + " ms");
                     foreach (string n in o.Notes.Distinct().Take(20)) sb.AppendLine("   note " + n);
                     if (dump != null) foreach (string l in dump.Take(kv.ContainsKey("sets") ? 2000 : 8)) sb.AppendLine(l);
                     if (kv.ContainsKey("dbg")) foreach (string l in BbSlabRebarGen.DebugLog.Where(x => x.IndexOf(": cand ", StringComparison.Ordinal) < 0)) sb.AppendLine("   dbg " + l);
