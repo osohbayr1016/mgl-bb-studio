@@ -432,6 +432,31 @@ namespace MglBb.Core
             }
         }
 
+        /// <summary>
+        /// Алтан дүрэм «rebarRule.SlabNoSingleOnBeam»: (a0…a1, хөндлөн c) ганц саваа уртынхаа талаас илүүгээр саваатай ойролцоо зэрэгцээ (≤ 15°)
+        /// үндсэн тулгуурын өргөн (+100 мм) дотор хэвтэж байгаа эсэх.
+        /// </summary>
+        public static bool SingleOnBeam(IList<BbSlabSupport> sup, bool alongX, double a0, double a1, double c)
+        {
+            int near = 0, cnt = 0;
+            for (double a = a0 + 50; a < a1; a += 100)
+            {
+                cnt++;
+                double x = alongX ? a : c, y = alongX ? c : a;
+                foreach (BbSlabSupport s in sup)
+                {
+                    if (!s.Main) continue;
+                    double ux = s.X1 - s.X0, uy = s.Y1 - s.Y0, len = Math.Sqrt(ux * ux + uy * uy);
+                    if (len < 1000) continue;
+                    ux /= len; uy /= len;
+                    if (Math.Abs(alongX ? uy : ux) > 0.26) continue;
+                    double tt = (x - s.X0) * ux + (y - s.Y0) * uy, w = -(x - s.X0) * uy + (y - s.Y0) * ux;
+                    if (tt >= -50 && tt <= len + 50 && Math.Abs(w) <= s.W / 2 + 100) { near++; break; }
+                }
+            }
+            return cnt > 0 && near >= 0.5 * cnt;
+        }
+
         /// <summary>prevHi ба cFirst мөрийн хооронд [a0, a1] хэрчимтэй 1 м-ээс илүү давхцах зэрэгцээ үндсэн тулгуур байгаа эсэх.</summary>
         static bool Separated(List<double[]> par, double prevHi, double cFirst, double a0, double a1)
         {

@@ -515,6 +515,8 @@ namespace MglBb.RevitSide
                             }
                             if (a1 - a0 < 300) continue;
                             double c0 = s.Across0 + k0 * s.Step;
+                            // Алтан дүрэм: шаталсан орлуулалтаас гарсан ганц саваа ч тэнхлэгийн дамнуруун дээр хэвтэх бол тавихгүй.
+                            if (cnt == 1 && p.NoSingleOnBeam && BbSlabMeshPlan.SingleOnBeam(sup, s.AlongX, a0, a1, c0)) continue;
                             XYZ norm = sloped ? InPlane(across) : across;
                             Func<double, double, XYZ> P = (a, z) => s.AlongX ? Pt(a, c0, z) : Pt(c0, a, z);
                             var pts = new List<XYZ>();
