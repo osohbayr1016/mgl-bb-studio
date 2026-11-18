@@ -82,7 +82,7 @@ namespace MglBb.Core
                 double sin = Math.Abs(alongX ? dy : dx) / len;       // савааны чигээс хазайлт
                 if (sin > 0.035) continue;                            // ≈ 2°
                 double c = alongX ? (s.Y0 + s.Y1) / 2 : (s.X0 + s.X1) / 2;
-                par.Add(new[] { c, Math.Min(alongX ? s.X0 : s.Y0, alongX ? s.X1 : s.Y1), Math.Max(alongX ? s.X0 : s.Y0, alongX ? s.X1 : s.Y1) });
+                par.Add(new[] { c, Math.Min(alongX ? s.X0 : s.Y0, alongX ? s.X1 : s.Y1), Math.Max(alongX ? s.X0 : s.Y0, alongX ? s.X1 : s.Y1), s.W });
                 if (c > cMin + MinBand && c < cMax - MinBand) axes.Add(Math.Round(c));
             }
             axes.Sort();
@@ -94,6 +94,7 @@ namespace MglBb.Core
             // зэргэлдээ хоёр зурвасын ижил хэсгүүд нэг олонлог болж нийлнэ (хэрэглэгч 2026-11-18: «24 дугаартай арматур хэт олон тусдаа үүсээд
             // байна, үндсэн дамнуруу хооронд 1 үүсгэ» — шат, лифтний богино хана байхгүй газартаа ч олонлогийг хэрчиж байв).
             if (cMax - cMin < 2 * EdgeGap) return;
+            int setsFrom = res.Sets.Count;
             int nAll = (int)Math.Floor((cMax - cMin - 2 * EdgeGap) / step) + 1;
             double firstAll = cMin + (cMax - cMin - (nAll - 1) * step) / 2;
             var open = new Dictionary<string, BbSlabBarSet>();   // хэсэг → үргэлжилж буй олонлог (зурвас дамжина)
@@ -251,7 +252,7 @@ namespace MglBb.Core
                             if (vary0 && arc0) { ne0 = new double[cnt]; for (int q = 0; q < cnt; q++) ne0[q] = Math.Round(rows[g0 + q][j][0] - e0); }
                             if (vary1 && arc1) { ne1 = new double[cnt]; for (int q = 0; q < cnt; q++) ne1[q] = Math.Round(rows[g0 + q][j][1] + e1); }
                             seen.Add(key);
-                            if (open.TryGetValue(key, out BbSlabBarSet prev) && Math.Abs(cFirst - (prev.Hi + step)) < 1 && !Separated(par, prev.Hi, cFirst, Math.Min(A0, prev.A0), Math.Max(A1, prev.A1))
+                            if (open.TryGetValue(key, out BbSlabBarSet prev) && Math.Abs(cFirst - (prev.Hi + step)) < 1
                                 && Continues(prev.E0, ne0, prev.A0, prev.D0, prev.Count, A0, vary0 && !arc0 ? v0 : 0, vary0) && Continues(prev.E1, ne1, prev.A1, prev.D1, prev.Count, A1, vary1 && !arc1 ? v1 : 0, vary1))
                             {
                                 if (ne0 != null) prev.E0 = prev.E0.Concat(ne0).ToArray();
@@ -272,6 +273,136 @@ namespace MglBb.Core
                     foreach (string k in open.Keys.Where(k => !seen.Contains(k)).ToList()) open.Remove(k);
                     g0 = g1 + 1;
                 }
+            }
+            Tidy(p, sup, par, res, setsFrom, alongX, step);
+        }
+
+        /// <summary>Жижиг олонлогт тооцох савааны тоо (хэрэглэгч 2026-11-18: «3 доош арматуртай бол хажуу талын арматурын тоо нэмээд үүсгэ»).</summary>
+        public const int TinyCount = 3;
+        const double MaxShort = 1500;    // жижиг олонлогийг хажуугийнхаар орлуулахад нэг саваанд дутаж болох урт
+        const double VaryFit = 150;      // хувьсах олонлогийг сунгахад ирмэгийн хууль таарах хязгаар
+
+        /// <summary>
+        /// Хэрэглэгчийн GATEWAY C 1-р давхрын гар засвараас (2026-11-18, 115 → 65 олонлог) сурсан цэгцлэлт — нэг үе, нэг чигийн олонлогууд дээр:
+        /// <list type="number">
+        /// <item>зэргэлдээ, ижил урттай (эсвэл нэг хуулиар хувьсах) олонлогууд дамнуруу дамжин НЭГ олонлог болно (тэр 80 саваатай нэг олонлог хийсэн);</item>
+        /// <item>зэрэгцээ үндсэн дамнурууны өргөн дотор бүхлээрээ хэвтсэн ≤ 3 саваатай олонлогийг тавихгүй («үндсэн дамнуруун дээр үүссэн 1 ширхэг арматур»);</item>
+        /// <item>бусад ≤ 3 саваатай олонлогийг хажуугийн олонлогийн тоог нэмж орлуулна — хажуугийн саваа тэр мөрөнд бетонд багтаж, орлуулсан
+        ///   савааны дутах урт <see cref="MaxShort"/>-оос бага бол.</item>
+        /// </list>
+        /// </summary>
+        static void Tidy(BbSlabInput p, IList<BbSlabSupport> sup, List<double[]> par, BbSlabRebar res, int from, bool alongX, double step)
+        {
+            Func<List<BbSlabBarSet>> L = () => res.Sets.Skip(from).ToList();
+            Func<BbSlabBarSet, bool> plain = x => x.E0 == null && x.E1 == null;
+            // k дугаар мөр дэх (k < 0 ба k ≥ Count бол сунгасан) савааны үзүүрүүд.
+            Func<BbSlabBarSet, int, double[]> at = (x, k) => new[] { x.A0 + x.D0 * k, x.A1 + x.D1 * k };
+            Func<double, double, double, bool> fits = (c, a0, a1) =>
+            {
+                foreach (double[] iv in Intervals(p, alongX, c))
+                {
+                    double s0 = Embed(sup, alongX, iv[0], c, -1), s1 = Embed(sup, alongX, iv[1], c, +1);
+                    double x0 = s0 > 0 ? Math.Max(0, s0 - SupportCover) : -p.CoverSide, x1 = s1 > 0 ? Math.Max(0, s1 - SupportCover) : -p.CoverSide;
+                    if (a0 >= iv[0] - x0 - 5 && a1 <= iv[1] + x1 + 5) return true;
+                }
+                return false;
+            };
+            // (дагуу, хөндлөн) цэг үндсэн тулгуурын тэгш өнцөгт дотор эсэх.
+            Func<double, double, bool> inSup = (a, c) =>
+            {
+                double x = alongX ? a : c, y = alongX ? c : a;
+                foreach (BbSlabSupport s in sup)
+                {
+                    if (!s.Main) continue;
+                    double ux = s.X1 - s.X0, uy = s.Y1 - s.Y0, len = Math.Sqrt(ux * ux + uy * uy);
+                    if (len < 1) continue;
+                    ux /= len; uy /= len;
+                    double tt = (x - s.X0) * ux + (y - s.Y0) * uy, w = -(x - s.X0) * uy + (y - s.Y0) * ux;
+                    if (tt >= -50 && tt <= len + 50 && Math.Abs(w) <= s.W / 2 + 20) return true;
+                }
+                return false;
+            };
+            for (int guard = 0; guard < 2000; guard++)
+            {
+                List<BbSlabBarSet> all = L();
+                bool changed = false;
+                // 1) Зэргэлдээ ижил олонлогууд.
+                foreach (BbSlabBarSet a in all)
+                {
+                    if (!plain(a)) continue;
+                    BbSlabBarSet b = all.FirstOrDefault(x => x != a && plain(x) && Math.Abs(x.Across0 - (a.Hi + step)) < 1 && Math.Abs(a.D0 - x.D0) < 0.5 && Math.Abs(a.D1 - x.D1) < 0.5
+                        && Math.Abs(at(a, a.Count)[0] - x.A0) <= (Math.Abs(a.D0) > 0.5 ? 40 : 1) && Math.Abs(at(a, a.Count)[1] - x.A1) <= (Math.Abs(a.D1) > 0.5 ? 40 : 1)
+                        && a.Leg0 == x.Leg0 && a.Leg1 == x.Leg1 && Math.Abs(a.Z - x.Z) < 0.5);
+                    if (b == null) continue;
+                    a.Count += b.Count; a.Hi = b.Hi;
+                    res.Sets.Remove(b);
+                    changed = true;
+                    break;
+                }
+                if (changed) continue;
+                // 2) Жижиг олонлогууд (нэг мөрийн бүлгийн хэсгүүд хамтдаа).
+                foreach (BbSlabBarSet t in all.Where(x => x.Count <= TinyCount && plain(x)).OrderBy(x => x.Count))
+                {
+                    double tl = t.A1 - t.A0;
+                    // Зэрэгцээ үндсэн тулгуурын өргөн дотор бүхлээрээ, уртынхаа 70%-иас дээш давхацсан.
+                    int inside = 0, total = 0;
+                    for (int i = 0; i < t.Count; i++) { double[] te = at(t, i); for (double a = te[0] + 50; a < te[1]; a += 100) { total++; if (inSup(a, t.Across0 + i * step)) inside++; } }
+                    bool onBeam = total > 0 && inside >= 0.7 * total;
+                    if (onBeam) { res.Sets.Remove(t); changed = true; break; }
+                    List<BbSlabBarSet> sib = all.Where(x => plain(x) && Math.Abs(x.Across0 - t.Across0) < 1 && x.Count == t.Count).ToList();
+                    foreach (bool after in new[] { true, false })
+                    {
+                        // Хажуугийн бүлэг: энэ мөрүүдтэй шууд залгаа төгссөн / эхэлсэн, жижиг биш олонлогууд.
+                        List<BbSlabBarSet> nb = all.Where(x => plain(x) && x.Count > TinyCount && (after ? Math.Abs(t.Across0 - (x.Hi + step)) < 1 : Math.Abs(x.Across0 - (t.Hi + step)) < 1)).ToList();
+                        if (nb.Count == 0) continue;
+                        var ext = new List<BbSlabBarSet>();
+                        foreach (BbSlabBarSet n in nb)
+                        {
+                            bool ok = true;
+                            for (int i = 0; i < t.Count && ok; i++)
+                            {
+                                int k = after ? n.Count + i : i - t.Count;
+                                double[] e = at(n, k);
+                                double c = t.Across0 + i * step;
+                                if (!fits(c, e[0], e[1])) ok = false;
+                                // Хувьсах үзүүр: энэ мөрөнд ирмэг хуулиа үргэлжлүүлж байх ёстой (Revit нүүрээр нь тооцно) — жижиг олонлогийн өөрийн үзүүртэй тулгана.
+                                if (Math.Abs(n.D0) > 0.5 && !sib.Any(q => Math.Abs(at(q, i)[0] - e[0]) <= VaryFit)) ok = false;
+                                if (Math.Abs(n.D1) > 0.5 && !sib.Any(q => Math.Abs(at(q, i)[1] - e[1]) <= VaryFit)) ok = false;
+                            }
+                            if (ok) ext.Add(n);
+                        }
+                        if (ext.Count == 0) continue;
+                        // Бүрхэлт: жижиг бүлгийн хэсэг бүрийн саваа бүрд сунгасан саваануудаар хучигдаагүй урт ≤ MaxShort.
+                        bool covered = true;
+                        foreach (BbSlabBarSet q in sib)
+                            for (int i = 0; i < q.Count && covered; i++)
+                            {
+                                double[] te = at(q, i);
+                                var cov = ext.Select(n => at(n, after ? n.Count + i : i - q.Count)).Select(e => new[] { Math.Max(e[0], te[0]), Math.Min(e[1], te[1]) }).Where(e => e[1] > e[0]).OrderBy(e => e[0]).ToList();
+                                // Хучигдаагүй хэсгээс үндсэн тулгуурын (ташуу дамнуруу ч) бие дотор хэвтэх хэсгийг тооцохгүй — тэнд хучилтын саваа хэрэггүй.
+                                double miss = 0, upto = te[0], cq = q.Across0 + i * step;
+                                foreach (double[] e in cov.Concat(new[] { new[] { te[1], te[1] } }))
+                                {
+                                    if (e[0] > upto) for (double a = upto + 50; a < e[0]; a += 100) if (!inSup(a, cq)) miss += 100;
+                                    upto = Math.Max(upto, e[1]);
+                                }
+                                // Хэрэглэгчийн дүрэм: ≤ 3 саваатай олонлогийг хажуугийнхаар орлуулна — дутах хэсэг нь савааны уртын талаас бага байхад л
+                                // хангалттай (GATEWAY C: ташуу дамнурууны дэргэдэх нарийн гурвалжинд 2–4 м дутсаныг тэр хүлээн зөвшөөрсөн).
+                                if (miss > Math.Max(MaxShort, 0.5 * (te[1] - te[0]))) covered = false;
+                            }
+                        if (!covered) continue;
+                        foreach (BbSlabBarSet n in ext)
+                        {
+                            if (after) { n.Count += t.Count; n.Hi = t.Hi; }
+                            else { n.A0 -= n.D0 * t.Count; n.A1 -= n.D1 * t.Count; n.Across0 = t.Across0; n.Lo = t.Lo; n.Count += t.Count; }
+                        }
+                        foreach (BbSlabBarSet q in sib) res.Sets.Remove(q);
+                        changed = true;
+                        break;
+                    }
+                    if (changed) break;
+                }
+                if (!changed) break;
             }
         }
 
@@ -309,7 +440,7 @@ namespace MglBb.Core
         }
 
         /// <summary>Хөндлөн координат <paramref name="c"/> дээрх савааны шугам хүрээн дотор байх хэрчмүүд (тэгш-сондгой).</summary>
-        static List<double[]> Intervals(BbSlabInput p, bool alongX, double c)
+        static List<double[]> Intervals(BbSlabInput p, bool alongX, double c, bool nudged = false)
         {
             var hh = new List<double[]>();   // {дагуу координат, нум ирмэг эсэх}
             foreach (List<double[]> l in p.Loops)
@@ -323,21 +454,31 @@ namespace MglBb.Core
             hh.Sort((x, y) => x[0].CompareTo(y[0]));
             var hits = hh.Select(x => x[0]).ToList();
             var res = new List<double[]>();
+            bool shortCover = false;
             for (int h = 0; h + 1 < hits.Count; h += 2)
             {
                 if (hits[h + 1] - hits[h] < 300) continue;
                 // Саваатай зэрэгцээ ирмэгийн хамгаалалтын бүсэд (≤ 30 мм) унасан саваа тавигдахгүй.
                 bool inCover = false;
+                double coverLen = 0;
                 foreach (List<double[]> l in p.Loops)
-                    for (int i = 0; i < l.Count && !inCover; i++)
+                    for (int i = 0; i < l.Count; i++)
                     {
                         double[] u = l[i], v = l[(i + 1) % l.Count];
                         double cu = alongX ? u[1] : u[0], cv = alongX ? v[1] : v[0], au = alongX ? u[0] : u[1], av = alongX ? v[0] : v[1];
                         if (Math.Abs(cu - c) > 30 || Math.Abs(cv - c) > 30) continue;
                         double o0 = Math.Max(Math.Min(au, av), hits[h]), o1 = Math.Min(Math.Max(au, av), hits[h + 1]);
-                        if (o1 - o0 > 300) inCover = true;
+                        if (o1 - o0 > 300) { inCover = true; coverLen += o1 - o0; }
                     }
                 if (!inCover) res.Add(new[] { hits[h], hits[h + 1], hh[h][1], hh[h + 1][1] });
+                else if (coverLen < 0.5 * (hits[h + 1] - hits[h])) shortCover = true;
+            }
+            // Саваа богино (нүх, шатны цоорхой г.м.) зэрэгцээ ирмэг дээр таарсан: мөрийг бүхлээр нь хаяхгүй — ирмэгийн хоёр талын аль урт
+            // талынх нь хэрчмүүдээр тавина (хэрэглэгч 2026-11-18-ны гар засварт тэр мөрөнд саваа тавьсан).
+            if (shortCover && !nudged)
+            {
+                List<double[]> lo = Intervals(p, alongX, c - 35, true), hi = Intervals(p, alongX, c + 35, true);
+                return lo.Sum(x => x[1] - x[0]) >= hi.Sum(x => x[1] - x[0]) ? lo : hi;
             }
             return res;
         }

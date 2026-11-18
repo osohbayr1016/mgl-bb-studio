@@ -55,15 +55,29 @@ namespace MglBb.Tests
         [Test]
         public static void ParallelBeamAxisSplitsTheSets()
         {
-            // y = 2000 дээр саваатай зэрэгцээ (X чигийн) ҮНДСЭН дамнуруу: X саваа хоёр олонлог болно.
+            // y = 2000 дээр саваатай зэрэгцээ (X чигийн) үндсэн дамнуруу: ижил урттай зэргэлдээ олонлогууд дамнуруу дамжин нэг олонлог
+            // (хэрэглэгчийн 2026-11-18-ны гар засвар: 80 саваатай нэг олонлог үндсэн дамнуруу дээгүүр).
             var sup = new List<BbSlabSupport> { Beam(-500, 2000, 6500, 2000, 300) };
             BbSlabRebar r = BbSlabMeshPlan.Plan(Poly(0, 0, 6000, 0, 6000, 4000, 0, 4000), sup, 800);
-            Assert.Eq(2, r.Sets.Count(s => !s.Top && s.AlongX));
+            Assert.Eq(1, r.Sets.Count(s => !s.Top && s.AlongX));
             Assert.Eq(1, r.Sets.Count(s => !s.Top && !s.AlongX));
             // Туслах дамнуруун дээгүүр олонлог тасрахгүй (хэрэглэгч 2026-11-18: «хэт олон арматур үүсч байна»).
             sup = new List<BbSlabSupport> { Beam(-500, 2000, 6500, 2000, 300, false) };
             r = BbSlabMeshPlan.Plan(Poly(0, 0, 6000, 0, 6000, 4000, 0, 4000), sup, 800);
             Assert.Eq(1, r.Sets.Count(s => !s.Top && s.AlongX));
+        }
+
+        [Test]
+        public static void TinySetJoinsItsNeighbour()
+        {
+            // 6 × 4 м, баруун дээд буланд 300 × 500 мм ховил: дээд 2 мөр 300 мм богино.  Тусдаа 2 саваатай олонлог болохгүй — хажуугийн
+            // (богино биш) олонлогт багтахгүй тул богино нь үлдэхгүй, харин урт олонлогийн саваа тэнд бетоноос гарах учир нэгдэхгүй;
+            // эсрэгээр, ховил ЗҮҮН тийш 300 мм илүү гарсан (саваа уртсах) бол хажуугийн богино саваагаар орлуулна.
+            BbSlabRebar r = BbSlabMeshPlan.Plan(Poly(0, 0, 6000, 0, 6000, 3500, 6300, 3500, 6300, 4000, 0, 4000), new List<BbSlabSupport>(), 800);
+            List<BbSlabBarSet> bx = r.Sets.Where(s => !s.Top && s.AlongX).ToList();
+            Assert.Eq(1, bx.Count);
+            Assert.Eq(20, bx[0].Count);
+            Assert.Near(5975, bx[0].A1, 1e-9);
         }
 
         [Test]
