@@ -17,7 +17,9 @@ namespace MglBb.RevitSide
         static double Ft(double mm) { return BbGeom.Ft(mm); }
         /// <summary>Нэг позицид орох саваануудын уртын зөрүү (мм) — рам-холбоост торын дугаарлалт.</summary>
         public const double PosTolMm = 500;
-        const double VaryTol = 130;   // хувьсах урттай олонлогийн сүүлийн савааны үзүүрийн хүлцэл (мм)
+        const double VaryTol = 130;
+        const double VaryShort = 450;   // хувьсах үзүүр төлөвлөснөөс ийм хүртэл богино байж болно (зоолт багасна)
+        const double VaryLong = 700;    // … ийм хүртэл урт байж болно — бетон дотроо байвал   // хувьсах урттай олонлогийн сүүлийн савааны үзүүрийн хүлцэл (мм)
         static double Mm(double ft) { return BbGeom.ToMm(ft); }
 
         public static string Name(Floor f)
@@ -344,6 +346,7 @@ namespace MglBb.RevitSide
                 return o;
             }
             var varying = new List<KeyValuePair<Rebar, BbSlabBarSet>>();
+            List<Solid> conc = null;   // хучилт + тулгууруудын биет (хувьсах олонлогийн үзүүр бетон дотор эсэхийг шалгахад)
             var failedVary = new List<KeyValuePair<Rebar, BbSlabBarSet>>();
             var keep = new BbRebarKeep(doc, new List<Element> { f }, DeleteSet(doc, f, replaceForeign));
             keep.Build(o, () =>
@@ -427,14 +430,58 @@ namespace MglBb.RevitSide
                         int last = r.NumberOfBarPositions - 1;
                         XYZ along = s.AlongX ? ax : ay;
                         bool fail = false, none = false;
-                        // Сүүлийн ба дундын саваагаар шалгана (нум ирмэг дээр дундын саваа шулуун хуулиас хамгийн их зөрнө).
-                        foreach (int k in new[] { last, last / 2 }.Distinct())
+                        // Сүүлийн ба дундын саваагаар шалгана (нум ирмэг дээр дундын саваа шулуун хуулиас хамгийн их зөрнө).  Үзүүр бетоноос гарсан
+                        // (төлөвлөснөөс урт) бол нэг удаа бэхэлгээний зайг дотогш татаж дахин шалгана — шаталсан жижиг олонлогоор солихын оронд.
+                        for (int pass = 0; pass < 2; pass++)
                         {
-                            var cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, k);
-                            if (cs.Count == 0) { none = true; break; }
-                            double lo = double.MaxValue, hi = double.MinValue;
-                            foreach (Curve c in cs) foreach (XYZ q in new[] { c.GetEndPoint(0), c.GetEndPoint(1) }) { double a = Mm(q.DotProduct(along)); lo = Math.Min(lo, a); hi = Math.Max(hi, a); }
-                            if (Math.Abs(lo - s.Start(k)) > VaryTol || Math.Abs(hi - s.End(k)) > VaryTol) { fail = true; DebugLog.Add("  FAIL " + (s.Top ? "T" : "B") + (s.AlongX ? "X" : "Y") + " c " + s.Across0.ToString("0") + " n " + s.Count + " k " + k + " lo " + lo.ToString("0") + " want " + s.Start(k).ToString("0") + " hi " + hi.ToString("0") + " want " + s.End(k).ToString("0")); }
+                            fail = false;
+                            double max0 = 0, max1 = 0, shortTol = pass == 0 ? VaryShort : VaryShort + 400;
+                            bool tooShort = false;
+                            foreach (int k in new[] { last, last / 2, 0 }.Distinct())
+                            {
+                                var cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, k);
+                                if (cs.Count == 0) { none = true; break; }
+                                double lo = double.MaxValue, hi = double.MinValue;
+                                XYZ pLo = null, pHi = null;
+                                foreach (Curve c in cs) foreach (XYZ q in new[] { c.GetEndPoint(0), c.GetEndPoint(1) })
+                                {
+                                    double a = Mm(q.DotProduct(along));
+                                    if (a < lo) { lo = a; pLo = q; }
+                                    if (a > hi) { hi = a; pHi = q; }
+                                }
+                                // Revit үзүүрийг бэхэлсэн нүүрнээс тогтмол зайд тооцдог: төлөвлөснөөс ялимгүй богино (зоолт багассан) эсвэл урт боловч
+                                // бетон дотроо байвал зөв гэж үзнэ — өмнө нь ±130 мм-ээс зөрсөн бүрийг шаталсан жижиг олонлогоор сольж байв.
+                                double long0 = s.Start(k) - lo, long1 = hi - s.End(k);
+                                Func<double, XYZ, XYZ, bool> endOk = (lg, tip, outDir) =>
+                                {
+                                    if (lg >= -shortTol && lg <= VaryTol) return true;
+                                    if (lg < -shortTol) { tooShort = true; return false; }
+                                    if (lg > VaryLong) return false;
+                                    if (conc == null)
+                                    {
+                                        conc = new List<Solid>();
+                                        foreach (Element ce in new Element[] { f }.Concat(supEls)) { try { conc.AddRange(Solids(ce.get_Geometry(new Options())).Where(x => x.Volume > 1e-6)); } catch { } }
+                                    }
+                                    Line probe = Line.CreateBound(tip - outDir * Ft(45), tip - outDir * Ft(5));
+                                    double got = 0;
+                                    foreach (Solid so in conc)
+                                    {
+                                        try { SolidCurveIntersection ri = so.IntersectWithCurve(probe, new SolidCurveIntersectionOptions()); for (int si = 0; si < ri.SegmentCount; si++) got += ri.GetCurveSegment(si).Length; } catch { }
+                                        if (got >= probe.Length * 0.8) return true;
+                                    }
+                                    return false;
+                                };
+                                bool ok0 = endOk(long0, pLo, along.Negate()), ok1 = endOk(long1, pHi, along);
+                                if (!ok0) max0 = Math.Max(max0, long0);
+                                if (!ok1) max1 = Math.Max(max1, long1);
+                                if (!ok0 || !ok1) { fail = true; DebugLog.Add("  FAIL" + pass + " " + (s.Top ? "T" : "B") + (s.AlongX ? "X" : "Y") + " c " + s.Across0.ToString("0") + " n " + s.Count + " k " + k + " lo " + lo.ToString("0") + " want " + s.Start(k).ToString("0") + " hi " + hi.ToString("0") + " want " + s.End(k).ToString("0")); }
+                            }
+                            if (none || !fail || pass == 1 || tooShort || Math.Max(max0, max1) > VaryLong) break;
+                            bool moved = false;
+                            if (max0 > 0 && s.Vary0) { double d = GetHandleDistance(r, RebarHandleType.StartOfBar); if (!double.IsNaN(d) && SetHandleDistance(r, RebarHandleType.StartOfBar, d - Ft(max0 + 20))) moved = true; }
+                            if (max1 > 0 && s.Vary1) { double d = GetHandleDistance(r, RebarHandleType.EndOfBar); if (!double.IsNaN(d) && SetHandleDistance(r, RebarHandleType.EndOfBar, d - Ft(max1 + 20))) moved = true; }
+                            if (!moved) break;
+                            doc.Regenerate();
                         }
                         if (none) { bad++; continue; }
                         if (fail) failedVary.Add(kv);

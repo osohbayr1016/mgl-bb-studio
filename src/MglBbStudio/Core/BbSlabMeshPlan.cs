@@ -274,7 +274,7 @@ namespace MglBb.Core
                     g0 = g1 + 1;
                 }
             }
-            Tidy(p, sup, par, res, setsFrom, alongX, step);
+            Tidy(p, sup, par, res, setsFrom, alongX, step, p.StockMm - 2 * leg);
         }
 
         /// <summary>Жижиг олонлогт тооцох савааны тоо (хэрэглэгч 2026-11-18: «3 доош арматуртай бол хажуу талын арматурын тоо нэмээд үүсгэ»).</summary>
@@ -291,7 +291,7 @@ namespace MglBb.Core
         ///   савааны дутах урт <see cref="MaxShort"/>-оос бага бол.</item>
         /// </list>
         /// </summary>
-        static void Tidy(BbSlabInput p, IList<BbSlabSupport> sup, List<double[]> par, BbSlabRebar res, int from, bool alongX, double step)
+        static void Tidy(BbSlabInput p, IList<BbSlabSupport> sup, List<double[]> par, BbSlabRebar res, int from, bool alongX, double step, double stock)
         {
             Func<List<BbSlabBarSet>> L = () => res.Sets.Skip(from).ToList();
             Func<BbSlabBarSet, bool> plain = x => x.E0 == null && x.E1 == null;
@@ -332,7 +332,8 @@ namespace MglBb.Core
                     if (!plain(a)) continue;
                     BbSlabBarSet b = all.FirstOrDefault(x => x != a && plain(x) && Math.Abs(x.Across0 - (a.Hi + step)) < 1 && Math.Abs(a.D0 - x.D0) < 0.5 && Math.Abs(a.D1 - x.D1) < 0.5
                         && Math.Abs(at(a, a.Count)[0] - x.A0) <= (Math.Abs(a.D0) > 0.5 ? 40 : 1) && Math.Abs(at(a, a.Count)[1] - x.A1) <= (Math.Abs(a.D1) > 0.5 ? 40 : 1)
-                        && a.Leg0 == x.Leg0 && a.Leg1 == x.Leg1 && Math.Abs(a.Z - x.Z) < 0.5);
+                        && a.Leg0 == x.Leg0 && a.Leg1 == x.Leg1 && Math.Abs(a.Z - x.Z) < 0.5
+                        && at(a, a.Count + x.Count - 1)[1] - at(a, a.Count + x.Count - 1)[0] <= stock + 1);
                     if (b == null) continue;
                     a.Count += b.Count; a.Hi = b.Hi;
                     res.Sets.Remove(b);
@@ -364,7 +365,7 @@ namespace MglBb.Core
                                 int k = after ? n.Count + i : i - t.Count;
                                 double[] e = at(n, k);
                                 double c = t.Across0 + i * step;
-                                if (!fits(c, e[0], e[1])) ok = false;
+                                if (!fits(c, e[0], e[1]) || e[1] - e[0] > stock + 1) ok = false;
                                 // Хувьсах үзүүр: энэ мөрөнд ирмэг хуулиа үргэлжлүүлж байх ёстой (Revit нүүрээр нь тооцно) — жижиг олонлогийн өөрийн үзүүртэй тулгана.
                                 if (Math.Abs(n.D0) > 0.5 && !sib.Any(q => Math.Abs(at(q, i)[0] - e[0]) <= VaryFit)) ok = false;
                                 if (Math.Abs(n.D1) > 0.5 && !sib.Any(q => Math.Abs(at(q, i)[1] - e[1]) <= VaryFit)) ok = false;
@@ -525,8 +526,12 @@ namespace MglBb.Core
                 {
                     // Савааны уртад тулгуур алга — дараагийн тулгуур (эсвэл үзүүр) хүртэлх зайг тэнцүү хэсгүүдэд.
                     double next = centres.Where(c => c - lap / 2 > start + MinPiece).Select(c => c + lap / 2).DefaultIfEmpty(hi).First();
-                    int k = (int)Math.Ceiling((next - start - lap) / (stock - lap));
-                    double cut = Math.Round(start + (next - start + (k - 1) * lap) / k);
+                    // Тулгуургүй хэсэг: зүсэлт эхлэлээс бүтэн савааны уртаар (төгсгөлөөс хамаарахгүй) — ташуу ирмэг рүү саваа уртсах бүрд зөрүүлэг
+                    // шилжиж, мөр бүр тусдаа олонлог болдог байв (хэрэглэгч 2026-11-18: «консолийн хучилтын X тэнхлэг дагуух арматур цэгцгүй»).
+                    // Сүүлийн хэсэг хэт богино үлдэх бол л зүсэлтийг наашлуулна.
+                    double cut = Math.Round(start + stock);
+                    if (next - (cut - lap) < MinPiece) cut = Math.Round(next - MinPiece + lap);
+                    if (cut - start < MinPiece) cut = Math.Round(start + (next - start + lap) / 2);
                     res.Add(new Piece { Lo = start, Hi = cut });
                     start = cut - lap;
                     continue;
