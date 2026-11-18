@@ -410,7 +410,10 @@ namespace MglBb.RevitSide
                         doc.Regenerate();
                         DebugLog.Add("SET " + (s.Top ? "T" : "B") + (s.AlongX ? "X" : "Y") + " c " + s.Across0.ToString("0") + " n " + s.Count + " d " + (s.E0 != null ? "arc" : s.D0.ToString("0")) + "/" + (s.E1 != null ? "arc" : s.D1.ToString("0")));
                         int km = Math.Max(1, (s.Count - 1) / 2);
-                        ConstrainToSideFaces(doc, r, f, s.Vary0, s.Vary1, supEls, s.D0, s.D1, s.Step, s.AlongX ? ay : ax, s.E0 != null, s.E1 != null, km, s.Start(km), s.End(km));
+                        // Тогтмол (зөрүүлгийн) үзүүрийг ч саваатай перпендикуляр нүүрэнд бэхэлнэ: «хувьсах» горимд Revit тэр үзүүрийг өөрөө ташуу нүүрэнд
+                        // бэхэлж, тогтмол байх ёстой үзүүр саваа бүрд шилждэг байв (GATEWAY C −0.70: 3 олонлог → 28 шаталсан жижиг олонлог).  Хөлтэй
+                        // (дээд үеийн) тогтмол үзүүр хөлөөрөө бэхлэгддэг тул хамаарахгүй.
+                        ConstrainToSideFaces(doc, r, f, s.Vary0 || s.Leg0 <= 0, s.Vary1 || s.Leg1 <= 0, supEls, s.D0, s.D1, s.Step, s.AlongX ? ay : ax, s.E0 != null, s.E1 != null, km, s.Start(km), s.End(km));
                     }
                     catch { bad++; continue; }
                 }
@@ -507,7 +510,11 @@ namespace MglBb.RevitSide
                 if (!((ht == RebarHandleType.StartOfBar && start) || (ht == RebarHandleType.EndOfBar && end))) continue;
                 XYZ tip = ht == RebarHandleType.StartOfBar ? p0 : p1;
                 RebarConstraint best = null;
-                double bestD = Ft(1500), bestSigned = 0;
+                bool isArc = ht == RebarHandleType.StartOfBar ? arc0 : arc1;
+                double dThis = ht == RebarHandleType.StartOfBar ? d0 : d1;
+                // Тогтмол үзүүр (шилжилтгүй, нум биш): саваатай перпендикуляр нүүр хол байж болно (хучилтын эсрэг талын зах).
+                bool fixedEnd = !isArc && !double.IsNaN(dThis) && Math.Abs(dThis) < 0.5 && across != null;
+                double bestD = fixedEnd ? Ft(300000) : Ft(1500), bestSigned = 0;
                 bool bestCover = false;
                 // Хучилт дамнуруутай нэгдсэн (join) үед хучилтын биет дамнурууны дотор нүүрээр тасардаг — жинхэнэ гадна ирмэг дамнуруу / ханын нүүр.
                 var hosts = new List<ElementId> { f.Id };
@@ -555,6 +562,7 @@ namespace MglBb.RevitSide
                         }
                         double dist = Math.Abs((tip - pf.Origin).DotProduct(pf.FaceNormal));
                         bool cover = false; try { cover = c.IsToCover(); } catch { }
+                        if (fixedEnd && cover) continue;
                         if (dist < bestD - Ft(2) || (Math.Abs(dist - bestD) <= Ft(2) && cover && !bestCover)) { best = c; bestD = dist; bestCover = cover; bestSigned = (tip - pf.Origin).DotProduct(pf.FaceNormal); }
                     }
                     catch (Exception ex) { DebugLog.Add(ht + ": cand " + ex.Message.Split((char)10)[0]); }

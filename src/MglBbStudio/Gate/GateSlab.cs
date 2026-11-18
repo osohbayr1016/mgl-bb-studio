@@ -47,7 +47,7 @@ namespace MglBb.Gate
                         if (old.Count > 0) { doc.Delete(old); doc.Regenerate(); sb.AppendLine("   хуучин арматур " + old.Count + " устгав"); }
                     }
                     BbBeamRebarGen.Outcome o = BbSlabRebarGen.GenerateMesh(doc, f, (int)N("d", 12), N("s", 200), (int)N("d", 12), N("s", 200), kv.ContainsKey("replace"), grp, N("lap", 800), dump);
-                    TransactionStatus st = dry ? t.RollBack() : t.Commit();
+                    TransactionStatus st = dry || kv.ContainsKey("rollback") ? t.RollBack() : t.Commit();   // rollback=1: бүтэн үүсгээд буцаана (dbg унших)
                     sb.AppendLine(BbSlabRebarGen.Name(f) + " #" + f.Id.Value + " «" + grp + "»: " + st + " created " + o.Created + " kept " + o.Kept + " deleted " + o.Deleted + " failed " + o.Failed + " · " + sw.ElapsedMilliseconds + " ms");
                     foreach (string n in o.Notes.Distinct().Take(20)) sb.AppendLine("   note " + n);
                     if (dump != null) foreach (string l in dump.Take(kv.ContainsKey("sets") ? 2000 : 8)) sb.AppendLine(l);
@@ -198,6 +198,25 @@ namespace MglBb.Gate
             var sb = new StringBuilder();
             string part = kv.TryGetValue("part", out string pp) ? pp : null;
             int dump = kv.TryGetValue("dump", out string dd) ? int.Parse(dd) : 0;
+            if (kv.TryGetValue("floor", out string fl0) && doc.GetElement(new ElementId(long.Parse(fl0))) is Floor ff)
+            {
+                // slabref:floor=<id>[;minid=<n>] — хавтангийн арматур бүр: эхний / сүүлийн савааны үзүүр, тоо, алхам, өөрийн эсэх (хэрэглэгчийн гар засварыг унших).
+                long minId = kv.TryGetValue("minid", out string mi) ? long.Parse(mi) : 0;
+                foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, ff).Where(x => x.Id.Value >= minId).OrderBy(x => x.Id.Value))
+                {
+                    string sp = "-", vr = "?";
+                    try { sp = F(r.MaxSpacing); } catch { }
+#if REVIT2027 || REVIT2026
+                    try { vr = (r.GetShapeDrivenAccessor()?.UseRebarConstraintsToProduceVaryingBars ?? false).ToString(); } catch { }
+#endif
+                    var c0 = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                    var c1 = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, r.NumberOfBarPositions - 1);
+                    Func<IList<Curve>, string> E = cc => cc.Count == 0 ? "?" : "(" + F(cc[0].GetEndPoint(0).X) + "," + F(cc[0].GetEndPoint(0).Y) + ")-(" + F(cc[cc.Count - 1].GetEndPoint(1).X) + "," + F(cc[cc.Count - 1].GetEndPoint(1).Y) + ")";
+                    sb.AppendLine(r.Id.Value + " own " + BbBeamRebarGen.IsOwn(r) + " «" + (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") + "» shape " + (doc.GetElement(r.GetShapeId())?.Name ?? "?") + " n " + r.Quantity + " s " + sp + " rule " + r.LayoutRule + " vary " + vr
+                        + " pos «" + (r.LookupParameter(MglBb.Core.BbRebarPos.Param)?.AsValueString() ?? r.LookupParameter(MglBb.Core.BbRebarPos.Param)?.AsString() ?? "") + "» first " + E(c0) + " last " + E(c1) + " segs " + c0.Count);
+                }
+                return sb.ToString();
+            }
             var all = new List<Rebar>();
             foreach (Floor f in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>())
             {

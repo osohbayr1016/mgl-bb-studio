@@ -19,6 +19,8 @@ namespace MglBb.Gate
         /// харагдах арматур бүрийн Partition, Бүлэглэл, диаметр, алхам, тоо, хэлбэр, харуулах горим (Select бол аль саваа), эзэн хучилт;
         /// харагдацын эзэмшдэг бүх тэмдэглэгээ (төрөл, байрлал) — төгсгөлийн тэмдэг аль арматурын аль үзүүрт байгааг олохын тулд.
         /// </summary>
+        static string SafeSpacing(Rebar r) { try { return F(r.MaxSpacing * 304.8); } catch { return "-"; } }
+
         public static string SlabStudy(Document doc, Dictionary<string, string> kv)
         {
             var sb = new StringBuilder();
@@ -88,7 +90,7 @@ namespace MglBb.Gate
                     }
                     catch { }
                     double dia = ((doc.GetElement(r.GetTypeId()) as RebarBarType)?.BarModelDiameter ?? 0) * 304.8;
-                    sb.AppendLine("  BAR " + r.Id.Value + " Ø" + F(dia) + " shape «" + (doc.GetElement(r.GetShapeId())?.Name ?? "?") + "» qty " + r.Quantity + " pos " + n + " a " + F(r.MaxSpacing * 304.8) + " L " + F(r.TotalLength / Math.Max(1, r.Quantity) * 304.8)
+                    sb.AppendLine("  BAR " + r.Id.Value + " Ø" + F(dia) + " shape «" + (doc.GetElement(r.GetShapeId())?.Name ?? "?") + "» qty " + r.Quantity + " pos " + n + " a " + SafeSpacing(r) + " lay " + r.LayoutRule + " own " + BbBeamRebarGen.IsOwn(r) + " L " + F(r.TotalLength / Math.Max(1, r.Quantity) * 304.8)
                         + " num «" + (r.get_Parameter(BuiltInParameter.REBAR_NUMBER)?.AsString() ?? "") + "» " + pm + shown + " grp «" + (r.LookupParameter(BbRebarBuilder.GroupParam)?.AsString() ?? "") + "» part «" + (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") + "»"
                         + " group " + (r.GroupId == ElementId.InvalidElementId ? "-" : (doc.GetElement(r.GroupId) as Group)?.Name) + geo);
                 }
