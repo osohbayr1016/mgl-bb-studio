@@ -279,6 +279,7 @@ namespace MglBb.RevitSide
             if (cb > 0) p.CoverBottom = cb;
             if (co > 0) p.CoverSide = Math.Max(co, 20);
             p.LapD = BbRebarRules.Current.SlabLapD; p.StockMm = BbRebarRules.Current.SlabStockMm;
+            p.NoSingleOnBeam = BbRebarRules.Current.SlabNoSingleOnBeam;
 
             // Тулгуур: хучилтын өндөрт таарах дамнуруу / хана — тэнхлэгийн хэрчим + өргөн.
             var sup = new List<BbSlabSupport>();

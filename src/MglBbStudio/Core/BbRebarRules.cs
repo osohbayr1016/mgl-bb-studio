@@ -36,6 +36,12 @@
         public double ColCrankSlope = 6;
         /// <summary>Хучилтын торон арматур (2026-11-15): давхцал d-ээр, дээд үеийн тулгуур дахь хөл d-ээр, савааны дээд урт мм.</summary>
         public double SlabLapD = 50, SlabTopLegD = 20, SlabStockMm = 11700;
+        /// <summary>
+        /// Хучилтын ганц (single) саваа уртынхаа талаас илүүгээр саваатай зэрэгцээ үндсэн (тэнхлэг дээрх, ташуу ч) дамнурууны өргөн дотор
+        /// хэвтэх бол тавихгүй (хэрэглэгч 2026-11-18: «Тэнхлэг дээрхи дамнурууны дан буюу single арматуруудыг устга», «дахиж ингэж
+        /// үүсгэхгүй, алтан дүрэмд оруул»).
+        /// </summary>
+        public bool SlabNoSingleOnBeam = true;
 
         public static BbRebarRules Current = new BbRebarRules();
     }

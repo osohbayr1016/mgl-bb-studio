@@ -9,6 +9,8 @@ namespace MglBb.Core
     {
         /// <summary>Хүрээний гогцоонууд (гадна + нүх), орой бүр {x, y} эсвэл {x, y, 1} — 1 = энэ оройгоос эхлэх ирмэг нумын хэсэг.</summary>
         public List<List<double[]>> Loops = new List<List<double[]>>();
+        /// <summary>Алтан дүрэм «rebarRule.SlabNoSingleOnBeam»: тэнхлэгийн дамнуруун дээр хэвтэх ганц саваа тавихгүй.</summary>
+        public bool NoSingleOnBeam = true;
         public double Thickness = 160;
         public double CoverTop = 15, CoverBottom = 15, CoverSide = 25;
         public int BottomD = 12, TopD = 12;
