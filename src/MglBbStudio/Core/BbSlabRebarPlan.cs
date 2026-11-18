@@ -60,6 +60,11 @@ namespace MglBb.Core
         public string Role = "main";
         /// <summary>Тархалтын зурвас (хөндлөн координат) — зэргэлдээ ижил олонлогийг нэгтгэхэд.</summary>
         public double Lo, Hi;
+        /// <summary>
+        /// Урт нь хувьсах олонлог (ташуу ирмэг): дараагийн саваа бүрд эхлэл / төгсгөл хэдээр шилжих (мм; 0 = тогтмол).  A0 / A1 = эхний савааных.
+        /// </summary>
+        public double D0, D1;
+        public bool Varying { get { return Math.Abs(D0) > 0.5 || Math.Abs(D1) > 0.5; } }
     }
 
     public sealed class BbSlabRebar

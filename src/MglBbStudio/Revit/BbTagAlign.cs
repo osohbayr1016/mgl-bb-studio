@@ -37,6 +37,10 @@ namespace MglBb.RevitSide
             public int Master = -1;
             /// <summary>Загвар тодорхой (бусад нь хоорондоо ижил) эсэх.</summary>
             public bool Clear;
+            /// <summary>Ширхэг харагдацад ЦЭГ болж харагдана (багана, дамнурууны огтлол): төгсгөл хөдлөхгүй, хугарлууд нэг «тавиур» шугамд.</summary>
+            public bool Shelf;
+            /// <summary>Төгсгөлүүд ширхгийн ДАГУУ цуварсан (нэг шулуунд залгасан ширхгүүд) — төгсгөлийг гулсуулахгүй, зөвхөн хугарал.</summary>
+            public bool NoSlide;
             public string Why;
         }
 
@@ -95,6 +99,12 @@ namespace MglBb.RevitSide
             }
             inf.Leaders = inf.Leaders.OrderBy(x => x.Along).ToList();
             foreach (Leader l in inf.Leaders) l.BarDir = BarDirection(doc, inf, l);
+            inf.Shelf = inf.Leaders.Count(x => x.BarDir == null) * 2 > inf.Leaders.Count;
+            if (!inf.Shelf)
+            {
+                XYZ sp = inf.Leaders[inf.Leaders.Count - 1].End - inf.Leaders[0].End;
+                inf.NoSlide = sp.GetLength() > 1e-9 && Math.Abs(sp.Normalize().DotProduct(CommonBarDir(inf))) > 0.7;
+            }
             Detect(inf);
             return inf;
         }
@@ -104,12 +114,30 @@ namespace MglBb.RevitSide
         {
             double sc = Math.Max(1, inf.View.Scale);
             XYZ h = Flat(inf, inf.Head);
-            XYZ a = CommonBarDir(inf);
             var du = new List<double>(); var dv = new List<double>(); var lv = new List<double>();
-            foreach (Leader l in inf.Leaders)
+            if (inf.Shelf)
             {
-                XYZ d = l.Elbow == null ? XYZ.Zero : l.Elbow - l.End;
-                du.Add(d.DotProduct(inf.R)); dv.Add(d.DotProduct(inf.U)); lv.Add((l.End - h).DotProduct(a));
+                // Цэг ширхэг: хугарлын тавиурын түвшин ба зураасын налуу (тавиурын дагуух зөрүү / тавиур хүртэлх зай)-гаар ялгана.
+                ShelfAxes(inf, null, out XYZ s, out XYZ c);
+                var cs = inf.Leaders.Select(l => ((l.Elbow ?? l.End) - h).DotProduct(c)).ToList();
+                double mc = Median(cs);
+                double typ = Median(inf.Leaders.Select(l => Math.Abs((l.End - h).DotProduct(c) - mc)).ToList());
+                for (int i = 0; i < inf.Leaders.Count; i++)
+                {
+                    Leader l = inf.Leaders[i];
+                    double d = Math.Abs((l.End - h).DotProduct(c) - cs[i]);
+                    double k = l.Elbow == null || d < 1e-6 ? 0 : (l.Elbow - l.End).DotProduct(s) / d;
+                    du.Add(k * typ); dv.Add(cs[i]); lv.Add(0);
+                }
+            }
+            else
+            {
+                XYZ a = CommonBarDir(inf);
+                foreach (Leader l in inf.Leaders)
+                {
+                    XYZ d = l.Elbow == null ? XYZ.Zero : l.Elbow - l.End;
+                    du.Add(d.DotProduct(inf.R)); dv.Add(d.DotProduct(inf.U)); lv.Add(inf.NoSlide ? 0 : (l.End - h).DotProduct(a));
+                }
             }
             double mu = Median(du), mv = Median(dv), ml = Median(lv);
             for (int i = 0; i < inf.Leaders.Count; i++)
@@ -128,6 +156,21 @@ namespace MglBb.RevitSide
             if (inf == null || inf.Leaders.Count < 2 || master < 0 || master >= inf.Leaders.Count) return 0;
             IndependentTag tag = inf.Tag;
             Leader m = inf.Leaders[master];
+            // Загвар хугаралгүй (шулуун leader) бол хугаралтай хамгийн ойрын leader-ийг загвар болгоно.
+            if (m.Elbow == null) m = inf.Leaders.FirstOrDefault(x => x.Elbow != null) ?? m;
+            // Нэгтгэсэн хугарал (Merge Elbows) асаалттай бол leader бүр өөрийн хугаралтай болж чадахгүй — салгана.
+            // Салгахад загварын хугарал алга болдог (хэмжсэн) — буцааж тавина.
+            try
+            {
+                if (tag.MergeElbows)
+                {
+                    tag.MergeElbows = false;
+                    doc.Regenerate();
+                    if (m.Elbow != null) tag.SetLeaderElbow(m.Ref, m.Elbow);
+                }
+            }
+            catch { }
+            if (inf.Shelf) return ApplyShelf(doc, inf, m);
             XYZ am = m.BarDir ?? CommonBarDir(inf);
             XYZ delta = m.Elbow == null ? null : m.Elbow - m.End;
             int n = 0;
@@ -137,7 +180,7 @@ namespace MglBb.RevitSide
                 try
                 {
                     XYZ end = l.End;
-                    if (!inf.Attached)
+                    if (!inf.Attached && !inf.NoSlide)
                     {
                         // Төгсгөл өөрийн ширхгийн дагуу загварын төгсгөлийн түвшинд.
                         XYZ ai = l.BarDir ?? am;
@@ -157,12 +200,62 @@ namespace MglBb.RevitSide
             return n;
         }
 
+        /// <summary>
+        /// Цэг ширхгийн горим: төгсгөл ширхэг дээрээ үлдэнэ; хугарал бүр загварын хугарлын ТҮВШИНД (нэг тавиур шугам), зураас нь загварынхтай
+        /// ПАРАЛЛЕЛЬ (тавиурын нөгөө талд байгаа ширхэгт толин тусгалаар) — тавиураас хол ширхэгт хугарал нь тэр хэрээр холдоно.
+        /// </summary>
+        private static int ApplyShelf(Document doc, Info inf, Leader m)
+        {
+            if (m.Elbow == null) return 0;
+            XYZ h = Flat(inf, inf.Head);
+            ShelfAxes(inf, m, out XYZ s, out XYZ c);
+            double cm = (m.Elbow - h).DotProduct(c);
+            double dm = Math.Abs((m.End - h).DotProduct(c) - cm);
+            double um = (m.Elbow - m.End).DotProduct(s);
+            int n = 0;
+            foreach (Leader l in inf.Leaders)
+            {
+                if (ReferenceEquals(l, m)) continue;
+                try
+                {
+                    double ce = (l.End - h).DotProduct(c);
+                    double u = dm > 1e-6 ? um * Math.Abs(ce - cm) / dm : um;
+                    inf.Tag.SetLeaderElbow(l.Ref, l.End + s * u + c * (cm - ce));
+                    n++;
+                }
+                catch { }
+            }
+            if (n > 0) doc.Regenerate();
+            return n;
+        }
+
+        /// <summary>Тавиурын чиглэл s (харагдацын баруун эсвэл дээш — толгойноос хугарал руу аль нь давамгай) ба түүнд перпендикуляр c.</summary>
+        private static void ShelfAxes(Info inf, Leader m, out XYZ s, out XYZ c)
+        {
+            XYZ h = Flat(inf, inf.Head);
+            XYZ d = null;
+            if (m != null && m.Elbow != null) d = m.Elbow - h;
+            else
+            {
+                // Толгойноос хамгийн хол хугарал — чиглэлийг хамгийн найдвартай заана.
+                double best = -1;
+                foreach (Leader l in inf.Leaders)
+                {
+                    XYZ q = (l.Elbow ?? l.End) - h;
+                    if (q.GetLength() > best) { best = q.GetLength(); d = q; }
+                }
+            }
+            bool horiz = d == null || Math.Abs(d.DotProduct(inf.R)) >= Math.Abs(d.DotProduct(inf.U));
+            s = horiz ? inf.R : inf.U;
+            c = horiz ? inf.U : inf.R;
+        }
+
         public static string Dump(Info inf)
         {
             var sb = new StringBuilder();
             IndependentTag t = inf.Tag;
             sb.AppendLine("tag " + t.Id + " «" + t.Name + "» view «" + (inf.View?.Name ?? "?") + "» 1:" + (inf.View?.Scale ?? 0) + " end " + (inf.Attached ? "Attached" : "Free")
-                + " merge " + Prop(t, "MergeElbows") + " refs " + (t.GetTaggedReferences()?.Count ?? 0) + (inf.Why != null ? " — " + inf.Why : ""));
+                + " mode " + (inf.Shelf ? "shelf" : inf.NoSlide ? "bar-noslide" : "bar") + " merge " + Prop(t, "MergeElbows") + " refs " + (t.GetTaggedReferences()?.Count ?? 0) + (inf.Why != null ? " — " + inf.Why : ""));
             if (inf.View == null || inf.Leaders.Count == 0) return sb.ToString();
             double sc = Math.Max(1, inf.View.Scale);
             XYZ h = Flat(inf, inf.Head);
@@ -212,22 +305,35 @@ namespace MglBb.RevitSide
                 if (!(doc.GetElement(l.Ref) is Rebar r)) return null;
                 int count = r.NumberOfBarPositions;
                 double best = double.MaxValue; XYZ dir = null;
+                double minLen = 3 * FtPerMm * Math.Max(1, inf.View.Scale);
                 for (int i = 0; i < count && i < 2000; i++)
                 {
                     try { if (!r.DoesBarExistAtPosition(i)) continue; } catch { }
                     IList<Curve> cs;
                     try { cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeAllMultiplanarCurves, i); } catch { continue; }
                     if (cs == null) continue;
+                    // Энэ байрлалын ширхэг: төгсгөлд хамгийн ойр хэсэг (цэг болж харагдах хэсгийг оролцуулна) ба 3D-д хамгийн урт шулуун хэсэг.
+                    double posBest = double.MaxValue, longest = 0; XYZ posDir = null; bool mainEndOn = false;
                     foreach (Curve c in cs)
                     {
                         if (!(c is Line)) continue;
-                        XYZ a = Flat(inf, c.GetEndPoint(0)), b = Flat(inf, c.GetEndPoint(1));
+                        XYZ p0 = c.GetEndPoint(0), p1 = c.GetEndPoint(1);
+                        double len3 = (p1 - p0).GetLength();
+                        if (len3 < 1e-9) continue;
+                        if (len3 > longest) { longest = len3; mainEndOn = Math.Abs((p1 - p0).DotProduct(inf.N)) / len3 > 0.8; }
+                        XYZ a = Flat(inf, p0), b = Flat(inf, p1);
                         XYZ ab = b - a;
                         double len = ab.GetLength();
-                        if (len < 1e-6) continue;   // харагдацад цэг болж харагдах ширхэг
-                        double k = Math.Max(0, Math.Min(1, (l.End - a).DotProduct(ab) / (len * len)));
+                        double k = len < 1e-9 ? 0 : Math.Max(0, Math.Min(1, (l.End - a).DotProduct(ab) / (len * len)));
                         double d = (l.End - (a + ab * k)).GetLength();
-                        if (d < best) { best = d; dir = ab / len; }
+                        if (d < posBest) { posBest = d; posDir = len < minLen ? null : ab / len; }
+                    }
+                    if (posBest < best)
+                    {
+                        best = posBest;
+                        // Гол (хамгийн урт) хэсэг нь харагдацад перпендикуляр бол ширхэг ЦЭГ — суурийн хөл, дэгээ, залгаасын хазайлтын тусгалыг чиглэл гэж бүү ав
+                        // (GATEWAY C баганын гаргалгаа: хөл нь огтлолд 75 мм+ шугам болж «bar» горим буруу сонгогдсон).
+                        dir = mainEndOn ? null : posDir;
                     }
                 }
                 // Төгсгөл ширхэг дээрээ байх ёстой (цаасны 3 мм дотор) — үгүй бол чиглэлд найдахгүй.

@@ -2171,6 +2171,12 @@ namespace MglBb.Gate
                         sb.AppendLine("seeded " + path + " " + err + " view " + (v?.Id.Value ?? -1));
                         break;
                     }
+                case "slabmesh":
+                    sb.Append(GateSlab.Mesh(doc, kv));
+                    break;
+                case "varytest":
+                    sb.Append(GateSlab.VaryTest(doc, kv));
+                    break;
                 case "slabrebar":
                     sb.Append(GateSlab.Rebar(doc, kv));
                     break;
@@ -2206,8 +2212,41 @@ namespace MglBb.Gate
                         // Сонгосон (эсвэл id=) олон leader-тэй шошго: засаж тавьсан leader-ээр бусдыг тэгшлэнэ.  dump=1 — зөвхөн унших; master=auto|first|last|N.
                         var ids = new List<ElementId>();
                         if (kv.TryGetValue("id", out string tid)) ids.AddRange(tid.Split(',').Select(x => new ElementId(long.Parse(x.Trim()))));
+                        else if (kv.ContainsKey("view"))
+                        {
+                            // Идэвхтэй харагдацын олон leader-тэй бүх шошго.
+                            sb.AppendLine("view «" + doc.ActiveView.Name + "» id " + doc.ActiveView.Id);
+                            foreach (IndependentTag tg in new FilteredElementCollector(doc, doc.ActiveView.Id).OfClass(typeof(IndependentTag)).Cast<IndependentTag>())
+                                try { if (tg.HasLeader && tg.GetTaggedReferences().Count > 1) ids.Add(tg.Id); } catch { }
+                        }
                         else ids.AddRange(app.ActiveUIDocument.Selection.GetElementIds());
-                        bool dump = kv.ContainsKey("dump");
+                        bool dump = kv.ContainsKey("dump"), dry = kv.ContainsKey("dry");
+                        if (kv.TryGetValue("scan", out string scn))
+                        {
+                            // Загварын олон leader-тэй арматурын шошгыг горимоор нь жагсаана (зөвхөн унших).
+                            int left = int.Parse(scn);
+                            string want = kv.TryGetValue("mode", out string wm) ? wm : null;
+                            ids.Clear();
+                            using (var t0 = new Transaction(doc, "Tag align scan"))
+                            {
+                                t0.Start();
+                                foreach (IndependentTag tg in new FilteredElementCollector(doc).OfClass(typeof(IndependentTag)).Cast<IndependentTag>())
+                                {
+                                    if (left <= 0) break;
+                                    try
+                                    {
+                                        if (!tg.HasLeader || tg.GetTaggedReferences().Count < 3) continue;
+                                        BbTagAlign.Info i0 = BbTagAlign.Read(doc, tg);
+                                        if (i0.Leaders.Count < 3 || (want != null && (i0.Shelf ? "shelf" : "bar") != want)) continue;
+                                        sb.Append(BbTagAlign.Dump(i0));
+                                        left--;
+                                    }
+                                    catch { }
+                                }
+                                t0.RollBack();
+                            }
+                            break;
+                        }
                         string ms = kv.TryGetValue("master", out string mm) ? mm : "auto";
                         sb.AppendLine("selected " + ids.Count);
                         using (var t = new Transaction(doc, "Tag align"))
@@ -2220,14 +2259,14 @@ namespace MglBb.Gate
                                 BbTagAlign.Info inf = BbTagAlign.Read(doc, tag);
                                 sb.Append(BbTagAlign.Dump(inf));
                                 if (dump || inf.Leaders.Count < 2) continue;
-                                int m = ms == "first" ? 0 : ms == "last" ? inf.Leaders.Count - 1 : ms == "auto" ? (inf.Clear ? inf.Master : -1) : int.Parse(ms) - 1;
+                                int m = ms == "first" ? 0 : ms == "last" ? inf.Leaders.Count - 1 : ms == "auto" ? (inf.Master < 0 ? -1 : inf.Clear ? inf.Master : 0) : int.Parse(ms) - 1;
                                 if (m < 0) { sb.AppendLine("  skipped (master тодорхойгүй)"); continue; }
                                 int n = BbTagAlign.Apply(doc, inf, m);
                                 changed += n;
                                 sb.AppendLine("  applied master " + (m + 1) + " → " + n + " leader");
                                 sb.Append(BbTagAlign.Dump(BbTagAlign.Read(doc, tag)));
                             }
-                            if (dump || changed == 0) t.RollBack(); else t.Commit();
+                            if (dump || dry || changed == 0) t.RollBack(); else t.Commit();
                         }
                         break;
                     }
@@ -2390,6 +2429,12 @@ namespace MglBb.Gate
                     break;
                 case "slabprobe":
                     sb.Append(GateSlab.Probe(doc, kv));
+                    break;
+                case "slabstudy":
+                    sb.Append(GatePlates.SlabStudy(doc, kv));
+                    break;
+                case "sheetlist":
+                    sb.Append(GatePlates.SheetList(doc, kv));
                     break;
                 case "plates":
                     sb.Append(GatePlates.Probe(doc, kv));

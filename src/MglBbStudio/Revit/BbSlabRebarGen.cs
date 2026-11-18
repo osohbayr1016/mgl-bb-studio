@@ -15,6 +15,7 @@ namespace MglBb.RevitSide
     internal static class BbSlabRebarGen
     {
         static double Ft(double mm) { return BbGeom.Ft(mm); }
+        const double VaryTol = 130;   // хувьсах урттай олонлогийн сүүлийн савааны үзүүрийн хүлцэл (мм)
         static double Mm(double ft) { return BbGeom.ToMm(ft); }
 
         public static string Name(Floor f)
@@ -106,6 +107,282 @@ namespace MglBb.RevitSide
                 return best;
             };
             return p;
+        }
+
+        /// <summary>
+        /// Рам-холбоост системийн тасралтгүй тор, GATEWAY A блокийн хэв маягаар (<see cref="BbSlabMeshPlan"/>): саваа дэлхийн X / Y чигт, ташуу
+        /// дамнуруу / ирмэгийг тэнхлэгийн хэрчмээр нь тооцно.  <paramref name="group"/> = «Бүлэглэл» (нэг давхрын бүх хавтан, хоёр үед ижил).
+        /// </summary>
+        public static BbBeamRebarGen.Outcome GenerateMesh(Document doc, Floor f, int bottomD, double bottomStep, int topD, double topStep, bool replaceForeign, string group, double lapMm, List<string> dump = null)
+        {
+            var o = new BbBeamRebarGen.Outcome();
+            BoundingBoxXYZ bb = f.get_BoundingBox(null);
+            Sketch sk = doc.GetElement(f.SketchId) as Sketch;
+            double t = f.get_Parameter(BuiltInParameter.FLOOR_ATTR_THICKNESS_PARAM)?.AsDouble() ?? 0;
+            string why = bb == null || sk == null ? "хүрээ (sketch) уншигдсангүй" : t <= 0 ? "зузаан тодорхойгүй" : bb.Max.Z - bb.Min.Z > t + Ft(5) ? "налуу / шаталсан хучилт — автоматаар арматурлахгүй" : null;
+            if (why != null) { o.Failed++; o.Notes.Add("Хучилт «" + Name(f) + "»: " + why + "."); return o; }
+            XYZ origin = new XYZ(0, 0, bb.Min.Z), ax = XYZ.BasisX, ay = XYZ.BasisY;
+            var p = new BbSlabInput { Thickness = Math.Round(Mm(t), 1), BottomD = bottomD, BottomStep = bottomStep, TopD = topD, TopStep = topStep };
+            foreach (CurveArray loop in sk.Profile)
+            {
+                var pts = new List<double[]>();
+                foreach (Curve c in loop)
+                {
+                    // Нум ирмэгийг хэрчмүүдээр (≈ 500 мм).
+                    if (c is Line) { XYZ q = c.GetEndPoint(0); pts.Add(new[] { Mm(q.X), Mm(q.Y) }); }
+                    else
+                    {
+                        int k = Math.Max(2, (int)Math.Ceiling(Mm(c.Length) / 500));
+                        for (int i = 0; i < k; i++) { XYZ q = c.Evaluate((double)i / k, true); pts.Add(new[] { Mm(q.X), Mm(q.Y) }); }
+                    }
+                }
+                if (pts.Count >= 3) p.Loops.Add(pts);
+            }
+            double ct = BbBeamRebarGen.HostCover(doc, f, BuiltInParameter.CLEAR_COVER_TOP), cb = BbBeamRebarGen.HostCover(doc, f, BuiltInParameter.CLEAR_COVER_BOTTOM),
+                co = BbBeamRebarGen.HostCover(doc, f, BuiltInParameter.CLEAR_COVER_OTHER);
+            if (ct > 0) p.CoverTop = ct;
+            if (cb > 0) p.CoverBottom = cb;
+            if (co > 0) p.CoverSide = Math.Max(co, 20);
+            p.LapD = BbRebarRules.Current.SlabLapD; p.StockMm = BbRebarRules.Current.SlabStockMm;
+
+            // Тулгуур: хучилтын өндөрт таарах дамнуруу / хана — тэнхлэгийн хэрчим + өргөн.
+            var sup = new List<BbSlabSupport>();
+            var supEls = new List<Element>();
+            var ol = new Outline(new XYZ(bb.Min.X - 3, bb.Min.Y - 3, bb.Min.Z - Ft(1100)), new XYZ(bb.Max.X + 3, bb.Max.Y + 3, bb.Max.Z + Ft(350)));
+            foreach (Element e in new FilteredElementCollector(doc).WherePasses(new BoundingBoxIntersectsFilter(ol)).WhereElementIsNotElementType())
+            {
+                long cat = e.Category?.Id.Value ?? 0;
+                if (cat != (long)BuiltInCategory.OST_StructuralFraming && cat != (long)BuiltInCategory.OST_Walls && !(e is Floor && e.Id != f.Id)) continue;
+                BoundingBoxXYZ eb = e.get_BoundingBox(null);
+                if (eb == null) continue;
+                // Бэхэлгээний нэр дэвшигч: өндрийн зөрүүтэй (шаталсан түвшний) захын дамнуруу ч орно.
+                if (eb.Max.Z > bb.Min.Z - Ft(1000) && eb.Min.Z < bb.Max.Z + Ft(300)) supEls.Add(e);
+                if (e is Floor || eb.Max.Z < bb.Min.Z + Ft(20) || eb.Min.Z > bb.Max.Z - Ft(20)) continue;
+                Curve lc = (e.Location as LocationCurve)?.Curve;
+                if (lc == null) continue;
+                XYZ a = lc.GetEndPoint(0), b = lc.GetEndPoint(1);
+                if (Math.Abs(a.Z - b.Z) > Ft(300)) continue;   // налуу (шат, налуу зам)
+                double w = 0;
+                if (e is Wall wl) w = Mm(wl.Width);
+                else if (e is FamilyInstance fi)
+                {
+                    Parameter wp = fi.Symbol.LookupParameter("b") ?? fi.Symbol.LookupParameter("Өргөн") ?? fi.Symbol.LookupParameter("Width");
+                    if (wp != null && wp.StorageType == StorageType.Double) w = Mm(wp.AsDouble());
+                }
+                if (w < 50) w = 300;
+                bool main = cat == (long)BuiltInCategory.OST_Walls || !BbGeom.IsAuxMark(BbGeom.Mark(e));
+                sup.Add(new BbSlabSupport { X0 = Mm(a.X), Y0 = Mm(a.Y), X1 = Mm(b.X), Y1 = Mm(b.Y), W = w, Main = main });
+            }
+            BbSlabRebar plan = BbSlabMeshPlan.Plan(p, sup, lapMm);
+            o.Notes.AddRange(plan.Warnings);
+            if (dump != null)
+            {
+                dump.Add("slab «" + Name(f) + "» t " + p.Thickness + " loops " + p.Loops.Count + " supports " + sup.Count + " (main " + sup.Count(x => x.Main) + ") sets " + plan.Sets.Count + " bars " + plan.Sets.Sum(x => x.Count));
+                foreach (var g in plan.Sets.GroupBy(x => (x.Top ? "top" : "bot") + (x.AlongX ? " X" : " Y")))
+                    dump.Add("   " + g.Key + ": sets " + g.Count() + " bars " + g.Sum(x => x.Count) + " L " + g.Min(x => x.A1 - x.A0).ToString("0") + ".." + g.Max(x => x.A1 - x.A0).ToString("0") + " count " + g.Min(x => x.Count) + ".." + g.Max(x => x.Count));
+                foreach (BbSlabBarSet x in plan.Sets) dump.Add("   SET " + (x.Top ? "T" : "B") + (x.AlongX ? "X" : "Y") + " a " + x.A0.ToString("0") + ".." + x.A1.ToString("0") + " c " + x.Across0.ToString("0") + " n " + x.Count + " z " + x.Z.ToString("0") + " leg " + x.Leg0.ToString("0") + (x.Varying ? " vary " + x.D0.ToString("0.#") + " / " + x.D1.ToString("0.#") : ""));
+                return o;
+            }
+            var varying = new List<KeyValuePair<Rebar, BbSlabBarSet>>();
+            var failedVary = new List<KeyValuePair<Rebar, BbSlabBarSet>>();
+            var keep = new BbRebarKeep(doc, new List<Element> { f }, DeleteSet(doc, f, replaceForeign));
+            keep.Build(o, () =>
+            {
+                foreach (bool top in new[] { false, true })
+                {
+                    var bld = new BbRebarBuilder(doc, o, Partition(f, top)) { Group = string.IsNullOrEmpty(group) ? "ХУЧИЛТ " + Name(f) : group };
+                    foreach (BbSlabBarSet s in plan.Sets.Where(x => x.Top == top))
+                    {
+                        RebarBarType bt = bld.BarType(s.D, "main");
+                        if (bt == null) continue;
+                        XYZ along = s.AlongX ? ax : ay, across = s.AlongX ? ay : ax;
+                        Func<double, double, XYZ> P = (a, z) => origin + along * Ft(a) + across * Ft(s.Across0) + XYZ.BasisZ * Ft(z);
+                        var pts = new List<XYZ>();
+                        // Ташуу ирмэг рүү харсан (урт нь хувьсах) үзүүр хөлгүй: хөлний бариулыг Revit ташуу нүүрэнд бэхэлдэггүй.
+                        bool leg0 = s.Leg0 > 0 && !(s.Count > 1 && Math.Abs(s.D0) > 0.5), leg1 = s.Leg1 > 0 && !(s.Count > 1 && Math.Abs(s.D1) > 0.5);
+                        if (leg0) pts.Add(P(s.A0, s.Z - s.Leg0));
+                        pts.Add(P(s.A0, s.Z));
+                        pts.Add(P(s.A1, s.Z));
+                        if (leg1) pts.Add(P(s.A1, s.Z - s.Leg1));
+                        string what = (top ? "дээд" : "доод") + " үе Ø" + s.D + (s.AlongX ? " X" : " Y");
+                        Rebar r = pts.Count > 2 ? bld.CreatePath(bt, f, across, pts, s.D, what) : bld.Create(RebarStyle.Standard, bt, null, null, f, across, BbRebarBuilder.Poly(pts), what);
+                        bld.Layout(r, s.Count, s.Step);
+                    }
+                }
+            });
+            // Эцсийн (хадгалагдсан / шинэ) арматурыг төлөвлөсөн хувьсах олонлогтой эхний саваагаар нь тааруулна — BbRebarKeep.Build барилтыг хоёр
+            // дамжлагаар хийдэг тул тохиргоог барилтын дотор хийвэл завсрын дамжлагын арматурт очно.
+            doc.Regenerate();
+            foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, f))
+            {
+                if (!BbBeamRebarGen.IsOwn(r)) continue;
+                IList<Curve> c0;
+                try { c0 = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0); } catch { continue; }
+                if (c0.Count == 0) continue;
+                double minX = double.MaxValue, maxX = double.MinValue, minY = double.MaxValue, maxY = double.MinValue, maxZ = double.MinValue;
+                foreach (Curve c in c0) foreach (XYZ q in new[] { c.GetEndPoint(0), c.GetEndPoint(1) })
+                { minX = Math.Min(minX, q.X); maxX = Math.Max(maxX, q.X); minY = Math.Min(minY, q.Y); maxY = Math.Max(maxY, q.Y); maxZ = Math.Max(maxZ, q.Z); }
+                bool rx = maxX - minX > maxY - minY;
+                double lo = Mm(rx ? minX : minY), hi = Mm(rx ? maxX : maxY), ac = Mm(rx ? minY : minX), zz = Mm(maxZ - origin.Z);
+                BbSlabBarSet hit = plan.Sets.FirstOrDefault(x => x.Varying && x.Count > 1 && x.AlongX == rx && Math.Abs(x.Across0 - ac) < 8 && Math.Abs(x.A0 - lo) < 12 && Math.Abs(x.A1 - hi) < 12 && Math.Abs(x.Z - zz) < 8);
+                if (hit != null) varying.Add(new KeyValuePair<Rebar, BbSlabBarSet>(r, hit));
+            }
+            // Ташуу ирмэгийн олонлог: урт нь хувьсах (үзүүр ирмэгийн нүүрний хамгаалалтад бэхлэгдэнэ).  Үр дүнг сүүлийн саваагаар шалгана.
+            if (varying.Count > 0)
+            {
+                doc.Regenerate();
+                int bad = 0;
+                foreach (var kv in varying)
+                {
+                    Rebar r = kv.Key; BbSlabBarSet s = kv.Value;
+                    try
+                    {
+                        // Эхлээд «хувьсах» горим, дараа нь бэхэлгээ (эсрэг дарааллаар Revit бэхэлгээг автоматаар дахин сонгодог).
+                        if (!SetVarying(r)) { bad++; continue; }
+                        doc.Regenerate();
+                        DebugLog.Add("SET " + (s.Top ? "T" : "B") + (s.AlongX ? "X" : "Y") + " c " + s.Across0.ToString("0") + " n " + s.Count + " d " + s.D0.ToString("0") + "/" + s.D1.ToString("0"));
+                        ConstrainToSideFaces(doc, r, f, Math.Abs(s.D0) > 0.5, Math.Abs(s.D1) > 0.5, supEls, s.D0, s.D1, s.Step, s.AlongX ? ay : ax);
+                    }
+                    catch { bad++; continue; }
+                }
+                doc.Regenerate();
+                foreach (var kv in varying)
+                {
+                    Rebar r = kv.Key; BbSlabBarSet s = kv.Value;
+                    if (!r.IsValidObject) continue;
+                    try
+                    {
+                        int last = r.NumberOfBarPositions - 1;
+                        var cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, last);
+                        if (cs.Count == 0) { bad++; continue; }
+                        XYZ along = s.AlongX ? ax : ay;
+                        double lo = double.MaxValue, hi = double.MinValue;
+                        foreach (Curve c in cs) foreach (XYZ q in new[] { c.GetEndPoint(0), c.GetEndPoint(1) }) { double a = Mm(q.DotProduct(along)); lo = Math.Min(lo, a); hi = Math.Max(hi, a); }
+                        double e0 = s.A0 + s.D0 * (s.Count - 1), e1 = s.A1 + s.D1 * (s.Count - 1);
+                        if (Math.Abs(lo - e0) > VaryTol || Math.Abs(hi - e1) > VaryTol) failedVary.Add(kv);
+                    }
+                    catch { bad++; }
+                }
+                // Хүрээг дагаагүй олонлогийг шаталсан, тогтмол урттай жижиг олонлогуудаар солино (урт = бүлгийн хамгийн богино саваа — бетоноос гарахгүй).
+                foreach (var kv in failedVary)
+                {
+                    Rebar r = kv.Key; BbSlabBarSet s = kv.Value;
+                    try
+                    {
+                        doc.Delete(r.Id);
+                        var bld = new BbRebarBuilder(doc, o, Partition(f, s.Top)) { Group = string.IsNullOrEmpty(group) ? "ХУЧИЛТ " + Name(f) : group };
+                        RebarBarType bt = bld.BarType(s.D, "main");
+                        if (bt == null) continue;
+                        XYZ along = s.AlongX ? ax : ay, across = s.AlongX ? ay : ax;
+                        int m = Math.Max(1, (int)Math.Floor(BbSlabMeshPlan.GroupTol / Math.Max(Math.Abs(s.D0), Math.Abs(s.D1))) + 1);
+                        for (int k0 = 0; k0 < s.Count; k0 += m)
+                        {
+                            int cnt = Math.Min(m, s.Count - k0), k1 = k0 + cnt - 1;
+                            double a0 = Math.Max(s.A0 + s.D0 * k0, s.A0 + s.D0 * k1), a1 = Math.Min(s.A1 + s.D1 * k0, s.A1 + s.D1 * k1);
+                            if (a1 - a0 < 300) continue;
+                            double c0 = s.Across0 + k0 * s.Step;
+                            Func<double, double, XYZ> P = (a, z) => origin + along * Ft(a) + across * Ft(c0) + XYZ.BasisZ * Ft(z);
+                            var pts = new List<XYZ>();
+                            if (s.Leg0 > 0 && Math.Abs(s.D0) < 0.5) pts.Add(P(a0, s.Z - s.Leg0));
+                            pts.Add(P(a0, s.Z)); pts.Add(P(a1, s.Z));
+                            if (s.Leg1 > 0 && Math.Abs(s.D1) < 0.5) pts.Add(P(a1, s.Z - s.Leg1));
+                            string what = (s.Top ? "дээд" : "доод") + " үе Ø" + s.D + (s.AlongX ? " X" : " Y") + " (шаталсан)";
+                            Rebar nr = pts.Count > 2 ? bld.CreatePath(bt, f, across, pts, s.D, what) : bld.Create(RebarStyle.Standard, bt, null, null, f, across, BbRebarBuilder.Poly(pts), what);
+                            bld.Layout(nr, cnt, s.Step);
+                        }
+                    }
+                    catch { bad++; }
+                }
+                if (failedVary.Count > 0) o.Notes.Add("Хучилт «" + Name(f) + "»: " + failedVary.Count + " / " + varying.Count + " ташуу ирмэгийн олонлог Revit-ийн хувьсах уртаар хүрээг дагаагүй тул шаталсан жижиг олонлогоор сольсон.");
+                if (bad > 0) o.Notes.Add("Хучилт «" + Name(f) + "»: " + bad + " хувьсах урттай олонлогийг шалгах шаардлагатай.");
+            }
+            foreach (bool top in new[] { false, true }) BbRebarPosApply.Apply(doc, Partition(f, top), o.Notes);
+            return o;
+        }
+
+        /// <summary>
+        /// Савааны үзүүрийн бариулыг (StartOfBar / EndOfBar) тэр үзүүрт хамгийн ойр, саваатай перпендикуляр БИШ хажуугийн нүүрэнд (ташуу ирмэг)
+        /// бэхэлнэ — Revit автоматаар өөр (тэнхлэгтэй зэрэгцээ, хол) нүүр сонгосон үед урт нь хувьсахгүй үлддэг (GATEWAY C 4.40, 2026-11-18).
+        /// Хөлтэй үзүүрийн (Edge бариул) бэхэлгээнд ташуу нүүр санал болгогддоггүй тул тэр үзүүрт хамаарахгүй.
+        /// </summary>
+        internal static readonly List<string> DebugLog = new List<string>();
+
+        internal static int ConstrainToSideFaces(Document doc, Rebar r, Floor f, bool start = true, bool end = true, IList<Element> others = null, double d0 = double.NaN, double d1 = double.NaN, double step = 200, XYZ across = null)
+        {
+            if (DebugLog.Count > 20000) DebugLog.Clear();
+            int done = 0;
+            RebarConstraintsManager cm = r.GetRebarConstraintsManager();
+            var cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+            if (cs.Count == 0) return 0;
+            XYZ p0 = cs[0].GetEndPoint(0), p1 = cs[cs.Count - 1].GetEndPoint(1);
+            XYZ dir = (p1 - p0).Normalize();
+            foreach (RebarConstrainedHandle h in cm.GetAllConstrainedHandles())
+            {
+                RebarHandleType ht = h.GetHandleType();
+                if (!((ht == RebarHandleType.StartOfBar && start) || (ht == RebarHandleType.EndOfBar && end))) continue;
+                XYZ tip = ht == RebarHandleType.StartOfBar ? p0 : p1;
+                RebarConstraint best = null;
+                double bestD = Ft(1500);
+                bool bestCover = false;
+                // Хучилт дамнуруутай нэгдсэн (join) үед хучилтын биет дамнурууны дотор нүүрээр тасардаг — жинхэнэ гадна ирмэг дамнуруу / ханын нүүр.
+                var hosts = new List<ElementId> { f.Id };
+                if (others != null)
+                    foreach (Element oe in others)
+                    {
+                        BoundingBoxXYZ ob = oe.get_BoundingBox(null);
+                        if (ob != null && tip.X > ob.Min.X - 1 && tip.X < ob.Max.X + 1 && tip.Y > ob.Min.Y - 1 && tip.Y < ob.Max.Y + 1) hosts.Add(oe.Id);
+                    }
+                var cands = new List<RebarConstraint>();
+                foreach (ElementId hid in hosts) { try { cands.AddRange(cm.GetConstraintCandidatesForHandle(h, hid)); } catch { } }
+                foreach (RebarConstraint c in cands)
+                {
+                    try
+                    {
+                        Reference rf = c.GetTargetHostFaceReference(0);
+                        PlanarFace pf = doc.GetElement(rf).GetGeometryObjectFromReference(rf) as PlanarFace;
+                        if (pf == null || Math.Abs(pf.FaceNormal.Z) > 0.2) continue;
+                        double dEnd = ht == RebarHandleType.StartOfBar ? d0 : d1;
+                        if (!double.IsNaN(dEnd) && across != null)
+                        {
+                            // Төлөвлөсөн ирмэг: саваа бүрд үзүүр dEnd-ээр шилжинэ → ирмэгийн чиг (dEnd, step), нормаль (step, −dEnd).  Нүүр үүнтэй параллель байх.
+                            XYZ nexp = (dir * step - across * dEnd).Normalize();
+                            if (Math.Abs(pf.FaceNormal.DotProduct(nexp)) < 0.9995) continue;
+                        }
+                        else
+                        {
+                            // Гадагш харсан (үзүүрийн чиг рүү) ташуу нүүр: саваатай зэрэгцээ ч биш, яг перпендикуляр ч биш.
+                            double along = pf.FaceNormal.DotProduct(ht == RebarHandleType.StartOfBar ? dir.Negate() : dir);
+                            if (along < 0.15 || along > 0.9995) continue;
+                        }
+                        double dist = Math.Abs((tip - pf.Origin).DotProduct(pf.FaceNormal));
+                        bool cover = false; try { cover = c.IsToCover(); } catch { }
+                        if (dist < bestD - Ft(2) || (Math.Abs(dist - bestD) <= Ft(2) && cover && !bestCover)) { best = c; bestD = dist; bestCover = cover; }
+                    }
+                    catch (Exception ex) { DebugLog.Add(ht + ": cand " + ex.Message.Split((char)10)[0]); }
+                }
+                if (best == null) { DebugLog.Add(ht + ": тохирох нүүр алга (hosts " + hosts.Count + " [" + string.Join(",", hosts.Select(x => x.Value)) + "], others " + (others == null ? -1 : others.Count) + " has35604975 " + (others != null && others.Any(x => x.Id.Value == 35604975)) + ", cands " + cands.Count + ")"); continue; }
+                DebugLog.Add(ht + ": dist " + Mm(bestD).ToString("0") + " cover " + bestCover);
+#if REVIT2027
+                try { cm.SetPreferredConstraint(best); done++; } catch (Exception ex) { DebugLog.Add(ht + ": set " + ex.Message.Split((char)10)[0]); }
+#else
+                try { cm.SetPreferredConstraintForHandle(h, best); done++; } catch { }
+#endif
+            }
+            return done;
+        }
+
+        /// <summary>Олонлогийг «урт нь хувьсах» болгоно (R27: accessor-ийн шинж; өмнөх хувилбарт Rebar.DistributionType).</summary>
+        static bool SetVarying(Rebar r)
+        {
+#if REVIT2027
+            RebarShapeDrivenAccessor acc = r.GetShapeDrivenAccessor();
+            if (acc == null) return false;
+            acc.UseRebarConstraintsToProduceVaryingBars = true;
+            return true;
+#else
+            r.DistributionType = DistributionType.VaryingLength;
+            return true;
+#endif
         }
 
         public static BbBeamRebarGen.Outcome Generate(Document doc, Floor f, int bottomD, double bottomStep, int topD, double topStep, bool replaceForeign, string topMode = "support", string bottomMode = "bay")

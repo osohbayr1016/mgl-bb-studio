@@ -14,6 +14,145 @@ namespace MglBb.Gate
     {
         private static string F(double ft) { return (ft * 304.8).ToString("0", CultureInfo.InvariantCulture); }
 
+        /// <summary>
+        /// slabmesh:ids=1|2[;marks=A|B][;level=Давхар 5][;group=…][;lap=800][;d=12;s=200][;dry=1][;replace=1] — рам-холбоост тор (A блокийн хэв маяг).
+        /// marks + level: тэр түвшин дэх тэр тэмдэгтэй хавтангууд (давтагдах давхрын нэг нь).
+        /// </summary>
+        public static string Mesh(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            Func<string, double, double> N = (k, d) => kv.TryGetValue(k, out string v) ? double.Parse(v, CultureInfo.InvariantCulture) : d;
+            var floors = new List<Floor>();
+            var all = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>().ToList();
+            foreach (string id in (kv.TryGetValue("ids", out string ids) ? ids : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0))
+                if (doc.GetElement(new ElementId(long.Parse(id))) is Floor f0) floors.Add(f0);
+            string level = kv.TryGetValue("level", out string lv) ? lv : null;
+            foreach (string mark in (kv.TryGetValue("marks", out string ms) ? ms : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0))
+                floors.AddRange(all.Where(x => BbGeom.Mark(x) == mark && (level == null || (doc.GetElement(x.LevelId) as Level)?.Name == level)));
+            string group = kv.TryGetValue("group", out string gg) ? gg : null;
+            bool dry = kv.ContainsKey("dry");
+            foreach (Floor f in floors)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var dump = dry ? new List<string>() : null;
+                using (var t = new Transaction(doc, "MGL ББ: хучилтын тор " + BbSlabRebarGen.Name(f)))
+                {
+                    t.Start();
+                    MglBb.Flows.FlowCommon.Swallow(t);
+                    if (kv.ContainsKey("fresh") && !dry)
+                    {
+                        var old = BbBeamRebarGen.RebarsOf(doc, f).Select(r => r.Id).ToList();
+                        if (old.Count > 0) { doc.Delete(old); doc.Regenerate(); sb.AppendLine("   хуучин арматур " + old.Count + " устгав"); }
+                    }
+                    BbBeamRebarGen.Outcome o = BbSlabRebarGen.GenerateMesh(doc, f, (int)N("d", 12), N("s", 200), (int)N("d", 12), N("s", 200), kv.ContainsKey("replace"), group, N("lap", 800), dump);
+                    TransactionStatus st = dry ? t.RollBack() : t.Commit();
+                    sb.AppendLine(BbSlabRebarGen.Name(f) + " #" + f.Id.Value + ": " + st + " created " + o.Created + " kept " + o.Kept + " deleted " + o.Deleted + " failed " + o.Failed + " · " + sw.ElapsedMilliseconds + " ms");
+                    foreach (string n in o.Notes.Distinct().Take(20)) sb.AppendLine("   note " + n);
+                    if (dump != null) foreach (string l in dump.Take(kv.ContainsKey("sets") ? 2000 : 8)) sb.AppendLine(l);
+                    if (kv.ContainsKey("dbg")) foreach (string l in BbSlabRebarGen.DebugLog.Where(x => x.IndexOf(": cand ", StringComparison.Ordinal) < 0)) sb.AppendLine("   dbg " + l);
+                    BbSlabRebarGen.DebugLog.Clear();
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// varytest:id=FLOOR;x=..;y0=..;y1=..;n=10;step=200[;alongx=1][;leg=120][;z=21] — туршилт (буцаана): ташуу ирмэг рүү чиглэсэн саваан олонлогийг
+        /// «урт нь хувьсах» болгоход саваа бүрийн урт хүрээг дагах эсэх; бариулууд ба тэдгээрийн бэхэлгээ.  мм, дэлхийн координат.
+        /// </summary>
+        public static string VaryTest(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            Func<string, double, double> N = (k, d) => kv.TryGetValue(k, out string v) ? double.Parse(v, CultureInfo.InvariantCulture) : d;
+            Floor f = doc.GetElement(new ElementId((long)N("id", 0))) as Floor;
+            if (f == null) return "floor?";
+            BoundingBoxXYZ bb = f.get_BoundingBox(null);
+            bool alongX = kv.ContainsKey("alongx");
+            double z = bb.Min.Z + BbGeom.Ft(N("z", 21)), leg = BbGeom.Ft(N("leg", 0));
+            XYZ p0 = alongX ? new XYZ(BbGeom.Ft(N("y0", 0)), BbGeom.Ft(N("x", 0)), z) : new XYZ(BbGeom.Ft(N("x", 0)), BbGeom.Ft(N("y0", 0)), z);
+            XYZ p1 = alongX ? new XYZ(BbGeom.Ft(N("y1", 0)), BbGeom.Ft(N("x", 0)), z) : new XYZ(BbGeom.Ft(N("x", 0)), BbGeom.Ft(N("y1", 0)), z);
+            XYZ norm = alongX ? XYZ.BasisY : XYZ.BasisX;
+            using (var t = new Transaction(doc, "varytest"))
+            {
+                t.Start();
+                MglBb.Flows.FlowCommon.Swallow(t);
+                try
+                {
+                    var o9 = new BbBeamRebarGen.Outcome(); var bld9 = new BbRebarBuilder(doc, o9, "VARYTEST");
+                    RebarBarType bt = bld9.BarType(12, "main");
+                    var pts = new List<XYZ>();
+                    if (leg > 0) pts.Add(p0 - XYZ.BasisZ * leg);
+                    pts.Add(p0); pts.Add(p1);
+                    if (leg > 0) pts.Add(p1 - XYZ.BasisZ * leg);
+                    Autodesk.Revit.DB.Structure.Rebar r = pts.Count > 2 ? bld9.CreatePath(bt, f, norm, pts, 12, "test") : bld9.Create(RebarStyle.Standard, bt, null, null, f, norm, BbRebarBuilder.Poly(pts), "test");
+                    bld9.Layout(r, (int)N("n", 10), N("step", 200));
+                    doc.Regenerate();
+                    sb.AppendLine("created " + r.Id.Value + " shape " + doc.GetElement(r.GetShapeId())?.Name + " canVary " + r.CanHaveVaryingLengthBars + " qty " + r.Quantity + " notes " + string.Join(" | ", o9.Notes));
+                    Action<string> dump = tag =>
+                    {
+                        sb.AppendLine(tag + " total " + F(r.TotalLength) + " qty " + r.Quantity);
+                        foreach (int i in new[] { 0, 1, r.NumberOfBarPositions - 1 }.Distinct())
+                        {
+                            var cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, i);
+                            if (cs.Count == 0) { sb.AppendLine("   " + i + " —"); continue; }
+                            sb.AppendLine("   " + i + " " + string.Join(" → ", cs.SelectMany(c => new[] { c.GetEndPoint(0), c.GetEndPoint(1) }).Select(q => "(" + F(q.X) + "," + F(q.Y) + "," + F(q.Z) + ")").Distinct()));
+                        }
+                    };
+                    Action handles = () =>
+                    {
+                        RebarConstraintsManager cm = r.GetRebarConstraintsManager();
+                        foreach (RebarConstrainedHandle h in cm.GetAllConstrainedHandles())
+                        {
+                            string line = "   handle " + h.GetHandleType() + " edge#" + (h.GetHandleType() == RebarHandleType.Edge ? h.GetEdgeNumber().ToString() : "-");
+                            try
+                            {
+                                RebarConstraint c = cm.GetCurrentConstraintOnHandle(h);
+                                if (c == null) line += " no constraint";
+                                else
+                                {
+                                    line += " " + c.GetConstraintType() + " targets " + c.NumberOfTargets;
+                                    try { line += " toCover " + c.IsToCover(); } catch { }
+                                    try { line += " dist " + F(c.GetDistanceToTargetHostFace()); } catch { }
+                                    try { Reference rf = c.GetTargetHostFaceReference(0); Face fc = doc.GetElement(rf).GetGeometryObjectFromReference(rf) as Face; XYZ nn = fc.ComputeNormal(new UV(0.5, 0.5)); line += " faceN (" + nn.X.ToString("0.00") + "," + nn.Y.ToString("0.00") + "," + nn.Z.ToString("0.00") + ") host " + doc.GetElement(rf).Category.Name; } catch (Exception ex) { line += " face? " + ex.Message.Split((char)10)[0]; }
+                                }
+                            }
+                            catch (Exception ex) { line += " ERR " + ex.Message.Split((char)10)[0]; }
+                            sb.AppendLine(line);
+                            try
+                            {
+                                foreach (RebarConstraint cand in cm.GetConstraintCandidatesForHandle(h, f.Id).Take(60))
+                                {
+                                    string cl = "      cand " + cand.GetConstraintType();
+                                    try { cl += " toCover " + cand.IsToCover(); } catch { }
+                                    try { cl += " dist " + F(cand.GetDistanceToTargetHostFace()); } catch { }
+                                    try { Reference rf = cand.GetTargetHostFaceReference(0); Face fc = doc.GetElement(rf).GetGeometryObjectFromReference(rf) as Face; XYZ nn = fc.ComputeNormal(new UV(0.5, 0.5)); cl += " faceN (" + nn.X.ToString("0.00") + "," + nn.Y.ToString("0.00") + "," + nn.Z.ToString("0.00") + ")"; } catch { }
+                                    sb.AppendLine(cl);
+                                }
+                            }
+                            catch (Exception ex) { sb.AppendLine("      cands ERR " + ex.Message.Split((char)10)[0]); }
+                        }
+                    };
+                    dump("fixed");
+                    handles();
+                    try { r.GetShapeDrivenAccessor().UseRebarConstraintsToProduceVaryingBars = true; doc.Regenerate(); dump("varying"); }
+                    catch (Exception ex) { sb.AppendLine("varying ERR " + ex.Message); }
+                    if (kv.ContainsKey("fix"))
+                    {
+                        var near = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralFraming).WhereElementIsNotElementType().ToList();
+                        int nfix = BbSlabRebarGen.ConstrainToSideFaces(doc, r, f, kv.ContainsKey("fixstart"), true, near);
+                        doc.Regenerate();
+                        dump("after fix " + nfix);
+                        foreach (string dl in BbSlabRebarGen.DebugLog) sb.AppendLine("   dbg " + dl);
+                        BbSlabRebarGen.DebugLog.Clear();
+                        handles();
+                    }
+                }
+                catch (Exception ex) { sb.AppendLine("ERR " + ex.Message + " " + ex.StackTrace.Split((char)10)[0]); }
+                sb.AppendLine("rollback " + t.RollBack());
+            }
+            return sb.ToString();
+        }
+
         /// <summary>slabrebar:marks=A|B;bd=12;bs=200;td=12;ts=200 — тэмдэгтэй хучилтад торон арматур.</summary>
         public static string Rebar(Document doc, Dictionary<string, string> kv)
         {

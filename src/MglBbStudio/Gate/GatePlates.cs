@@ -14,6 +14,135 @@ namespace MglBb.Gate
     {
         private static string F(double v) { return v.ToString("0.##", CultureInfo.InvariantCulture); }
 
+        /// <summary>
+        /// slabstudy:sheet=7-10[;bars=400] — хуудасны хучилтын төлөвлөгөөг уншина (юу ч өөрчлөхгүй): харагдацын төрөл / template / түвшин / view range,
+        /// харагдах арматур бүрийн Partition, Бүлэглэл, диаметр, алхам, тоо, хэлбэр, харуулах горим (Select бол аль саваа), эзэн хучилт;
+        /// харагдацын эзэмшдэг бүх тэмдэглэгээ (төрөл, байрлал) — төгсгөлийн тэмдэг аль арматурын аль үзүүрт байгааг олохын тулд.
+        /// </summary>
+        public static string SlabStudy(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string num = kv.TryGetValue("sheet", out string sn) ? sn : "";
+            int maxBars = kv.TryGetValue("bars", out string mb) ? int.Parse(mb) : 400;
+            ViewSheet sh = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().FirstOrDefault(x => x.SheetNumber == num);
+            if (sh == null) return "sheet?";
+            sb.AppendLine("SHEET " + sh.SheetNumber + " «" + sh.Name + "»");
+            foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Where(x => !x.IsTitleblockRevisionSchedule))
+                sb.AppendLine("  SCHEDULE «" + si.Name + "»");
+            foreach (ElementId vid in sh.GetAllPlacedViews())
+            {
+                View v = doc.GetElement(vid) as View;
+                if (v == null || v is ViewSchedule) continue;
+                string vt = (doc.GetElement(v.GetTypeId()) as ElementType)?.Name ?? "?";
+                string tpl = (doc.GetElement(v.ViewTemplateId) as View)?.Name ?? "—";
+                sb.AppendLine("VIEW «" + v.Name + "» " + v.ViewType + " type «" + vt + "» template «" + tpl + "» 1:" + v.Scale + " detail " + v.DetailLevel + " discipline " + v.Discipline);
+                if (!(v is ViewPlan vp)) continue;
+                sb.AppendLine("  level «" + (vp.GenLevel?.Name ?? "?") + "» elev " + F((vp.GenLevel?.ProjectElevation ?? 0) * 304.8));
+                try
+                {
+                    PlanViewRange pr = vp.GetViewRange();
+                    foreach (PlanViewPlane pl in new[] { PlanViewPlane.TopClipPlane, PlanViewPlane.CutPlane, PlanViewPlane.BottomClipPlane, PlanViewPlane.ViewDepthPlane })
+                        sb.AppendLine("  range " + pl + " level «" + ((doc.GetElement(pr.GetLevelId(pl)) as Level)?.Name ?? pr.GetLevelId(pl).Value.ToString()) + "» offset " + F(pr.GetOffset(pl) * 304.8));
+                }
+                catch (Exception ex) { sb.AppendLine("  range ERR " + ex.Message); }
+                foreach (ElementId fid in v.GetFilters())
+                {
+                    try { sb.AppendLine("  filter «" + doc.GetElement(fid).Name + "» visible " + v.GetFilterVisibility(fid)); } catch { }
+                }
+                if (v.CropBoxActive) { BoundingBoxXYZ cb = v.CropBox; sb.AppendLine("  crop x " + F(cb.Min.X * 304.8) + ".." + F(cb.Max.X * 304.8) + " y " + F(cb.Min.Y * 304.8) + ".." + F(cb.Max.Y * 304.8) + " (view coords) origin " + P(cb.Transform.Origin)); }
+                foreach (Floor f in new FilteredElementCollector(doc, v.Id).OfClass(typeof(Floor)).Cast<Floor>())
+                {
+                    BoundingBoxXYZ fb = f.get_BoundingBox(null);
+                    sb.AppendLine("  FLOOR " + f.Id.Value + " mark «" + BbGeom.Mark(f) + "» «" + f.Name + "» z " + F(fb.Min.Z * 304.8) + ".." + F(fb.Max.Z * 304.8) + " x " + F(fb.Min.X * 304.8) + ".." + F(fb.Max.X * 304.8) + " y " + F(fb.Min.Y * 304.8) + ".." + F(fb.Max.Y * 304.8));
+                }
+                var reb = new FilteredElementCollector(doc, v.Id).OfClass(typeof(Rebar)).Cast<Rebar>().ToList();
+                sb.AppendLine("  REBAR visible " + reb.Count);
+                foreach (var g in reb.GroupBy(r => (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") + " | " + (r.LookupParameter(BbRebarBuilder.GroupParam)?.AsString() ?? "") + " | host " + (doc.GetElement(r.GetHostId())?.Category?.Name ?? "?") + " «" + BbGeom.Mark(doc.GetElement(r.GetHostId())) + "»"))
+                    sb.AppendLine("  PART " + g.Key + " × " + g.Count());
+                int k = 0;
+                foreach (Rebar r in reb.OrderBy(x => x.Id.Value))
+                {
+                    if (k++ >= maxBars) break;
+                    string pm = "?", shown = "";
+                    int n = 0;
+                    try
+                    {
+                        n = r.NumberOfBarPositions;
+                        RebarPresentationMode m = r.GetPresentationMode(v);
+                        pm = m.ToString();
+                        if (m == RebarPresentationMode.Select)
+                        {
+                            var idx = new List<int>();
+                            for (int i = 0; i < n; i++) if (!r.IsBarHidden(v, i)) idx.Add(i);
+                            shown = " shown " + string.Join(",", idx.Take(12)) + (idx.Count > 12 ? "…" : "");
+                        }
+                    }
+                    catch (Exception ex) { pm = "ERR " + ex.Message.Split((char)10)[0]; }
+                    string geo = "";
+                    try
+                    {
+                        var cs = r.GetCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                        geo = " segs " + cs.Count + " from " + P(cs[0].GetEndPoint(0)) + " to " + P(cs[cs.Count - 1].GetEndPoint(1));
+                        var acc = r.GetShapeDrivenAccessor();
+                        if (acc != null) geo += " arr " + F(acc.ArrayLength * 304.8) + " n(" + F(acc.Normal.X) + "," + F(acc.Normal.Y) + "," + F(acc.Normal.Z) + ")";
+                    }
+                    catch { }
+                    double dia = ((doc.GetElement(r.GetTypeId()) as RebarBarType)?.BarModelDiameter ?? 0) * 304.8;
+                    sb.AppendLine("  BAR " + r.Id.Value + " Ø" + F(dia) + " shape «" + (doc.GetElement(r.GetShapeId())?.Name ?? "?") + "» qty " + r.Quantity + " pos " + n + " a " + F(r.MaxSpacing * 304.8) + " L " + F(r.TotalLength / Math.Max(1, r.Quantity) * 304.8)
+                        + " num «" + (r.get_Parameter(BuiltInParameter.REBAR_NUMBER)?.AsString() ?? "") + "» " + pm + shown + " grp «" + (r.LookupParameter(BbRebarBuilder.GroupParam)?.AsString() ?? "") + "» part «" + (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") + "»"
+                        + " group " + (r.GroupId == ElementId.InvalidElementId ? "-" : (doc.GetElement(r.GroupId) as Group)?.Name) + geo);
+                }
+                var owned = new FilteredElementCollector(doc).OwnedByView(v.Id).WhereElementIsNotElementType().ToList();
+                foreach (var g in owned.GroupBy(e => (e.Category?.Name ?? e.GetType().Name) + " : " + ((doc.GetElement(e.GetTypeId()) as ElementType)?.FamilyName ?? "") + " : " + (doc.GetElement(e.GetTypeId())?.Name ?? "")).OrderByDescending(x => x.Count()))
+                    sb.AppendLine("  ANNO " + g.Key + " × " + g.Count());
+                int ka = 0;
+                foreach (Element e in owned)
+                {
+                    if (e is FamilyInstance fi && ka++ < 160)
+                    {
+                        XYZ lp = (fi.Location as LocationPoint)?.Point;
+                        double rot = 0; try { rot = (fi.Location as LocationPoint).Rotation * 180 / Math.PI; } catch { }
+                        sb.AppendLine("  SYM " + fi.Id.Value + " «" + fi.Symbol.FamilyName + " : " + fi.Symbol.Name + "» at " + (lp == null ? "?" : P(lp)) + " rot " + F(rot) + " mirrored " + fi.Mirrored + " flip " + (fi.FacingFlipped ? "F" : "-") + (fi.HandFlipped ? "H" : "-"));
+                    }
+                    else if (e is IndependentTag tg && ka++ < 160)
+                    {
+                        string host = "";
+                        try { host = string.Join(",", tg.GetTaggedLocalElementIds().Select(x => x.Value)); } catch { }
+                        sb.AppendLine("  TAG " + tg.Id.Value + " «" + TypeName(doc, tg) + "» head " + P(tg.TagHeadPosition) + " leader " + tg.HasLeader + " text «" + tg.TagText + "» on " + host);
+                    }
+                    else if (e is TextNote tn && ka++ < 160) sb.AppendLine("  TEXT «" + tn.Text.Trim() + "» at " + P(tn.Coord));
+                }
+            }
+            return sb.ToString();
+        }
+
+        private static string P(XYZ p) { return "(" + F(p.X * 304.8) + "," + F(p.Y * 304.8) + "," + F(p.Z * 304.8) + ")"; }
+
+        /// <summary>sheetlist:like=7- — хуудас, түүний харагдац (төрөл, template, масштаб, түвшин), түүвэр.  Юу ч өөрчлөхгүй.</summary>
+        public static string SheetList(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string like = kv.TryGetValue("like", out string lk) ? lk : "7-";
+            Func<string, int> tail = x => { int i = x.LastIndexOf('-'); return int.TryParse(x.Substring(i + 1).Split('.')[0], out int k) ? k : 0; };
+            foreach (ViewSheet sh in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => (x.SheetNumber ?? "").StartsWith(like, StringComparison.Ordinal)).OrderBy(x => tail(x.SheetNumber)).ThenBy(x => x.SheetNumber))
+            {
+                FamilyInstance tb = new FilteredElementCollector(doc, sh.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>().FirstOrDefault();
+                sb.AppendLine("SHEET " + sh.SheetNumber + " «" + sh.Name + "» tb «" + (tb == null ? "-" : tb.Symbol.FamilyName + " : " + tb.Symbol.Name) + "»");
+                foreach (ElementId vid in sh.GetAllPlacedViews())
+                {
+                    View v = doc.GetElement(vid) as View;
+                    if (v == null) continue;
+                    if (v is ViewSection && !kv.ContainsKey("sections")) continue;
+                    string lvl = v is ViewPlan vp && vp.GenLevel != null ? " level «" + vp.GenLevel.Name + "»" : "";
+                    int reb = 0; try { reb = new FilteredElementCollector(doc, v.Id).OfClass(typeof(Rebar)).GetElementCount(); } catch { }
+                    sb.AppendLine("  VIEW " + v.Id.Value + " «" + v.Name + "» " + v.ViewType + " type «" + ((doc.GetElement(v.GetTypeId()) as ElementType)?.Name ?? "?") + "» template «" + ((doc.GetElement(v.ViewTemplateId) as View)?.Name ?? "—") + "» 1:" + v.Scale + lvl + " rebar " + reb);
+                }
+                foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Where(x => !x.IsTitleblockRevisionSchedule))
+                    sb.AppendLine("  SCHEDULE «" + si.Name + "»");
+            }
+            return sb.ToString();
+        }
+
         public static string Probe(Document doc, Dictionary<string, string> kv)
         {
             var sb = new StringBuilder();
