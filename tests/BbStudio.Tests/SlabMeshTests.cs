@@ -93,10 +93,10 @@ namespace MglBb.Tests
         [Test]
         public static void EmbedMeasuresAlongTheBarThroughASkewBeam()
         {
-            // 400 өргөн, 45° ташуу дамнуруу: тэнхлэг дээрх цэгээс X чигт цаад нүүр хүртэл 200 / sin45 ≈ 283.
+            // 400 өргөн, 45° ташуу дамнуруу: тэнхлэгээс 30 мм наана байгаа ирмэгийн цэгээс X чигт цаад нүүр хүртэл 30 + 200 / sin45 ≈ 313.
             var sup = new List<BbSlabSupport> { Beam(0, 0, 10000, 10000, 400) };
             double e = BbSlabMeshPlan.Embed(sup, true, 5000 - 30, 5000, +1);
-            Assert.Near(283, e, 2);
+            Assert.Near(313, e, 3);
             Assert.Near(0, BbSlabMeshPlan.Embed(sup, true, 9000, 5000, +1), 1e-9);
         }
     }
