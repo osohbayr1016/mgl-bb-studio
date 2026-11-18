@@ -17,6 +17,8 @@ namespace MglBb.RevitSide
         public XYZ Origin, Axis, Normal;          // Axis хэвтээ нэгж, Normal = Z × Axis
         public double S0, S1, Bottom, Top, N0, N1; // тэнхлэгийн дагуу / Z / нормалийн дагуу (фут, Origin-оос)
         public int RebarCount;
+        /// <summary>Хэсэглэсэн дэлгээс бүрийн хостууд (харагдацын id → тэр хэсгийн хананууд) — тэмдэглэгээ зөвхөн зурагдсан давхарт.</summary>
+        public readonly Dictionary<long, List<Element>> ViewHosts = new Dictionary<long, List<Element>>();
 
         public double Station(XYZ p) { return (p - Origin).DotProduct(Axis); }
         public double Across(XYZ p) { return (p - Origin).DotProduct(Normal); }
@@ -118,23 +120,40 @@ namespace MglBb.RevitSide
             o = new XYZ(o.X, o.Y, midZ);
             double hw = L / 2 + crop, hh = H / 2 + crop;
 
+            if (opt.Existing == "replace") { string dn = DeleteGeneratedWall(doc, st, std); if (dn != null) res.Notes.Add(dn); }
+            // Өндөр хана: давхруудаар хэсэглэж, давтагдах давхрыг нэг удаа (хэрэглэгч 2026-11-19: «давтагдах давхрын нэг зур»).
+            List<WallStoreyInfo> storeys = Storeys(doc, st);
+            List<BbWallSegment> segs = WallSegments(doc, st, std, elevScale, storeys);
+            st.ViewHosts.Clear();
+            double crossZ0 = st.Bottom, crossZ1 = st.Top;
+            if (segs.Count > 1)
+            {
+                crossZ0 = storeys[segs[0].From].Z0; crossZ1 = storeys[segs[0].To].Z1;
+                res.Notes.Add(mark + ": өндөр " + FlowMm(H) + " — дэлгээсийг " + segs.Count + " хэсэгт (" + string.Join("; ", segs.Select(g => SegText(storeys, g))) + ").");
+            }
+
             if (opt.Elevation)
             {
+                foreach (BbWallSegment sg in segs)
                 foreach (var spec in new[]
                 {
                     new { Vft = ps.WallFormViewType, Tpl = ps.WallFormTemplate, Name = ps.WallFormName, Role = RoleForm },
                     new { Vft = ps.WallRebarViewType, Tpl = ps.WallRebarTemplate, Name = ps.WallRebarName, Role = RoleRebar },
                 })
                 {
-                    string name = ps.WallName(spec.Name, mark) + opt.NameSuffix;
+                    string name = ps.WallName(spec.Name, mark) + (segs.Count > 1 ? " /" + SegText(storeys, sg) + "/" : "") + opt.NameSuffix;
                     if (Exists(doc, name) && opt.Existing == "skip") { res.Notes.Add("«" + name + "» аль хэдийн байгаа — алгасав."); continue; }
                     ViewFamilyType vft = Vft(doc, spec.Vft, mark, res);
                     if (vft == null) continue;
-                    ViewSection v = BbViews.CreateDetail(doc, vft, o, R, U, V, -hw, hw, -hh, hh, depth, res, mark);
+                    double z0 = segs.Count > 1 ? storeys[sg.From].Z0 : st.Bottom, z1 = segs.Count > 1 ? storeys[sg.To].Z1 : st.Top;
+                    XYZ so = new XYZ(o.X, o.Y, (z0 + z1) / 2);
+                    double sh = (z1 - z0) / 2 + crop;
+                    ViewSection v = BbViews.CreateDetail(doc, vft, so, R, U, V, -hw, hw, -sh, sh, depth, res, mark);
                     if (v == null) continue;
                     BbViews.Configure(doc, v, Template(doc, spec.Tpl, mark, res), elevScale, depth, BbGeom.UniqueViewName(doc, name), res, mark);
                     res.Elevations.Add(v);
                     roles[v.Id.Value] = spec.Role;
+                    if (segs.Count > 1) st.ViewHosts[v.Id.Value] = storeys.Skip(sg.From).Take(sg.To - sg.From + 1).SelectMany(x => x.Members).Cast<Element>().ToList();
                 }
             }
 
@@ -150,9 +169,11 @@ namespace MglBb.RevitSide
                     {
                         XYZ cV = st.Axis.Negate(), cU = XYZ.BasisZ, cR = cU.CrossProduct(cV).Normalize();
                         XYZ co = st.Origin + st.Axis * midS + st.Normal * ((st.N0 + st.N1) / 2);
-                        co = new XYZ(co.X, co.Y, midZ);
+                        // Хэсэглэсэн өндөр хана: босоо огтлол эхний (доод) хэсгийн өндрөөр — бүтэн 80 м нь хуудсанд багтахгүй.
+                        double cH = crossZ1 - crossZ0;
+                        co = new XYZ(co.X, co.Y, (crossZ0 + crossZ1) / 2);
                         double side = (st.N1 - st.N0) / 2 + BbGeom.Ft(ps.WallCrossSideMm);
-                        ViewSection v = BbViews.CreateDetail(doc, vft, co, cR, cU, cV, -side, side, -H / 2 - BbGeom.Ft(300), H / 2 + BbGeom.Ft(300), BbGeom.Ft(300), res, mark);
+                        ViewSection v = BbViews.CreateDetail(doc, vft, co, cR, cU, cV, -side, side, -cH / 2 - BbGeom.Ft(300), cH / 2 + BbGeom.Ft(300), BbGeom.Ft(300), res, mark);
                         if (v != null)
                         {
                             BbViews.Configure(doc, v, Template(doc, ps.WallFormTemplate, mark, res), ps.WallCrossScale, BbGeom.Ft(300), BbGeom.UniqueViewName(doc, name), res, mark);
@@ -194,6 +215,114 @@ namespace MglBb.RevitSide
             if (st.RebarCount == 0)
                 res.Issues.Add(Issue(mark, BbSeverity.Warning, "Хана «" + mark + "»-д загварчилсан арматур алга — арматурчлалын харагдац хоосон.", "Арматурыг загварчилсны дараа дахин ажиллуулах.", "wall-norebar"));
             return res;
+        }
+
+        internal sealed class WallStoreyInfo
+        {
+            public double Z0, Z1;
+            public string Sig = "";
+            public readonly List<Wall> Members = new List<Wall>();
+        }
+
+        static string FlowMm(double ft) { return (BbGeom.ToMm(ft) / 1000.0).ToString("0.0", CultureInfo.InvariantCulture) + " м"; }
+
+        /// <summary>«-9.20 ÷ 4.10» эсвэл давтагдах бол «18.00 ÷ 72.70, ДАВТАГДАХ 15 ДАВХАР».</summary>
+        internal static string SegText(List<WallStoreyInfo> st, BbWallSegment g)
+        {
+            string t = BbNames.LevelText(BbGeom.ToMm(st[g.From].Z0)) + " ÷ " + BbNames.LevelText(BbGeom.ToMm(st[g.RepTo].Z1));
+            return g.Repeat ? t + ", ДАВТАГДАХ " + g.Count + " ДАВХАР" : t;
+        }
+
+        /// <summary>Ханын хэсгүүдийг ёроолын түвшнээр давхар болгон бүлэглэнэ; гарын үсэг = хэсэг бүрийн байрлал, хэмжээ, арматур (төрөл, тоо, урт).</summary>
+        internal static List<WallStoreyInfo> Storeys(Document doc, BbWallStack st)
+        {
+            var res = new List<WallStoreyInfo>();
+            foreach (Wall w in st.Members.OrderBy(x => x.get_BoundingBox(null)?.Min.Z ?? 0))
+            {
+                BoundingBoxXYZ bb = w.get_BoundingBox(null);
+                if (bb == null) continue;
+                WallStoreyInfo s = res.LastOrDefault();
+                if (s == null || bb.Min.Z > s.Z0 + BbGeom.Ft(300)) { s = new WallStoreyInfo { Z0 = bb.Min.Z, Z1 = bb.Max.Z }; res.Add(s); }
+                s.Z1 = Math.Max(s.Z1, bb.Max.Z);
+                s.Members.Add(w);
+            }
+            Func<double, string> R10 = ft => (Math.Round(BbGeom.ToMm(ft) / 10) * 10).ToString("0", CultureInfo.InvariantCulture);
+            // Байрлал / савааны уртыг 200 мм-ээр бүдүүвчилнэ, ширхгийн тоог тооцохгүй: ижил давхруудад тор 1 ширхгээр, үзүүр 20–30 мм-ээр зөрдөг
+            // (ЦХ-2: 14 ба 15 хэвтээ саваа, хэмжсэн) — зураглалын хувьд ижил давхар.
+            Func<double, string> R200 = ft => (Math.Round(BbGeom.ToMm(ft) / 200) * 200).ToString("0", CultureInfo.InvariantCulture);
+            foreach (WallStoreyInfo s in res)
+            {
+                var parts = new List<string>();
+                foreach (Wall w in s.Members)
+                {
+                    Line l = (w.Location as LocationCurve)?.Curve as Line;
+                    BoundingBoxXYZ bb = w.get_BoundingBox(null);
+                    double a = l != null && st.Axis != null ? st.Station(l.GetEndPoint(0)) : 0, b = l != null && st.Axis != null ? st.Station(l.GetEndPoint(1)) : 0;
+                    var bars = new List<string>();
+                    try
+                    {
+                        foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, w))
+                            bars.Add((doc.GetElement(r.GetTypeId())?.Name ?? "?") + "L" + R200(r.TotalLength / Math.Max(1, r.Quantity)));
+                    }
+                    catch { }
+                    bars = bars.GroupBy(x => x).Select(g => g.Key + "n" + g.Count()).OrderBy(x => x, StringComparer.Ordinal).ToList();
+                    int ins = 0;
+                    try { ins = w.FindInserts(true, true, true, true).Count; } catch { }
+                    parts.Add(R200(Math.Min(a, b)) + ":" + R200(Math.Max(a, b)) + ":" + R10(bb.Min.Z - s.Z0) + ":" + R10(bb.Max.Z - bb.Min.Z) + ":" + R10(w.Width) + ":" + ins + ":" + string.Join(",", bars));
+                }
+                parts.Sort(StringComparer.Ordinal);
+                s.Sig = string.Join("|", parts);
+            }
+            return res;
+        }
+
+        /// <summary>Дэлгээсийн хэсгүүд: хуудасны өндөрт (масштабаар) багтах хамгийн их өндрөөр <see cref="BbWallSplit"/>.</summary>
+        internal static List<BbWallSegment> WallSegments(Document doc, BbWallStack st, BbStandard std, int elevScale, List<WallStoreyInfo> storeys)
+        {
+            BbPlateStandard ps = std.Plate;
+            if (storeys.Count == 0) return new List<BbWallSegment> { new BbWallSegment() };
+            double maxMm = double.MaxValue;
+            if (ps.WallSplitStoreys)
+            {
+                double ph = 0;
+                try { BbSheets.PageSize(doc, std, BbMemberKind.Wall, out double pw, out ph); } catch { }
+                if (ph <= 0) ph = 297;
+                maxMm = Math.Max(3000, (ph - ps.WallElevPaperReserveMm) * elevScale - 2 * ps.WallCropMm);
+            }
+            return BbWallSplit.Split(storeys.Select(x => new BbWallStorey { Z0 = BbGeom.ToMm(x.Z0), Z1 = BbGeom.ToMm(x.Z1), Sig = x.Sig }).ToList(), maxMm);
+        }
+
+        /// <summary>«Дахин үүсгэх»: энэ тэмдгийн өмнө ҮҮСГЭСЭН (ББ-ийн) ханын харагдац ба зөвхөн тэдгээрийг агуулсан хуудсыг устгана.  Нээлттэй Transaction дотор.</summary>
+        public static string DeleteGeneratedWall(Document doc, BbWallStack st, BbStandard std)
+        {
+            BbPlateStandard ps = std.Plate;
+            var heads = new[] { ps.WallFormName, ps.WallRebarName, ps.WallSecName }.Select(n => { int i = (n ?? "").IndexOf("{mark}", StringComparison.Ordinal); return i > 0 ? n.Substring(0, i) : null; })
+                .Where(x => !string.IsNullOrEmpty(x)).Distinct().ToList();
+            var views = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(v => !v.IsTemplate && !(v is ViewSheet) && BbAnnoStore.IsGenerated(v)
+                && heads.Any(h => (v.Name ?? "").StartsWith(h, StringComparison.Ordinal)) && BbNames.IndexOfMark(v.Name ?? "", st.Mark) >= 0).ToList();
+            if (views.Count == 0) return null;
+            var ids = new HashSet<long>(views.Select(v => v.Id.Value));
+            var old = new List<ElementId>();
+            foreach (ViewSheet sh in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>())
+            {
+                var vps = sh.GetAllViewports().Select(id => doc.GetElement(id) as Viewport).Where(x => x != null).ToList();
+                bool own = vps.Count > 0 ? vps.All(x => ids.Contains(x.ViewId.Value))
+                    : (sh.SheetNumber ?? "").StartsWith(std.Sheet.WallSheetPrefix ?? "~", StringComparison.Ordinal) && BbNames.IndexOfMark(sh.Name ?? "", st.Mark) >= 0 && (sh.Name ?? "").IndexOf("ТҮҮВЭР", StringComparison.Ordinal) >= 0;
+                if (own) old.Add(sh.Id);
+            }
+            old.AddRange(views.Select(v => v.Id));
+            int gone = 0;
+            var fail = new List<string>();
+            foreach (ElementId id in old)
+            {
+                Element e = doc.GetElement(id);
+                if (e == null || !e.IsValidObject) continue;
+                string nm = e.Name;
+                try { doc.Delete(id); gone++; }
+                catch (Exception ex) { fail.Add("«" + nm + "»: " + ex.Message.Split((char)10)[0]); }
+            }
+            doc.Regenerate();
+            return st.Mark + ": өмнө үүсгэсэн " + gone + " харагдац / хуудсыг устгав." + (fail.Count > 0 ? "  Устгаж чадаагүй: " + string.Join("; ", fail.Take(3)) : "");
         }
 
         // ── Хучилт ───────────────────────────────────────────────────────

@@ -2227,6 +2227,33 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "wallsplit":
+                    {
+                        // wallsplit:mark=ЦХ-2[;sig=1] — ханын давхрууд ба дэлгээсийн хэсэглэл (юу ч үүсгэхгүй).
+                        var wsb = new System.Text.StringBuilder();
+                        string wm = kv.TryGetValue("mark", out string wm0) ? wm0 : "";
+                        BbStandard wstd = LoadStd(kv, outDir);
+                        Wall seed = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>().FirstOrDefault(w => BbGeom.Mark(w) == wm);
+                        if (seed != null)
+                        {
+                            BbWallStack ws = BbPlates.WallStack(doc, seed);
+                            var sts = BbPlates.Storeys(doc, ws);
+                            using (var wt = new Transaction(doc, "wallsplit"))
+                            {
+                                wt.Start();
+                                foreach (int sc in new[] { 50, 100 })
+                                {
+                                    var sg = BbPlates.WallSegments(doc, ws, wstd, sc, sts);
+                                    wsb.AppendLine("1:" + sc + " segments " + sg.Count + ": " + string.Join(" | ", sg.Select(x => BbPlates.SegText(sts, x) + " [" + x.From + ".." + x.To + "]")));
+                                }
+                                wt.RollBack();
+                            }
+                            for (int i = 0; i < sts.Count; i++)
+                                wsb.AppendLine(i + " z " + BbGeom.ToMm(sts[i].Z0).ToString("0") + ".." + BbGeom.ToMm(sts[i].Z1).ToString("0") + " walls " + sts[i].Members.Count + " sig#" + (sts[i].Sig.GetHashCode() & 0xffff).ToString("x4") + " len " + sts[i].Sig.Length + (kv.ContainsKey("sig") ? " " + sts[i].Sig : ""));
+                        }
+                        sb.Append(wsb.ToString());
+                        break;
+                    }
                 case "wallmarkcore":
                     {
                         // wallmarkcore:x0=;x1=;y0=;y1=[;prefix=ЦХ-;start=3][;dry=1] — мужид (мм) байгаа ханануудыг нэг шугам дээрхээр нь бүлэглэж тэмдэг өгнө: шугам дээр

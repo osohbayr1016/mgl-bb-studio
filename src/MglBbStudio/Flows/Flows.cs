@@ -627,7 +627,8 @@ namespace MglBb.Generate
                             {
                                 IList<Element> hosts = it.Wall != null ? it.Wall.Members.Cast<Element>().ToList() : it.Slab.Floors.Cast<Element>().ToList();
                                 foreach (View v in r.Elevations.Cast<View>().Concat(r.Sections).Concat(r.Plans))
-                                    if (roles.TryGetValue(v.Id.Value, out string role)) BbPlates.Annotate(doc, v, role, hosts, std.Plate, rep, it.Mark, opt.HideForeignRebar, opt.NeighbourMiddle);
+                                    if (roles.TryGetValue(v.Id.Value, out string role))
+                                        BbPlates.Annotate(doc, v, role, it.Wall != null && it.Wall.ViewHosts.TryGetValue(v.Id.Value, out List<Element> vh) ? vh : hosts, std.Plate, rep, it.Mark, opt.HideForeignRebar, opt.NeighbourMiddle);
                             }
                             else foreach (ViewSection v in r.Elevations.Concat(r.Sections)) AnnotateOne(doc, v, std, rep);
                         }

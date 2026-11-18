@@ -113,7 +113,34 @@ namespace MglBb.RevitSide
             // ── Дэлгээс.  Хэмжээ = ХАРАГДАХ агуулга (crop + энэ харагдацын тэмдэглэгээ + гарчиг) — annotation crop-ын өгөгдмөл зай БИШ
             //    (ЖИШЭЭ-1-д инженер viewport-ын хүрээг давхцуулдаг; хүрээгээр байрлуулбал ДН-1 нэг хуудсанд багтдаггүй байв).
             int n = 0;
-            foreach (View v in elevs ?? new List<View>())
+            // Хэсэглэсэн өндөр хана (давхруудаар олон дэлгээс, зарим нь босоо, зарим нь хэвтээ): баганаар — дээрээс доош, багтахгүй бол баруун тийш
+            // дараагийн баганад, өргөнд багтахгүй бол дараагийн хуудсанд.  Доорх хоёр тусдаа курсор (хэвтээ ↓ / босоо →) холилдвол давхцдаг байв.
+            bool wallFlow = kind == BbMemberKind.Wall && elevs != null && elevs.Count > 2;
+            if (wallFlow)
+            {
+                double cx = cur.XF0, cy = cur.Top, cw = 0;
+                foreach (View v in elevs)
+                {
+                    if (!Viewport.CanAddViewToSheet(doc, cur.Sheet.Id, v.Id)) { notes.Add("«" + v.Name + "» аль хэдийн хуудсанд байрласан — алгасав."); continue; }
+                    Viewport vp = Make(doc, cur.Sheet, v, vpElev);
+                    Rect r = Content(doc, vp, v);
+                    if (cy - r.H < cur.Y0 && cy < cur.Top) { cx += cw + gap; cy = cur.Top; cw = 0; }
+                    if (cx + r.W > cur.XF1 && cur.Used)
+                    {
+                        cur = NewSheet(doc, tb, baseName, sheets, ss, kind);
+                        if (cur == null) break;
+                        vp = MoveTo(doc, vp, cur.Sheet); r = Content(doc, vp, v);
+                        cx = cur.XF0; cy = cur.Top; cw = 0;
+                    }
+                    Put(vp, r, cx, cy);
+                    cy -= r.H + gap;
+                    cw = Math.Max(cw, r.W);
+                    cur.Used = true;
+                    cur.X = cx + cw + gap;
+                }
+                if (cur == null) return sheets;
+            }
+            foreach (View v in wallFlow ? new List<View>() : elevs ?? new List<View>())
             {
                 if (!Viewport.CanAddViewToSheet(doc, cur.Sheet.Id, v.Id)) { notes.Add("«" + v.Name + "» аль хэдийн хуудсанд байрласан — алгасав."); continue; }
                 Viewport vp = Make(doc, cur.Sheet, v, n == 0 || kind == BbMemberKind.Wall ? vpElev : (vpPart ?? vpElev));

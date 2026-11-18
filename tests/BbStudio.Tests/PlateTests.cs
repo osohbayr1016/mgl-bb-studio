@@ -24,6 +24,27 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void TallWallDrawsRepeatingStoreyOnce()
+        {
+            // 2 подвал (өөр), 1 өндөр давхар, 10 ижил давхар, дээвэр — 14 м л багтана.
+            var st = new System.Collections.Generic.List<BbWallStorey>();
+            double z = -9200;
+            System.Action<double, string> add = (h, sig) => { st.Add(new BbWallStorey { Z0 = z, Z1 = z + h, Sig = sig }); z += h; };
+            add(4600, "b2"); add(4500, "b1"); add(4400, "f1");
+            for (int i = 0; i < 10; i++) add(3300, "typ");
+            add(3000, "roof");
+            var seg = BbWallSplit.Split(st, 14000);
+            Assert.Eq(3, seg.Count);
+            Assert.Eq(0, seg[0].From); Assert.Eq(2, seg[0].To); Assert.True(!seg[0].Repeat);
+            Assert.Eq(3, seg[1].From); Assert.Eq(3, seg[1].To); Assert.Eq(12, seg[1].RepTo); Assert.Eq(10, seg[1].Count);
+            Assert.Eq(13, seg[2].From); Assert.Eq(13, seg[2].RepTo);
+            // Багтах хана хэсэглэгдэхгүй.
+            Assert.Eq(1, BbWallSplit.Split(st, 80000).Count);
+            // Давтагдахгүй давхрууд багтах хүртэл л нэгдэнэ.
+            Assert.Eq(4, BbWallSplit.Split(st, 9500).Count);
+        }
+
+        [Test]
         public static void OldStandardWithoutPlateKeepsDefaults()
         {
             // 0.1.0-ийн standard.json-д «plate» хэсэг байхгүй — өгөгдмөл (ЖИШЭЭ-1) утга.

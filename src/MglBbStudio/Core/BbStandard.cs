@@ -493,6 +493,9 @@ namespace MglBb.Core
         public int WallElevScaleShort = 50;
         /// <summary>Дэлгээсийг богино масштабаар (1:50) зурах цаасны дээд урт; давбал 1:100 (ЦХ-7 7.9 м → 1:50, ЦХ-4 28.5 м → 1:100).</summary>
         public double WallElevMaxPaperMm = 330;
+        /// <summary>Өндөр ханын дэлгээсийг давхруудаар хэсэглэж, давтагдах давхрыг нэг удаа зурах (хэрэглэгч 2026-11-19).  Дэлгээсийн цаасан өндрийн дээд хязгаар = хуудасны өндөр − нөөц.</summary>
+        public bool WallSplitStoreys = true;
+        public double WallElevPaperReserveMm = 70;
         public int WallCrossScale = 100;
         public int WallCutFormScale = 50;
         public int WallCutRebarScale = 25;
