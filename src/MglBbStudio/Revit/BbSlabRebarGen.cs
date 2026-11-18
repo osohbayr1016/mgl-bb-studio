@@ -110,6 +110,29 @@ namespace MglBb.RevitSide
         }
 
         /// <summary>
+        /// «Бүлэглэл»: түвшний тоогоор тэмдэглэсэн хавтангуудад нэг давхрын бүх хавтан (уналттайг оролцуулан), хоёр үед ижил
+        /// «ЦУТГАМАЛ ХУЧИЛТ /‹хамгийн дээд тэмдэг›/» (GATEWAY A: 3.80 ба 4.40 → «ЦУТГАМАЛ ХУЧИЛТ /4.40/»; хэрэглэгч 2026-11-18).  Бусад = null.
+        /// </summary>
+        public static string LevelGroup(Document doc, Floor f)
+        {
+            if (!BbPlates.IsLevelMark(BbGeom.Mark(f))) return null;
+            BbSlabLevel sl = BbPlates.SlabLevelMarks(doc, f);
+            string[] marks = sl.LevelText.Split(new[] { ", " }, StringSplitOptions.RemoveEmptyEntries);
+            return marks.Length == 0 ? null : "ЦУТГАМАЛ ХУЧИЛТ /" + marks[marks.Length - 1] + "/";
+        }
+
+        /// <summary>
+        /// Системээр салгана: рам-холбоост ("mesh") = GATEWAY A-ийн хэв маягийн тасралтгүй тор (<see cref="GenerateMesh"/>, зөрүүлэг Ø ≤ 16-д 800 мм);
+        /// энгийн раман = тулгуурын дээд саваа + алгаслын доод саваа (<see cref="Generate"/>).
+        /// </summary>
+        public static BbBeamRebarGen.Outcome GenerateAuto(Document doc, Floor f, int bottomD, double bottomStep, int topD, double topStep, bool replaceForeign, string topMode, string bottomMode = "bay")
+        {
+            if (topMode == "mesh")
+                return GenerateMesh(doc, f, bottomD, bottomStep, topD, topStep, replaceForeign, LevelGroup(doc, f), Math.Max(bottomD, topD) <= 16 ? 800 : 0);
+            return Generate(doc, f, bottomD, bottomStep, topD, topStep, replaceForeign, topMode, bottomMode);
+        }
+
+        /// <summary>
         /// Рам-холбоост системийн тасралтгүй тор, GATEWAY A блокийн хэв маягаар (<see cref="BbSlabMeshPlan"/>): саваа дэлхийн X / Y чигт, ташуу
         /// дамнуруу / ирмэгийг тэнхлэгийн хэрчмээр нь тооцно.  <paramref name="group"/> = «Бүлэглэл» (нэг давхрын бүх хавтан, хоёр үед ижил).
         /// </summary>

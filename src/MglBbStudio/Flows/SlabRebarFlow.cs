@@ -31,7 +31,7 @@ namespace MglBb.SlabRebar
         public const string SystemFrame = "frame", SystemBraced = "braced";
         public const string FrameName = "Энгийн раман систем", BracedName = "Рам-холбоост систем";
         public const string FrameHint = "Дээд үе: зөвхөн үндсэн дамнуруу, ханын дээгүүр — тулгуурын нүүрнээс тал бүрд алгаслын 1/4 урт саваа; алгаслын дунд хөнгөн Ø10 а=300 (500 давхцалтай).  Туслах дамнуруу (ТДН-…) тулгуурт тооцогдохгүй.  Доод үе: бүтэн тор.";
-        public const string BracedHint = "Дээд үе: хоёр чиглэлд тасралтгүй бүтэн тор (11.7 м-ээс урт бол шилжүүлсэн давхцалтай).  Доод үе: бүтэн тор.";
+        public const string BracedHint = "Хоёр үед, хоёр чиглэлд тасралтгүй тор (GATEWAY A блокийн хэв маяг): саваа үндсэн тулгуураас дараагийн тулгуур хүртэл, зөрүүлэг тулгуурын тэнхлэг дээр (Ø ≤ 16: 800 мм); дээд үеийн саваа хоёр үзүүртээ доош хөлтэй; ташуу ирмэгт урт нь хувьсах олонлог.  Түвшний тоогоор тэмдэглэсэн хавтангууд (4.40 ба уналттай 4.10) нэг «Бүлэглэл»-тэй.";
 
         /// <summary>Системийн нэр / түлхүүр → дээд үеийн горим ("support" | "mesh").</summary>
         public static string TopMode(string system)
@@ -163,7 +163,7 @@ namespace MglBb.SlabRebar
             {
                 Floor x = f;
                 lines.Add(TaskDrawFlow.Step(doc, "MGL ББ: хучилтын арматур " + BbSlabRebarGen.Name(f), BbSlabRebarGen.Name(f),
-                    d => BbSlabRebarGen.Generate(d, x, ch.BottomD, ch.BottomStep, ch.TopD, ch.TopStep, false, TopMode(ch.System)), ref made, ref failed, ref kept, notes));
+                    d => BbSlabRebarGen.GenerateAuto(d, x, ch.BottomD, ch.BottomStep, ch.TopD, ch.TopStep, false, TopMode(ch.System)), ref made, ref failed, ref kept, notes));
             }
             int sheets = 0;
             if (ch.Drawings)

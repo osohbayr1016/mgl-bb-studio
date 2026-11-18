@@ -152,7 +152,8 @@ def bb_drawings_generate(
     section_mode: auto|all|mid|supports. existing: skip|new (same-named views); for marked slabs also "replace" =
     delete the plans / overlay sections / sheets BB generated before for that slab and make them again.
     In a workshared model other people's elements (grids, levels, neighbour rebar) are not edited unless touch_others=true -
-    ask the engineer first. column_per_storey (columns): one elevation + section per reinforced storey and the GATEWAY A sheet layout
+    ask the engineer first. slab_parts: all | form (formwork plan only) | rebar (bottom + top layer plans only). Floors whose Mark is a
+    level number ("4.40" and the dropped "4.10" on one Level) are drawn on ONE plan named by the marks. column_per_storey (columns): one elevation + section per reinforced storey and the GATEWAY A sheet layout
     with per-group schedules; default = the choice saved in the dialog. Returns sheets with view ids (use bb_view_image to look at them) and open issues.
     """
     return _call(
