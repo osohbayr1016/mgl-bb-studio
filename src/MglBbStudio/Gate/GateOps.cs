@@ -2372,6 +2372,29 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "sheetrenum":
+                    {
+                        // sheetrenum:prefix=7-;from=28;to=12;count=16 — «prefix+from…» хуудсуудыг «prefix+to…» болгож дараалан дугаарлана (зорилтот дугаар чөлөөтэй байх).
+                        string pre = kv.TryGetValue("prefix", out string rp1) ? rp1 : "7-";
+                        int from = int.Parse(kv["from"]), to = int.Parse(kv["to"]), cnt = int.Parse(kv["count"]);
+                        var all = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().ToList();
+                        using (var t = new Transaction(doc, "MGL ББ: хуудсын дугаар"))
+                        {
+                            t.Start();
+                            BbFrameSectionFix.Quiet(t);
+                            for (int i = 0; i < cnt; i++)
+                            {
+                                ViewSheet sh = all.FirstOrDefault(x => x.SheetNumber == pre + (from + i));
+                                string target = pre + (to + i);
+                                if (sh == null) { sb.AppendLine(pre + (from + i) + ": алга"); continue; }
+                                if (all.Any(x => x.Id != sh.Id && x.SheetNumber == target)) { sb.AppendLine(target + ": эзэлсэн — алгасав"); continue; }
+                                sh.SheetNumber = target;
+                                sb.AppendLine(pre + (from + i) + " → " + target + " «" + sh.Name + "»");
+                            }
+                            sb.AppendLine("commit " + t.Commit());
+                        }
+                        break;
+                    }
                 case "delsheets":
                     {
                         // delsheets:nums=4-2,4-3 — хуудас ба түүнд байрласан харагдацуудыг (түүврээс бусад) устгана (дахин үүсгэхийн өмнө).
