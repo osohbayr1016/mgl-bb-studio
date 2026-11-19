@@ -68,7 +68,7 @@ namespace MglBb.Tests
         /// 2 давхар, 2×1 алгаслын рам: багана (3 м тутам 2 FE), дамнуруу (алгасал бүр 2 FE), 2 давхарт 4×2 FE хучилт (голдоо 1 FE нүхтэй),
         /// нэг ханан хавтгай (давхар бүр 2 FE).
         /// </summary>
-        private static string Frame()
+        internal static string Frame()
         {
             var sb = new StringBuilder(Sections);
             var nodes = new Dictionary<string, int>();

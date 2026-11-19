@@ -167,6 +167,111 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>
+        /// liracheck:geom=|fep=;exe=;dx=;dy=;dz= (өгвөл автомат биш);tol=5;paint=1;xlsx=1 — Revit-ийн загварыг LIRA-тай тулгана.
+        /// </summary>
+        public static string Check(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            if (kv.TryGetValue("exe", out string exe)) Environment.SetEnvironmentVariable("MGL_LIRA_EXE", exe);
+            string text = kv.TryGetValue("geom", out string g) ? File.ReadAllText(g) : BbLiraBuild.ReadGeometry(kv["fep"]);
+            BbLiraModel m = BbLiraModel.Parse(text);
+            BbLiraModel.Plan plan = m.Build();
+            sb.AppendLine("lira " + plan.Columns + " columns " + plan.Beams + " beams " + plan.Floors + " floors " + plan.Walls + " walls (" + sw.ElapsedMilliseconds + " ms)");
+            sw.Restart();
+            BbLiraCheckRevit.Model rv = BbLiraCheckRevit.Collect(doc);
+            sb.AppendLine("revit members " + rv.Members.Count + " (skipped " + rv.Skipped + ") floors " + rv.Floors.Count + " walls " + rv.Walls.Select(w => w.Id).Distinct().Count() + " (" + sw.ElapsedMilliseconds + " ms)");
+            Func<string, double> num = k => double.Parse(kv[k], CultureInfo.InvariantCulture);
+            var o = new BbLiraCheck.Options { AutoAlign = !kv.ContainsKey("dx") };
+            if (!o.AutoAlign) { o.Dx = num("dx"); o.Dy = kv.ContainsKey("dy") ? num("dy") : 0; o.Dz = kv.ContainsKey("dz") ? num("dz") : 0; }
+            if (kv.ContainsKey("tol")) o.SizeTol = num("tol");
+            sw.Restart();
+            BbLiraCheck.Result r = BbLiraCheck.Check(m, plan, rv.Members, rv.Floors, rv.Walls, o);
+            sb.AppendLine("check " + sw.ElapsedMilliseconds + " ms; shift " + r.Dx.ToString("0") + ", " + r.Dy.ToString("0") + ", " + r.Dz.ToString("0") + " (" + r.AlignNote + ")");
+            foreach (LiraCheckStatus st in Enum.GetValues(typeof(LiraCheckStatus)))
+                sb.AppendLine("  " + st + " " + r.Count(st) + "  [" + string.Join(", ", r.Rows.Where(x => x.Status == st).GroupBy(x => x.Kind).Select(gr => gr.Key + " " + gr.Count())) + "]");
+            foreach (LiraCheckRow x in r.Rows.Where(x => x.Status != LiraCheckStatus.Ok).Take(kv.ContainsKey("all") ? 9999 : 40))
+                sb.AppendLine("  " + x.StatusText + " · " + x.Kind + " #" + x.RevitId + " «" + x.RevitName + "» " + x.RevitSize + " | LIRA " + x.LiraSection + " " + x.LiraSize + " FE " + x.Fe + " | " + x.Note
+                    + " | off " + x.OffsetSide.ToString("0") + "/" + x.OffsetUp.ToString("0"));
+            // Оношлогоо: «Revit-д алга» мөрийн хамгийн ойрын Revit гишүүн.
+            foreach (LiraCheckRow x in r.Rows.Where(x => x.Status == LiraCheckStatus.NoRevit && (x.Kind == "Багана" || x.Kind == "Дамнуруу")).Take(3))
+            {
+                int fe = int.Parse(x.Fe.Split('–', ',')[0].Trim(), CultureInfo.InvariantCulture) - 1;
+                LiraMember lm = plan.Members.FirstOrDefault(q => q.Elements.Contains(fe));
+                if (lm == null) continue;
+                double[][] ab = BbLiraCheck.BoxAxis(m, lm);
+                double[] mid = { (ab[0][0] + ab[1][0]) / 2 + r.Dx, (ab[0][1] + ab[1][1]) / 2 + r.Dy, (ab[0][2] + ab[1][2]) / 2 + r.Dz };
+                double[] dl = BbLiraModel.Dir(lm.A, lm.B);
+                RvMember nr = rv.Members.OrderBy(q => BbLiraModel.Dist(new[] { (q.A[0] + q.B[0]) / 2, (q.A[1] + q.B[1]) / 2, (q.A[2] + q.B[2]) / 2 }, mid)).First();
+                sb.AppendLine("  diag FE " + x.Fe + " lira len " + lm.Length.ToString("0") + " dir " + string.Join(",", dl.Select(v => v.ToString("0.00"))) + " mid " + string.Join(",", mid.Select(v => v.ToString("0")))
+                    + " → nearest #" + nr.Id + " " + nr.Kind + " len " + BbLiraModel.Dist(nr.A, nr.B).ToString("0") + " dir " + string.Join(",", BbLiraModel.Dir(nr.A, nr.B).Select(v => v.ToString("0.00")))
+                    + " A " + string.Join(",", nr.A.Select(v => v.ToString("0"))) + " B " + string.Join(",", nr.B.Select(v => v.ToString("0"))) + " W×H " + nr.W.ToString("0") + "×" + nr.H.ToString("0"));
+            }
+            if (kv.ContainsKey("paint"))
+                using (var t = new Transaction(doc, "gate liracheck paint"))
+                {
+                    t.Start();
+                    sb.AppendLine("painted " + BbLiraCheckRevit.Paint(doc, doc.ActiveView, r.Rows) + " in «" + doc.ActiveView.Name + "»");
+                    t.Commit();
+                }
+            if (kv.ContainsKey("xlsx")) sb.AppendLine("xlsx " + BbLiraCheckRevit.Excel(doc, r, kv.TryGetValue("fep", out string f) ? f : g));
+            return sb.ToString();
+        }
+
+        /// <summary>liramutate — туршилт: «MGL-LIRA» загварт санаатай алдаа (3 дамнурууны өндөр +100, 2 баганыг 90° эргүүлэх, 2 дамнуруу устгах, 1 хучилтын зузаан +40).</summary>
+        public static string Mutate(Document doc)
+        {
+            var sb = new StringBuilder();
+            var prev = BbLiraBuild.Previous(doc);
+            using (var t = new Transaction(doc, "gate liramutate"))
+            {
+                t.Start();
+                MglBb.Flows.FlowCommon.Swallow(t);
+                var beams = prev.OfType<FamilyInstance>().Where(f => f.Category.Id.Value == (long)BuiltInCategory.OST_StructuralFraming && f.Symbol.LookupParameter("h") != null).ToList();
+                var cols = prev.OfType<FamilyInstance>().Where(f => f.Category.Id.Value == (long)BuiltInCategory.OST_StructuralColumns).ToList();
+                foreach (FamilyInstance b in beams.Take(3))
+                {
+                    FamilySymbol s = b.Symbol;
+                    string nm = s.Name + " +100";
+                    FamilySymbol ns = new FilteredElementCollector(doc).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>().FirstOrDefault(x => x.Family.Id == s.Family.Id && x.Name == nm) ?? (FamilySymbol)s.Duplicate(nm);
+                    ns.LookupParameter("h").Set(s.LookupParameter("h").AsDouble() + 100 / Mm);
+                    if (!ns.IsActive) ns.Activate();
+                    b.Symbol = ns;
+                    sb.AppendLine("beam #" + b.Id.Value + " → " + nm);
+                }
+                // Тэгш хэмгүй (C профиль) баганыг 90° ба 180° эргүүлнэ.
+                var asym = cols.Where(c => c.Location is LocationPoint && c.Symbol.Family.Name.Contains("C-bar")).ToList();
+                foreach (var (c, ang) in asym.Skip(3).Take(2).Select((c, i) => (c, i == 0 ? Math.PI / 2 : Math.PI)))
+                {
+                    XYZ p = ((LocationPoint)c.Location).Point;
+                    ElementTransformUtils.RotateElement(doc, c.Id, Line.CreateUnbound(p, XYZ.BasisZ), ang);
+                    sb.AppendLine("C column #" + c.Id.Value + " rotated " + (ang * 180 / Math.PI).ToString("0") + "°");
+                }
+                foreach (FamilyInstance c in cols.Where(c => c.Location is LocationPoint).Skip(5).Take(2))
+                {
+                    XYZ p = ((LocationPoint)c.Location).Point;
+                    ElementTransformUtils.RotateElement(doc, c.Id, Line.CreateUnbound(p, XYZ.BasisZ), Math.PI / 2);
+                    sb.AppendLine("column #" + c.Id.Value + " rotated 90°");
+                }
+                foreach (FamilyInstance b in beams.Skip(10).Take(2)) { sb.AppendLine("beam #" + b.Id.Value + " deleted"); doc.Delete(b.Id); }
+                Floor fl = prev.OfType<Floor>().FirstOrDefault();
+                if (fl != null)
+                {
+                    FloorType ft = fl.FloorType;
+                    string nm = ft.Name + " +40";
+                    FloorType nt = new FilteredElementCollector(doc).OfClass(typeof(FloorType)).Cast<FloorType>().FirstOrDefault(x => x.Name == nm) ?? (FloorType)ft.Duplicate(nm);
+                    CompoundStructure cs = nt.GetCompoundStructure();
+                    cs.SetLayerWidth(0, cs.GetLayerWidth(0) + 40 / Mm);
+                    nt.SetCompoundStructure(cs);
+                    fl.FloorType = nt;
+                    sb.AppendLine("floor #" + fl.Id.Value + " → " + nm);
+                }
+                sb.AppendLine("commit " + t.Commit());
+            }
+            return sb.ToString();
+        }
+
         /// <summary>liraimg:dir=x,y,z;px=1600;box=xmin,ymin,zmin,xmax,ymax,zmax (мм) — изометр 3D харагдац үүсгэж PNG гаргана.</summary>
         public static string Image(Document doc, Dictionary<string, string> kv, string outDir)
         {
