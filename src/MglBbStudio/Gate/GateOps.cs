@@ -2745,6 +2745,15 @@ namespace MglBb.Gate
                 case "stairbuild":
                     sb.Append(GateStair.Build(doc, kv));
                     break;
+                case "linkmodelrows":
+                    sb.Append(GateLinkModel.Rows(doc, kv));
+                    break;
+                case "linkmodelel":
+                    sb.Append(GateLinkModel.El(doc, kv));
+                    break;
+                case "linkmodel":
+                    sb.Append(GateLinkModel.Build(doc, kv));
+                    break;
                 case "linkadd":
                     sb.Append(GateStair.LinkAdd(doc, kv));
                     break;
