@@ -40,6 +40,8 @@ namespace MglBb.RevitSide
                 double vol = e.get_Parameter(BuiltInParameter.HOST_VOLUME_COMPUTED)?.AsDouble() ?? 0;
                 double m3 = UnitUtils.ConvertFromInternalUnits(vol, UnitTypeId.CubicMeters);
                 if (m3 < 0.01) continue;
+                // Хөрс (нягтруулсан хөрс, дэвсгэр г.м.) бетон биш — хэрэглэгч 2026-11-19: «Хөрсийг хасна».
+                if (IsSoil(doc, e)) continue;
                 IList<Rebar> rebars;
                 try { rebars = RebarHostData.GetRebarHostData(e)?.GetRebarsInHost() ?? new List<Rebar>(); } catch { rebars = new List<Rebar>(); }
                 string cat = CategoryName(e);
@@ -114,6 +116,29 @@ namespace MglBb.RevitSide
                     return m.Contains("суурь") || m.Contains(" fn") ? "Суурь" : "Хучилт";
                 default: return e.Category.Name;
             }
+        }
+
+        /// <summary>Хөрс эсэх: төрөл / тэмдэг / материалын нэр эсвэл ангилалд «хөрс», «soil», «earth», «gravel», «хайрга», «элс», «sand».</summary>
+        static bool IsSoil(Document doc, Element e)
+        {
+            string[] keys = { "хөрс", "soil", "earth", "gravel", "хайрга", "элс", "sand" };
+            Func<string, bool> Hit = t => { t = (t ?? "").ToLowerInvariant(); return keys.Any(k => t.Contains(k)); };
+            Element type = doc.GetElement(e.GetTypeId());
+            if (Hit(type?.Name) || Hit(BbGeom.Mark(e))) return true;
+            try
+            {
+                foreach (ElementId mid in e.GetMaterialIds(false))
+                {
+                    Material m = doc.GetElement(mid) as Material;
+                    if (m == null) continue;
+                    // Бетонтой давхарга байвал (бетон + дэвсгэр давхаргатай хучилт) хасахгүй.
+                    if ((m.MaterialClass ?? "").IndexOf("concrete", StringComparison.OrdinalIgnoreCase) >= 0 || (m.Name ?? "").IndexOf("бетон", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+                }
+                var ids = e.GetMaterialIds(false);
+                if (ids.Count > 0 && ids.All(mid => { Material m = doc.GetElement(mid) as Material; return m != null && (Hit(m.Name) || Hit(m.MaterialClass)); })) return true;
+            }
+            catch { }
+            return false;
         }
 
         /// <summary>Бэлтгэл / шалны бетон (төрлийн нэрэнд B15-аас бага анги: «B10 50», «B7.5 …») — давхрын талбайд оруулахгүй.</summary>
