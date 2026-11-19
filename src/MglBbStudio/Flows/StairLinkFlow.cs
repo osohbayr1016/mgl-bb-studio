@@ -176,13 +176,19 @@ namespace MglBb.Flows
                 else t.Commit();
             }
             if (res.Created.Count > 0) try { uidoc.Selection.SetElementIds(res.Created.Where(id => doc.GetElement(id) != null).ToList()); } catch { }
+            // Floor горимд марш (framing) 0 байдаг — үүссэн эсэхийг нийт элементээр шалгана.  Cancelled буцаавал Revit командын өөрчлөлтийг бүгдийг буцаадаг
+            // (0.2.0.172-д Floor горимын шат ингэж устаж «Шат үүсгэсэнгүй» гэж гарсан, хэрэглэгч 2026-11-19).
+            bool made = res.Flights > 0 || res.Floors > 0;
+            string what = shape == BbStairFromLink.StairShape.AllFloors
+                ? res.Floors + " хавтан (налуу марш, гишгүүр, тавцан)"
+                : res.Flights + " марш" + (res.Floors > 0 ? ", " + res.Floors + " тавцангийн хавтан" : "");
             new TaskDialog(Title)
             {
-                MainInstruction = res.Flights > 0 ? res.StairsDone + " шат үүсгэв: " + res.Flights + " марш" + (res.Floors > 0 ? ", " + res.Floors + " тавцангийн хавтан" : "") + (res.Replaced > 0 ? " (өмнөх " + res.Replaced + " элементийг сольсон)" : "") + (res.ManualDeleted > 0 ? "; гараар хийсэн " + res.ManualDeleted + " элементийг устгав" : "") + "."
-                                                : "Шат үүсгэсэнгүй.",
-                MainContent = (res.Created.Count > 0 ? "Үүсгэсэн элементүүд сонгогдсон байгаа.\n\n" : "") + string.Join("\n", res.Notes.Take(40)) + (res.Notes.Count > 40 ? "\n… " + (res.Notes.Count - 40) + " мөр" : ""),
+                MainInstruction = made ? res.StairsDone + " шат үүсгэв: " + what + (res.Replaced > 0 ? " (өмнөх " + res.Replaced + " элементийг сольсон)" : "") + (res.ManualDeleted > 0 ? "; гараар хийсэн " + res.ManualDeleted + " элементийг устгав" : "") + "."
+                                       : "Шат үүсгэсэнгүй.",
+                MainContent = (made && res.Created.Count > 0 ? "Үүсгэсэн элементүүд сонгогдсон байгаа.\n\n" : "") + string.Join("\n", res.Notes.Take(40)) + (res.Notes.Count > 40 ? "\n… " + (res.Notes.Count - 40) + " мөр" : ""),
             }.Show();
-            return res.Flights > 0 ? Result.Succeeded : Result.Cancelled;
+            return made ? Result.Succeeded : Result.Cancelled;
         }
     }
 }
