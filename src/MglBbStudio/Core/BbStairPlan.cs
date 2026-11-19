@@ -41,6 +41,8 @@ namespace MglBb.Core
         public string LandingKey;
         /// <summary>Тавцан маршийн тэгш өнцөгтөөр бүрэн хучигдсан уу (үгүй бол үлдсэнийг хавтангаар нөхнө).</summary>
         public bool LandingCovered;
+        /// <summary>Маршийн тэгш өнцөгт тавцангаас гадуур гарсан талбай (мм²).</summary>
+        public double Overshoot;
     }
 
     /// <summary>
@@ -52,6 +54,8 @@ namespace MglBb.Core
     public static class BbStairPlan
     {
         public const double ZTol = 30, TouchTol = 300;
+        /// <summary>Тавцанг маршийн тэгш өнцөгтөөр хучихад тавцангаас гадуур гарах талбайн дээд хувь (тэгш өнцөгтийн).  Илүү бол хавтангаар нөхнө.</summary>
+        public static double OvershootMax = 0.30;
 
         public static List<BbStairFlight> Plan(IList<BbStairRunIn> runs, IList<BbStairLandingIn> landings)
         {
@@ -76,7 +80,9 @@ namespace MglBb.Core
                     }
                     // тавцан маршийн төгсгөлд эхэлж, маршийн өргөний хүрээг хамарсан байх
                     double gap = Math.Abs(u0 - r.PathLen);
-                    if (u0 < r.PathLen - TouchTol || u0 > r.PathLen + TouchTol || u1 < r.PathLen + 100) continue;
+                    // GATEWAY C БА: давхрын тавцан сүүлийн гишгүүрийн доогуур 329 мм орж эхэлдэг — нэг гишгүүр + 100 хүртэл зөвшөөрнө
+                    double back = Math.Max(TouchTol, r.Tread + 100);
+                    if (u0 < r.PathLen - back || u0 > r.PathLen + TouchTol || u1 < r.PathLen + 100) continue;
                     if (v1 < -r.Width / 2 + 100 || v0 > r.Width / 2 - 100) continue;
                     if (gap < bestGap) { bestGap = gap; best = l; }
                 }
@@ -88,7 +94,10 @@ namespace MglBb.Core
                     double area = Math.Abs(Area(loc));
                     double u0 = loc.Min(p => p[0]), u1 = loc.Max(p => p[0]), v0 = loc.Min(p => p[1]), v1 = loc.Max(p => p[1]);
                     double rect = (u1 - u0) * (v1 - v0);
-                    if (area >= 0.97 * rect)
+                    // Хэрэглэгч 2026-11-19: «амрах тавцан floor, шат нь structure frame — 2-ийг нэг элементээр»: тавцанг ирж буй маршийн
+                    // тэгш өнцөгтөөр бүтэн хучина; илүүдэл (тавцангаас гадуурх) хэсэг ≤ OvershootMax бол зөвшөөрнө — хөрш маршийн биетэй давхцлыг Join-оор хасна.
+                    f.Overshoot = rect - area;
+                    if (area >= (1 - OvershootMax) * rect)
                     {
                         // тэгш өнцөгт тавцан (маршийн чигт): маршийн сунгалт бүрэн хучна
                         f.Length = Math.Max(minLen, u1);

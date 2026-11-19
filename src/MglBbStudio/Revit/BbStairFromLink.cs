@@ -203,7 +203,7 @@ namespace MglBb.RevitSide
 
         public sealed class Result
         {
-            public int Flights, Floors, Replaced, StairsDone, ManualDeleted;
+            public int Flights, Floors, Replaced, StairsDone, ManualDeleted, Joins;
             public List<string> Notes = new List<string>();
             public List<ElementId> Created = new List<ElementId>();
         }
@@ -336,6 +336,7 @@ namespace MglBb.RevitSide
             var bbOld = new FilteredElementCollector(doc).WhereElementIsNotElementType().WherePasses(new LogicalOrFilter(new ElementCategoryFilter(BuiltInCategory.OST_StructuralFraming), new ElementCategoryFilter(BuiltInCategory.OST_Floors)))
                 .Where(IsBbStair).GroupBy(e => KeyOf(e)).ToDictionary(g => g.Key, g => g.Select(e => e.Id).ToList());
             double thick = GetLen(type, "Амрах Тавцан Хийцийн Зузаан", 160);
+            var allMade = new List<Tuple<FamilyInstance, BbStairFlight>>();
             foreach (BbLinkStair s in stairs)
             {
                 foreach (string k in s.Skipped) res.Notes.Add(s.Label + ": " + k);
@@ -399,6 +400,7 @@ namespace MglBb.RevitSide
                     res.Flights++;
                 }
                 doc.Regenerate();
+                for (int i = 0; i < made.Count; i++) allMade.Add(new Tuple<FamilyInstance, BbStairFlight>(made[i], fl[i]));
                 // маршийн сунгалтад багтаагүй тавцан → хавтан
                 foreach (BbStairLandingIn l in s.Landings)
                 {
@@ -413,7 +415,49 @@ namespace MglBb.RevitSide
                 }
                 res.StairsDone++;
             }
+            JoinOverlaps(doc, allMade, res);
             return res;
+        }
+
+        /// <summary>
+        /// Тавцанг бүтэн хучсан маршийн илүүдэл хөрш маршийн биетэй давхцвал Join Geometry: доороос эхэлж буй (B.доод ≈ A.дээд) марш нь
+        /// тавцантай маршийг (A) огтолно — бетон давхар тоологдохгүй.  Join бүтэлгүйтвэл тэмдэглэнэ.
+        /// </summary>
+        static void JoinOverlaps(Document doc, List<Tuple<FamilyInstance, BbStairFlight>> made, Result res)
+        {
+            if (made.Count < 2) return;
+            doc.Regenerate();
+            var solids = made.Select(m => Solids(m.Item1).ToList()).ToList();
+            var boxes = made.Select(m => m.Item1.get_BoundingBox(null)).ToList();
+            int joined = 0, failed = 0;
+            double overlapM3 = 0;
+            for (int i = 0; i < made.Count; i++)
+                for (int j = i + 1; j < made.Count; j++)
+                {
+                    BoundingBoxXYZ a = boxes[i], b = boxes[j];
+                    if (a == null || b == null || a.Max.X < b.Min.X || b.Max.X < a.Min.X || a.Max.Y < b.Min.Y || b.Max.Y < a.Min.Y || a.Max.Z < b.Min.Z || b.Max.Z < a.Min.Z) continue;
+                    double v = 0;
+                    foreach (Solid sa in solids[i])
+                        foreach (Solid sb in solids[j])
+                        {
+                            try { Solid x = BooleanOperationsUtils.ExecuteBooleanOperation(sa, sb, BooleanOperationsType.Intersect); if (x != null) v += x.Volume; } catch { }
+                        }
+                    if (v * 0.0283168 < 1e-4) continue;
+                    // A = тавцантай (дээд өндөр нь нөгөөгийн доод өндөртэй ойр) — огтлогдоно
+                    BbStairFlight fi = made[i].Item2, fj = made[j].Item2;
+                    FamilyInstance cut = made[i].Item1, cutter = made[j].Item1;
+                    if (Math.Abs(fi.Run.BaseZ - fj.Run.TopZ) < Math.Abs(fj.Run.BaseZ - fi.Run.TopZ)) { cut = made[j].Item1; cutter = made[i].Item1; }
+                    try
+                    {
+                        if (!JoinGeometryUtils.AreElementsJoined(doc, cutter, cut)) JoinGeometryUtils.JoinGeometry(doc, cutter, cut);
+                        if (!JoinGeometryUtils.IsCuttingElementInJoin(doc, cutter, cut)) JoinGeometryUtils.SwitchJoinOrder(doc, cutter, cut);
+                        joined++;
+                        overlapM3 += v * 0.0283168;
+                    }
+                    catch (Exception ex) { failed++; if (failed <= 3) res.Notes.Add("Join #" + cutter.Id.Value + " / #" + cut.Id.Value + " бүтсэнгүй (" + ex.Message + ") — давхцал " + (v * 0.0283168).ToString("0.000") + " м³."); }
+                }
+            if (joined > 0) res.Notes.Add("Тавцангийн илүүдэл хөрш маршийн биетэй " + joined + " газар давхцаж Join хийв (нийт " + overlapM3.ToString("0.000") + " м³ давхар тоологдохгүй).");
+            res.Joins = joined;
         }
 
         static string KeyOf(Element e)

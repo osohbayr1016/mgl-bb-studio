@@ -44,17 +44,41 @@ namespace MglBb.Tests
             Assert.Near(3080, f.Ey, 0.5);
         }
 
-        /// <summary>Хазгай марш + хазгай тавцан (GATEWAY C): маршийн зурваст багтах хүртэл, хучигдаагүй гэж тэмдэглэнэ (үлдэгдэл = хавтан).</summary>
+        /// <summary>Хазгай марш + хазгай тавцан (GATEWAY C): хэрэглэгч «тавцан ба марш нэг элемент» — маршийн тэгш өнцөгтөөр бүтэн хучина, бага илүүдэлтэй.</summary>
         [Test]
-        public static void SkewLandingIsPartial()
+        public static void SkewLandingCoveredByOneElement()
         {
             double l1 = System.Math.Sqrt(727.0 * 727 + 4177.0 * 4177);
             var r = new BbStairRunIn { Key = "r1", Sx = 69623, Sy = -34939, Dx = 727 / l1, Dy = -4177 / l1, PathLen = 2800, Width = 1316, Tread = 280, Risers = 11, BaseZ = 25250, TopZ = 26900 };
             var l = new BbStairLandingIn { Key = "L1", TopZ = 26900, Poly = P(69455, -37811, 70751, -37585, 70998, -37585, 70998, -39032, 69161, -39032, 69161, -37832) };
             BbStairFlight f = BbStairPlan.Plan(new[] { r }, new[] { l }).Single();
             Assert.Eq("L1", f.LandingKey);
+            Assert.True(f.LandingCovered);
+            Assert.True(f.Overshoot > 0, "overshoot " + f.Overshoot);
+            Assert.True(f.Left > 0 || f.Right > 0, "side extension");
+        }
+
+        /// <summary>Тэгш өнцөгтөөс хэт өөр (гурвалжин) тавцан — илүүдэл их тул хучихгүй, хавтангаар нөхнө.</summary>
+        [Test]
+        public static void TriangularLandingFallsBackToFloor()
+        {
+            var r = new BbStairRunIn { Key = "r", Sx = 0, Sy = 0, Dx = 1, Dy = 0, PathLen = 2750, Width = 1200, Tread = 250, Risers = 12, BaseZ = 0, TopZ = 2016 };
+            var l = new BbStairLandingIn { Key = "L", TopZ = 2016, Poly = P(2750, -600, 4750, -600, 2750, 1400) };
+            BbStairFlight f = BbStairPlan.Plan(new[] { r }, new[] { l }).Single();
+            Assert.Eq("L", f.LandingKey);
             Assert.False(f.LandingCovered);
-            Assert.True(f.Length > 3900 && f.Length < 4240, "length " + f.Length);
+        }
+
+        /// <summary>GATEWAY C БА: давхрын тавцан сүүлийн гишгүүрийн доогуур 329 мм орж эхэлдэг — тэр маршид хамаарна, бүтэн хучина.</summary>
+        [Test]
+        public static void LandingStartingUnderLastTreadBelongsToTheRun()
+        {
+            var r = new BbStairRunIn { Key = "r3", Sx = 67857, Sy = -37772, Dx = 0, Dy = 1, PathLen = 3080, Width = 1200, Tread = 280, Risers = 12, BaseZ = 2500, TopZ = 4500 };
+            var l = new BbStairLandingIn { Key = "L3", TopZ = 4500, Poly = P(67257, -35021, 70049, -35021, 70049, -33482, 67257, -33482) };
+            BbStairFlight f = BbStairPlan.Plan(new[] { r }, new[] { l }).Single();
+            Assert.Eq("L3", f.LandingKey);
+            Assert.True(f.LandingCovered);
+            Assert.Near(-33482, f.Ey, 1);
         }
 
         /// <summary>Өндөр нь таарахгүй тавцан хамаарахгүй.</summary>
