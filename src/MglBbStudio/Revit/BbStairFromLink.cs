@@ -179,7 +179,7 @@ namespace MglBb.RevitSide
             }
             ls.X0 = x0; ls.Y0 = y0; ls.X1 = x1; ls.Y1 = y1;
             ls.Label = (s.Name ?? "Шат") + "  " + (ls.BaseZ / 1000).ToString("0.00") + " ÷ " + (ls.TopZ / 1000).ToString("0.00") + " · " + ls.Runs.Count + " марш, " + ls.Landings.Count + " тавцан" +
-                       (ls.Copy > 0 ? "" : "") + " · #" + s.Id.Value + (dz != 0 ? " (олон давхрын +" + (dz * Mm / 1000).ToString("0.00") + ")" : "");
+                       (ls.Copy > 0 ? "" : "") + " · #" + s.Id.Value + (dz != 0 ? " (олон давхрын шатны хуулбар " + (dz > 0 ? "+" : "") + (dz * Mm / 1000).ToString("0.00") + ")" : "");
             return ls;
         }
 
