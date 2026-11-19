@@ -50,7 +50,7 @@ namespace MglBb.Core
             if (p.Loops.Count == 0 || p.Loops[0].Count < 3) { res.Warnings.Add("Хучилтын хүрээ тодорхойгүй."); return res; }
             double x0 = p.Loops.SelectMany(l => l).Min(q => q[0]), x1 = p.Loops.SelectMany(l => l).Max(q => q[0]);
             double y0 = p.Loops.SelectMany(l => l).Min(q => q[1]), y1 = p.Loops.SelectMany(l => l).Max(q => q[1]);
-            res.OuterAlongX = (x1 - x0) <= (y1 - y0);
+            res.OuterAlongX = p.OuterAlongX ?? ((x1 - x0) <= (y1 - y0));
             foreach (bool top in new[] { false, true })
                 foreach (bool alongX in new[] { true, false })
                 {

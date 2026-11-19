@@ -2739,6 +2739,9 @@ namespace MglBb.Gate
                 case "schedfull":
                     sb.Append(GateSlab.SchedFull(doc, kv));
                     break;
+                case "slabskew":
+                    sb.Append(GateSlab.SlabSkew(doc, kv));
+                    break;
                 case "slabprobe":
                     sb.Append(GateSlab.Probe(doc, kv));
                     break;

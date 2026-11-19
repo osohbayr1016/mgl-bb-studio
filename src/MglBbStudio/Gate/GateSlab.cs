@@ -32,6 +32,7 @@ namespace MglBb.Gate
             string group = kv.TryGetValue("group", out string gg) ? gg : null;
             bool dry = kv.ContainsKey("dry");
             BbSlabRebarGen.StairsAsSupport = dry && kv.ContainsKey("stairs");
+            BbSlabRebarGen.NoSkewZones = kv.ContainsKey("noskew");
             foreach (Floor f in floors)
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -56,7 +57,7 @@ namespace MglBb.Gate
                     BbSlabRebarGen.DebugLog.Clear();
                 }
             }
-            BbSlabRebarGen.StairsAsSupport = false;
+            BbSlabRebarGen.StairsAsSupport = false; BbSlabRebarGen.NoSkewZones = false;
             return sb.ToString();
         }
 
@@ -871,6 +872,66 @@ namespace MglBb.Gate
                     ViewSheet sh = doc.GetElement(si.OwnerViewId) as ViewSheet;
                     BoundingBoxXYZ b = si.get_BoundingBox(sh);
                     sb.AppendLine("  ON " + sh?.SheetNumber + " seg " + si.SegmentIndex + " pt (" + (si.Point.X * 304.8).ToString("0") + "," + (si.Point.Y * 304.8).ToString("0") + ")" + (b == null ? "" : " box x " + (b.Min.X * 304.8).ToString("0") + ".." + (b.Max.X * 304.8).ToString("0") + " y " + (b.Min.Y * 304.8).ToString("0") + ".." + (b.Max.Y * 304.8).ToString("0")) + " rot " + si.Rotation);
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>slabskew:level=&lt;давхар&gt;[;all=1] — тэнхлэгтэй зэрэгцээ биш (ташуу чигтэй) хучилтын арматур: эхний ба сүүлийн савааны үзүүр, өнцөг, тоо, алхам, үе; мөн ташуу дамнуруунууд.</summary>
+        public static string SlabSkew(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string lvl = kv.TryGetValue("level", out string l) ? l : "";
+            bool all = kv.ContainsKey("all");
+            var floors = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>().Where(f => (doc.GetElement(f.LevelId) as Level)?.Name == lvl).ToList();
+            foreach (Floor f in floors)
+            {
+                BoundingBoxXYZ fb = f.get_BoundingBox(null);
+                sb.AppendLine("FLOOR " + f.Id.Value + " mark «" + BbGeom.Mark(f) + "» z " + F(fb.Min.Z) + ".." + F(fb.Max.Z));
+                foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, f).OrderBy(x => x.Id.Value))
+                {
+                    IList<Curve> c0;
+                    try { c0 = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0); } catch { continue; }
+                    if (c0.Count == 0) continue;
+                    Curve lg = c0.OrderByDescending(c => c.Length).First();
+                    XYZ a = lg.GetEndPoint(0), b = lg.GetEndPoint(1);
+                    double ang = Math.Atan2(b.Y - a.Y, b.X - a.X) * 180 / Math.PI;
+                    double m = ((ang % 90) + 90) % 90;
+                    bool skew = m > 0.5 && m < 89.5;
+                    if (!skew && !all) continue;
+                    int last = r.NumberOfBarPositions - 1;
+                    string lastS = "";
+                    try
+                    {
+                        var cl = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, last);
+                        Curve ll = cl.OrderByDescending(c => c.Length).First();
+                        lastS = " last (" + F(ll.GetEndPoint(0).X) + "," + F(ll.GetEndPoint(0).Y) + ")-(" + F(ll.GetEndPoint(1).X) + "," + F(ll.GetEndPoint(1).Y) + ") L " + F(ll.Length);
+                    }
+                    catch { }
+                    string sp = "";
+                    try { sp = " step " + F(r.MaxSpacing); } catch { }
+                    string who = "";
+                    try { WorksharingTooltipInfo ti = WorksharingUtils.GetWorksharingTooltipInfo(doc, r.Id); who = " cr " + ti.Creator + " chg " + ti.LastChangedBy; } catch { }
+                    sb.AppendLine("  BAR " + r.Id.Value + " ang " + ang.ToString("0.00", CultureInfo.InvariantCulture) + " qty " + r.Quantity + " " + r.LayoutRule + sp + " segs " + c0.Count + " first (" + F(a.X) + "," + F(a.Y) + "," + F(a.Z) + ")-(" + F(b.X) + "," + F(b.Y) + "," + F(b.Z) + ") L " + F(lg.Length) + lastS
+                        + " own " + BbBeamRebarGen.IsOwn(r) + " «" + (doc.GetElement(r.GetTypeId())?.Name) + "» part «" + r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() + "» grp «" + r.LookupParameter(BbRebarBuilder.GroupParam)?.AsString() + "» shape «" + doc.GetElement(r.GetShapeId())?.Name + "» sd " + r.IsRebarShapeDriven() + who);
+                }
+                // Ташуу дамнуруу / хана (хучилтын өндөрт).
+                var ol = new Outline(new XYZ(fb.Min.X - 3, fb.Min.Y - 3, fb.Min.Z - 3.6), new XYZ(fb.Max.X + 3, fb.Max.Y + 3, fb.Max.Z + 1));
+                foreach (Element e in new FilteredElementCollector(doc).WherePasses(new BoundingBoxIntersectsFilter(ol)).WhereElementIsNotElementType())
+                {
+                    long cat = e.Category?.Id.Value ?? 0;
+                    if (cat != (long)BuiltInCategory.OST_StructuralFraming && cat != (long)BuiltInCategory.OST_Walls) continue;
+                    if (BbGeom.IsStairModel(e)) continue;
+                    Curve lc = (e.Location as LocationCurve)?.Curve;
+                    BoundingBoxXYZ eb = e.get_BoundingBox(null);
+                    if (lc == null || eb == null || eb.Max.Z < fb.Min.Z + 0.06 || eb.Min.Z > fb.Max.Z - 0.06) continue;
+                    XYZ a = lc.GetEndPoint(0), b = lc.GetEndPoint(1);
+                    double ang = Math.Atan2(b.Y - a.Y, b.X - a.X) * 180 / Math.PI;
+                    double m = ((ang % 90) + 90) % 90;
+                    if (!(m > 0.5 && m < 89.5)) continue;
+                    double w = 0;
+                    if (e is Wall wl) w = wl.Width; else if (e is FamilyInstance fi) { Parameter wp = fi.Symbol.LookupParameter("b") ?? fi.Symbol.LookupParameter("Өргөн") ?? fi.Symbol.LookupParameter("Width"); if (wp != null) w = wp.AsDouble(); }
+                    sb.AppendLine("  SKEWSUP " + e.Id.Value + " " + e.Category.Name + " mark «" + BbGeom.Mark(e) + "» ang " + ang.ToString("0.00", CultureInfo.InvariantCulture) + " (" + F(a.X) + "," + F(a.Y) + ")-(" + F(b.X) + "," + F(b.Y) + ") w " + F(w) + " L " + F(lc.Length) + (lc is Line ? "" : " " + lc.GetType().Name) + " usage " + ((e as FamilyInstance)?.StructuralUsage.ToString() ?? ""));
                 }
             }
             return sb.ToString();

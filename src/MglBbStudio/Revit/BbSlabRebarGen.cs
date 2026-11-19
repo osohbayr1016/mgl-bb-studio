@@ -33,6 +33,17 @@ namespace MglBb.RevitSide
         /// <summary>Зөвхөн харьцуулалтад (gate slabmesh:stairs=1, slabstairfix): шатны загварыг хуучин шигээ тулгуурт тооцно.</summary>
         internal static bool StairsAsSupport;
 
+        /// <summary>Зөвхөн gate (харьцуулалт): ташуу консолийн зурвасыг эргүүлэхгүй (хуучин тор).</summary>
+        internal static bool NoSkewZones;
+
+        static bool InPoly(List<double[]> poly, double x, double y)
+        {
+            bool inside = false;
+            for (int i = 0, j = poly.Count - 1; i < poly.Count; j = i++)
+                if ((poly[i][1] > y) != (poly[j][1] > y) && x < (poly[j][0] - poly[i][0]) * (y - poly[i][1]) / (poly[j][1] - poly[i][1]) + poly[i][0]) inside = !inside;
+            return inside;
+        }
+
         /// <summary>
         /// Шатны засвар (gate slabstairfix; хэрэглэгч 2026-11-19: «тэр хэсгийн арматурыг бүх давхар зас»): тавигдсан бол GenerateMesh хучилтыг бүхэлд нь
         /// дахин үүсгэхгүй — шатыг тулгуурт тооцсон ХУУЧИН төлөвлөгөө ба шинэ төлөвлөгөөний зөрүүг л хэрэгжүүлнэ: зөвхөн хуучин төлөвлөгөөнд байсан
@@ -354,8 +365,30 @@ namespace MglBb.RevitSide
                 }
                 (stair ? supStair : sup).Add(new BbSlabSupport { X0 = Mm(a2.X), Y0 = Mm(a2.Y), X1 = Mm(b2.X), Y1 = Mm(b2.Y), W = w, Main = main });
             }
+            // Ташуу консолийн зурвасууд: үндсэн хүрээнээс хасаж (нүх мэт), тус бүрийг дамнурууны чигээр эргүүлсэн координатад тусад нь төлөвлөнө.
+            var zones = BbRebarRules.Current.SlabSkewZones && !sloped && Delta == null && !NoSkewZones ? BbSlabSkew.Zones(p.Loops[0], sup) : new List<BbSlabSkewZone>();
+            var holes0 = p.Loops.Skip(1).ToList();
+            foreach (BbSlabSkewZone z in zones) p.Loops.Add(z.World);
             BbSlabRebar plan = BbSlabMeshPlan.Plan(p, sup, lapMm);
             o.Notes.AddRange(plan.Warnings);
+            var zonePlans = new List<KeyValuePair<BbSlabSkewZone, BbSlabRebar>>();
+            var zoneSups = new Dictionary<BbSlabRebar, List<BbSlabSupport>>();
+            foreach (BbSlabSkewZone z in zones)
+            {
+                var pz = new BbSlabInput
+                {
+                    Thickness = p.Thickness, BottomD = p.BottomD, BottomStep = p.BottomStep, TopD = p.TopD, TopStep = p.TopStep, CoverTop = p.CoverTop, CoverBottom = p.CoverBottom,
+                    CoverSide = p.CoverSide, LapD = p.LapD, StockMm = p.StockMm, NoSingleOnBeam = p.NoSingleOnBeam, OuterAlongX = plan.OuterAlongX,
+                };
+                pz.Loops.Add(z.Local);
+                foreach (List<double[]> h in holes0)
+                    if (h.All(q => InPoly(z.World, q[0], q[1]))) pz.Loops.Add(h.Select(q => { double[] t = z.ToLocal(q[0], q[1]); return q.Length > 2 ? new[] { t[0], t[1], q[2] } : t; }).ToList());
+                var sz = sup.Select(x => { double[] a = z.ToLocal(x.X0, x.Y0), b = z.ToLocal(x.X1, x.Y1); return new BbSlabSupport { X0 = a[0], Y0 = a[1], X1 = b[0], Y1 = b[1], W = x.W, Main = x.Main }; }).ToList();
+                BbSlabRebar pl = BbSlabMeshPlan.Plan(pz, sz, lapMm);
+                zoneSups[pl] = sz;
+                zonePlans.Add(new KeyValuePair<BbSlabSkewZone, BbSlabRebar>(z, pl));
+            }
+            if (zones.Count > 0) o.Notes.Add("Хучилт «" + Name(f) + "»: " + zones.Count + " ташуу консолийн зурваст торыг дамнурууны чигээр эргүүлж тавив (" + string.Join(", ", zones.Select(z => z.AngleDeg.ToString("0.0") + "°")) + ").");
             List<ElementId> deltaDelete = null;
             if (Delta != null && dump == null)
             {
@@ -434,28 +467,45 @@ namespace MglBb.RevitSide
                 foreach (BbSlabSupport s in sup) dump.Add("   SUP " + (s.Main ? "main" : "aux") + " (" + s.X0.ToString("0") + "," + s.Y0.ToString("0") + ")-(" + s.X1.ToString("0") + "," + s.Y1.ToString("0") + ") w " + s.W.ToString("0"));
                 foreach (var g in plan.Sets.GroupBy(x => (x.Top ? "top" : "bot") + (x.AlongX ? " X" : " Y")))
                     dump.Add("   " + g.Key + ": sets " + g.Count() + " bars " + g.Sum(x => x.Count) + " L " + g.Min(x => x.A1 - x.A0).ToString("0") + ".." + g.Max(x => x.A1 - x.A0).ToString("0") + " count " + g.Min(x => x.Count) + ".." + g.Max(x => x.Count));
+                foreach (var zp in zonePlans)
+                {
+                    dump.Add("   ZONE ang " + zp.Key.AngleDeg.ToString("0.00") + " sets " + zp.Value.Sets.Count + " bars " + zp.Value.Sets.Sum(x => x.Count) + " poly " + string.Join(" ", zp.Key.World.Select(q => "(" + q[0].ToString("0") + "," + q[1].ToString("0") + ")")));
+                    foreach (BbSlabBarSet x in zp.Value.Sets) dump.Add("   ZSET " + (x.Top ? "T" : "B") + (x.AlongX ? "X" : "Y") + " a " + x.A0.ToString("0") + ".." + x.A1.ToString("0") + " c " + x.Across0.ToString("0") + " n " + x.Count + " z " + x.Z.ToString("0") + " leg " + x.Leg0.ToString("0") + "/" + x.Leg1.ToString("0"));
+                }
                 foreach (BbSlabBarSet x in plan.Sets) dump.Add("   SET " + (x.Top ? "T" : "B") + (x.AlongX ? "X" : "Y") + " a " + x.A0.ToString("0") + ".." + x.A1.ToString("0") + " c " + x.Across0.ToString("0") + " n " + x.Count + " z " + x.Z.ToString("0") + " leg " + x.Leg0.ToString("0") + (x.Varying ? " vary " + (x.E0 != null ? "arc" : x.D0.ToString("0.#")) + " / " + (x.E1 != null ? "arc" : x.D1.ToString("0.#")) : ""));
                 return o;
             }
             var varying = new List<KeyValuePair<Rebar, BbSlabBarSet>>();
             List<Solid> conc = null;   // хучилт + тулгууруудын биет (хувьсах олонлогийн үзүүр бетон дотор эсэхийг шалгахад)
             var failedVary = new List<KeyValuePair<Rebar, BbSlabBarSet>>();
+            // Үүсгэх ажлууд: үндсэн төлөвлөгөө (дэлхийн X / Y) + ташуу бүс бүр (өөрийн эргүүлсэн тэнхлэгээр).
+            var jobs = new List<Tuple<BbSlabRebar, XYZ, XYZ, Func<double, double, double, XYZ>>> { Tuple.Create(plan, ax, ay, Pt) };
+            foreach (var zp in zonePlans)
+            {
+                BbSlabSkewZone z = zp.Key;
+                Func<double, double, double, XYZ> zPt = (lx, ly, zl) => { double[] w = z.ToWorld(lx, ly); return Pt(w[0], w[1], zl); };
+                jobs.Add(Tuple.Create(zp.Value, new XYZ(z.ExX, z.ExY, 0), new XYZ(z.EyX, z.EyY, 0), zPt));
+            }
+            var jobOf = new Dictionary<BbSlabBarSet, Tuple<BbSlabRebar, XYZ, XYZ, Func<double, double, double, XYZ>>>();
+            foreach (var job in jobs) foreach (BbSlabBarSet x in job.Item1.Sets) jobOf[x] = job;
             var keep = new BbRebarKeep(doc, new List<Element> { f }, deltaDelete ?? DeleteSet(doc, f, replaceForeign));
             keep.Build(o, () =>
             {
                 foreach (bool top in new[] { false, true })
                 {
                     var bld = new BbRebarBuilder(doc, o, Partition(f, top)) { Group = string.IsNullOrEmpty(group) ? "ХУЧИЛТ " + Name(f) : group };
-                    foreach (BbSlabBarSet s in plan.Sets.Where(x => x.Top == top))
+                    foreach (var job in jobs)
+                    foreach (BbSlabBarSet s in job.Item1.Sets.Where(x => x.Top == top))
                     {
                         RebarBarType bt = bld.BarType(s.D, "main");
                         if (bt == null) continue;
-                        XYZ along = s.AlongX ? ax : ay, across = s.AlongX ? ay : ax;
+                        Func<double, double, double, XYZ> PtJ = job.Item4;
+                        XYZ along = s.AlongX ? job.Item2 : job.Item3, across = s.AlongX ? job.Item3 : job.Item2;
                         XYZ norm = sloped ? InPlane(across) : across;
                         // Налуугийн дагуу тархах олонлог: алхам хавтангийн хавтгайд яг s.Step (шошгонд «200»; төлөвлөгөөнд ялимгүй нягт).
                         double step3 = s.Step;
                         bool crossSlope = sloped && norm.DotProduct(across) < 0.9999;
-                        Func<double, double, XYZ> P = (a, z) => s.AlongX ? Pt(a, s.Across0, z) : Pt(s.Across0, a, z);
+                        Func<double, double, XYZ> P = (a, z) => s.AlongX ? PtJ(a, s.Across0, z) : PtJ(s.Across0, a, z);
                         var pts = new List<XYZ>();
                         // Ташуу ирмэг рүү харсан (урт нь хувьсах) үзүүр хөлгүй: хөлний бариулыг Revit ташуу нүүрэнд бэхэлдэггүй.
                         // Налуу хавтангийн хөндлөн чигийн дээд саваа хөлгүй: хавтанд перпендикуляр хөлтэй саваанд төлөвлөгөөн дээр MRA хэмжээс тавигддаггүй.
@@ -479,16 +529,21 @@ namespace MglBb.RevitSide
                 IList<Curve> c0;
                 try { c0 = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0); } catch { continue; }
                 if (c0.Count == 0) continue;
-                double minX = double.MaxValue, maxX = double.MinValue, minY = double.MaxValue, maxY = double.MinValue, maxZ = double.MinValue;
-                foreach (Curve c in c0) foreach (XYZ q in new[] { c.GetEndPoint(0), c.GetEndPoint(1) })
-                { minX = Math.Min(minX, q.X); maxX = Math.Max(maxX, q.X); minY = Math.Min(minY, q.Y); maxY = Math.Max(maxY, q.Y); maxZ = Math.Max(maxZ, q.Z); }
-                bool rx = maxX - minX > maxY - minY;
                 Curve longest = c0.OrderByDescending(c => c.Length).First();
                 XYZ mid = (longest.GetEndPoint(0) + longest.GetEndPoint(1)) / 2;
                 double zTopMid = topQ.Z - (topN.X * (mid.X - topQ.X) + topN.Y * (mid.Y - topQ.Y)) / topN.Z;
-                double lo = Mm(rx ? minX : minY), hi = Mm(rx ? maxX : maxY), ac = Mm(rx ? minY : minX), zz = tMm - Mm(zTopMid - mid.Z) * topN.Z;
-                BbSlabBarSet hit = plan.Sets.FirstOrDefault(x => x.Varying && x.Count > 1 && x.AlongX == rx && Math.Abs(x.Across0 - ac) < 8 && Math.Abs(x.A0 - lo) < 12 && Math.Abs(x.A1 - hi) < 12 && Math.Abs(x.Z - zz) < 8);
-                if (hit != null) varying.Add(new KeyValuePair<Rebar, BbSlabBarSet>(r, hit));
+                double zz = tMm - Mm(zTopMid - mid.Z) * topN.Z;
+                // Ажил бүрийн (үндсэн / ташуу бүс) өөрийн тэнхлэгээр: савааны хүрээ = тэнхлэг дээрх проекц.
+                foreach (var job in jobs)
+                {
+                    double minX = double.MaxValue, maxX = double.MinValue, minY = double.MaxValue, maxY = double.MinValue;
+                    foreach (Curve c in c0) foreach (XYZ q in new[] { c.GetEndPoint(0), c.GetEndPoint(1) })
+                    { double qx = q.DotProduct(job.Item2), qy = q.DotProduct(job.Item3); minX = Math.Min(minX, qx); maxX = Math.Max(maxX, qx); minY = Math.Min(minY, qy); maxY = Math.Max(maxY, qy); }
+                    bool rx = maxX - minX > maxY - minY;
+                    double lo = Mm(rx ? minX : minY), hi = Mm(rx ? maxX : maxY), ac = Mm(rx ? minY : minX);
+                    BbSlabBarSet hit = job.Item1.Sets.FirstOrDefault(x => x.Varying && x.Count > 1 && x.AlongX == rx && Math.Abs(x.Across0 - ac) < 8 && Math.Abs(x.A0 - lo) < 12 && Math.Abs(x.A1 - hi) < 12 && Math.Abs(x.Z - zz) < 8);
+                    if (hit != null) { varying.Add(new KeyValuePair<Rebar, BbSlabBarSet>(r, hit)); break; }
+                }
             }
             // Ташуу ирмэгийн олонлог: урт нь хувьсах (үзүүр ирмэгийн нүүрний хамгаалалтад бэхлэгдэнэ).  Үр дүнг сүүлийн саваагаар шалгана.
             if (varying.Count > 0)
@@ -508,7 +563,7 @@ namespace MglBb.RevitSide
                         // Тогтмол (зөрүүлгийн) үзүүрийг ч саваатай перпендикуляр нүүрэнд бэхэлнэ: «хувьсах» горимд Revit тэр үзүүрийг өөрөө ташуу нүүрэнд
                         // бэхэлж, тогтмол байх ёстой үзүүр саваа бүрд шилждэг байв (GATEWAY C −0.70: 3 олонлог → 28 шаталсан жижиг олонлог).  Хөлтэй
                         // (дээд үеийн) тогтмол үзүүр хөлөөрөө бэхлэгддэг тул хамаарахгүй.
-                        ConstrainToSideFaces(doc, r, f, s.Vary0 || s.Leg0 <= 0, s.Vary1 || s.Leg1 <= 0, supEls, s.D0, s.D1, s.Step, s.AlongX ? ay : ax, s.E0 != null, s.E1 != null, km, s.Start(km), s.End(km));
+                        ConstrainToSideFaces(doc, r, f, s.Vary0 || s.Leg0 <= 0, s.Vary1 || s.Leg1 <= 0, supEls, s.D0, s.D1, s.Step, s.AlongX ? jobOf[s].Item3 : jobOf[s].Item2, s.E0 != null, s.E1 != null, km, s.Start(km), s.End(km));
                     }
                     catch { bad++; continue; }
                 }
@@ -520,7 +575,7 @@ namespace MglBb.RevitSide
                     try
                     {
                         int last = r.NumberOfBarPositions - 1;
-                        XYZ along = s.AlongX ? ax : ay;
+                        XYZ along = s.AlongX ? jobOf[s].Item2 : jobOf[s].Item3;
                         bool fail = false, none = false;
                         // Сүүлийн ба дундын саваагаар шалгана (нум ирмэг дээр дундын саваа шулуун хуулиас хамгийн их зөрнө).  Үзүүр бетоноос гарсан
                         // (төлөвлөснөөс урт) бол нэг удаа бэхэлгээний зайг дотогш татаж дахин шалгана — шаталсан жижиг олонлогоор солихын оронд.
@@ -590,7 +645,10 @@ namespace MglBb.RevitSide
                         var bld = new BbRebarBuilder(doc, o, Partition(f, s.Top)) { Group = string.IsNullOrEmpty(group) ? "ХУЧИЛТ " + Name(f) : group };
                         RebarBarType bt = bld.BarType(s.D, "main");
                         if (bt == null) continue;
-                        XYZ along = s.AlongX ? ax : ay, across = s.AlongX ? ay : ax;
+                        var jb = jobOf[s];
+                        Func<double, double, double, XYZ> PtJ = jb.Item4;
+                        IList<BbSlabSupport> supJ = zoneSups.TryGetValue(jb.Item1, out List<BbSlabSupport> zs) ? zs : (IList<BbSlabSupport>)sup;
+                        XYZ along = s.AlongX ? jb.Item2 : jb.Item3, across = s.AlongX ? jb.Item3 : jb.Item2;
                         double tol = s.E0 != null || s.E1 != null ? BbSlabMeshPlan.ArcTol : BbSlabMeshPlan.GroupTol;
                         for (int k0 = 0, cnt = 1; k0 < s.Count; k0 += cnt)
                         {
@@ -607,9 +665,9 @@ namespace MglBb.RevitSide
                             if (a1 - a0 < 300) continue;
                             double c0 = s.Across0 + k0 * s.Step;
                             // Алтан дүрэм: шаталсан орлуулалтаас гарсан ганц саваа ч тэнхлэгийн дамнуруун дээр хэвтэх бол тавихгүй.
-                            if (cnt == 1 && p.NoSingleOnBeam && BbSlabMeshPlan.SingleOnBeam(sup, s.AlongX, a0, a1, c0)) continue;
+                            if (cnt == 1 && p.NoSingleOnBeam && BbSlabMeshPlan.SingleOnBeam(supJ, s.AlongX, a0, a1, c0)) continue;
                             XYZ norm = sloped ? InPlane(across) : across;
-                            Func<double, double, XYZ> P = (a, z) => s.AlongX ? Pt(a, c0, z) : Pt(c0, a, z);
+                            Func<double, double, XYZ> P = (a, z) => s.AlongX ? PtJ(a, c0, z) : PtJ(c0, a, z);
                             var pts = new List<XYZ>();
                             if (s.Leg0 > 0 && !s.Vary0) pts.Add(P(a0, s.Z) - legDir * Ft(s.Leg0));
                             pts.Add(P(a0, s.Z)); pts.Add(P(a1, s.Z));
@@ -756,7 +814,11 @@ namespace MglBb.RevitSide
             var cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, k);
             if (cs.Count == 0) return 0;
             XYZ q = ht == RebarHandleType.StartOfBar ? cs[0].GetEndPoint(0) : cs[cs.Count - 1].GetEndPoint(1);
-            XYZ axis = Math.Abs(dir.X) > Math.Abs(dir.Y) ? XYZ.BasisX : XYZ.BasisY;
+            // Савааны өөрийн чиг (давамгай бүрэлдэхүүн нь эерэг байхаар): тэнхлэгийн чигийн саваанд = X / Y, ташуу бүсийн саваанд = бүсийн тэнхлэг.
+            XYZ axis = new XYZ(dir.X, dir.Y, 0);
+            if (axis.GetLength() < 1e-9) return 0;
+            axis = axis.Normalize();
+            if ((Math.Abs(axis.X) > Math.Abs(axis.Y) ? axis.X : axis.Y) < 0) axis = axis.Negate();
             return Mm(q.DotProduct(axis)) - wantMm;
         }
 

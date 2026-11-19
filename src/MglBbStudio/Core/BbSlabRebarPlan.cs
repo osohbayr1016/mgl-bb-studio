@@ -12,6 +12,8 @@ namespace MglBb.Core
         /// <summary>Алтан дүрэм «rebarRule.SlabNoSingleOnBeam»: тэнхлэгийн дамнуруун дээр хэвтэх ганц саваа тавихгүй.</summary>
         public bool NoSingleOnBeam = true;
         public double Thickness = 160;
+        /// <summary>Гадна давхаргын чигийг гаднаас заах (эргүүлсэн бүсийн тор үндсэн тортой ижил давхаргатай байхын тулд); null = хүрээний харьцаагаар.</summary>
+        public bool? OuterAlongX;
         public double CoverTop = 15, CoverBottom = 15, CoverSide = 25;
         public int BottomD = 12, TopD = 12;
         public double BottomStep = 200, TopStep = 200;

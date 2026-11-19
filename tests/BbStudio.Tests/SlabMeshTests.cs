@@ -157,5 +157,38 @@ namespace MglBb.Tests
             Assert.Near(313, e, 3);
             Assert.Near(0, BbSlabMeshPlan.Embed(sup, true, 9000, 5000, +1), 1e-9);
         }
+
+        /// <summary>Хэрэглэгч 2026-11-19: ташуу консолийн зурваст (захын хоёр зэрэгцээ ташуу дамнуруу) тор дамнурууны чигээр — бүсэд хувьсах олонлог үүсэхгүй.</summary>
+        [Test]
+        public static void SkewCantileverStripGetsARotatedZone()
+        {
+            // Ташуу зурвас: хоёр урт ирмэг (0,0)-(1000,10000) ба (3000,0)-(4000,10000), ирмэг бүрд дамнуруу.
+            BbSlabInput p = Poly(0, 0, 3000, 0, 4000, 10000, 1000, 10000);
+            var sup = new List<BbSlabSupport> { Beam(0, 0, 1000, 10000, 300), Beam(3000, 0, 4000, 10000, 300) };
+            List<BbSlabSkewZone> zones = BbSlabSkew.Zones(p.Loops[0], sup);
+            Assert.True(zones.Count == 1, "нэг бүс: " + zones.Count);
+            BbSlabSkewZone z = zones[0];
+            Assert.True(Math.Abs(z.AngleDeg + 5.71) < 0.05, "өнцөг " + z.AngleDeg);
+            double[] back = z.ToWorld(z.ToLocal(1234, 5678)[0], z.ToLocal(1234, 5678)[1]);
+            Assert.True(Math.Abs(back[0] - 1234) < 1e-6 && Math.Abs(back[1] - 5678) < 1e-6, "local ↔ дэлхий");
+            // Local координатад урт ирмэгүүд local Y-тэй зэрэгцээ → дамнуруутай зэрэгцээ саваа бүгд ижил урттай биш ч хөндлөн саваа тогтмол урттай.
+            var pz = new BbSlabInput { OuterAlongX = true };
+            pz.Loops.Add(z.Local);
+            var sz = sup.Select(s => { double[] a = z.ToLocal(s.X0, s.Y0), b = z.ToLocal(s.X1, s.Y1); return new BbSlabSupport { X0 = a[0], Y0 = a[1], X1 = b[0], Y1 = b[1], W = s.W, Main = s.Main }; }).ToList();
+            BbSlabRebar zr = BbSlabMeshPlan.Plan(pz, sz, 800);
+            var across = zr.Sets.Where(s => s.AlongX && !s.Top).ToList();
+            Assert.True(across.Count > 0 && across.Sum(s => s.Count) >= 40, "хөндлөн саваа: " + across.Sum(s => s.Count));
+            Assert.True(across.OrderByDescending(s => s.Count).First().Count >= 40 && !across.OrderByDescending(s => s.Count).First().Varying, "хөндлөн саваа нэг тогтмол олонлог");
+            // Тэнхлэгийн чигийн тэгш өнцөгт: бүс үүсэхгүй.
+            BbSlabInput q = Poly(0, 0, 3000, 0, 3000, 10000, 0, 10000);
+            Assert.True(BbSlabSkew.Zones(q.Loops[0], new List<BbSlabSupport> { Beam(0, 0, 0, 10000, 300), Beam(3000, 0, 3000, 10000, 300) }).Count == 0, "тэгш хучилтад бүсгүй");
+            // Дотор талын ташуу дамнуруу (захаар яваагүй) хос болохгүй.
+            BbSlabInput w = Poly(-5000, 0, 9000, 0, 9000, 10000, -5000, 10000);
+            Assert.True(BbSlabSkew.Zones(w.Loops[0], sup).Count == 0, "дотор талын ташуу дамнуруунд бүсгүй");
+            // Хувьсах олонлогийг шаталсан болгох: 10 саваа, үзүүр саваа бүрд 100 мм шилжинэ → 150 мм-ийн хүлцлээр 2 саваатай 5 олонлог.
+            var vs = new BbSlabBarSet { AlongX = true, A0 = 0, A1 = 5000, D1 = 100, Count = 10, Step = 200, Across0 = 0 };
+            List<BbSlabBarSet> st = BbSlabSkew.Stepped(vs, 150);
+            Assert.True(st.Count == 5 && st.All(s => s.Count == 2 && !s.Varying) && st[0].A1 == 5000 && st[4].A1 == 5800, "шаталсан: " + st.Count);
+        }
     }
 }
