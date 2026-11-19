@@ -263,7 +263,7 @@ namespace MglBb.RevitSide
         /// Төслийн «401» загвар уртаар эрэмбэлдэг тул ташуу ирмэгийн хувьсах урттай олонлогийн саваа бүр тусдаа мөр болж (77.70-д 362 мөр), бүгд
         /// нэг позицийн дугаартай гардаг байв (хэрэглэгч 2026-11-18: «хучилтуудыг дугаарлаад түүврийг зас»).
         /// </summary>
-        static void SortByPosition(Document doc, ViewSchedule vs, StringBuilder sb)
+        internal static void SortByPosition(Document doc, ViewSchedule vs, StringBuilder sb)
         {
             try
             {

@@ -352,6 +352,10 @@ namespace MglBb.RevitSide
             }
             // Хэсгийн тодорхойлолтод шулуун арматур (Shape шүүлтүүр, тод зураг), бетоны «# Тоо ширхэг» (хэрэглэгч 2026-11-11).
             if (res.Count > 0) BbScheduleFix.Apply(doc, mark, res, Parts, notes);
+            // Цутгамал хана: арматурын түүврийг позицоор бүлэглэж, уртыг «мин … макс»-аар (хучилтын 401-тэй ижил) — позиц нь урт ойролцоо саваануудыг нэгтгэдэг.
+            if (Parts().Any(p => p.StartsWith("ЦУТГАМАЛ ХАНА", StringComparison.Ordinal)))
+                foreach (ViewSchedule vs in res.Where(v => v.Definition.CategoryId.Value == (long)BuiltInCategory.OST_Rebar && (v.Name ?? "").IndexOf("ХЭСГИЙН", StringComparison.OrdinalIgnoreCase) < 0))
+                    BbSlabSchedules.SortByPosition(doc, vs, new System.Text.StringBuilder());
             if (res.Count > 0) doc.Regenerate();
             foreach (ViewSchedule vs in res)
             {

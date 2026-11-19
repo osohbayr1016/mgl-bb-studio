@@ -28,6 +28,11 @@ namespace MglBb.RevitSide
         public const double Cover = 30;        // нүүрнээс хэвтээ савааны гадаргуу хүртэл (A блок: тэнхлэг 39 мм)
         public const double EndCover = 40;     // ханын үзүүр / нээлхийн ирмэгээс
         public const double LapUp = 1000;      // босоо савааны дээд давхар руу гарах урт
+        /// <summary>
+        /// Хананы оройд нийлсэн дамнуруу / хучилт хананы нүүрийг тайрдаг тул босоо саваа тэдний доор (≈ 700 мм) дуусдаг — оройгоос энэ зайд дуусч буй
+        /// саваа «оройд хүрсэн» гэж үзэж дээд давхар руу LapUp-аар гаргана (GATEWAY C ЦХ-2: саваа оройгоос 740 мм доор зогсож, зөрүүлэггүй байв, 2026-11-19).
+        /// </summary>
+        public const double TopZone = 1200;
 
         public static string Partition(string mark) { return "ЦУТГАМАЛ ХАНА " + mark; }
 
@@ -133,7 +138,7 @@ namespace MglBb.RevitSide
                     else
                     {
                         // Оройд хүрсэн босоо саваа дээд давхрын хана руу зөрүүлэгт гарна.
-                        if (above && b1 >= H - EndCover - 60) b1 = H + LapUp;
+                        if (above && b1 >= H - TopZone) b1 = H + LapUp;
                         r = bld.Create(RebarStyle.Standard, bt, null, null, w, u, BbRebarBuilder.Poly(new List<XYZ> { P(c, sN, b0), P(c, sN, b1) }), what);
                     }
                     if (r == null) continue;
@@ -160,10 +165,70 @@ namespace MglBb.RevitSide
                     }
             }
             doc.Regenerate();
-            BbRebarPosApply.Apply(doc, part, o.Notes);
+            NumberWall(doc, part, PosTolMm, o.Notes);
             o.Notes.Add("Хана «" + name + "» #" + w.Id.Value + ": " + L.ToString("0") + "×" + H.ToString("0") + "×" + T.ToString("0") + " мм, нээлхий " + (p.Loops.Count - 1) + " — хэвтээ " + hSets + " олонлог / " + hBars + " саваа, босоо " + vSets + " / " + vBars
                 + (above ? " (оройд " + LapUp + " зөрүүлэг)" : "") + ", C хомут " + ties + ".");
             return o;
+        }
+
+        /// <summary>Ханын позицын урт хүлцэл, мм (хучилттай ижил): нэг позицын хамгийн урт ба богино савааны зөрүү үүнээс ихгүй.</summary>
+        public const double PosTolMm = 500;
+
+        /// <summary>
+        /// Ханын (тэмдгийн бүх давхрын) арматурыг позицоор дугаарлана — хучилтын NumberByLength-тэй ижил дүрэм: диаметр буурах, хэлбэрээр, урт буурах
+        /// дарааллаар, нэг позицод хамгийн урт ба богино савааны зөрүү ≤ tolMm.  «Арматур поз» ба «Schedule Mark»-д бичнэ (ханын түүврийн «Позиц» багана
+        /// Schedule Mark-аар) — өмнө нь урт бүр (10 мм) өөр позиц болж 380+ дугаар, «varies» гардаг байв (2026-11-19).
+        /// </summary>
+        public static int NumberWall(Document doc, string part, double tolMm, List<string> notes)
+        {
+            var items = new List<Tuple<Rebar, double, double, string>>();
+            foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
+            {
+                if ((r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") != part) continue;
+                double lo = double.MaxValue, hi = double.MinValue;
+                try
+                {
+                    int np = Math.Max(1, r.NumberOfBarPositions);
+                    foreach (int i in new[] { 0, np - 1 }.Distinct())
+                    {
+                        double len = 0;
+                        foreach (Curve c in r.GetTransformedCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, i)) len += c.Length;
+                        if (len <= 0) continue;
+                        lo = Math.Min(lo, len); hi = Math.Max(hi, len);
+                    }
+                }
+                catch { }
+                if (lo > hi) { lo = hi = r.TotalLength / Math.Max(1, r.Quantity); }
+                double dia = (doc.GetElement(r.GetTypeId()) as RebarBarType)?.BarModelDiameter ?? 0;
+                items.Add(Tuple.Create(r, lo * 304.8, hi * 304.8, Math.Round(dia * 304.8).ToString("0") + "|" + (doc.GetElement(r.GetShapeId())?.Name ?? "")));
+            }
+            if (items.Count == 0) return 0;
+            int next = 1, set = 0;
+            foreach (var g in items.GroupBy(x => x.Item4).OrderByDescending(x => double.Parse(x.Key.Split('|')[0])).ThenBy(x => x.Key, StringComparer.Ordinal))
+            {
+                double binHi = double.NaN;
+                foreach (var it in g.OrderByDescending(x => x.Item3).ThenByDescending(x => x.Item2))
+                {
+                    if (double.IsNaN(binHi)) binHi = it.Item3;
+                    else if (binHi - it.Item2 > tolMm) { next++; binHi = it.Item3; }
+                    string want = next.ToString();
+                    foreach (Parameter p in new[] { it.Item1.LookupParameter(BbRebarPos.Param), it.Item1.get_Parameter(BuiltInParameter.REBAR_ELEM_SCHEDULE_MARK) })
+                    {
+                        if (p == null || p.IsReadOnly) continue;
+                        try
+                        {
+                            string have = p.StorageType == StorageType.String ? (p.AsString() ?? "") : p.StorageType == StorageType.Integer ? p.AsInteger().ToString() : Math.Round(p.AsDouble()).ToString("0");
+                            if (have == want) continue;
+                            if (p.StorageType == StorageType.String) p.Set(want); else if (p.StorageType == StorageType.Integer) p.Set(next); else p.Set((double)next);
+                            set++;
+                        }
+                        catch { }
+                    }
+                }
+                next++;
+            }
+            notes?.Add(part + ": позиц " + (next - 1) + " (олонлог " + items.Count + ")");
+            return set;
         }
     }
 }

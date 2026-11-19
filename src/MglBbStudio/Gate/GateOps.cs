@@ -2831,6 +2831,35 @@ namespace MglBb.Gate
                         foreach (string x in rn) sb.AppendLine("  note " + x);
                         break;
                     }
+                case "wallnum":
+                    {
+                        // wallnum:marks=ЦХ-3|ЦХ-4 — ханын позицыг дахин дугаарлаж, түүврийг позицоор бүлэглэнэ (өмнө үүсгэсэн хананд).
+                        using (var t = new Transaction(doc, "MGL ББ: ханын позиц"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            var wn = new List<string>();
+                            foreach (string mk in (kv.TryGetValue("marks", out string wm) ? wm : "").Split('|').Where(x => x.Trim().Length > 0))
+                            {
+                                string part = BbWallRebarGen.Partition(mk.Trim());
+                                int c = BbWallRebarGen.NumberWall(doc, part, BbWallRebarGen.PosTolMm, wn);
+                                foreach (ViewSchedule vs in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().Where(v => !v.IsTemplate && v.Definition.CategoryId.Value == (long)BuiltInCategory.OST_Rebar))
+                                {
+                                    ScheduleDefinition d = vs.Definition;
+                                    bool mine = false;
+                                    for (int i = 0; i < d.GetFilterCount(); i++) { ScheduleFilter f = d.GetFilter(i); if (f.IsStringValue && f.GetStringValue() == part) mine = true; }
+                                    if (mine && (vs.Name ?? "").IndexOf("ХЭСГИЙН", StringComparison.OrdinalIgnoreCase) < 0) { BbSlabSchedules.SortByPosition(doc, vs, sb); sb.AppendLine("  sorted «" + vs.Name + "»"); }
+                                }
+                                sb.AppendLine(mk + ": params set " + c);
+                            }
+                            foreach (string x in wn) sb.AppendLine("  " + x);
+                            sb.AppendLine(t.Commit().ToString());
+                        }
+                        break;
+                    }
+                case "wallbars":
+                    sb.Append(GateSlab.WallBars(doc, kv));
+                    break;
                 case "slabprobe":
                     sb.Append(GateSlab.Probe(doc, kv));
                     break;

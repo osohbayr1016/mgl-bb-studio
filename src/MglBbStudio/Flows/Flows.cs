@@ -738,7 +738,8 @@ namespace MglBb.Generate
                                 if (sh.Count > 0 && schedules && !string.IsNullOrEmpty(it.Mark))
                                 {
                                     var more = new List<ViewSheet>();
-                                    ViewSheet extra = PlaceSchedules(doc, it.Mark, kind, sh[sh.Count - 1], std, roleCache, issues, notes, ref g.Schedules, more);
+                                    ViewSheet home = kind == BbMemberKind.Wall && sh.Count > 1 ? BbSheets.RoomiestSheet(doc, sh) : sh[sh.Count - 1];
+                                    ViewSheet extra = PlaceSchedules(doc, it.Mark, kind, home, std, roleCache, issues, notes, ref g.Schedules, more);
                                     if (extra != null) sh.Add(extra);
                                     sh.AddRange(more.Where(x => x != null && x.IsValidObject));
                                 }

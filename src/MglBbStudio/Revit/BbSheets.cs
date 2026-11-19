@@ -116,8 +116,10 @@ namespace MglBb.RevitSide
             // Хэсэглэсэн өндөр хана (давхруудаар олон дэлгээс, зарим нь босоо, зарим нь хэвтээ): баганаар — дээрээс доош, багтахгүй бол баруун тийш
             // дараагийн баганад, өргөнд багтахгүй бол дараагийн хуудсанд.  Доорх хоёр тусдаа курсор (хэвтээ ↓ / босоо →) холилдвол давхцдаг байв.
             bool wallFlow = kind == BbMemberKind.Wall && elevs != null && elevs.Count > 2;
+            var wallPages = new List<Page>();
             if (wallFlow)
             {
+                wallPages.Add(cur);
                 double cx = cur.XF0, cy = cur.Top, cw = 0;
                 foreach (View v in elevs)
                 {
@@ -129,6 +131,7 @@ namespace MglBb.RevitSide
                     {
                         cur = NewSheet(doc, tb, baseName, sheets, ss, kind);
                         if (cur == null) break;
+                        wallPages.Add(cur);
                         vp = MoveTo(doc, vp, cur.Sheet); r = Content(doc, vp, v);
                         cx = cur.XF0; cy = cur.Top; cw = 0;
                     }
@@ -176,12 +179,26 @@ namespace MglBb.RevitSide
                 if (next != null) cur = next;
             }
             List<Shelf> shelves = Shelves(cur, gap);
+            // Өндөр хана (баганаар урсгасан олон хуудас): огтлолыг ӨМНӨХ хуудсуудын дэлгээсийн баруун талын чөлөөнд эхлээд — өмнө нь зөвхөн
+            // сүүлчийн хуудсанд оролдож, ЦХ-11 (10.6 м өргөн, A2) огтлол 3-т тусдаа хуудас нэмж байв (2026-11-19).
+            var pool = wallPages.Where(pg => pg != cur).Select(pg => Tuple.Create(pg, Shelves(pg, gap))).ToList();
             foreach (View v in secs ?? new List<View>())
             {
                 if (!Viewport.CanAddViewToSheet(doc, cur.Sheet.Id, v.Id)) { notes.Add("«" + v.Name + "» аль хэдийн хуудсанд байрласан — алгасав."); continue; }
                 Viewport vp = Make(doc, cur.Sheet, v, vpSec);
                 Rect r = Content(doc, vp, v);
-                Shelf hit = shelves.FirstOrDefault(sh => sh.Fit(r.W, r.H, gap));
+                Shelf hit = null;
+                foreach (var pg in pool)
+                {
+                    Shelf h0 = pg.Item2.FirstOrDefault(sh => sh.Fit(r.W, r.H, gap));
+                    if (h0 == null) continue;
+                    vp = MoveTo(doc, vp, pg.Item1.Sheet);
+                    Rect r2 = Content(doc, vp, v);
+                    if (h0.Fit(r2.W, r2.H, gap)) { r = r2; hit = h0; pg.Item1.Used = true; break; }
+                    vp = MoveTo(doc, vp, cur.Sheet); r = Content(doc, vp, v);
+                }
+                if (hit != null) { hit.Place(r.W, r.H, gap, out double qx, out double qy); Put(vp, r, qx, qy); continue; }
+                hit = shelves.FirstOrDefault(sh => sh.Fit(r.W, r.H, gap));
                 if (hit == null)
                 {
                     cur = NewSheet(doc, tb, baseName, sheets, ss, kind);
@@ -339,6 +356,26 @@ namespace MglBb.RevitSide
             name = (i > 0 ? name.Substring(0, i) : name) + " ТҮҮВЭР";
             Page p = NewSheet(doc, tb, name, new List<ViewSheet>(), ss, kind);
             return p?.Sheet;
+        }
+
+        /// <summary>
+        /// Ханын түүврийн гэр хуудас: баруун талдаа хамгийн их чөлөөтэй (viewport-уудын баруун ирмэг хамгийн бага) хуудас, тэнцвэл сүүлчийнх.
+        /// Өмнө нь үргэлж сүүлчийн хуудас — тэр нь огтлолоор дүүрсэн тул түүвэр шинэ хуудсанд гардаг байв (ЦХ-11, 2026-11-19).
+        /// </summary>
+        internal static ViewSheet RoomiestSheet(Document doc, List<ViewSheet> sheets)
+        {
+            ViewSheet best = null;
+            double bestRight = double.MaxValue;
+            for (int i = sheets.Count - 1; i >= 0; i--)
+            {
+                ViewSheet s = sheets[i];
+                if (s == null || !s.IsValidObject) continue;
+                double right = double.MinValue;
+                foreach (ElementId id in s.GetAllViewports())
+                    if (doc.GetElement(id) is Viewport vp && doc.GetElement(vp.ViewId) is View v) right = Math.Max(right, Content(doc, vp, v).X1);
+                if (right < bestRight - Mm(5)) { bestRight = right; best = s; }
+            }
+            return best ?? sheets[sheets.Count - 1];
         }
 
         private sealed class Page

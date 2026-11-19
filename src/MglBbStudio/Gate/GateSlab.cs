@@ -982,5 +982,31 @@ namespace MglBb.Gate
             foreach (var kv2 in d) sb.AppendLine(kv2.Key + " : " + string.Join(", ", kv2.Value.Select(x => "«" + x.Key + "»×" + x.Value)));
             return sb.ToString();
         }
+
+        /// <summary>wallbars:mark=ЦХ-2[;level=Давхар 6] — тэмдэгтэй ханын босоо арматур: хана бүрийн өндөр, саваа бүрийн доод / дээд өндөр, урт, хананы оройгоос дээш гарсан нь.</summary>
+        public static string WallBars(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string mark = kv.TryGetValue("mark", out string m) ? m : "";
+            string lvl = kv.TryGetValue("level", out string l) ? l : null;
+            foreach (Wall w in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>()
+                .Where(x => BbGeom.Mark(x) == mark && (lvl == null || (doc.GetElement(x.LevelId) as Level)?.Name == lvl)).OrderBy(x => x.get_BoundingBox(null)?.Min.Z ?? 0))
+            {
+                BoundingBoxXYZ b = w.get_BoundingBox(null);
+                sb.AppendLine("WALL " + w.Id.Value + " level «" + (doc.GetElement(w.LevelId) as Level)?.Name + "» z " + F(b.Min.Z) + ".." + F(b.Max.Z));
+                foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, w))
+                {
+                    IList<Curve> cs;
+                    try { cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0); } catch { continue; }
+                    if (cs.Count == 0) continue;
+                    Curve c = cs.OrderByDescending(x => x.Length).First();
+                    XYZ a = c.GetEndPoint(0), e = c.GetEndPoint(1);
+                    if (Math.Abs(e.Z - a.Z) < 0.5 * c.Length) continue;
+                    double lo = Math.Min(a.Z, e.Z), hi = Math.Max(a.Z, e.Z);
+                    sb.AppendLine("  V " + r.Id.Value + " qty " + r.Quantity + " z " + F(lo) + ".." + F(hi) + " L " + F(c.Length) + " above top " + F(hi - b.Max.Z) + " below bottom " + F(b.Min.Z - lo));
+                }
+            }
+            return sb.ToString();
+        }
     }
 }
