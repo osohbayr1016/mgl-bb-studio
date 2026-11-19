@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using MglBb.Core;
@@ -107,22 +108,31 @@ namespace MglBb.Tests
         [Test]
         public static void RebarRatioSummaryFollowsTheUserTemplate()
         {
-            var rows = new List<BbRatioRow>
+            // Б-1: гурван ширхэг (3 тэнхлэгийн огтлолцол × 2 давхар); зөвхөн нэг ширхгийг арматурласан → тоо 3, нэгж = тэр ширхэг.
+            Func<long, double, double, double, string, BbRatioRow> C = (id, x, v, kg, sheet) =>
             {
-                new BbRatioRow { Id = 1, Category = "Багана", Mark = "Б-1", VolumeM3 = 2, SteelKg = 400, Sheet = "4-1" },
-                new BbRatioRow { Id = 2, Category = "Багана", Mark = "Б-1", VolumeM3 = 2, SteelKg = 0 },
-                new BbRatioRow { Id = 3, Category = "Хучилт", Mark = "-4.60", VolumeM3 = 100, SteelKg = 12000, Sheet = "7-12" },
-                new BbRatioRow { Id = 4, Category = "Дамнуруу", Mark = "ДН-1", VolumeM3 = 3, SteelKg = 0 },
+                var r = new BbRatioRow { Id = id, Category = "Багана", Mark = "Б-1", VolumeM3 = v, SteelKg = kg, X = x, Y = 0, Sheet = sheet };
+                if (kg > 0) r.SteelCounts.Add(new[] { kg, 0.0 });
+                return r;
             };
+            var rows = new List<BbRatioRow> { C(1, 0, 2, 300, "4-1"), C(2, 0, 2, 100, ""), C(3, 6000, 2, 0, ""), C(4, 6000, 2, 0, ""), C(5, 12000, 2, 0, ""), C(6, 12000, 2, 0, "") };
+            var slab = new BbRatioRow { Id = 7, Category = "Хучилт", Mark = "17.90÷64.70", VolumeM3 = 35, SteelKg = 5000, Sheet = "7-35" };
+            slab.SteelCounts.Add(new[] { 5000.0, 14 });
+            rows.Add(slab);
+            rows.Add(new BbRatioRow { Id = 8, Category = "Хучилт", Mark = "17.90÷64.70", VolumeM3 = 35, SteelKg = 0 });
+            rows.Add(new BbRatioRow { Id = 9, Category = "Дамнуруу", Mark = "ДН-1", VolumeM3 = 3, SteelKg = 0 });
             List<BbRebarRatio.SummaryRow> sum = BbRebarRatio.Summary(rows);
             Assert.True(sum.Count == 2, "арматуртай тэмдэг л: " + sum.Count);
-            Assert.True(sum[0].Name == "БАГАНА Б-1" && sum[0].Sheet == "4-1" && sum[0].Count == 2 && sum[0].Estimated, "хуудасны дугаараар эрэмбэ, Б-1 эхэнд");
-            Assert.Near(800, sum[0].SteelKg, 1e-6, "арматургүй ижил тэмдгийн элемент ижил кг/м³-ээр");
-            Assert.Near(400, sum[0].UnitKg, 1e-6, "нэгж жин");
-            Assert.True(sum[1].Name == "-4.60 ТҮВШНИЙ ХУЧИЛТ" && !sum[1].Estimated, "хучилтын нэр");
+            Assert.True(sum[0].Name == "БАГАНА Б-1" && sum[0].Sheet == "4-1" && sum[0].Count == 3 && !sum[0].UserCount, "Б-1: 3 ширхэг, хуудас 4-1");
+            Assert.Near(4, sum[0].UnitM3, 1e-6, "нэгж бетон = арматуртай ширхгийн бүх давхар");
+            Assert.Near(400, sum[0].UnitKg, 1e-6, "нэгж жин = тэр ширхгийн арматур");
+            Assert.Near(1200, sum[0].SteelKg, 1e-6, "нийт = нэгж × 3");
+            Assert.True(sum[1].Count == 14 && sum[1].UserCount, "хучилт: хэрэглэгчийн тоо 14");
+            Assert.Near(35 * 14, sum[1].VolumeM3, 1e-6, "хучилтын нийт бетон = нэгж × 14");
+            Assert.Near(70000, sum[1].SteelKg, 1e-6, "хучилтын нийт ган = 5000 × 14");
             BbXlsx.Sheet sh = BbRebarRatio.SummarySheet(sum, "ЦУТГАМАЛ ТӨМӨР БЕТОН ЭЛЕМЕНТИЙН НЭГДСЭН ТҮҮВЭР");
-            Assert.True(sh.Header.Count == 8 && sh.Header2[6] == "Нэгж жин /кг/" && sh.Rows.Count == 4, "толгой, мөр: " + sh.Rows.Count);
-            Assert.True(sh.Rows[3][2] == "НИЙТ" && sh.Rows[3][7] == "12800.00", "нийт: " + sh.Rows[3][7]);
+            Assert.True(sh.Header.Count == 8 && sh.Header2[6] == "Нэгж жин /кг/" && sh.Rows.Count == 3, "толгой, мөр: " + sh.Rows.Count);
+            Assert.True(sh.Rows[2][2] == "НИЙТ" && sh.Rows[2][7] == "71200.00", "нийт: " + sh.Rows[2][7]);
         }
     }
 }

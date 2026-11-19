@@ -962,5 +962,25 @@ namespace MglBb.Gate
             }
             return sb.ToString();
         }
+
+        /// <summary>rebarparam:name=# Тоо ширхэг — арматурын параметрийн утгын тархалт Partition бүрээр (хостын ангилал, тоо).</summary>
+        public static string RebarParam(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string pn = kv.TryGetValue("name", out string n) ? n : "# Тоо ширхэг";
+            var d = new SortedDictionary<string, SortedDictionary<string, int>>(StringComparer.Ordinal);
+            foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
+            {
+                string part = r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "";
+                Element h = doc.GetElement(r.GetHostId());
+                string key = (h?.Category?.Name ?? "?") + " | " + part;
+                Parameter p = r.LookupParameter(pn);
+                string v = p == null ? "(none)" : !p.HasValue ? "(empty)" : p.StorageType == StorageType.String ? (p.AsString() ?? "") : p.StorageType == StorageType.Integer ? p.AsInteger().ToString() : p.AsValueString();
+                if (!d.TryGetValue(key, out var m)) d[key] = m = new SortedDictionary<string, int>(StringComparer.Ordinal);
+                m[v] = (m.TryGetValue(v, out int c) ? c : 0) + 1;
+            }
+            foreach (var kv2 in d) sb.AppendLine(kv2.Key + " : " + string.Join(", ", kv2.Value.Select(x => "«" + x.Key + "»×" + x.Value)));
+            return sb.ToString();
+        }
     }
 }

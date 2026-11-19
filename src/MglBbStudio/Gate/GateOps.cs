@@ -2757,6 +2757,9 @@ namespace MglBb.Gate
                             sb.AppendLine("  " + x.Id + " " + x.Category + " «" + x.Mark + "» " + x.Level + " V " + x.VolumeM3.ToString("0.00") + " kg " + x.SteelKg.ToString("0") + " kg/m3 " + x.KgPerM3.ToString("0") + " mu " + x.MuPct.ToString("0.00") + " | " + x.Flag);
                         break;
                     }
+                case "rebarparam":
+                    sb.Append(GateSlab.RebarParam(doc, kv));
+                    break;
                 case "slabprobe":
                     sb.Append(GateSlab.Probe(doc, kv));
                     break;

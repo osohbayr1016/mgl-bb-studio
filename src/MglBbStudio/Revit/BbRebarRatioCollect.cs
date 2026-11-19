@@ -51,6 +51,9 @@ namespace MglBb.RevitSide
                     Level = (doc.GetElement(e.LevelId) as Level)?.Name ?? (e is FamilyInstance fi && fi.Host is Level hl ? hl.Name : ""),
                     Type = doc.GetElement(e.GetTypeId())?.Name ?? "", VolumeM3 = m3,
                 };
+                XYZ pt = (e.Location as LocationPoint)?.Point;
+                if (pt == null) { BoundingBoxXYZ bb = e.get_BoundingBox(null); if (bb != null) pt = (bb.Min + bb.Max) / 2; }
+                if (pt != null) { row.X = pt.X * 304.8; row.Y = pt.Y * 304.8; }
                 if (row.Level.Length == 0)
                 {
                     Parameter lp = e.get_Parameter(BuiltInParameter.FAMILY_BASE_LEVEL_PARAM) ?? e.get_Parameter(BuiltInParameter.WALL_BASE_CONSTRAINT) ?? e.get_Parameter(BuiltInParameter.INSTANCE_REFERENCE_LEVEL_PARAM);
@@ -66,7 +69,9 @@ namespace MglBb.RevitSide
                         diaCache[tid] = dMm;
                     }
                     double lenM = TotalLengthM(r);
-                    row.SteelKg += BbRebarRatio.Kg(dMm, lenM);
+                    double kg = BbRebarRatio.Kg(dMm, lenM);
+                    row.SteelKg += kg;
+                    row.SteelCounts.Add(new[] { kg, UserCount(r) });
                     row.SteelM3 += BbRebarRatio.M3(dMm, lenM);
                     row.Sets++;
                     row.Bars += Math.Max(1, r.Quantity);
@@ -90,6 +95,21 @@ namespace MglBb.RevitSide
                     return m.Contains("суурь") || m.Contains(" fn") ? "Суурь" : "Хучилт";
                 default: return e.Category.Name;
             }
+        }
+
+        /// <summary>Хэрэглэгчийн «# Тоо ширхэг» (нэгдсэн түүврийн тоо); тавиагүй / уншигдахгүй бол 0.</summary>
+        static double UserCount(Rebar r)
+        {
+            Parameter p = r.LookupParameter("# Тоо ширхэг");
+            if (p == null || !p.HasValue) return 0;
+            try
+            {
+                if (p.StorageType == StorageType.Integer) return Math.Max(0, p.AsInteger());
+                if (p.StorageType == StorageType.Double) return Math.Max(0, p.AsDouble());
+                if (p.StorageType == StorageType.String && double.TryParse((p.AsString() ?? "").Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v)) return Math.Max(0, v);
+            }
+            catch { }
+            return 0;
         }
 
         /// <summary>Олонлогийн нийт урт, м: «Total Bar Length» параметр; уншигдахгүй / 0 бол саваа бүрийн тэнхлэгийн уртын нийлбэр (урт нь хувьсах олонлог).</summary>

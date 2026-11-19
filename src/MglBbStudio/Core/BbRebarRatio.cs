@@ -12,6 +12,10 @@ namespace MglBb.Core
         public string Category = "", Mark = "", Level = "", Type = "";
         /// <summary>Тэмдгийн ажлын зургийн хуудасны дугаар (хуудасны нэрэнд тэмдэг орсон эхний хуудас); олдоогүй бол "".</summary>
         public string Sheet = "";
+        /// <summary>Байрлал (мм, төлөвлөгөөнд) — багануудын «ширхэг» (нэг тэнхлэгийн огтлолцол дээрх давхаруудын багц).</summary>
+        public double X, Y;
+        /// <summary>Олонлог бүрийн {жин кг, хэрэглэгчийн «# Тоо ширхэг» (0 = тавиагүй)} — нэгдсэн түүврийн тоо, нийт жинд.</summary>
+        public readonly List<double[]> SteelCounts = new List<double[]>();
         /// <summary>Бетоны эзлэхүүн, м³.</summary>
         public double VolumeM3;
         /// <summary>Арматурын жин, кг; ширхэг; олонлог.</summary>
@@ -127,8 +131,8 @@ namespace MglBb.Core
             public string Sheet = "", Name = "", Category = "", Mark = "";
             public int Count, Reinforced;
             public double VolumeM3, SteelKg;
-            /// <summary>Арматургүй ижил тэмдгийн элементийн жинг ижил кг/м³-ээр тооцсон эсэх.</summary>
-            public bool Estimated;
+            /// <summary>Тоо хэрэглэгчийн «# Тоо ширхэг»-ээс (эсвэл тэмдгийн ширхгээр тоолсон).</summary>
+            public bool UserCount;
             public double UnitM3 { get { return Count > 0 ? VolumeM3 / Count : 0; } }
             public double UnitKg { get { return Count > 0 ? SteelKg / Count : 0; } }
         }
@@ -155,18 +159,10 @@ namespace MglBb.Core
         }
 
         /// <summary>
-        /// Тэмдгийн арматургүй элементийн жинг тооцох эсэх: зөвхөн зургийн дүрмээр нэг л элементийг арматурладаг тэмдэгт — багана (нэг тэмдгийн нэг багана /
-        /// давтагдах давхар), түвшний тэмдэгтэй хучилт (давтагдах давхар).  Суурь, хана, бусад хучилтын арматургүй хэсгийг тооцохгүй (бодит загвараар).
-        /// </summary>
-        public static bool EstimateMissing(string category, string mark)
-        {
-            return category == "Багана" || (category == "Хучилт" && LevelLike(mark));
-        }
-
-        /// <summary>
         /// Хэрэглэгчийн «… ЦУТГАМАЛ ТӨМӨР БЕТОН ЭЛЕМЕНТИЙН НЭГДСЭН ТҮҮВЭР» загвар (2026-11-19): тэмдэг бүр нэг мөр — хуудас, нэр, тоо, бетон (нэгж, нийт), ган (нэгж, нийт).
-        /// Арматуртай тэмдгүүд л.  Нэг тэмдгийн зарим элементэд л арматур загварчлагдсан бол (давтагдах давхар, нэг тэмдгийн нэг багана) нийт ганг
-        /// арматуртай элементүүдийн кг/м³ × бүх элементийн бетоноор тооцно (Estimated).
+        /// Хэрэглэгч 2026-11-19: «тоо ширхэгийг хэрэглэгчийн тавьсан эсвэл нэгдсэн түүвэр дээрх тоогоор, нэгж хэмжээгээр … Б-1 3 ширхэг (CX1-CY1, CY2, CY3),
+        /// арматурчлахдаа аль нэгийг сонгож хийгээд тооцож байгаагаар нь»: тоо = арматурын «# Тоо ширхэг» (тавиагүй бол баганын ширхэг / тэмдгийн элемент),
+        /// нэгж = арматурласан ширхэг(ийн) бетон ба ган, нийт = нэгж × тоо.  Арматуртай тэмдгүүд л.
         /// </summary>
         public static List<SummaryRow> Summary(IList<BbRatioRow> rows)
         {
@@ -176,16 +172,67 @@ namespace MglBb.Core
                 var ws = g.Where(r => r.SteelKg > 0).ToList();
                 if (ws.Count == 0) continue;
                 BbRatioRow f = g.First();
-                double vAll = g.Sum(r => r.VolumeM3), vS = ws.Sum(r => r.VolumeM3), s = ws.Sum(r => r.SteelKg);
                 string mark = f.Mark.Length > 0 ? f.Mark : "(" + f.Type + ")";
-                bool est = ws.Count < g.Count() && f.Mark.Length > 0 && EstimateMissing(f.Category, f.Mark);
-                res.Add(new SummaryRow
+                // Тоо: хэрэглэгчийн «# Тоо ширхэг» (арматурт; нэгдсэн түүврийн тоо) — олонлогуудын давамгай утга.  Тавиагүй бол: багана — тэмдгийн
+                // ширхэг (тэнхлэгийн огтлолцол дээрх баганын багц), бусад — тэмдгийн элементийн тоо ÷ арматуртай элементийн тоо (дор хаяж 1).
+                var set = ws.SelectMany(r => r.SteelCounts).Where(x => x[1] > 0).GroupBy(x => (int)Math.Round(x[1])).OrderByDescending(x => x.Count()).ThenByDescending(x => x.Key).FirstOrDefault();
+                double unitM3;
+                int count;
+                if (f.Category == "Багана")
                 {
-                    Sheet = ws.Select(r => r.Sheet).Concat(g.Select(r => r.Sheet)).FirstOrDefault(x => x.Length > 0) ?? "", Name = ItemName(f.Category, mark), Category = f.Category, Mark = mark,
-                    Count = g.Count(), Reinforced = ws.Count, VolumeM3 = vAll, SteelKg = est && vS > 1e-9 ? s * vAll / vS : s, Estimated = est,
-                });
+                    // Ширхэг = төлөвлөгөөнд ойролцоо (≤ StackReach) баганын багц (давхар бүрд огтлол / байрлал бага зэрэг өөрчлөгддөг тул нэгтгэнэ);
+                    // нэгж = арматуртай багц(ууд)-ын бүх давхрын бетон (дундаж).
+                    var stacks = Stacks(g.ToList());
+                    var done = stacks.Where(st => st.Any(r => r.SteelKg > 0)).ToList();
+                    unitM3 = done.Sum(st => st.Sum(r => r.VolumeM3)) / Math.Max(1, done.Count);
+                    count = set != null ? set.Key : stacks.Count;
+                    // Хэд хэдэн ширхэгийг арматурласан бол тоо = нийт ширхэг, нэгж = нэг ширхэгийн дундаж.
+                    double steel = ws.Sum(r => r.SteelKg) / Math.Max(1, done.Count);
+                    res.Add(Make(f, mark, g, ws, count, unitM3, steel, set != null));
+                    continue;
+                }
+                double vS = ws.Sum(r => r.VolumeM3);
+                count = set != null ? set.Key : Math.Max(1, (int)Math.Round((double)g.Count() / ws.Count));
+                // Нэгж = арматуртай элемент(үүд)-ийн бетон ба ган (нэг ширхэг); олон элемент арматуртай бол тэдгээрийн нийлбэр нэг ширхэг (хучилтын хоёр хавтан г.м.).
+                unitM3 = set != null ? vS : vS / ws.Count;
+                double unitKg = set != null ? ws.Sum(r => r.SteelKg) : ws.Sum(r => r.SteelKg) / ws.Count;
+                res.Add(Make(f, mark, g, ws, count, unitM3, unitKg, set != null));
             }
             return res.OrderBy(r => SheetKey(r.Sheet), StringComparer.Ordinal).ThenBy(r => r.Name, StringComparer.Ordinal).ToList();
+        }
+
+        /// <summary>Нэг тэнхлэгийн огтлолцол дээрх баганын давхрууд нэг багц гэж үзэх төлөвлөгөөний зай, мм.</summary>
+        public const double StackReach = 1500;
+
+        /// <summary>Багануудыг төлөвлөгөөний ойролцоогоор (нэг холбоост бүрэлдэхүүн, ≤ StackReach) багцлана.</summary>
+        public static List<List<BbRatioRow>> Stacks(List<BbRatioRow> cols)
+        {
+            int n = cols.Count;
+            var parent = Enumerable.Range(0, n).ToArray();
+            Func<int, int> Find = null;
+            Find = i => parent[i] == i ? i : (parent[i] = Find(parent[i]));
+            for (int i = 0; i < n; i++)
+                for (int j = i + 1; j < n; j++)
+                {
+                    double dx = cols[i].X - cols[j].X, dy = cols[i].Y - cols[j].Y;
+                    if (dx * dx + dy * dy <= StackReach * StackReach) parent[Find(i)] = Find(j);
+                }
+            return Enumerable.Range(0, n).GroupBy(Find).Select(gr => gr.Select(i => cols[i]).ToList()).ToList();
+        }
+
+        static SummaryRow Make(BbRatioRow f, string mark, IEnumerable<BbRatioRow> g, List<BbRatioRow> ws, int count, double unitM3, double unitKg, bool userCount)
+        {
+            // Тоо өөр олонлогууд (суурийн гаргалгаа ×5 г.м.) өөрийн тоогоор: нийт жин = Σ жин × (өөрийн тоо эсвэл мөрийн тоо).
+            double total = 0, raw = 0;
+            foreach (double[] x in ws.SelectMany(r => r.SteelCounts)) { raw += x[0]; total += x[0] * (x[1] > 0 ? x[1] : count); }
+            // Олон ширхэгийн дундаж нэгжтэй (багана, давтагдсан элемент) мөрөнд Σ-ийг нэгжээр масштаблана.
+            double scale = raw > 1e-9 ? unitKg / raw : 0;
+            double totalKg = userCount || scale >= 0.999 ? total : unitKg * count;
+            return new SummaryRow
+            {
+                Sheet = ws.Select(r => r.Sheet).Concat(g.Select(r => r.Sheet)).FirstOrDefault(x => x.Length > 0) ?? "", Name = ItemName(f.Category, mark), Category = f.Category, Mark = mark,
+                Count = count, Reinforced = ws.Count, VolumeM3 = unitM3 * count, SteelKg = totalKg, UserCount = userCount,
+            };
         }
 
         /// <summary>«7-12» → «0007-0012» (хуудасны дугаараар зөв эрэмбэлэх); хоосон бол хамгийн сүүлд.</summary>
@@ -211,10 +258,8 @@ namespace MglBb.Core
             sh.Left.Add(1); sh.Left.Add(2);
             int i = 0;
             foreach (SummaryRow r in sum)
-                sh.Rows.Add(new List<string> { (++i).ToString(), r.Sheet.Length > 0 ? "Хуудас " + r.Sheet : "", r.Name + (r.Estimated ? " *" : ""), r.Count.ToString(),
+                sh.Rows.Add(new List<string> { (++i).ToString(), r.Sheet.Length > 0 ? "Хуудас " + r.Sheet : "", r.Name, r.Count.ToString(),
                     N(r.UnitM3, "0.00"), N(r.VolumeM3, "0.00"), N(r.UnitKg, "0.00"), N(r.SteelKg, "0.00") });
-            if (sum.Any(r => r.Estimated))
-                sh.Rows.Add(new List<string> { "", "", "* арматур тэмдгийн зарим элементэд л загварчлагдсан — бусдын жинг ижил кг/м³-ээр тооцов", "", "", "", "", "" });
             sh.Rows.Add(new List<string> { "", "", "НИЙТ", sum.Sum(r => r.Count).ToString(), "", N(sum.Sum(r => r.VolumeM3), "0.00"), "", N(sum.Sum(r => r.SteelKg), "0.00") });
             return sh;
         }
