@@ -103,5 +103,26 @@ namespace MglBb.Tests
             Assert.True(rows[2].Flag.Contains("«Б-1» дунджаас +29 %"), "Б-1 доторх зөрүү: " + rows[2].Flag);
             Assert.True(rows[0].Flag.Length == 0 && rows[5].Flag.Length == 0, "хэвийн элемент тэмдэглэгдэхгүй");
         }
+
+        [Test]
+        public static void RebarRatioSummaryFollowsTheUserTemplate()
+        {
+            var rows = new List<BbRatioRow>
+            {
+                new BbRatioRow { Id = 1, Category = "Багана", Mark = "Б-1", VolumeM3 = 2, SteelKg = 400, Sheet = "4-1" },
+                new BbRatioRow { Id = 2, Category = "Багана", Mark = "Б-1", VolumeM3 = 2, SteelKg = 0 },
+                new BbRatioRow { Id = 3, Category = "Хучилт", Mark = "-4.60", VolumeM3 = 100, SteelKg = 12000, Sheet = "7-12" },
+                new BbRatioRow { Id = 4, Category = "Дамнуруу", Mark = "ДН-1", VolumeM3 = 3, SteelKg = 0 },
+            };
+            List<BbRebarRatio.SummaryRow> sum = BbRebarRatio.Summary(rows);
+            Assert.True(sum.Count == 2, "арматуртай тэмдэг л: " + sum.Count);
+            Assert.True(sum[0].Name == "БАГАНА Б-1" && sum[0].Sheet == "4-1" && sum[0].Count == 2 && sum[0].Estimated, "хуудасны дугаараар эрэмбэ, Б-1 эхэнд");
+            Assert.Near(800, sum[0].SteelKg, 1e-6, "арматургүй ижил тэмдгийн элемент ижил кг/м³-ээр");
+            Assert.Near(400, sum[0].UnitKg, 1e-6, "нэгж жин");
+            Assert.True(sum[1].Name == "-4.60 ТҮВШНИЙ ХУЧИЛТ" && !sum[1].Estimated, "хучилтын нэр");
+            BbXlsx.Sheet sh = BbRebarRatio.SummarySheet(sum, "ЦУТГАМАЛ ТӨМӨР БЕТОН ЭЛЕМЕНТИЙН НЭГДСЭН ТҮҮВЭР");
+            Assert.True(sh.Header.Count == 8 && sh.Header2[6] == "Нэгж жин /кг/" && sh.Rows.Count == 4, "толгой, мөр: " + sh.Rows.Count);
+            Assert.True(sh.Rows[3][2] == "НИЙТ" && sh.Rows[3][7] == "12800.00", "нийт: " + sh.Rows[3][7]);
+        }
     }
 }

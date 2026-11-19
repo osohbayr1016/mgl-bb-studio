@@ -26,6 +26,17 @@ namespace MglBb.Flows
         public static Result Compute(Document doc, ICollection<ElementId> ids, bool writeExcel)
         {
             var res = new Result { Rows = BbRebarRatioCollect.Collect(doc, ids) };
+            // Тэмдгийн ажлын зургийн хуудас: нэрэнд тэмдэг (үгийн хилтэй) орсон, хамгийн бага дугаартай хуудас.
+            var sheets = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => !x.IsPlaceholder)
+                .OrderBy(x => string.Join("-", (x.SheetNumber ?? "").Split('-', '.').Select(p => int.TryParse(p, out int n) ? n.ToString("D4") : p)), StringComparer.Ordinal).ToList();
+            var cache = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (BbRatioRow row in res.Rows)
+            {
+                if (row.Mark.Length == 0) continue;
+                if (!cache.TryGetValue(row.Mark, out string num))
+                    cache[row.Mark] = num = sheets.FirstOrDefault(x => BbSchedules.TokenIndex(x.Name ?? "", row.Mark) >= 0)?.SheetNumber ?? "";
+                row.Sheet = num;
+            }
             res.Cats = BbRebarRatio.Analyse(res.Rows);
             res.Marks = BbRebarRatio.ByMark(res.Rows);
             res.Flagged = res.Rows.Where(r => r.Flag.Length > 0 && r.SteelKg > 0).Select(r => new ElementId(r.Id)).ToList();
@@ -43,7 +54,11 @@ namespace MglBb.Flows
                 {
                     string name = string.Concat((doc.Title ?? "model").Select(ch => System.IO.Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
                     res.Path = System.IO.Path.Combine(Paths.Root, "ratio", name + "_" + DateTime.Now.ToString("yyyyMMdd_HHmm") + ".xlsx");
-                    BbXlsx.Write(res.Path, BbRebarRatio.Sheets(res.Rows, res.Cats, res.Marks));
+                    var cats = res.Rows.Select(r => r.Category).Distinct().ToList();
+                    string pre = cats.Count == 1 ? (cats[0] == "Суурь" ? "СУУРИЙН " : cats[0] == "Багана" ? "БАГАНЫН " : cats[0] == "Хучилт" ? "ХУЧИЛТЫН " : cats[0] == "Хана" ? "ХАНЫН " : cats[0] == "Дамнуруу" ? "ДАМНУРУУНЫ " : "") : "";
+                    var sheetsOut = new List<BbXlsx.Sheet> { BbRebarRatio.SummarySheet(BbRebarRatio.Summary(res.Rows), pre + "ЦУТГАМАЛ ТӨМӨР БЕТОН ЭЛЕМЕНТИЙН НЭГДСЭН ТҮҮВЭР") };
+                    sheetsOut.AddRange(BbRebarRatio.Sheets(res.Rows, res.Cats, res.Marks));
+                    BbXlsx.Write(res.Path, sheetsOut);
                 }
                 catch (Exception ex) { res.Error = ex.Message; res.Path = ""; }
             }

@@ -10,6 +10,8 @@ namespace MglBb.Core
     {
         public long Id;
         public string Category = "", Mark = "", Level = "", Type = "";
+        /// <summary>Тэмдгийн ажлын зургийн хуудасны дугаар (хуудасны нэрэнд тэмдэг орсон эхний хуудас); олдоогүй бол "".</summary>
+        public string Sheet = "";
         /// <summary>Бетоны эзлэхүүн, м³.</summary>
         public double VolumeM3;
         /// <summary>Арматурын жин, кг; ширхэг; олонлог.</summary>
@@ -117,6 +119,104 @@ namespace MglBb.Core
                     Flagged = g.Count(r => r.Flag.Length > 0 && r.SteelKg > 0),
                 };
             }).ToList();
+        }
+
+        /// <summary>Нэгдсэн түүврийн нэг мөр: тэмдэг (ангилал + тэмдэг) бүрээр.</summary>
+        public sealed class SummaryRow
+        {
+            public string Sheet = "", Name = "", Category = "", Mark = "";
+            public int Count, Reinforced;
+            public double VolumeM3, SteelKg;
+            /// <summary>Арматургүй ижил тэмдгийн элементийн жинг ижил кг/м³-ээр тооцсон эсэх.</summary>
+            public bool Estimated;
+            public double UnitM3 { get { return Count > 0 ? VolumeM3 / Count : 0; } }
+            public double UnitKg { get { return Count > 0 ? SteelKg / Count : 0; } }
+        }
+
+        /// <summary>Ангиллын нэр → түүврийн нэрийн угтвар («БАГАНА Б-7», «ЦУТГАМАЛ ХАНА ЦХ-2» …).</summary>
+        public static string ItemName(string category, string mark)
+        {
+            string m = mark ?? "";
+            switch (category)
+            {
+                case "Багана": return "БАГАНА " + m;
+                case "Дамнуруу": return "ДАМНУРУУ " + m;
+                case "Хана": return "ЦУТГАМАЛ ХАНА " + m;
+                case "Хучилт": return LevelLike(m) ? m + " ТҮВШНИЙ ХУЧИЛТ" : m.ToUpperInvariant();
+                case "Суурь": return m.ToUpperInvariant().Contains("СУУРЬ") ? m.ToUpperInvariant() : "СУУРЬ " + m;
+                default: return (category + " " + m).ToUpperInvariant();
+            }
+        }
+
+        /// <summary>Түвшний тэмдэг мэт («-4.60», «17.90÷64.70», «+4.50»): эхний тэмдэгт нь тоо, «-», «+».</summary>
+        public static bool LevelLike(string m)
+        {
+            return !string.IsNullOrEmpty(m) && (char.IsDigit(m[0]) || ((m[0] == '-' || m[0] == '+') && m.Length > 1 && char.IsDigit(m[1])));
+        }
+
+        /// <summary>
+        /// Тэмдгийн арматургүй элементийн жинг тооцох эсэх: зөвхөн зургийн дүрмээр нэг л элементийг арматурладаг тэмдэгт — багана (нэг тэмдгийн нэг багана /
+        /// давтагдах давхар), түвшний тэмдэгтэй хучилт (давтагдах давхар).  Суурь, хана, бусад хучилтын арматургүй хэсгийг тооцохгүй (бодит загвараар).
+        /// </summary>
+        public static bool EstimateMissing(string category, string mark)
+        {
+            return category == "Багана" || (category == "Хучилт" && LevelLike(mark));
+        }
+
+        /// <summary>
+        /// Хэрэглэгчийн «… ЦУТГАМАЛ ТӨМӨР БЕТОН ЭЛЕМЕНТИЙН НЭГДСЭН ТҮҮВЭР» загвар (2026-11-19): тэмдэг бүр нэг мөр — хуудас, нэр, тоо, бетон (нэгж, нийт), ган (нэгж, нийт).
+        /// Арматуртай тэмдгүүд л.  Нэг тэмдгийн зарим элементэд л арматур загварчлагдсан бол (давтагдах давхар, нэг тэмдгийн нэг багана) нийт ганг
+        /// арматуртай элементүүдийн кг/м³ × бүх элементийн бетоноор тооцно (Estimated).
+        /// </summary>
+        public static List<SummaryRow> Summary(IList<BbRatioRow> rows)
+        {
+            var res = new List<SummaryRow>();
+            foreach (var g in rows.GroupBy(r => r.Category + "\u0001" + (r.Mark.Length > 0 ? r.Mark : "(" + r.Type + ")")))
+            {
+                var ws = g.Where(r => r.SteelKg > 0).ToList();
+                if (ws.Count == 0) continue;
+                BbRatioRow f = g.First();
+                double vAll = g.Sum(r => r.VolumeM3), vS = ws.Sum(r => r.VolumeM3), s = ws.Sum(r => r.SteelKg);
+                string mark = f.Mark.Length > 0 ? f.Mark : "(" + f.Type + ")";
+                bool est = ws.Count < g.Count() && f.Mark.Length > 0 && EstimateMissing(f.Category, f.Mark);
+                res.Add(new SummaryRow
+                {
+                    Sheet = ws.Select(r => r.Sheet).Concat(g.Select(r => r.Sheet)).FirstOrDefault(x => x.Length > 0) ?? "", Name = ItemName(f.Category, mark), Category = f.Category, Mark = mark,
+                    Count = g.Count(), Reinforced = ws.Count, VolumeM3 = vAll, SteelKg = est && vS > 1e-9 ? s * vAll / vS : s, Estimated = est,
+                });
+            }
+            return res.OrderBy(r => SheetKey(r.Sheet), StringComparer.Ordinal).ThenBy(r => r.Name, StringComparer.Ordinal).ToList();
+        }
+
+        /// <summary>«7-12» → «0007-0012» (хуудасны дугаараар зөв эрэмбэлэх); хоосон бол хамгийн сүүлд.</summary>
+        static string SheetKey(string sheet)
+        {
+            if (string.IsNullOrEmpty(sheet)) return "~";
+            return string.Join("-", sheet.Split('-', '.').Select(p => int.TryParse(p, out int n) ? n.ToString("D4") : p));
+        }
+
+        /// <summary>Нэгдсэн түүврийн Excel хуудас (хэрэглэгчийн загвараар).</summary>
+        public static BbXlsx.Sheet SummarySheet(IList<SummaryRow> sum, string title)
+        {
+            Func<double, string, string> N = (v, f) => v.ToString(f, CultureInfo.InvariantCulture);
+            var sh = new BbXlsx.Sheet { Name = "Нэгдсэн түүвэр", Title = title, BoldLast = true };
+            sh.Header.AddRange(new[] { "№", "", "НЭР", "Тоо/ш", "Бетон эзлэхүүн /м3/", "", "Гангийн жин", "" });
+            sh.Header2.AddRange(new[] { "", "", "", "", "Нэгж/м3/", "Нийт/м3/", "Нэгж жин /кг/", "Нийт жин /кг/" });
+            sh.Widths.AddRange(new double[] { 5, 13, 46, 8, 11, 11, 13, 13 });
+            // «№» ба хуудасны багана толгойд нэгтгэгдэнэ (загварт «№» хоёр баганыг хамарна); бетон, гангийн толгой хоёр баганаар.
+            sh.Merges.Add(new[] { 1, 0, 2, 1 });
+            sh.Merges.Add(new[] { 1, 4, 1, 5 });
+            sh.Merges.Add(new[] { 1, 6, 1, 7 });
+            foreach (int c in new[] { 3, 4, 5, 6, 7 }) sh.Numeric.Add(c);
+            sh.Left.Add(1); sh.Left.Add(2);
+            int i = 0;
+            foreach (SummaryRow r in sum)
+                sh.Rows.Add(new List<string> { (++i).ToString(), r.Sheet.Length > 0 ? "Хуудас " + r.Sheet : "", r.Name + (r.Estimated ? " *" : ""), r.Count.ToString(),
+                    N(r.UnitM3, "0.00"), N(r.VolumeM3, "0.00"), N(r.UnitKg, "0.00"), N(r.SteelKg, "0.00") });
+            if (sum.Any(r => r.Estimated))
+                sh.Rows.Add(new List<string> { "", "", "* арматур тэмдгийн зарим элементэд л загварчлагдсан — бусдын жинг ижил кг/м³-ээр тооцов", "", "", "", "", "" });
+            sh.Rows.Add(new List<string> { "", "", "НИЙТ", sum.Sum(r => r.Count).ToString(), "", N(sum.Sum(r => r.VolumeM3), "0.00"), "", N(sum.Sum(r => r.SteelKg), "0.00") });
+            return sh;
         }
 
         /// <summary>Excel-ийн хуудсууд: элементүүд, ангилал, тэмдэг.</summary>

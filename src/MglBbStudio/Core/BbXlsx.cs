@@ -28,6 +28,20 @@ namespace MglBb.Core
 
             /// <summary>Баганын индекс (0-ээс) → сонгох утгууд (Excel-ийн dropdown).</summary>
             public readonly Dictionary<int, string[]> Choices = new Dictionary<int, string[]>();
+
+            /// <summary>
+            /// «Түүвэр» хэв маяг (хэрэглэгчийн загвар: гарчиг + хоёр мөр толгой, хар хүрээ, төвд): Title тавигдсан бол эхний мөр гарчиг (бүх баганаар
+            /// нэгтгэсэн), дараа нь Header, Header2 (хоосон нүд бол Header-ийн нүдийг доош нэгтгэнэ); Merges — нэмэлт нэгтгэл {мөр0, багана0, мөр1, багана1} (0-ээс, бүх хуудасны мөрөөр).
+            /// </summary>
+            public string Title;
+            public readonly List<string> Header2 = new List<string>();
+            public readonly List<int[]> Merges = new List<int[]>();
+            /// <summary>Тоон багана (Excel-д тоогоор бичнэ — нийлбэр тооцогдоно).</summary>
+            public readonly HashSet<int> Numeric = new HashSet<int>();
+            /// <summary>Зүүн тийш тэгшлэх багана (нэр).</summary>
+            public readonly HashSet<int> Left = new HashSet<int>();
+            /// <summary>Сүүлийн мөр (нийт) тод.</summary>
+            public bool BoldLast;
         }
 
         public static void Write(string path, IList<Sheet> sheets)
@@ -245,6 +259,7 @@ namespace MglBb.Core
             var sb = new StringBuilder();
             sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
             sb.Append("<worksheet xmlns=\"" + S.NamespaceName + "\" xmlns:r=\"" + R.NamespaceName + "\">");
+            if (sh.Title != null) return TableXml(sh, cols, sb);
             sb.Append("<sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews>");
             if (cols > 0)
             {
@@ -279,6 +294,64 @@ namespace MglBb.Core
             return sb.ToString();
         }
 
+        /// <summary>«Түүвэр» хэв маяг (Sheet.Title): гарчиг, хоёр мөр толгой, нэгтгэл, тоон нүд, хар хүрээ.</summary>
+        private static string TableXml(Sheet sh, int cols, StringBuilder sb)
+        {
+            int head = 1 + (sh.Header.Count > 0 ? 1 : 0) + (sh.Header2.Count > 0 ? 1 : 0);
+            sb.Append("<sheetViews><sheetView workbookViewId=\"0\" showGridLines=\"0\"><pane ySplit=\"" + head + "\" topLeftCell=\"A" + (head + 1) + "\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews>");
+            sb.Append("<cols>");
+            for (int i = 0; i < cols; i++)
+            {
+                double w = i < sh.Widths.Count && sh.Widths[i] > 0 ? sh.Widths[i] : 14;
+                sb.Append("<col min=\"" + (i + 1) + "\" max=\"" + (i + 1) + "\" width=\"" + w.ToString(CultureInfo.InvariantCulture) + "\" customWidth=\"1\"/>");
+            }
+            sb.Append("</cols><sheetData>");
+            var merges = new List<int[]> { new[] { 0, 0, 0, cols - 1 } };
+            var title = new List<string> { sh.Title };
+            while (title.Count < cols) title.Add("");
+            AppendRow(sb, 1, title, 3);
+            int r = 2;
+            if (sh.Header.Count > 0)
+            {
+                var h1 = sh.Header.ToList(); while (h1.Count < cols) h1.Add("");
+                AppendRow(sb, r, h1, 3);
+                if (sh.Header2.Count > 0)
+                {
+                    var h2 = sh.Header2.ToList(); while (h2.Count < cols) h2.Add("");
+                    AppendRow(sb, r + 1, h2, 3);
+                    for (int c = 0; c < cols; c++) if (string.IsNullOrEmpty(h2[c]) && !sh.Merges.Any(m => m[0] <= r && m[2] >= r - 1 && m[1] <= c && m[3] >= c)) merges.Add(new[] { r - 1, c, r, c });
+                    r++;
+                }
+                r++;
+            }
+            for (int i = 0; i < sh.Rows.Count; i++)
+            {
+                bool last = sh.BoldLast && i == sh.Rows.Count - 1;
+                sb.Append("<row r=\"" + r + "\">");
+                List<string> row = sh.Rows[i];
+                for (int c = 0; c < cols; c++)
+                {
+                    string v = c < row.Count ? row[c] ?? "" : "";
+                    int st = last ? 6 : (sh.Left.Contains(c) ? 4 : 5);
+                    if (sh.Numeric.Contains(c) && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out double num))
+                        sb.Append("<c r=\"" + ColName(c) + r + "\" s=\"" + st + "\"><v>" + num.ToString("R", CultureInfo.InvariantCulture) + "</v></c>");
+                    else
+                        sb.Append("<c r=\"" + ColName(c) + r + "\" s=\"" + st + "\" t=\"inlineStr\"><is><t xml:space=\"preserve\">" + Esc(v) + "</t></is></c>");
+                }
+                sb.Append("</row>");
+                r++;
+            }
+            sb.Append("</sheetData>");
+            merges.AddRange(sh.Merges);
+            sb.Append("<mergeCells count=\"" + merges.Count + "\">");
+            foreach (int[] m in merges) sb.Append("<mergeCell ref=\"" + ColName(m[1]) + (m[0] + 1) + ":" + ColName(m[3]) + (m[2] + 1) + "\"/>");
+            sb.Append("</mergeCells>");
+            sb.Append("<pageMargins left=\"0.4\" right=\"0.4\" top=\"0.5\" bottom=\"0.5\" header=\"0.3\" footer=\"0.3\"/>");
+            sb.Append("<pageSetup orientation=\"landscape\" paperSize=\"9\"/>");
+            sb.Append("</worksheet>");
+            return sb.ToString();
+        }
+
         private static void AppendRow(StringBuilder sb, int r, IList<string> cells, int style)
         {
             sb.Append("<row r=\"" + r + "\">");
@@ -293,15 +366,19 @@ namespace MglBb.Core
         private const string Styles =
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
             "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" +
-            "<fonts count=\"2\"><font><sz val=\"10\"/><name val=\"Arial\"/></font><font><b/><sz val=\"10\"/><color rgb=\"FFFFFFFF\"/><name val=\"Arial\"/></font></fonts>" +
+            "<fonts count=\"3\"><font><sz val=\"10\"/><name val=\"Arial\"/></font><font><b/><sz val=\"10\"/><color rgb=\"FFFFFFFF\"/><name val=\"Arial\"/></font><font><b/><sz val=\"10\"/><name val=\"Arial\"/></font></fonts>" +
             "<fills count=\"3\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill>" +
             "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF1F3864\"/><bgColor indexed=\"64\"/></patternFill></fill></fills>" +
-            "<borders count=\"2\"><border><left/><right/><top/><bottom/><diagonal/></border>" +
-            "<border><left style=\"thin\"><color rgb=\"FFBFBFBF\"/></left><right style=\"thin\"><color rgb=\"FFBFBFBF\"/></right><top style=\"thin\"><color rgb=\"FFBFBFBF\"/></top><bottom style=\"thin\"><color rgb=\"FFBFBFBF\"/></bottom><diagonal/></border></borders>" +
+            "<borders count=\"3\"><border><left/><right/><top/><bottom/><diagonal/></border>" +
+            "<border><left style=\"thin\"><color rgb=\"FFBFBFBF\"/></left><right style=\"thin\"><color rgb=\"FFBFBFBF\"/></right><top style=\"thin\"><color rgb=\"FFBFBFBF\"/></top><bottom style=\"thin\"><color rgb=\"FFBFBFBF\"/></bottom><diagonal/></border><border><left style=\"thin\"><color rgb=\"FF000000\"/></left><right style=\"thin\"><color rgb=\"FF000000\"/></right><top style=\"thin\"><color rgb=\"FF000000\"/></top><bottom style=\"thin\"><color rgb=\"FF000000\"/></bottom><diagonal/></border></borders>" +
             "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>" +
-            "<cellXfs count=\"3\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>" +
+            "<cellXfs count=\"7\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>" +
             "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment vertical=\"center\" wrapText=\"1\"/></xf>" +
-            "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyBorder=\"1\" applyAlignment=\"1\"><alignment vertical=\"top\" wrapText=\"1\"/></xf></cellXfs>" +
+            "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyBorder=\"1\" applyAlignment=\"1\"><alignment vertical=\"top\" wrapText=\"1\"/></xf>" +
+            "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"2\" xfId=\"0\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf>" +
+            "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"2\" xfId=\"0\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"left\" vertical=\"center\"/></xf>" +
+            "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"2\" xfId=\"0\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf>" +
+            "<xf numFmtId=\"0\" fontId=\"2\" fillId=\"0\" borderId=\"2\" xfId=\"0\" applyFont=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\"/></xf></cellXfs>" +
             "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>" +
             "</styleSheet>";
 
