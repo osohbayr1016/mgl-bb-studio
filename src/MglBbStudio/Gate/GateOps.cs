@@ -2727,18 +2727,6 @@ namespace MglBb.Gate
                 case "stairprobe":
                     sb.Append(GateSlab.StairProbe(doc, kv));
                     break;
-                case "stairstudy":
-                    sb.Append(GateStair.Study(doc, kv));
-                    break;
-                case "linkadd":
-                    sb.Append(GateStair.LinkAdd(doc, kv));
-                    break;
-                case "famdump":
-                    sb.Append(GateStair.FamDump(doc, kv));
-                    break;
-                case "linkrefs":
-                    sb.Append(GateStair.LinkRefs(kv));
-                    break;
                 case "slabowned":
                     sb.Append(GateSlab.SlabOwned(doc, kv));
                     break;
