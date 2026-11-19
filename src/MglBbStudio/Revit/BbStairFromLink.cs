@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -314,7 +314,10 @@ namespace MglBb.RevitSide
             return Build(doc, sym, stairs, overManual ? ManualMode.Overlap : ManualMode.Skip, zOffsetMm);
         }
 
-        public static Result Build(Document doc, FamilySymbol sym, IList<BbLinkStair> stairs, ManualMode manualMode, double zOffsetMm)
+        /// <summary>Шатны хэлбэр: марш = SFR-Шат framing (үндсэн), эсвэл марш ба тавцан бүгд Floor.</summary>
+        public enum StairShape { FramingFlights, AllFloors }
+
+        public static Result Build(Document doc, FamilySymbol sym, IList<BbLinkStair> stairs, ManualMode manualMode, double zOffsetMm, StairShape shape = StairShape.FramingFlights)
         {
             var res = new Result();
             // Хэрэглэгч 2026-11-19: БА-аас өндрийн шилжилтийг хэрэглэгч өөрөө сонгоно (GATEWAY C-д гараар +50 хийсэн байв).
@@ -328,14 +331,20 @@ namespace MglBb.RevitSide
                 }
                 res.Notes.Add("Өндрийн шилжилт БА-аас " + (zOffsetMm > 0 ? "+" : "") + zOffsetMm.ToString("0") + " мм.");
             }
-            if (!sym.IsActive) { sym.Activate(); doc.Regenerate(); }
             var allRuns = stairs.SelectMany(s => s.Runs).ToList();
             if (allRuns.Count == 0) { res.Notes.Add("Шулуун марш олдсонгүй."); return res; }
-            FamilySymbol type = FitType(doc, sym, allRuns, res.Notes);
-            if (!type.IsActive) { type.Activate(); doc.Regenerate(); }
+            FamilySymbol type = sym;
+            if (shape == StairShape.FramingFlights)
+            {
+                if (sym == null) { res.Notes.Add("«" + FamilyName + "» гэр бүл алга."); return res; }
+                if (!sym.IsActive) { sym.Activate(); doc.Regenerate(); }
+                type = FitType(doc, sym, allRuns, res.Notes);
+                if (!type.IsActive) { type.Activate(); doc.Regenerate(); }
+            }
             var bbOld = new FilteredElementCollector(doc).WhereElementIsNotElementType().WherePasses(new LogicalOrFilter(new ElementCategoryFilter(BuiltInCategory.OST_StructuralFraming), new ElementCategoryFilter(BuiltInCategory.OST_Floors)))
                 .Where(IsBbStair).GroupBy(e => KeyOf(e)).ToDictionary(g => g.Key, g => g.Select(e => e.Id).ToList());
-            double thick = GetLen(type, "Амрах Тавцан Хийцийн Зузаан", 160);
+            double thick = type != null ? GetLen(type, "Амрах Тавцан Хийцийн Зузаан", 160) : 160;
+            double waist = type != null ? GetLen(type, "Хийцийн гүн", 160) : 160;
             var allMade = new List<Tuple<FamilyInstance, BbStairFlight>>();
             foreach (BbLinkStair s in stairs)
             {
@@ -365,6 +374,12 @@ namespace MglBb.RevitSide
                     res.ManualDeleted += manual.Count;
                 }
                 Level lvl = NearestLevel(doc, s.TopZ);
+                if (shape == StairShape.AllFloors)
+                {
+                    BuildFloors(doc, s, lvl, thick, waist, type, res);
+                    res.StairsDone++;
+                    continue;
+                }
                 List<BbStairFlight> fl = BbStairPlan.Plan(s.Runs, s.Landings);
                 var made = new List<FamilyInstance>();
                 int idx = 0;
@@ -562,16 +577,128 @@ namespace MglBb.RevitSide
             return res;
         }
 
-        static FloorType LandingFloorType(Document doc, double thick, FamilySymbol sym)
+        // ---------- «Марш ба тавцан хоёулаа Floor» ----------
+
+        /// <summary>
+        /// Хэрэглэгч 2026-11-19: «Өмнөх хувилбарт шилжаад, нэмээд марш тавцан хоёулаа floor».  Марш = налуу хавтан (дээд гадаргуу нь гишгүүрийн
+        /// дотор булангуудыг холбосон шугам, зузаан = «Хийцийн гүн») + гишгүүр бүр нэг хавтан (өндөр = өгсөлт, доод тал нь налуу хавтанд орно);
+        /// тавцан = БА-ын олон өнцөгтөөр яг.  Давхцлыг Join-оор хасна (налуу хавтан гишгүүрийг огтолно) — бетон яг тоологдоно.
+        /// </summary>
+        static void BuildFloors(Document doc, BbLinkStair s, Level lvl, double thick, double waist, FamilySymbol sym, Result res)
         {
-            string nm = "ББ Шатны тавцан " + thick.ToString("0");
+            var made = new List<Tuple<Element, int>>();   // 0 налуу хавтан, 1 гишгүүр, 2 тавцан
+            FloorType wt = FloorTypeFor(doc, "ББ Шатны марш", waist, sym), lt = FloorTypeFor(doc, "ББ Шатны тавцан", thick, sym);
+            int ri = 0;
+            foreach (BbStairRunIn r in s.Runs)
+            {
+                ri++;
+                double nx = -r.Dy, ny = r.Dx, w2 = r.Width / 2;
+                Func<double, double, XYZ> at = (u, v) => new XYZ((r.Sx + r.Dx * u + nx * v) / Mm, (r.Sy + r.Dy * u + ny * v) / Mm, lvl.Elevation);
+                Func<double, double, IList<CurveLoop>> rect = (u0, u1) =>
+                {
+                    var cl = new CurveLoop();
+                    XYZ a = at(u0, -w2), b = at(u1, -w2), c = at(u1, w2), d = at(u0, w2);
+                    cl.Append(Line.CreateBound(a, b)); cl.Append(Line.CreateBound(b, c)); cl.Append(Line.CreateBound(c, d)); cl.Append(Line.CreateBound(d, a));
+                    if (!cl.IsCounterclockwise(XYZ.BasisZ)) cl.Flip();
+                    return new List<CurveLoop> { cl };
+                };
+                int nSteps = Math.Max(1, (int)Math.Round(r.PathLen / r.Tread));
+                double slope = r.Riser / r.Tread;
+                // налуу хавтан: тавцангийн доод тал хүртэл (дээд гадаргуу u = PathLen-д BaseZ + PathLen·slope)
+                Line arrow = Line.CreateBound(at(0, 0), at(r.PathLen, 0));
+                Floor wf = Floor.Create(doc, rect(0, r.PathLen), wt.Id, lvl.Id, true, arrow, slope);
+                FixTop(doc, wf, r.BaseZ + r.PathLen * slope, res);
+                SetKey(wf, s.Key + "|F" + ri + "W");
+                made.Add(Tuple.Create((Element)wf, 0));
+                FloorType st = FloorTypeFor(doc, "ББ Шатны гишгүүр", r.Riser, sym);
+                for (int i = 1; i <= nSteps; i++)
+                {
+                    Floor sf = Floor.Create(doc, rect((i - 1) * r.Tread, i * r.Tread), st.Id, lvl.Id, true, null, 0);
+                    FixTop(doc, sf, r.BaseZ + i * r.Riser, res);
+                    SetKey(sf, s.Key + "|F" + ri + "S" + i);
+                    made.Add(Tuple.Create((Element)sf, 1));
+                }
+            }
+            int li = 0;
+            foreach (BbStairLandingIn l in s.Landings)
+            {
+                li++;
+                var cl = new CurveLoop();
+                for (int i = 0; i < l.Poly.Count; i++)
+                {
+                    double[] a = l.Poly[i], b = l.Poly[(i + 1) % l.Poly.Count];
+                    cl.Append(Line.CreateBound(new XYZ(a[0] / Mm, a[1] / Mm, lvl.Elevation), new XYZ(b[0] / Mm, b[1] / Mm, lvl.Elevation)));
+                }
+                if (!cl.IsCounterclockwise(XYZ.BasisZ)) cl.Flip();
+                try
+                {
+                    Floor lf = Floor.Create(doc, new List<CurveLoop> { cl }, lt.Id, lvl.Id, true, null, 0);
+                    FixTop(doc, lf, l.TopZ, res);
+                    SetKey(lf, s.Key + "|L" + li);
+                    made.Add(Tuple.Create((Element)lf, 2));
+                }
+                catch (Exception ex) { res.Notes.Add(s.Label + ": тавцан " + li + " үүссэнгүй (" + ex.Message + ")."); }
+            }
+            doc.Regenerate();
+            // давхцал: налуу хавтан гишгүүрийг, тавцан налуу хавтан / гишгүүрийг огтолно
+            var solids = made.Select(m => Solids(m.Item1).ToList()).ToList();
+            var boxes = made.Select(m => m.Item1.get_BoundingBox(null)).ToList();
+            for (int i = 0; i < made.Count; i++)
+                for (int j = i + 1; j < made.Count; j++)
+                {
+                    BoundingBoxXYZ a = boxes[i], b = boxes[j];
+                    if (a == null || b == null || a.Max.X < b.Min.X || b.Max.X < a.Min.X || a.Max.Y < b.Min.Y || b.Max.Y < a.Min.Y || a.Max.Z < b.Min.Z || b.Max.Z < a.Min.Z) continue;
+                    double v = 0;
+                    foreach (Solid sa in solids[i]) foreach (Solid sb in solids[j]) { try { Solid x = BooleanOperationsUtils.ExecuteBooleanOperation(sa, sb, BooleanOperationsType.Intersect); if (x != null) v += x.Volume; } catch { } }
+                    if (v * 0.0283168 < 1e-5) continue;
+                    Element cutter = made[i].Item2 > made[j].Item2 ? made[i].Item1 : made[j].Item1;
+                    Element cut = ReferenceEquals(cutter, made[i].Item1) ? made[j].Item1 : made[i].Item1;
+                    if (made[i].Item2 == made[j].Item2) { cutter = made[i].Item1; cut = made[j].Item1; }
+                    // налуу хавтан (0) гишгүүрийг (1) огтолно
+                    if ((made[i].Item2 == 0 && made[j].Item2 == 1) || (made[i].Item2 == 1 && made[j].Item2 == 0)) { cutter = made[i].Item2 == 0 ? made[i].Item1 : made[j].Item1; cut = made[i].Item2 == 0 ? made[j].Item1 : made[i].Item1; }
+                    try
+                    {
+                        if (!JoinGeometryUtils.AreElementsJoined(doc, cutter, cut)) JoinGeometryUtils.JoinGeometry(doc, cutter, cut);
+                        if (!JoinGeometryUtils.IsCuttingElementInJoin(doc, cutter, cut)) JoinGeometryUtils.SwitchJoinOrder(doc, cutter, cut);
+                        res.Joins++;
+                    }
+                    catch (Exception ex) { res.Notes.Add(s.Label + ": join #" + cutter.Id.Value + " / #" + cut.Id.Value + " бүтсэнгүй (" + ex.Message + ")."); }
+                }
+            foreach (var m in made) res.Created.Add(m.Item1.Id);
+            res.Floors += made.Count;
+        }
+
+        static void SetKey(Element e, string key) { e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set(key); }
+
+        /// <summary>Хавтангийн дээд (хамгийн өндөр) цэгийг <paramref name="topMm"/>-д тааруулна (түвшний шилжилтээр).</summary>
+        static void FixTop(Document doc, Floor f, double topMm, Result res)
+        {
+            doc.Regenerate();
+            BoundingBoxXYZ bb = f.get_BoundingBox(null);
+            Parameter off = f.get_Parameter(BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM);
+            if (bb == null || off == null) return;
+            off.Set(off.AsDouble() + (topMm / Mm - bb.Max.Z));
+            doc.Regenerate();
+            BoundingBoxXYZ b2 = f.get_BoundingBox(null);
+            if (b2 == null || Math.Abs(b2.Max.Z * Mm - topMm) > 2)
+                res.Notes.Add("хавтан #" + f.Id.Value + ": дээд өндөр " + (b2 == null ? "?" : (b2.Max.Z * Mm).ToString("0")) + " ≠ " + topMm.ToString("0"));
+        }
+
+        static FloorType LandingFloorType(Document doc, double thick, FamilySymbol sym) { return FloorTypeFor(doc, "ББ Шатны тавцан", thick, sym); }
+
+        static FloorType FloorTypeFor(Document doc, string prefix, double thick, FamilySymbol sym)
+        {
+            string nm = prefix + " " + thick.ToString("0.#");
             var types = new FilteredElementCollector(doc).OfClass(typeof(FloorType)).Cast<FloorType>().ToList();
             FloorType ft = types.FirstOrDefault(t => t.Name == nm);
             if (ft != null) return ft;
             FloorType src = types.FirstOrDefault(t => t.IsFoundationSlab == false && t.GetCompoundStructure() != null && t.GetCompoundStructure().LayerCount == 1) ?? types.First(t => !t.IsFoundationSlab);
             ft = (FloorType)src.Duplicate(nm);
             CompoundStructure cs = ft.GetCompoundStructure();
-            ElementId mat = sym.get_Parameter(BuiltInParameter.STRUCTURAL_MATERIAL_PARAM)?.AsElementId() ?? ElementId.InvalidElementId;
+            ElementId mat = sym?.get_Parameter(BuiltInParameter.STRUCTURAL_MATERIAL_PARAM)?.AsElementId() ?? ElementId.InvalidElementId;
+            if (mat == ElementId.InvalidElementId)
+                mat = new FilteredElementCollector(doc).OfClass(typeof(Material)).Cast<Material>().Where(m => (m.Name ?? "").IndexOf("B30", StringComparison.OrdinalIgnoreCase) >= 0 || (m.Name ?? "").IndexOf("Бетон", StringComparison.OrdinalIgnoreCase) >= 0 || (m.Name ?? "").IndexOf("Concrete", StringComparison.OrdinalIgnoreCase) >= 0)
+                      .OrderBy(m => (m.Name ?? "").IndexOf("B30", StringComparison.OrdinalIgnoreCase) >= 0 ? 0 : 1).Select(m => m.Id).FirstOrDefault() ?? ElementId.InvalidElementId;
             var layer = new CompoundStructureLayer(thick / Mm, MaterialFunctionAssignment.Structure, mat);
             cs.SetLayers(new List<CompoundStructureLayer> { layer });
             cs.SetNumberOfShellLayers(ShellLayerType.Exterior, 0);

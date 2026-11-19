@@ -44,18 +44,20 @@ namespace MglBb.Tests
             Assert.Near(3080, f.Ey, 0.5);
         }
 
-        /// <summary>Хазгай марш + хазгай тавцан (GATEWAY C): хэрэглэгч «тавцан ба марш нэг элемент» — маршийн тэгш өнцөгтөөр бүтэн хучина, бага илүүдэлтэй.</summary>
+        /// <summary>
+        /// Хазгай марш + хазгай тавцан (GATEWAY C): маршийн зурваст багтах хүртэл сунгаж, үлдсэнийг БА-ын хэлбэрээр хавтан
+        /// (0.2.0.171-ийн «бүтэн хучих» нь хоосон зай үлдээж байсан — хэрэглэгч 0.2.0.170-ийнхийг сонгосон).
+        /// </summary>
         [Test]
-        public static void SkewLandingCoveredByOneElement()
+        public static void SkewLandingIsPartial()
         {
             double l1 = System.Math.Sqrt(727.0 * 727 + 4177.0 * 4177);
             var r = new BbStairRunIn { Key = "r1", Sx = 69623, Sy = -34939, Dx = 727 / l1, Dy = -4177 / l1, PathLen = 2800, Width = 1316, Tread = 280, Risers = 11, BaseZ = 25250, TopZ = 26900 };
             var l = new BbStairLandingIn { Key = "L1", TopZ = 26900, Poly = P(69455, -37811, 70751, -37585, 70998, -37585, 70998, -39032, 69161, -39032, 69161, -37832) };
             BbStairFlight f = BbStairPlan.Plan(new[] { r }, new[] { l }).Single();
             Assert.Eq("L1", f.LandingKey);
-            Assert.True(f.LandingCovered);
-            Assert.True(f.Overshoot > 0, "overshoot " + f.Overshoot);
-            Assert.True(f.Left > 0 || f.Right > 0, "side extension");
+            Assert.False(f.LandingCovered);
+            Assert.True(f.Length > 3900 && f.Length < 4240, "length " + f.Length);
         }
 
         /// <summary>Тэгш өнцөгтөөс хэт өөр (гурвалжин) тавцан — илүүдэл их тул хучихгүй, хавтангаар нөхнө.</summary>
@@ -69,16 +71,15 @@ namespace MglBb.Tests
             Assert.False(f.LandingCovered);
         }
 
-        /// <summary>GATEWAY C БА: давхрын тавцан сүүлийн гишгүүрийн доогуур 329 мм орж эхэлдэг — тэр маршид хамаарна, бүтэн хучина.</summary>
+        /// <summary>GATEWAY C БА: сүүлийн гишгүүрийн доогуур 329 мм орж эхэлдэг давхрын тавцан маршид хамаарахгүй — БА-ын хэлбэрээр бүтэн хавтан (0.2.0.170).</summary>
         [Test]
-        public static void LandingStartingUnderLastTreadBelongsToTheRun()
+        public static void LandingStartingUnderLastTreadStaysAFloor()
         {
             var r = new BbStairRunIn { Key = "r3", Sx = 67857, Sy = -37772, Dx = 0, Dy = 1, PathLen = 3080, Width = 1200, Tread = 280, Risers = 12, BaseZ = 2500, TopZ = 4500 };
             var l = new BbStairLandingIn { Key = "L3", TopZ = 4500, Poly = P(67257, -35021, 70049, -35021, 70049, -33482, 67257, -33482) };
             BbStairFlight f = BbStairPlan.Plan(new[] { r }, new[] { l }).Single();
-            Assert.Eq("L3", f.LandingKey);
-            Assert.True(f.LandingCovered);
-            Assert.Near(-33482, f.Ey, 1);
+            Assert.True(f.LandingKey == null);
+            Assert.Near(3360, f.Length, 1);
         }
 
         /// <summary>Өндөр нь таарахгүй тавцан хамаарахгүй.</summary>

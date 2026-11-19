@@ -23,6 +23,7 @@ namespace MglBb.Flows
     {
         const string Title = "MGL ББ — Шат (БА link)";
         static string DzPath { get { return System.IO.Path.Combine(Paths.Root, "stair-zoffset.txt"); } }
+        static string ShapePath { get { return System.IO.Path.Combine(Paths.Root, "stair-shape.txt"); } }
 
         sealed class LinkStairFilter : ISelectionFilter
         {
@@ -47,21 +48,24 @@ namespace MglBb.Flows
                 return Result.Cancelled;
             }
             List<FamilySymbol> syms = BbStairFromLink.StairSymbols(doc, true);
-            if (syms.Count == 0)
-            {
-                TaskDialog.Show(Title, "«" + BbStairFromLink.FamilyName + "» гэр бүл төсөлд алга, автоматаар ачаалж чадсангүй (Revit 2027-ийн RFA).\n\nГэр бүлийг төсөлдөө ачаалаад дахин дарна уу.");
-                return Result.Cancelled;
-            }
+            int lastShape = 0;
+            try { if (System.IO.File.Exists(ShapePath)) int.TryParse(System.IO.File.ReadAllText(ShapePath).Trim(), out lastShape); } catch { }
 
             var cache = new Dictionary<int, List<BbLinkStair>>();
             Func<int, List<BbLinkStair>> stairsOf = i => { if (!cache.TryGetValue(i, out List<BbLinkStair> v)) cache[i] = v = BbStairFromLink.Read(links[i]); return v; };
 
-            var dlg = new BbDialog(Title, "Архитектурын link-ийн шатыг дагаж бүтээцийн шатыг «" + BbStairFromLink.FamilyName + "» (Structural Framing) гэр бүлээр үүсгэнэ: " +
-                "марш бүр нэг элемент, тавцан нь маршийн үргэлжлэл — бетоны түүвэрт ердийн дамнуруу шиг орно.", 620);
+            var dlg = new BbDialog(Title, "Архитектурын link-ийн шатыг дагаж бүтээцийн шатыг үүсгэнэ (Revit-ийн Stairs биш — бетоны түүвэр зөв гарна).", 640);
             dlg.OkButton.Content = "Үүсгэх";
             dlg.ResultButton("Загвараас сонгох", 2).ToolTip = "Цонх хаагдаад link доторх шат (марш, тавцан)-аа загвар дээр сонгоод «Finish» дарна.";
             ComboBox linkCb = dlg.Combo("Архитектурын link", links.Select(l => l.Name).ToList(), 0);
-            ComboBox typeCb = dlg.Combo("Шатны төрөл", syms.Select(s => s.Name).ToList(), 0);
+            ComboBox shapeCb = dlg.Combo("Шатны хэлбэр", new List<string>
+            {
+                "Марш: «" + BbStairFromLink.FamilyName + "» (Framing),  тавцан: Floor",
+                "Марш ба тавцан хоёулаа Floor (гишгүүр тус бүр)",
+            }, syms.Count == 0 ? 1 : Math.Max(0, Math.Min(1, lastShape)));
+            ComboBox typeCb = dlg.Combo("Маршийн төрөл (Framing)", syms.Count > 0 ? syms.Select(s => s.Name).ToList() : new List<string> { "(гэр бүл төсөлд алга)" }, 0);
+            dlg.Note("Framing: марш бүр нэг элемент (дамнурууны түүвэрт), тэгш өнцөгт тавцан маршийн үргэлжлэл, бусад тавцан БА-ын хэлбэрээр Floor.  " +
+                     "Floor: налуу хавтан + гишгүүр бүр нэг хавтан + тавцан, бүгд хавтангийн түүвэрт; давхцлыг Join-оор хасна.");
             dlg.Section("Шатнууд (өндрөөр; олон давхрын шат давхар бүрээр)");
             var lb = new ListBox { Height = 260, SelectionMode = SelectionMode.Extended, Margin = new Thickness(0, 2, 0, 4) };
             var count = dlg.Note("");
@@ -96,7 +100,7 @@ namespace MglBb.Flows
             dzRow.Children.Add(dzHint);
             dzRow.Children.Add(dzBox);
             dlg.Add(dzRow);
-            dlg.Note("Гараар хийсэн шат тэр байранд байвал яах вэ гэдгийг дараа нь асууна.  Дахин дарахад энэ хэрэгслээр өмнө үүсгэсэн тэр шатыг сольж шинэчилнэ.  Амрах тавцан нь дээр нь ирж буй маршийнхаа нэг элемент болно (тусдаа хавтангүй); тэгш өнцөгтөөс хэт өөр тавцан л «ББ Шатны тавцан» хавтан болно." +
+            dlg.Note("Гараар хийсэн шат тэр байранд байвал яах вэ гэдгийг дараа нь асууна.  Дахин дарахад энэ хэрэгслээр өмнө үүсгэсэн тэр шатыг сольж шинэчилнэ." +
                      "Шулуун биш (эргэлттэй) марш алгасагдана — тайланд гарна.");
             if (!dlg.Show(uidoc.Application.MainWindowHandle)) return Result.Cancelled;
 
@@ -106,8 +110,15 @@ namespace MglBb.Flows
                 return Result.Cancelled;
             }
             try { System.IO.File.WriteAllText(DzPath, dz.ToString(System.Globalization.CultureInfo.InvariantCulture)); } catch { }
+            var shape = shapeCb.SelectedIndex == 1 ? BbStairFromLink.StairShape.AllFloors : BbStairFromLink.StairShape.FramingFlights;
+            try { System.IO.File.WriteAllText(ShapePath, shapeCb.SelectedIndex.ToString()); } catch { }
+            if (shape == BbStairFromLink.StairShape.FramingFlights && syms.Count == 0)
+            {
+                TaskDialog.Show(Title, "«" + BbStairFromLink.FamilyName + "» гэр бүл төсөлд алга, автоматаар ачаалж чадсангүй (Revit 2027-ийн RFA).\n\nГэр бүлийг төсөлдөө ачаалах эсвэл «Марш ба тавцан хоёулаа Floor»-ыг сонгоно уу.");
+                return Result.Cancelled;
+            }
             int li = linkCb.SelectedIndex;
-            FamilySymbol sym = syms[Math.Max(0, typeCb.SelectedIndex)];
+            FamilySymbol sym = syms.Count > 0 ? syms[Math.Max(0, typeCb.SelectedIndex)] : null;
             List<BbLinkStair> chosen;
             if (dlg.ResultCode == 2)
             {
@@ -160,7 +171,7 @@ namespace MglBb.Flows
             {
                 t.Start();
                 FlowCommon.Swallow(t);
-                res = BbStairFromLink.Build(doc, sym, chosen, mode, dz);
+                res = BbStairFromLink.Build(doc, sym, chosen, mode, dz, shape);
                 if (res.Flights == 0 && res.Floors == 0) { t.RollBack(); }
                 else t.Commit();
             }

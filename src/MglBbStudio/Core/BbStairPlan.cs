@@ -55,7 +55,11 @@ namespace MglBb.Core
     {
         public const double ZTol = 30, TouchTol = 300;
         /// <summary>Тавцанг маршийн тэгш өнцөгтөөр хучихад тавцангаас гадуур гарах талбайн дээд хувь (тэгш өнцөгтийн).  Илүү бол хавтангаар нөхнө.</summary>
-        public static double OvershootMax = 0.30;
+        /// <summary>
+        /// 0.2.0.171-д 0.30 байсан — хэрэглэгч 2026-11-19: «Өмнөх хувилбар нь илүү алдаагүй … БА хэлбэр нарийн гарч ирэхгүй хоосон зайд гараар модель загварчлах хэрэг гарсан»
+        /// → 0.2.0.170-ийнх шиг зөвхөн тэгш өнцөгт (≥ 97 %) тавцанг маршаар хучиж, бусдыг БА-ын хэлбэрээр хавтан болгоно.
+        /// </summary>
+        public static double OvershootMax = 0.03;
 
         public static List<BbStairFlight> Plan(IList<BbStairRunIn> runs, IList<BbStairLandingIn> landings)
         {
@@ -80,9 +84,7 @@ namespace MglBb.Core
                     }
                     // тавцан маршийн төгсгөлд эхэлж, маршийн өргөний хүрээг хамарсан байх
                     double gap = Math.Abs(u0 - r.PathLen);
-                    // GATEWAY C БА: давхрын тавцан сүүлийн гишгүүрийн доогуур 329 мм орж эхэлдэг — нэг гишгүүр + 100 хүртэл зөвшөөрнө
-                    double back = Math.Max(TouchTol, r.Tread + 100);
-                    if (u0 < r.PathLen - back || u0 > r.PathLen + TouchTol || u1 < r.PathLen + 100) continue;
+                    if (u0 < r.PathLen - TouchTol || u0 > r.PathLen + TouchTol || u1 < r.PathLen + 100) continue;
                     if (v1 < -r.Width / 2 + 100 || v0 > r.Width / 2 - 100) continue;
                     if (gap < bestGap) { bestGap = gap; best = l; }
                 }
