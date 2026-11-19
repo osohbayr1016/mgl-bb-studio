@@ -2736,6 +2736,9 @@ namespace MglBb.Gate
                 case "slabstairfix":
                     sb.Append(GateSlab.StairFix(doc, kv));
                     break;
+                case "schedfull":
+                    sb.Append(GateSlab.SchedFull(doc, kv));
+                    break;
                 case "slabprobe":
                     sb.Append(GateSlab.Probe(doc, kv));
                     break;
@@ -2749,7 +2752,10 @@ namespace MglBb.Gate
                     sb.Append(BbSlabOneSheet.Run(doc, kv.TryGetValue("mark", out string som) ? som : "", kv.TryGetValue("group", out string sog) ? sog : null, kv.ContainsKey("dry")));
                     break;
                 case "slabsched":
-                    sb.Append(BbSlabSchedules.RunLevel(doc, kv.TryGetValue("level", out string ssl) ? ssl : "", LoadStd(kv, outDir), kv.ContainsKey("dry")));
+                    // build=1: 403 «variable»-ыг төслийн бэлэн түүврээс хувилахгүй, кодоор байгуулна (өөр төслийн замыг турших).
+                    BbSlabSchedules.ForceBuild = kv.ContainsKey("build");
+                    try { sb.Append(BbSlabSchedules.RunLevel(doc, kv.TryGetValue("level", out string ssl) ? ssl : "", LoadStd(kv, outDir), kv.ContainsKey("dry"))); }
+                    finally { BbSlabSchedules.ForceBuild = false; }
                     break;
                 case "plates":
                     sb.Append(GatePlates.Probe(doc, kv));

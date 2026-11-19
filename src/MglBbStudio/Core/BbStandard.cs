@@ -531,6 +531,8 @@ namespace MglBb.Core
         /// <summary>Доорх «FrameSlab…» дүрмүүд (MRA төрөл, хэмжээс, шошгоны цэгцтэй байрлал, масштаб / хуудас) РАМ-ХОЛБООСТ системийн хучилтад ч
         /// үйлчилнэ (хэрэглэгч 2026-11-15: «…раман холбоостын хучилтанд мөн оруул»); false = зөвхөн энгийн каркас.</summary>
         public bool SlabFrameRulesAllSystems = true;
+        /// <summary>Урт нь хувьсах (variable) арматуртай хучилтын материалын түүвэр <see cref="BbSlabVarSchedule"/> хэв маягаар (хэрэглэгч 2026-11-19, алтан дүрэм).</summary>
+        public bool SlabVariableSchedule = true;
         public int FrameSlabScale = 100;
         /// <summary>1:100-д багтахгүй бол ижил хүрээний гэр бүлийн урт төрлийг (E@C A2+A3 …) сонгоно; аль нь ч багтахгүй бол масштабыг томруулна.</summary>
         public bool FrameSlabWidenSheet = true;

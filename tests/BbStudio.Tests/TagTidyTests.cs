@@ -64,6 +64,14 @@ namespace MglBb.Tests
             var ps = new BbPlateStandard();
             Assert.Eq(100, ps.FrameSlabScale);
             Assert.True(ps.SlabFrameRulesAllSystems, "рам-холбоост хучилтад ч");
+            // Алтан дүрэм (хэрэглэгч 2026-11-19): хувьсах арматуртай хучилтын түүвэр — кодын өгөгдмөлөөр асаалттай, утгууд кодод хатуу.
+            Assert.True(ps.SlabVariableSchedule, "хувьсах арматуртай хучилтын түүвэр");
+            bool inCatalog = false; foreach (BbGoldenRule gr in BbGoldenRules.Load("", new BbStandard())) if (gr.Key == "plate.SlabVariableSchedule") inCatalog = true;
+            Assert.True(inCatalog, "алтан дүрмийн каталогт");
+            Assert.True(BbSlabVarSchedule.RebarSegmentMm == 268.0, "401 хэсгийн өндөр");
+            Assert.True(BbSlabVarSchedule.RebarWidths["Арматурын урт"] == 29.0, "уртын баганын өргөн");
+            Assert.True(BbSlabVarSchedule.DetailWidthMm == 34.2, "Bending Detail баганын өргөн");
+            Assert.True(BbSlabVarSchedule.DetailProps["MultipleValuesIndicatorOption"] == "MinimumMaximum", "хувьсах хэрчим мин … макс");
             Assert.True(ps.FrameSlabWidenSheet);
             Assert.True(ps.FrameSlabMraTidy);
             Assert.True(ps.SlabSecDropDimsOnly);

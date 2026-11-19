@@ -705,6 +705,27 @@ namespace MglBb.Generate
                                         notes.Add(job.Key + ": " + ex.Message.Split((char)10)[0]);
                                     }
                                 }
+                            // Түвшний тэмдэгтэй, арматуртай хучилт: материалын түүврийн хуудас (401 / 403 / 404 / 402; хувьсах арматуртай бол алтан дүрэм
+                            // plate.SlabVariableSchedule-ийн хэв маягаар).  Ийм нэртэй хуудас аль хэдийн байвал зөвхөн «дахин үүсгэх» (replace) үед солино —
+                            // инженерийн гараар зохиосон түүврийн хуудсыг хөндөхгүй.
+                            if (it.Slab != null && schedules && opt.SlabParts != "form" && r.Plans.Count > 0 && (it.Slab.SlabMark.Length > 0 || it.Slab.Combined) && it.Slab.Floors.Any(f => BbGeom.RebarCount(f) > 0))
+                            {
+                                try
+                                {
+                                    string stitle = it.Slab.LevelText + " ТҮВШНИЙ ХУЧИЛТЫН МАТЕРИАЛЫН ТҮҮВЭР";
+                                    bool have = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Any(x => x.Name == stitle);
+                                    if (!have || opt.Existing == "replace")
+                                    {
+                                        var ssh = new List<ViewSheet>();
+                                        string log = BbSlabSchedules.RunSlab(doc, it.Slab, std, false, ssh);
+                                        ssh.RemoveAll(x => x == null || !x.IsValidObject);
+                                        g.Sheets += ssh.Count; g.Schedules += ssh.Count; g.CreatedSheets.AddRange(ssh);
+                                        foreach (string ln in log.Split((char)10).Select(x => x.Trim()).Where(x => x.StartsWith("!", StringComparison.Ordinal))) notes.Add(it.Slab.LevelText + " түүвэр: " + ln.TrimStart('!', ' '));
+                                        if (ssh.Count > 0) notes.Add(stitle + ": " + ssh.Count + " хуудас (" + string.Join(", ", ssh.Select(x => x.SheetNumber)) + ").");
+                                    }
+                                }
+                                catch (Exception ex) { notes.Add(it.Slab.LevelText + ": түүврийн хуудас — " + ex.Message.Split((char)10)[0]); }
+                            }
                         }
                         else if (onSheet && r.Elevations.Count + r.Sections.Count > 0)
                         {

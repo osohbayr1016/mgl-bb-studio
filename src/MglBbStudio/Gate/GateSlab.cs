@@ -731,7 +731,7 @@ namespace MglBb.Gate
                 BoundingBoxXYZ b = r.get_BoundingBox(null);
                 string num = r.get_Parameter(BuiltInParameter.REBAR_NUMBER)?.AsString() ?? "";
                 string lay = "";
-                foreach (string pn in new[] { "Үе", "Бүлэглэл", "Comments" }) { Parameter q = r.LookupParameter(pn); if (q != null && q.HasValue) lay += " " + pn + "=«" + (q.AsString() ?? q.AsValueString()) + "»"; }
+                foreach (string pn in new[] { "Үе", "Бүлэглэл", "Comments", "# Тоо ширхэг", "# Тоо ширхэг Багц" }) { Parameter q = r.LookupParameter(pn); if (q != null && q.HasValue) lay += " " + pn + "=«" + (q.AsString() ?? q.AsValueString()) + "»"; }
                 double len = r.get_Parameter(BuiltInParameter.REBAR_ELEM_LENGTH)?.AsDouble() ?? 0;
                 sb.AppendLine("BAR " + r.Id.Value + " " + cs + " cr " + cr + " chg " + who + " no " + num + " «" + (doc.GetElement(r.GetTypeId())?.Name) + "» qty " + r.Quantity + " L " + F(len) + " " + r.LayoutRule + " sd " + r.IsRebarShapeDriven() + (b == null ? "" : " x " + F(b.Min.X) + ".." + F(b.Max.X) + " y " + F(b.Min.Y) + ".." + F(b.Max.Y) + " z " + F(b.Min.Z) + ".." + F(b.Max.Z)) + lay);
             }
@@ -793,6 +793,84 @@ namespace MglBb.Gate
                     foreach (string l in dl.Log) sb.AppendLine(l);
                     foreach (string n in o.Notes.Distinct().Take(10)) sb.AppendLine("   note " + n);
                     BbSlabRebarGen.DebugLog.Clear();
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>schedfull:name=&lt;яг нэр&gt;[;rows=12] — түүврийн бүрэн тодорхойлолт: талбар (толгой, өргөн, нуусан, харуулах хэлбэр, нийлбэр, томьёо), эрэмбэ / бүлэглэл, шүүлтүүр, толгойн хэсэг, мөрүүд, хуудас дээрх байрлал.</summary>
+        public static string SchedFull(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string name = kv.TryGetValue("name", out string nm) ? nm : "";
+            int rows = kv.TryGetValue("rows", out string rw) ? int.Parse(rw) : 12;
+            foreach (ViewSchedule vs in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().Where(v => !v.IsTemplate && v.Name == name))
+            {
+                ScheduleDefinition d = vs.Definition;
+                sb.AppendLine("SCHED «" + vs.Name + "» id " + vs.Id.Value + " cat " + (Category.GetCategory(doc, d.CategoryId)?.Name) + " itemized " + d.IsItemized + " grand " + d.ShowGrandTotal + (d.ShowGrandTotal ? " title «" + d.GrandTotalTitle + "» showTitle " + d.ShowGrandTotalTitle + " count " + d.ShowGrandTotalCount : "") + " showTitle " + d.ShowTitle + " showHeaders " + d.ShowHeaders + " template «" + (doc.GetElement(vs.ViewTemplateId)?.Name) + "» incLinks " + d.IncludeLinkedFiles);
+                for (int i = 0; i < d.GetFieldCount(); i++)
+                {
+                    ScheduleField f = d.GetField(i);
+                    string extra = "";
+                    try { extra += " disp " + f.DisplayType; } catch { }
+                    try { extra += " w " + (f.GridColumnWidth * 304.8).ToString("0.#"); } catch { }
+                    try { extra += " hAlign " + f.HorizontalAlignment; } catch { }
+                    try { if (f.IsCalculatedField) extra += " CALC"; } catch { }
+                    try { FormatOptions fo = f.GetFormatOptions(); if (fo != null && !fo.UseDefault) extra += " fmt acc " + fo.Accuracy.ToString(CultureInfo.InvariantCulture) + " unit " + fo.GetUnitTypeId().TypeId + " sym " + fo.GetSymbolTypeId().TypeId; } catch { }
+                    try { if (f.PercentageOf != null && f.PercentageOf != ScheduleFieldId.InvalidScheduleFieldId) extra += " pctOf " + d.GetField(f.PercentageOf).GetName(); } catch { }
+                    try
+                    {
+                        if (f.FieldType == ScheduleFieldType.CustomField)
+                        {
+                            CustomFieldData cd = f.GetCustomFieldData();
+                            extra += " custom «" + cd.FieldName + "» rowH " + (cd.DefaultRowHeightOnSheet * 304.8).ToString("0.#");
+                            ICustomFieldProperties cp = cd.GetCustomFieldProperties();
+                            if (cp != null)
+                                foreach (System.Reflection.PropertyInfo pi in cp.GetType().GetProperties())
+                                {
+                                    object v = null;
+                                    try { v = pi.GetValue(cp, null); } catch { }
+                                    if (v is ElementId eid) v = eid.Value + " «" + doc.GetElement(eid)?.Name + "»";
+                                    else if (v is double dv) v = (dv * 304.8).ToString("0.##") + "mm";
+                                    sb.AppendLine("      prop " + pi.Name + " = " + v);
+                                }
+                        }
+                    }
+                    catch (Exception ex) { extra += " custom ? " + ex.Message; }
+                    sb.AppendLine("  F" + i + " «" + f.GetName() + "» head «" + (f.ColumnHeading ?? "").Replace("\n", "\\n").Replace("\r", "") + "» type " + f.FieldType + " pid " + f.ParameterId.Value + (f.IsHidden ? " HIDDEN" : "") + extra);
+                }
+                for (int i = 0; i < d.GetFilterCount(); i++)
+                {
+                    ScheduleFilter f = d.GetFilter(i);
+                    string val = f.IsStringValue ? f.GetStringValue() : f.IsDoubleValue ? f.GetDoubleValue().ToString(CultureInfo.InvariantCulture) : f.IsElementIdValue ? f.GetElementIdValue().Value + " «" + doc.GetElement(f.GetElementIdValue())?.Name + "»" : f.IsIntegerValue ? f.GetIntegerValue().ToString() : "";
+                    sb.AppendLine("  FILTER «" + d.GetField(f.FieldId)?.GetName() + "» " + f.FilterType + " «" + val + "»");
+                }
+                for (int i = 0; i < d.GetSortGroupFieldCount(); i++)
+                {
+                    ScheduleSortGroupField g = d.GetSortGroupField(i);
+                    sb.AppendLine("  SORT «" + d.GetField(g.FieldId)?.GetName() + "» " + g.SortOrder + (g.ShowHeader ? " header" : "") + (g.ShowFooter ? " footer(title " + g.ShowFooterTitle + " count " + g.ShowFooterCount + ")" : "") + (g.ShowBlankLine ? " blank" : ""));
+                }
+                try
+                {
+                    TableData td = vs.GetTableData();
+                    TableSectionData hd = td.GetSectionData(SectionType.Header);
+                    sb.AppendLine("  header rows " + hd.NumberOfRows + " cols " + hd.NumberOfColumns);
+                    for (int r = 0; r < hd.NumberOfRows; r++)
+                        sb.AppendLine("   H" + r + " h " + (hd.GetRowHeight(r) * 304.8).ToString("0.#") + " | " + string.Join(" | ", Enumerable.Range(0, hd.NumberOfColumns).Select(c => { TableMergedCell mc = hd.GetMergedCell(r, c); return (mc.Left == c && mc.Top == r ? hd.GetCellText(r, c).Replace("\n", "\\n") + (mc.Right > mc.Left || mc.Bottom > mc.Top ? " [" + (mc.Right - mc.Left + 1) + "x" + (mc.Bottom - mc.Top + 1) + "]" : "") : "^"); })));
+                    TableSectionData body = td.GetSectionData(SectionType.Body);
+                    sb.AppendLine("  body rows " + body.NumberOfRows + " cols " + body.NumberOfColumns + " widths " + string.Join(",", Enumerable.Range(0, body.NumberOfColumns).Select(c => (body.GetColumnWidth(c) * 304.8).ToString("0.#"))));
+                    for (int r = 0; r < Math.Min(body.NumberOfRows, rows); r++)
+                        sb.AppendLine("   " + r + " h " + (body.GetRowHeight(r) * 304.8).ToString("0.#") + " | " + string.Join(" | ", Enumerable.Range(0, body.NumberOfColumns).Select(c => { TableMergedCell mc = body.GetMergedCell(r, c); string t = vs.GetCellText(SectionType.Body, r, c).Replace("\n", "\\n"); return mc.Left == c && mc.Top == r ? t + (mc.Right > mc.Left ? " [" + (mc.Right - mc.Left + 1) + "]" : "") : "^"; })));
+                    if (body.NumberOfRows > rows) for (int r = Math.Max(rows, body.NumberOfRows - 4); r < body.NumberOfRows; r++)
+                        sb.AppendLine("   " + r + " | " + string.Join(" | ", Enumerable.Range(0, body.NumberOfColumns).Select(c => vs.GetCellText(SectionType.Body, r, c).Replace("\n", "\\n"))));
+                }
+                catch (Exception ex) { sb.AppendLine("  table ? " + ex.Message); }
+                try { sb.AppendLine("  split " + vs.IsSplit() + " segments " + vs.GetSegmentCount() + " heights " + string.Join(",", Enumerable.Range(0, vs.GetSegmentCount()).Select(k => { try { return (vs.GetSegmentHeight(k) * 304.8).ToString("0"); } catch { return "?"; } }))); } catch { }
+                foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Where(q => q.ScheduleId == vs.Id))
+                {
+                    ViewSheet sh = doc.GetElement(si.OwnerViewId) as ViewSheet;
+                    BoundingBoxXYZ b = si.get_BoundingBox(sh);
+                    sb.AppendLine("  ON " + sh?.SheetNumber + " seg " + si.SegmentIndex + " pt (" + (si.Point.X * 304.8).ToString("0") + "," + (si.Point.Y * 304.8).ToString("0") + ")" + (b == null ? "" : " box x " + (b.Min.X * 304.8).ToString("0") + ".." + (b.Max.X * 304.8).ToString("0") + " y " + (b.Min.Y * 304.8).ToString("0") + ".." + (b.Max.Y * 304.8).ToString("0")) + " rot " + si.Rotation);
                 }
             }
             return sb.ToString();
