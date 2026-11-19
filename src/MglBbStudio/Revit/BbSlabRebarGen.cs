@@ -30,6 +30,23 @@ namespace MglBb.RevitSide
 
         public static string Partition(Floor f, bool top) { return "ХУЧИЛТ " + Name(f) + (top ? " ДЭЭД ҮЕ" : " ДООД ҮЕ"); }
 
+        /// <summary>Зөвхөн харьцуулалтад (gate slabmesh:stairs=1, slabstairfix): шатны загварыг хуучин шигээ тулгуурт тооцно.</summary>
+        internal static bool StairsAsSupport;
+
+        /// <summary>
+        /// Шатны засвар (gate slabstairfix; хэрэглэгч 2026-11-19: «тэр хэсгийн арматурыг бүх давхар зас»): тавигдсан бол GenerateMesh хучилтыг бүхэлд нь
+        /// дахин үүсгэхгүй — шатыг тулгуурт тооцсон ХУУЧИН төлөвлөгөө ба шинэ төлөвлөгөөний зөрүүг л хэрэгжүүлнэ: зөвхөн хуучин төлөвлөгөөнд байсан
+        /// олонлогийн арматурыг устгаж, зөвхөн шинэ төлөвлөгөөнд байгааг үүсгэнэ.  Бусад арматур (гараар зассан ч) хөндөгдөхгүй.
+        /// </summary>
+        internal sealed class StairDelta
+        {
+            public bool Dry;
+            public int Removed, Added, Missing, Already;
+            public bool Skipped;
+            public readonly List<string> Log = new List<string>();
+        }
+        internal static StairDelta Delta;
+
         public static List<ElementId> DeleteSet(Document doc, Floor f, bool replaceForeign)
         {
             return BbBeamRebarGen.RebarsOf(doc, f).Where(r => replaceForeign || BbBeamRebarGen.IsOwn(r)).Select(r => r.Id).ToList();
@@ -85,6 +102,7 @@ namespace MglBb.RevitSide
             {
                 long cat = e.Category?.Id.Value ?? 0;
                 if (cat != (long)BuiltInCategory.OST_StructuralFraming && cat != (long)BuiltInCategory.OST_Walls && cat != (long)BuiltInCategory.OST_StructuralColumns) continue;
+                if (!StairsAsSupport && BbGeom.IsStairModel(e)) continue;   // шатны загвар: тулгуур ч биш, бэхэлгээ ч биш
                 BoundingBoxXYZ eb = e.get_BoundingBox(null);
                 if (eb == null || eb.Max.Z < bb.Min.Z + Ft(20) || eb.Min.Z > bb.Max.Z - Ft(20)) continue;
                 double x0 = double.MaxValue, x1 = double.MinValue, y0 = double.MaxValue, y1 = double.MinValue;
@@ -284,15 +302,17 @@ namespace MglBb.RevitSide
             // Тулгуур: хучилтын өндөрт таарах дамнуруу / хана — тэнхлэгийн хэрчим + өргөн.
             var sup = new List<BbSlabSupport>();
             var supEls = new List<Element>();
+            var supStair = new List<BbSlabSupport>();
             var ol = new Outline(new XYZ(bb.Min.X - 3, bb.Min.Y - 3, bb.Min.Z - Ft(1100)), new XYZ(bb.Max.X + 3, bb.Max.Y + 3, bb.Max.Z + Ft(350)));
             foreach (Element e in new FilteredElementCollector(doc).WherePasses(new BoundingBoxIntersectsFilter(ol)).WhereElementIsNotElementType())
             {
                 long cat = e.Category?.Id.Value ?? 0;
                 if (cat != (long)BuiltInCategory.OST_StructuralFraming && cat != (long)BuiltInCategory.OST_Walls && !(e is Floor && e.Id != f.Id)) continue;
+                bool stair = !StairsAsSupport && BbGeom.IsStairModel(e);   // шатны загвар: тулгуур ч биш, бэхэлгээ ч биш (тусад нь — засварын харьцуулалтад)
                 BoundingBoxXYZ eb = e.get_BoundingBox(null);
                 if (eb == null) continue;
                 // Бэхэлгээний нэр дэвшигч: өндрийн зөрүүтэй (шаталсан түвшний) захын дамнуруу ч орно.
-                if (eb.Max.Z > bb.Min.Z - Ft(1000) && eb.Min.Z < bb.Max.Z + Ft(300)) supEls.Add(e);
+                if (!stair && eb.Max.Z > bb.Min.Z - Ft(1000) && eb.Min.Z < bb.Max.Z + Ft(300)) supEls.Add(e);
                 if (e is Floor || eb.Max.Z < bb.Min.Z + Ft(20) || eb.Min.Z > bb.Max.Z - Ft(20)) continue;
                 Curve lc = (e.Location as LocationCurve)?.Curve;
                 if (lc == null) continue;
@@ -332,10 +352,81 @@ namespace MglBb.RevitSide
                     XYZ sh = un * ((smin + smax) / 2);
                     a2 = a + sh; b2 = b + sh; w = Mm(smax - smin);
                 }
-                sup.Add(new BbSlabSupport { X0 = Mm(a2.X), Y0 = Mm(a2.Y), X1 = Mm(b2.X), Y1 = Mm(b2.Y), W = w, Main = main });
+                (stair ? supStair : sup).Add(new BbSlabSupport { X0 = Mm(a2.X), Y0 = Mm(a2.Y), X1 = Mm(b2.X), Y1 = Mm(b2.Y), W = w, Main = main });
             }
             BbSlabRebar plan = BbSlabMeshPlan.Plan(p, sup, lapMm);
             o.Notes.AddRange(plan.Warnings);
+            List<ElementId> deltaDelete = null;
+            if (Delta != null && dump == null)
+            {
+                StairDelta dl = Delta;
+                Func<BbSlabBarSet, string> K = x => (x.Top ? "T" : "B") + (x.AlongX ? "X" : "Y") + " a " + x.A0.ToString("0") + ".." + x.A1.ToString("0") + " c " + x.Across0.ToString("0") + " n " + x.Count + " z " + x.Z.ToString("0") + " leg " + x.Leg0.ToString("0") + "/" + x.Leg1.ToString("0") + (x.Varying ? " vary " + (x.E0 != null ? "arc" : x.D0.ToString("0.#")) + " / " + (x.E1 != null ? "arc" : x.D1.ToString("0.#")) : "");
+                BbSlabRebar plan0 = supStair.Count == 0 ? plan : BbSlabMeshPlan.Plan(p, sup.Concat(supStair).ToList(), lapMm);
+                var k0 = new HashSet<string>(plan0.Sets.Select(K)); var k1 = new HashSet<string>(plan.Sets.Select(K));
+                var removed = plan0.Sets.Where(x => !k1.Contains(K(x))).ToList();
+                var added = plan.Sets.Where(x => !k0.Contains(K(x))).ToList();
+                // Одоо байгаа арматурын гарын үсэг (эхний савааны тэнхлэг): чиг, эхлэл / төгсгөл, хөндлөн байрлал, өндөр, тоо.
+                var have = new List<Tuple<Rebar, bool, double[]>>();
+                foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, f))
+                {
+                    IList<Curve> c0;
+                    try { c0 = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0); } catch { continue; }
+                    if (c0.Count == 0) continue;
+                    double minX = double.MaxValue, maxX = double.MinValue, minY = double.MaxValue, maxY = double.MinValue;
+                    foreach (Curve c in c0) foreach (XYZ q in new[] { c.GetEndPoint(0), c.GetEndPoint(1) })
+                    { minX = Math.Min(minX, q.X); maxX = Math.Max(maxX, q.X); minY = Math.Min(minY, q.Y); maxY = Math.Max(maxY, q.Y); }
+                    bool rx = maxX - minX > maxY - minY;
+                    Curve longest = c0.OrderByDescending(c => c.Length).First();
+                    XYZ mid = (longest.GetEndPoint(0) + longest.GetEndPoint(1)) / 2;
+                    double zTopMid = topQ.Z - (topN.X * (mid.X - topQ.X) + topN.Y * (mid.Y - topQ.Y)) / topN.Z;
+                    have.Add(Tuple.Create(r, rx, new[] { Mm(rx ? minX : minY), Mm(rx ? maxX : maxY), Mm(rx ? minY : minX), tMm - Mm(zTopMid - mid.Z) * topN.Z, (double)r.Quantity }));
+                }
+                Func<BbSlabBarSet, Rebar> Find = x => have.FirstOrDefault(h => h.Item2 == x.AlongX && Math.Abs(x.Across0 - h.Item3[2]) < 8 && Math.Abs(x.A0 - h.Item3[0]) < 12 && Math.Abs(x.A1 - h.Item3[1]) < 12 && Math.Abs(x.Z - h.Item3[3]) < 8 && (int)h.Item3[4] == x.Count)?.Item1;
+                // Өөрчлөгдөөгүй олонлогийн арматур: хэзээ ч устгахгүй.
+                var stay = new HashSet<long>(plan.Sets.Where(x => k0.Contains(K(x))).Select(Find).Where(r => r != null).Select(r => r.Id.Value));
+                // Хувьсах урттай олонлог загварт өөрөөр биелсэн байж болно (үзүүр нь нүүрэнд бэхлэгдэж шилжсэн, эсвэл шаталсан жижиг олонлогуудаар
+                // солигдсон): тэр олонлогийн ул мөр (үе, чиг, хөндлөн зурвас, уртын дугтуй) дотор бүхэлдээ багтах арматурууд = түүний биелэл.
+                Func<BbSlabBarSet, List<Rebar>> FindAll = x =>
+                {
+                    Rebar one = Find(x);
+                    if (one != null) return new List<Rebar> { one };
+                    var res = new List<Rebar>();
+                    if (!x.Varying) return res;
+                    double e0 = double.MaxValue, e1 = double.MinValue;
+                    for (int k = 0; k < x.Count; k++) { e0 = Math.Min(e0, x.Start(k)); e1 = Math.Max(e1, x.End(k)); }
+                    double cHi = x.Across0 + (x.Count - 1) * x.Step;
+                    foreach (var h in have)
+                    {
+                        if (h.Item2 != x.AlongX || Math.Abs(x.Z - h.Item3[3]) > 8 || stay.Contains(h.Item1.Id.Value)) continue;
+                        double hc1 = h.Item3[2] + (h.Item3[4] - 1) * x.Step;
+                        if (h.Item3[2] < x.Across0 - 8 || hc1 > cHi + 8) continue;
+                        if (h.Item3[0] < e0 - 500 || h.Item3[1] > e1 + 500) continue;
+                        res.Add(h.Item1);
+                    }
+                    int q = res.Sum(r => r.Quantity);
+                    if (q < x.Count - 2 || q > x.Count) res.Clear();
+                    return res;
+                };
+                deltaDelete = new List<ElementId>();
+                foreach (BbSlabBarSet x in removed)
+                {
+                    List<Rebar> rs = FindAll(x).Where(r => !deltaDelete.Contains(r.Id)).ToList();
+                    if (rs.Count == 0) { dl.Missing++; dl.Log.Add("   ? хуучин олонлог загварт олдсонгүй: " + K(x)); }
+                    else { deltaDelete.AddRange(rs.Select(r => r.Id)); dl.Removed++; dl.Log.Add("   - " + string.Join(",", rs.Select(r => r.Id.Value + "×" + r.Quantity)) + " " + K(x)); }
+                }
+                var make = new List<BbSlabBarSet>();
+                foreach (BbSlabBarSet x in added)
+                {
+                    Rebar r = Find(x);
+                    if (r != null) { dl.Already++; dl.Log.Add("   = аль хэдийн байгаа " + r.Id.Value + " " + K(x)); }
+                    else { make.Add(x); dl.Log.Add("   + " + K(x)); }
+                }
+                dl.Added = make.Count;
+                // Хуучин олонлог олдоогүй мөртөө шинийг нэмбэл давхардана (гараар зассан байж болно) — тэр хучилтыг алгасаж мэдээлнэ.
+                if (dl.Missing > 0 && make.Count > 0) { dl.Skipped = true; dl.Log.Add("   АЛГАСАВ: хуучин олонлог " + dl.Missing + " олдоогүй, шинэ " + make.Count + " нэмэх ёстой — гараар шалгана."); return o; }
+                if (dl.Dry || (make.Count == 0 && deltaDelete.Count == 0)) return o;
+                plan.Sets.Clear(); plan.Sets.AddRange(make);
+            }
             if (dump != null)
             {
                 dump.Add("   top n (" + topN.X.ToString("0.0000") + "," + topN.Y.ToString("0.0000") + "," + topN.Z.ToString("0.0000") + ") q (" + Mm(topQ.X).ToString("0") + "," + Mm(topQ.Y).ToString("0") + "," + Mm(topQ.Z).ToString("0") + ") bbox z " + Mm(bb.Min.Z).ToString("0") + ".." + Mm(bb.Max.Z).ToString("0") + " P(first) " + Mm(Pt(p.Loops[0][0][0], p.Loops[0][0][1], tMm).Z).ToString("0"));
@@ -349,7 +440,7 @@ namespace MglBb.RevitSide
             var varying = new List<KeyValuePair<Rebar, BbSlabBarSet>>();
             List<Solid> conc = null;   // хучилт + тулгууруудын биет (хувьсах олонлогийн үзүүр бетон дотор эсэхийг шалгахад)
             var failedVary = new List<KeyValuePair<Rebar, BbSlabBarSet>>();
-            var keep = new BbRebarKeep(doc, new List<Element> { f }, DeleteSet(doc, f, replaceForeign));
+            var keep = new BbRebarKeep(doc, new List<Element> { f }, deltaDelete ?? DeleteSet(doc, f, replaceForeign));
             keep.Build(o, () =>
             {
                 foreach (bool top in new[] { false, true })

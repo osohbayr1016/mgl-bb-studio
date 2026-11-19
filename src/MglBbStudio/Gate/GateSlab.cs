@@ -31,6 +31,7 @@ namespace MglBb.Gate
                 floors.AddRange(all.Where(x => BbGeom.Mark(x) == mark && (level == null || (doc.GetElement(x.LevelId) as Level)?.Name == level)));
             string group = kv.TryGetValue("group", out string gg) ? gg : null;
             bool dry = kv.ContainsKey("dry");
+            BbSlabRebarGen.StairsAsSupport = dry && kv.ContainsKey("stairs");
             foreach (Floor f in floors)
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -55,6 +56,7 @@ namespace MglBb.Gate
                     BbSlabRebarGen.DebugLog.Clear();
                 }
             }
+            BbSlabRebarGen.StairsAsSupport = false;
             return sb.ToString();
         }
 
@@ -625,6 +627,174 @@ namespace MglBb.Gate
             foreach (RebarBarType t in new FilteredElementCollector(doc).OfClass(typeof(RebarBarType)).Cast<RebarBarType>().OrderBy(t => t.BarNominalDiameter))
                 sb.AppendLine("BARTYPE «" + t.Name + "» d " + F(t.BarNominalDiameter));
             sb.AppendLine("AREA REINF " + new FilteredElementCollector(doc).OfClass(typeof(AreaReinforcement)).GetElementCount() + " rebar total " + new FilteredElementCollector(doc).OfClass(typeof(Rebar)).GetElementCount());
+            return sb.ToString();
+        }
+
+        /// <summary>stairprobe:level=&lt;давхар&gt;[;pad=мм] — шатны загвар (Stairs / нэрэнд «шат» орсон хучилт, дамнуруу) ба тэдгээрийн хүрээнд орсон хучилтын арматур.</summary>
+        public static string StairProbe(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string lvl = kv.TryGetValue("level", out string l) ? l : "";
+            double pad = (kv.TryGetValue("pad", out string pd) ? double.Parse(pd, CultureInfo.InvariantCulture) : 0) / 304.8;
+            var floors = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>().Where(f => (doc.GetElement(f.LevelId) as Level)?.Name == lvl).ToList();
+            double z0 = double.MaxValue, z1 = double.MinValue;
+            foreach (Floor f in floors) { BoundingBoxXYZ b = f.get_BoundingBox(null); if (b == null) continue; z0 = Math.Min(z0, b.Min.Z); z1 = Math.Max(z1, b.Max.Z); }
+            sb.AppendLine("level «" + lvl + "» floors " + floors.Count + " z " + F(z0) + ".." + F(z1));
+            Func<Element, string> tn = e => (doc.GetElement(e.GetTypeId())?.Name ?? "");
+            Func<string, bool> stairish = s => s.IndexOf("шат", StringComparison.OrdinalIgnoreCase) >= 0 || s.IndexOf("stair", StringComparison.OrdinalIgnoreCase) >= 0;
+            var cats = new[] { BuiltInCategory.OST_Stairs, BuiltInCategory.OST_StairsRuns, BuiltInCategory.OST_StairsLandings, BuiltInCategory.OST_Ramps };
+            var all = new List<Element>();
+            foreach (BuiltInCategory c in cats) all.AddRange(new FilteredElementCollector(doc).OfCategory(c).WhereElementIsNotElementType());
+            sb.AppendLine("stairs-category elements in the model: " + all.Count + " (" + string.Join(", ", all.GroupBy(e => e.Category.Name).Select(g => g.Key + " " + g.Count())) + ")");
+            foreach (BuiltInCategory c in new[] { BuiltInCategory.OST_Floors, BuiltInCategory.OST_StructuralFraming, BuiltInCategory.OST_GenericModel, BuiltInCategory.OST_Walls })
+                all.AddRange(new FilteredElementCollector(doc).OfCategory(c).WhereElementIsNotElementType().Where(e => stairish(tn(e)) || stairish(BbGeom.Mark(e) ?? "") || stairish(e.Name ?? "")));
+            var hit = new List<Element>();
+            foreach (Element e in all)
+            {
+                BoundingBoxXYZ b = e.get_BoundingBox(null);
+                if (b == null || b.Max.Z < z0 - 1 || b.Min.Z > z1 + 1) continue;
+                hit.Add(e);
+                int reb = 0;
+                try { reb = RebarHostData.GetRebarHostData(e)?.GetRebarsInHost().Count ?? 0; } catch { }
+                sb.AppendLine("STAIR " + e.Id.Value + " cat «" + e.Category?.Name + "» type «" + tn(e) + "» mark «" + BbGeom.Mark(e) + "» x " + F(b.Min.X) + ".." + F(b.Max.X) + " y " + F(b.Min.Y) + ".." + F(b.Max.Y) + " z " + F(b.Min.Z) + ".." + F(b.Max.Z) + " own rebar " + reb);
+            }
+            // Хучилтын өндрийн орчмын бүх элемент ангиллаар; хучилт / generic / link / шат мэтийг нэг бүрчлэн.
+            foreach (Floor f in floors)
+            {
+                BoundingBoxXYZ fb = f.get_BoundingBox(null);
+                if (fb == null) continue;
+                var ol = new Outline(new XYZ(fb.Min.X - 3, fb.Min.Y - 3, fb.Min.Z - 3.6), new XYZ(fb.Max.X + 3, fb.Max.Y + 3, fb.Max.Z + 1.2));
+                var near = new FilteredElementCollector(doc).WherePasses(new BoundingBoxIntersectsFilter(ol)).WhereElementIsNotElementType().Where(e => e.Category != null && !(e is Rebar)).ToList();
+                sb.AppendLine("FLOOR " + f.Id.Value + " near: " + string.Join(", ", near.GroupBy(e => e.Category.Name).OrderByDescending(g => g.Count()).Select(g => g.Key + " " + g.Count())));
+                foreach (Element e in near)
+                {
+                    long c = e.Category.Id.Value;
+                    if (c == (long)BuiltInCategory.OST_StructuralFraming || c == (long)BuiltInCategory.OST_Walls || c == (long)BuiltInCategory.OST_StructuralColumns || e.Id == f.Id) continue;
+                    if (e is View || e is Dimension || e is IndependentTag || e is TextNote || e is Grid || e is Level || e is ReferencePlane || e is CurveElement || e is SketchPlane || e is Sketch) continue;
+                    if (e.Category.CategoryType != CategoryType.Model) continue;
+                    BoundingBoxXYZ b = e.get_BoundingBox(null);
+                    if (b == null) continue;
+                    sb.AppendLine("   OTHER " + e.Id.Value + " cat «" + e.Category.Name + "» " + e.GetType().Name + " type «" + tn(e) + "» name «" + e.Name + "» level «" + (doc.GetElement(e.LevelId) as Level)?.Name + "» x " + F(b.Min.X) + ".." + F(b.Max.X) + " y " + F(b.Min.Y) + ".." + F(b.Max.Y) + " z " + F(b.Min.Z) + ".." + F(b.Max.Z));
+                }
+            }
+            // Модель бүлгүүд (шат ихэвчлэн бүлэг): гишүүдийн ангилал, хүрээ.
+            foreach (Group g in new FilteredElementCollector(doc).OfClass(typeof(Group)).Cast<Group>())
+            {
+                BoundingBoxXYZ b = g.get_BoundingBox(null);
+                if (b == null || b.Max.Z < z0 - 12 || b.Min.Z > z1 + 4) continue;
+                var mem = g.GetMemberIds().Select(id => doc.GetElement(id)).Where(e => e?.Category != null).ToList();
+                sb.AppendLine("GROUP " + g.Id.Value + " «" + g.Name + "» x " + F(b.Min.X) + ".." + F(b.Max.X) + " y " + F(b.Min.Y) + ".." + F(b.Max.Y) + " z " + F(b.Min.Z) + ".." + F(b.Max.Z) + " : " + string.Join(", ", mem.GroupBy(e => e.Category.Name + " «" + tn(e) + "»").Select(x => x.Key + " " + x.Count())));
+            }
+            // Бүх хучилт давхраар: төрөл, тоо, жижиг (тавцан мэт) хучилтууд.
+            foreach (var g in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>().GroupBy(f => (doc.GetElement(f.LevelId) as Level)?.Name ?? ""))
+                sb.AppendLine("FLOORS «" + g.Key + "» " + g.Count() + ": " + string.Join(" | ", g.Select(f => { BoundingBoxXYZ b = f.get_BoundingBox(null); return f.Id.Value + " «" + f.FloorType?.Name + "» m«" + BbGeom.Mark(f) + "» " + (b == null ? "" : F(b.Max.X - b.Min.X) + "x" + F(b.Max.Y - b.Min.Y) + " z " + F(b.Min.Z) + ".." + F(b.Max.Z)); }).Take(12)));
+            foreach (RevitLinkInstance li in new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>())
+                sb.AppendLine("LINK " + li.Id.Value + " «" + li.Name + "» loaded " + (li.GetLinkDocument() != null));
+            var fids = new HashSet<long>(floors.Select(f => f.Id.Value));
+            foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
+            {
+                if (!fids.Contains(r.GetHostId().Value)) continue;
+                BoundingBoxXYZ b = r.get_BoundingBox(null);
+                if (b == null) continue;
+                var st = new List<string>();
+                foreach (Element e in hit)
+                {
+                    BoundingBoxXYZ s = e.get_BoundingBox(null);
+                    double ox = Math.Min(b.Max.X, s.Max.X + pad) - Math.Max(b.Min.X, s.Min.X - pad), oy = Math.Min(b.Max.Y, s.Max.Y + pad) - Math.Max(b.Min.Y, s.Min.Y - pad);
+                    if (ox > 0.15 && oy > 0.15 && e.Category?.Id.Value != (long)BuiltInCategory.OST_StairsRuns && e.Category?.Id.Value != (long)BuiltInCategory.OST_StairsLandings) st.Add(e.Id.Value + " ov " + F(ox) + "x" + F(oy));
+                }
+                if (st.Count == 0) continue;
+                string num = r.get_Parameter(BuiltInParameter.REBAR_NUMBER)?.AsString() ?? "";
+                sb.AppendLine("BAR " + r.Id.Value + " host " + r.GetHostId().Value + " no " + num + " «" + tn(r) + "» qty " + r.Quantity + " " + r.LayoutRule + " shapeDriven " + r.IsRebarShapeDriven() + " x " + F(b.Min.X) + ".." + F(b.Max.X) + " y " + F(b.Min.Y) + ".." + F(b.Max.Y) + " z " + F(b.Min.Z) + ".." + F(b.Max.Z) + " | " + string.Join("; ", st));
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>slabowned:level=&lt;давхар&gt; — тухайн давхрын хучилтын арматураас одоогийн хэрэглэгчийн зээлсэн (сүүлийн sync-ээс хойш гараар зассан / шинээр хийсэн) олонлогууд.</summary>
+        public static string SlabOwned(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string lvl = kv.TryGetValue("level", out string l) ? l : "";
+            bool all = kv.ContainsKey("all");
+            var floors = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>().Where(f => (doc.GetElement(f.LevelId) as Level)?.Name == lvl).ToList();
+            var fids = new HashSet<long>(floors.Select(f => f.Id.Value));
+            int total = 0, owned = 0;
+            foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>().OrderBy(x => x.Id.Value))
+            {
+                if (!fids.Contains(r.GetHostId().Value)) continue;
+                total++;
+                CheckoutStatus cs = CheckoutStatus.NotOwned;
+                string who = "", cr = "";
+                try { cs = WorksharingUtils.GetCheckoutStatus(doc, r.Id); WorksharingTooltipInfo ti = WorksharingUtils.GetWorksharingTooltipInfo(doc, r.Id); who = ti.LastChangedBy; cr = ti.Creator; } catch { }
+                if (cs == CheckoutStatus.OwnedByCurrentUser) owned++;
+                if (!all && cs != CheckoutStatus.OwnedByCurrentUser) continue;
+                BoundingBoxXYZ b = r.get_BoundingBox(null);
+                string num = r.get_Parameter(BuiltInParameter.REBAR_NUMBER)?.AsString() ?? "";
+                string lay = "";
+                foreach (string pn in new[] { "Үе", "Бүлэглэл", "Comments" }) { Parameter q = r.LookupParameter(pn); if (q != null && q.HasValue) lay += " " + pn + "=«" + (q.AsString() ?? q.AsValueString()) + "»"; }
+                double len = r.get_Parameter(BuiltInParameter.REBAR_ELEM_LENGTH)?.AsDouble() ?? 0;
+                sb.AppendLine("BAR " + r.Id.Value + " " + cs + " cr " + cr + " chg " + who + " no " + num + " «" + (doc.GetElement(r.GetTypeId())?.Name) + "» qty " + r.Quantity + " L " + F(len) + " " + r.LayoutRule + " sd " + r.IsRebarShapeDriven() + (b == null ? "" : " x " + F(b.Min.X) + ".." + F(b.Max.X) + " y " + F(b.Min.Y) + ".." + F(b.Max.Y) + " z " + F(b.Min.Z) + ".." + F(b.Max.Z)) + lay);
+            }
+            sb.AppendLine("level «" + lvl + "» floors " + string.Join(",", fids) + " rebar sets " + total + " owned by current user " + owned);
+            return sb.ToString();
+        }
+
+        /// <summary>boxdump:x0=;x1=;y0=;y1=;z0=;z1= (мм) — хайрцаг доторх загварын элементүүд (арматураас бусад): ангилал, төрөл, тэмдэг, хүрээ, тэнхлэг.</summary>
+        public static string BoxDump(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            Func<string, double> N = k => double.Parse(kv[k], CultureInfo.InvariantCulture) / 304.8;
+            var ol = new Outline(new XYZ(N("x0"), N("y0"), N("z0")), new XYZ(N("x1"), N("y1"), N("z1")));
+            foreach (Element e in new FilteredElementCollector(doc).WherePasses(new BoundingBoxIntersectsFilter(ol)).WhereElementIsNotElementType())
+            {
+                if (e.Category == null || e is Rebar || e.Category.CategoryType != CategoryType.Model || e is View || e is Group) continue;
+                long c = e.Category.Id.Value;
+                if (c == (long)BuiltInCategory.OST_Cameras || c == (long)BuiltInCategory.OST_Lines || e is Sketch || e is SketchPlane) continue;
+                BoundingBoxXYZ b = e.get_BoundingBox(null);
+                if (b == null) continue;
+                Curve lc = (e.Location as LocationCurve)?.Curve;
+                string loc = lc == null ? "" : " loc (" + F(lc.GetEndPoint(0).X) + "," + F(lc.GetEndPoint(0).Y) + "," + F(lc.GetEndPoint(0).Z) + ")-(" + F(lc.GetEndPoint(1).X) + "," + F(lc.GetEndPoint(1).Y) + "," + F(lc.GetEndPoint(1).Z) + ")";
+                string extra = "";
+                if (e is Wall w) extra = " wall w " + F(w.Width) + " structural " + (w.get_Parameter(BuiltInParameter.WALL_STRUCTURAL_SIGNIFICANT)?.AsInteger()) + " usage " + w.StructuralUsage;
+                if (e is FamilyInstance fi) extra = " fam «" + fi.Symbol.FamilyName + "» stype " + fi.StructuralType + " usage " + fi.StructuralUsage;
+                int reb = 0;
+                try { reb = RebarHostData.GetRebarHostData(e)?.GetRebarsInHost().Count ?? 0; } catch { }
+                sb.AppendLine(e.Id.Value + " «" + e.Category.Name + "» type «" + (doc.GetElement(e.GetTypeId())?.Name) + "» mark «" + BbGeom.Mark(e) + "» ws «" + doc.GetWorksetTable().GetWorkset(e.WorksetId)?.Name + "» x " + F(b.Min.X) + ".." + F(b.Max.X) + " y " + F(b.Min.Y) + ".." + F(b.Max.Y) + " z " + F(b.Min.Z) + ".." + F(b.Max.Z) + loc + extra + " rebar " + reb);
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// slabstairfix:ids=1|2[;dry=1] — шатны загварыг тулгуурт тооцсоноос үүссэн олонлогуудыг л солино (хучилтыг бүхэлд нь дахин үүсгэхгүй).
+        /// dry=1: юу устгаж, юу нэмэхийг л хэвлэнэ.
+        /// </summary>
+        public static string StairFix(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            bool dry = kv.ContainsKey("dry");
+            foreach (string id in (kv.TryGetValue("ids", out string ids) ? ids : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0))
+            {
+                Floor f = doc.GetElement(new ElementId(long.Parse(id))) as Floor;
+                if (f == null) { sb.AppendLine(id + ": хучилт биш"); continue; }
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                using (var t = new Transaction(doc, "MGL ББ: хучилтын арматур — шатны засвар " + BbSlabRebarGen.Name(f)))
+                {
+                    t.Start();
+                    MglBb.Flows.FlowCommon.Swallow(t);
+                    string grp = BbBeamRebarGen.RebarsOf(doc, f).Select(r => r.LookupParameter(BbRebarBuilder.GroupParam)?.AsString()).FirstOrDefault(x => !string.IsNullOrEmpty(x));
+                    var dl = new BbSlabRebarGen.StairDelta { Dry = dry };
+                    BbSlabRebarGen.Delta = dl;
+                    BbBeamRebarGen.Outcome o;
+                    try { o = BbSlabRebarGen.GenerateMesh(doc, f, 12, 200, 12, 200, false, grp, 800); }
+                    finally { BbSlabRebarGen.Delta = null; }
+                    bool change = !dry && !dl.Skipped && (dl.Removed > 0 || dl.Added > 0);
+                    TransactionStatus st = change ? t.Commit() : t.RollBack();
+                    sb.AppendLine(BbSlabRebarGen.Name(f) + " #" + f.Id.Value + ": " + st + " хуучин " + dl.Removed + " олдсон, " + dl.Missing + " олдоогүй; шинэ " + dl.Added + ", аль хэдийн байгаа " + dl.Already + (dl.Skipped ? " · АЛГАСАВ" : "") + " · created " + o.Created + " kept " + o.Kept + " deleted " + o.Deleted + " failed " + o.Failed + " · " + sw.ElapsedMilliseconds + " ms");
+                    foreach (string l in dl.Log) sb.AppendLine(l);
+                    foreach (string n in o.Notes.Distinct().Take(10)) sb.AppendLine("   note " + n);
+                    BbSlabRebarGen.DebugLog.Clear();
+                }
+            }
             return sb.ToString();
         }
     }

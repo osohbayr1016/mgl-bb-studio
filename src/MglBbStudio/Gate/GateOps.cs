@@ -2724,6 +2724,18 @@ namespace MglBb.Gate
                 case "raftprobe":
                     sb.Append(GateRaft.Probe(doc, kv));
                     break;
+                case "stairprobe":
+                    sb.Append(GateSlab.StairProbe(doc, kv));
+                    break;
+                case "slabowned":
+                    sb.Append(GateSlab.SlabOwned(doc, kv));
+                    break;
+                case "boxdump":
+                    sb.Append(GateSlab.BoxDump(doc, kv));
+                    break;
+                case "slabstairfix":
+                    sb.Append(GateSlab.StairFix(doc, kv));
+                    break;
                 case "slabprobe":
                     sb.Append(GateSlab.Probe(doc, kv));
                     break;

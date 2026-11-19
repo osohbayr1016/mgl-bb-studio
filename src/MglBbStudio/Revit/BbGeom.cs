@@ -183,6 +183,21 @@ namespace MglBb.RevitSide
             return false;
         }
 
+        /// <summary>
+        /// Шатны загвар (хэрэглэгч 2026-11-19: «хучилтын арматур шатны модельтой уялдахгүй, тусдаа арматурчилна»): дамнурууны ангилалд хийсэн шат —
+        /// гэр бүл / төрлийн нэрэнд «шат» / «stair» орсон (GATEWAY C: «SFR-Шат,Цутгамал+Энгийн», тэнхлэг нь хучилтын түвшинд хэвтээ боловч бие нь
+        /// доош уруудна), эсвэл бүтээцийн бус (in-place) дамнуруу (шатны тавцан).  Хучилтын арматурын тулгуур ч, бэхэлгээний бие ч биш.
+        /// </summary>
+        public static bool IsStairModel(Element e)
+        {
+            if (e == null || (e.Category?.Id.Value ?? 0) != (long)BuiltInCategory.OST_StructuralFraming) return false;
+            FamilyInstance fi = e as FamilyInstance;
+            if (fi == null) return false;
+            try { if (fi.StructuralType == Autodesk.Revit.DB.Structure.StructuralType.NonStructural) return true; } catch { }
+            string n = (fi.Symbol?.FamilyName ?? "") + " " + (fi.Symbol?.Name ?? "");
+            return n.IndexOf("шат", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("stair", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         /// <summary>Тэмдэг «Т»-ээр эхэлсэн (ТДН, ТДДН) = туслах дамнуруу (ЖИШЭЭ-1: ТДН 109 дэлгээс бүгд «Туслах» төрлөөр).</summary>
         public static bool IsAuxMark(string mark)
         {
