@@ -203,7 +203,7 @@ namespace MglBb.RevitSide
 
         public sealed class Result
         {
-            public int Flights, Floors, Replaced, StairsDone;
+            public int Flights, Floors, Replaced, StairsDone, ManualDeleted;
             public List<string> Notes = new List<string>();
             public List<ElementId> Created = new List<ElementId>();
         }
@@ -292,10 +292,13 @@ namespace MglBb.RevitSide
             return new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().OrderBy(l => Math.Abs(l.Elevation * Mm - zMm)).FirstOrDefault();
         }
 
-        /// <summary>Гараар хийсэн (BB-гүй) шатны framing энэ шатны хүрээнд байна уу.</summary>
-        static List<Element> ManualStairsIn(Document doc, BbLinkStair s)
+        /// <summary>Гараар хийсэн шатанд юу хийх вэ.</summary>
+        public enum ManualMode { Skip, Overlap, Replace }
+
+        /// <summary>Гараар хийсэн (BB-гүй) шатны framing энэ шатны хүрээнд байна уу (<paramref name="dz"/> — өндрийн шилжилт, мм).</summary>
+        public static List<Element> ManualStairsIn(Document doc, BbLinkStair s, double dz = 0)
         {
-            var ol = new Outline(new XYZ((s.X0 + 100) / Mm, (s.Y0 + 100) / Mm, (s.BaseZ + 100) / Mm), new XYZ((s.X1 - 100) / Mm, (s.Y1 - 100) / Mm, (s.TopZ - 100) / Mm));
+            var ol = new Outline(new XYZ((s.X0 + 100) / Mm, (s.Y0 + 100) / Mm, (s.BaseZ + dz + 100) / Mm), new XYZ((s.X1 - 100) / Mm, (s.Y1 - 100) / Mm, (s.TopZ + dz - 100) / Mm));
             if (!ol.IsEmpty && ol.MaximumPoint.X > ol.MinimumPoint.X && ol.MaximumPoint.Y > ol.MinimumPoint.Y && ol.MaximumPoint.Z > ol.MinimumPoint.Z)
                 return new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralFraming).WhereElementIsNotElementType().WherePasses(new BoundingBoxIntersectsFilter(ol))
                     .Where(e => BbGeom.IsStairModel(e) && !IsBbStair(e)).ToList();
@@ -306,9 +309,25 @@ namespace MglBb.RevitSide
         /// Сонгосон шатнуудыг үүсгэнэ (нэг transaction-д дуудна).  Өмнө нь энэ хэрэгслээр үүсгэсэн нэг шатны элементийг сольж, гараар хийсэн шат
         /// байгаа газрыг алгасна (<paramref name="overManual"/> = true бол тэр шатыг ч үүсгэнэ, гарынхыг хөндөхгүй).
         /// </summary>
-        public static Result Build(Document doc, FamilySymbol sym, IList<BbLinkStair> stairs, bool overManual = false)
+        public static Result Build(Document doc, FamilySymbol sym, IList<BbLinkStair> stairs, bool overManual = false, double zOffsetMm = 0)
+        {
+            return Build(doc, sym, stairs, overManual ? ManualMode.Overlap : ManualMode.Skip, zOffsetMm);
+        }
+
+        public static Result Build(Document doc, FamilySymbol sym, IList<BbLinkStair> stairs, ManualMode manualMode, double zOffsetMm)
         {
             var res = new Result();
+            // Хэрэглэгч 2026-11-19: БА-аас өндрийн шилжилтийг хэрэглэгч өөрөө сонгоно (GATEWAY C-д гараар +50 хийсэн байв).
+            if (Math.Abs(zOffsetMm) > 0.01)
+            {
+                foreach (BbLinkStair s in stairs)
+                {
+                    foreach (BbStairRunIn r in s.Runs) { r.BaseZ += zOffsetMm; r.TopZ += zOffsetMm; }
+                    foreach (BbStairLandingIn l in s.Landings) l.TopZ += zOffsetMm;
+                    s.BaseZ += zOffsetMm; s.TopZ += zOffsetMm;
+                }
+                res.Notes.Add("Өндрийн шилжилт БА-аас " + (zOffsetMm > 0 ? "+" : "") + zOffsetMm.ToString("0") + " мм.");
+            }
             if (!sym.IsActive) { sym.Activate(); doc.Regenerate(); }
             var allRuns = stairs.SelectMany(s => s.Runs).ToList();
             if (allRuns.Count == 0) { res.Notes.Add("Шулуун марш олдсонгүй."); return res; }
@@ -327,10 +346,22 @@ namespace MglBb.RevitSide
                     res.Replaced += old.Count;
                 }
                 List<Element> manual = ManualStairsIn(doc, s);
-                if (manual.Count > 0 && !overManual)
+                if (manual.Count > 0 && manualMode == ManualMode.Skip)
                 {
                     res.Notes.Add(s.Label + ": гараар хийсэн шат байгаа тул алгасав (" + manual.Count + " элемент, жишээ #" + manual[0].Id.Value + ").");
                     continue;
+                }
+                if (manual.Count > 0 && manualMode == ManualMode.Replace)
+                {
+                    // бусдын эзэмшсэн / бүлэг доторх элементийг устгахгүй — тэр шатыг алгасна
+                    var blocked = manual.Where(e => e.GroupId != ElementId.InvalidElementId || (doc.IsWorkshared && WorksharingUtils.GetCheckoutStatus(doc, e.Id) == CheckoutStatus.OwnedByOtherUser)).ToList();
+                    if (blocked.Count > 0)
+                    {
+                        res.Notes.Add(s.Label + ": гараар хийсэн " + blocked.Count + " элемент бусдын эзэмшилд эсвэл бүлэг дотор (жишээ #" + blocked[0].Id.Value + ") — устгаагүй, алгасав.");
+                        continue;
+                    }
+                    doc.Delete(manual.Select(e => e.Id).ToList());
+                    res.ManualDeleted += manual.Count;
                 }
                 Level lvl = NearestLevel(doc, s.TopZ);
                 List<BbStairFlight> fl = BbStairPlan.Plan(s.Runs, s.Landings);

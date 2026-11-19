@@ -22,6 +22,7 @@ namespace MglBb.Flows
     internal static class StairLinkFlow
     {
         const string Title = "MGL ББ — Шат (БА link)";
+        static string DzPath { get { return System.IO.Path.Combine(Paths.Root, "stair-zoffset.txt"); } }
 
         sealed class LinkStairFilter : ISelectionFilter
         {
@@ -82,12 +83,29 @@ namespace MglBb.Flows
             row.Children.Add(all);
             row.Children.Add(none);
             dlg.Add(row);
-            CheckBox over = dlg.Check("Гараар хийсэн шат байгаа газарт ч үүсгэх", false,
-                "Үндсэндээ тэр газарт өөр (гараар хийсэн) шатны framing байвал алгасна.  Чагталбал үүсгэнэ — гараар хийснийг устгахгүй, давхцаж болно.");
-            dlg.Note("Дахин дарахад энэ хэрэгслээр өмнө үүсгэсэн тэр шатыг сольж шинэчилнэ.  Маршийн тэгш өнцөгтөд багтаагүй тавцангийн хэсэг «ББ Шатны тавцан» бүтээцийн хавтан болно.  " +
+            double lastDz = 0;
+            try { if (System.IO.File.Exists(DzPath)) double.TryParse(System.IO.File.ReadAllText(DzPath).Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out lastDz); } catch { }
+            var dzRow = new DockPanel { Margin = new Thickness(0, 6, 0, 3) };
+            var dzLabel = new TextBlock { Text = "Өндрийн шилжилт БА-аас (мм)", Width = 190, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(dzLabel, Dock.Left);
+            var dzHint = new TextBlock { Text = "  0 = БА-ын түвшинд яг;  50 = 50 мм дээш;  -50 = доош", Foreground = System.Windows.Media.Brushes.DimGray, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(dzHint, Dock.Right);
+            var dzBox = new System.Windows.Controls.TextBox { Text = lastDz.ToString("0", System.Globalization.CultureInfo.InvariantCulture), Width = 70, HorizontalAlignment = HorizontalAlignment.Left,
+                ToolTip = "Бүх марш, тавцанг архитектурын шатнаас энэ хэмжээгээр дээш (+) эсвэл доош (−) зөөнө.  Сүүлд оруулсан утгаа санана." };
+            dzRow.Children.Add(dzLabel);
+            dzRow.Children.Add(dzHint);
+            dzRow.Children.Add(dzBox);
+            dlg.Add(dzRow);
+            dlg.Note("Гараар хийсэн шат тэр байранд байвал яах вэ гэдгийг дараа нь асууна.  Дахин дарахад энэ хэрэгслээр өмнө үүсгэсэн тэр шатыг сольж шинэчилнэ.  Маршийн тэгш өнцөгтөд багтаагүй тавцангийн хэсэг «ББ Шатны тавцан» бүтээцийн хавтан болно.  " +
                      "Шулуун биш (эргэлттэй) марш алгасагдана — тайланд гарна.");
             if (!dlg.Show(uidoc.Application.MainWindowHandle)) return Result.Cancelled;
 
+            if (!double.TryParse((dzBox.Text ?? "").Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double dz) || Math.Abs(dz) > 2000)
+            {
+                TaskDialog.Show(Title, "Өндрийн шилжилт буруу: «" + dzBox.Text + "».  Мм-ээр тоо оруулна уу (жишээ нь 0, 50, -30).");
+                return Result.Cancelled;
+            }
+            try { System.IO.File.WriteAllText(DzPath, dz.ToString(System.Globalization.CultureInfo.InvariantCulture)); } catch { }
             int li = linkCb.SelectedIndex;
             FamilySymbol sym = syms[Math.Max(0, typeCb.SelectedIndex)];
             List<BbLinkStair> chosen;
@@ -116,19 +134,40 @@ namespace MglBb.Flows
             else chosen = lb.SelectedItems.Cast<ListBoxItem>().Select(x => (BbLinkStair)x.Tag).ToList();
             if (chosen.Count == 0) { TaskDialog.Show(Title, "Шат сонгогдсонгүй."); return Result.Cancelled; }
 
+            // Гараар хийсэн шат байвал шууд асууна (хэрэглэгч 2026-11-19: бүгд алгасагдаад «Шат үүсгэсэнгүй» гэж гарсан нь ойлгомжгүй байв).
+            var mode = BbStairFromLink.ManualMode.Skip;
+            var withManual = chosen.Select(s => new { s, m = BbStairFromLink.ManualStairsIn(doc, s, dz) }).Where(x => x.m.Count > 0).ToList();
+            if (withManual.Count > 0)
+            {
+                var td = new TaskDialog(Title)
+                {
+                    MainInstruction = "Сонгосон " + chosen.Count + " шатнаас " + withManual.Count + "-ийн байранд гараар хийсэн шат байна (" + withManual.Sum(x => x.m.Count) + " элемент).",
+                    MainContent = "Яах вэ?  Аль ч тохиолдолд Ctrl+Z-ээр бүгдийг буцаана.",
+                    CommonButtons = TaskDialogCommonButtons.Cancel,
+                };
+                td.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Гараар хийснийг устгаад шинээр үүсгэх", "Тэр байрны гараар хийсэн шатны framing (марш, in-place тавцан)-ыг устгаж БА-ын дагуу үүсгэнэ.  Бусдын эзэмшилд байгаа элементтэй шатыг алгасна.");
+                td.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Зөвхөн гараар хийсэн шатгүй газарт үүсгэх", withManual.Count == chosen.Count ? "Энэ удаа бүх шатны байранд гараар хийсэн шат байгаа тул юу ч үүсэхгүй." : "Гараар хийснийг хөндөхгүй.");
+                td.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Гараар хийснийг үлдээгээд давхцуулан үүсгэх", "Хоёулаа үлдэнэ — харьцуулж үзээд аль нэгийг нь өөрөө устгана.");
+                TaskDialogResult tr = td.Show();
+                if (tr == TaskDialogResult.CommandLink1) mode = BbStairFromLink.ManualMode.Replace;
+                else if (tr == TaskDialogResult.CommandLink2) mode = BbStairFromLink.ManualMode.Skip;
+                else if (tr == TaskDialogResult.CommandLink3) mode = BbStairFromLink.ManualMode.Overlap;
+                else return Result.Cancelled;
+            }
+
             BbStairFromLink.Result res;
             using (var t = new Transaction(doc, "MGL ББ: шат (БА link)"))
             {
                 t.Start();
                 FlowCommon.Swallow(t);
-                res = BbStairFromLink.Build(doc, sym, chosen, over.IsChecked == true);
+                res = BbStairFromLink.Build(doc, sym, chosen, mode, dz);
                 if (res.Flights == 0 && res.Floors == 0) { t.RollBack(); }
                 else t.Commit();
             }
             if (res.Created.Count > 0) try { uidoc.Selection.SetElementIds(res.Created.Where(id => doc.GetElement(id) != null).ToList()); } catch { }
             new TaskDialog(Title)
             {
-                MainInstruction = res.Flights > 0 ? res.StairsDone + " шат үүсгэв: " + res.Flights + " марш" + (res.Floors > 0 ? ", " + res.Floors + " тавцангийн хавтан" : "") + (res.Replaced > 0 ? " (өмнөх " + res.Replaced + " элементийг сольсон)" : "") + "."
+                MainInstruction = res.Flights > 0 ? res.StairsDone + " шат үүсгэв: " + res.Flights + " марш" + (res.Floors > 0 ? ", " + res.Floors + " тавцангийн хавтан" : "") + (res.Replaced > 0 ? " (өмнөх " + res.Replaced + " элементийг сольсон)" : "") + (res.ManualDeleted > 0 ? "; гараар хийсэн " + res.ManualDeleted + " элементийг устгав" : "") + "."
                                                 : "Шат үүсгэсэнгүй.",
                 MainContent = (res.Created.Count > 0 ? "Үүсгэсэн элементүүд сонгогдсон байгаа.\n\n" : "") + string.Join("\n", res.Notes.Take(40)) + (res.Notes.Count > 40 ? "\n… " + (res.Notes.Count - 40) + " мөр" : ""),
             }.Show();

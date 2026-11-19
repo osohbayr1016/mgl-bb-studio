@@ -93,8 +93,9 @@ namespace MglBb.Gate
             {
                 t.Start();
                 MglBb.Flows.FlowCommon.Swallow(t);
-                BbStairFromLink.Result r = BbStairFromLink.Build(doc, sym, st, kv.ContainsKey("over"));
-                sb.AppendLine("link «" + li.Name + "» stairs " + st.Count + " done " + r.StairsDone + " flights " + r.Flights + " floors " + r.Floors + " replaced " + r.Replaced);
+                var mode = kv.ContainsKey("replace") ? BbStairFromLink.ManualMode.Replace : kv.ContainsKey("over") ? BbStairFromLink.ManualMode.Overlap : BbStairFromLink.ManualMode.Skip;
+                BbStairFromLink.Result r = BbStairFromLink.Build(doc, sym, st, mode, kv.TryGetValue("dz", out string dzs) ? double.Parse(dzs, CultureInfo.InvariantCulture) : 0);
+                sb.AppendLine("link «" + li.Name + "» stairs " + st.Count + " done " + r.StairsDone + " flights " + r.Flights + " floors " + r.Floors + " replaced " + r.Replaced + " manual deleted " + r.ManualDeleted);
                 foreach (string n in r.Notes) sb.AppendLine("  note " + n);
                 doc.Regenerate();
                 foreach (ElementId id in r.Created.Take(kv.ContainsKey("all") ? 9999 : 12))
