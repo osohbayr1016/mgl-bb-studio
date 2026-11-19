@@ -42,6 +42,8 @@ namespace MglBb.Core
             public readonly HashSet<int> Left = new HashSet<int>();
             /// <summary>Сүүлийн мөр (нийт) тод.</summary>
             public bool BoldLast;
+            /// <summary>Тод мөрүүд (Rows-ийн индекс, 0-ээс) — дэд нийт, бүлгийн гарчиг.</summary>
+            public readonly HashSet<int> Bold = new HashSet<int>();
         }
 
         public static void Write(string path, IList<Sheet> sheets)
@@ -326,7 +328,7 @@ namespace MglBb.Core
             }
             for (int i = 0; i < sh.Rows.Count; i++)
             {
-                bool last = sh.BoldLast && i == sh.Rows.Count - 1;
+                bool last = (sh.BoldLast && i == sh.Rows.Count - 1) || sh.Bold.Contains(i);
                 sb.Append("<row r=\"" + r + "\">");
                 List<string> row = sh.Rows[i];
                 for (int c = 0; c < cols; c++)

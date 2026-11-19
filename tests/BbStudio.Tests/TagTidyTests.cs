@@ -134,5 +134,26 @@ namespace MglBb.Tests
             Assert.True(sh.Header.Count == 8 && sh.Header2[6] == "Нэгж жин /кг/" && sh.Rows.Count == 3, "толгой, мөр: " + sh.Rows.Count);
             Assert.True(sh.Rows[2][2] == "НИЙТ" && sh.Rows[2][7] == "71200.00", "нийт: " + sh.Rows[2][7]);
         }
+
+        [Test]
+        public static void RebarRatioPerLevelFillsRepeatedStoreys()
+        {
+            var rows = new List<BbRatioRow>
+            {
+                new BbRatioRow { Id = 1, Category = "Багана", Mark = "Б-7", Type = "800", Level = "Давхар 5", LevelZ = 18000, VolumeM3 = 2, SteelKg = 400 },
+                new BbRatioRow { Id = 2, Category = "Багана", Mark = "Б-7", Type = "800", Level = "Давхар 6", LevelZ = 21600, VolumeM3 = 2, SteelKg = 0 },
+                new BbRatioRow { Id = 3, Category = "Багана", Mark = "Б-7", Type = "800", Level = "Давхар 6", LevelZ = 21600, VolumeM3 = 1, SteelKg = 0 },
+                new BbRatioRow { Id = 4, Category = "Дамнуруу", Mark = "ДН-1", Type = "400x700", Level = "Давхар 6", LevelZ = 21600, VolumeM3 = 3, SteelKg = 0 },
+            };
+            List<BbRebarRatio.LevelRow> lr = BbRebarRatio.PerLevel(rows);
+            Assert.True(lr.Count == 3 && lr[0].Level == "Давхар 5", "давхраар эрэмбэ: " + lr.Count);
+            BbRebarRatio.LevelRow b6 = lr.First(r => r.Level == "Давхар 6" && r.Category == "Багана");
+            Assert.True(b6.Count == 2, "давхар 6-д Б-7 хоёр элемент");
+            Assert.Near(600, b6.SteelKg, 1e-6, "давтагдах давхар: 200 кг/м³ × 3 м³");
+            Assert.True(b6.Note.Contains("Давхар 5-тай адил"), "тайлбар: " + b6.Note);
+            Assert.Near(0, lr.First(r => r.Category == "Дамнуруу").SteelKg, 1e-9, "арматургүй тэмдэг — бетон л");
+            BbXlsx.Sheet sh = BbRebarRatio.LevelSheet(lr, "ДАВХАР БҮРИЙН ТҮҮВЭР");
+            Assert.True(sh.Rows.Count == 3 + 2 + 1 && sh.Bold.Count == 2, "мөр + давхрын нийт + нийт: " + sh.Rows.Count);
+        }
     }
 }

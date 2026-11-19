@@ -54,6 +54,13 @@ namespace MglBb.RevitSide
                 XYZ pt = (e.Location as LocationPoint)?.Point;
                 if (pt == null) { BoundingBoxXYZ bb = e.get_BoundingBox(null); if (bb != null) pt = (bb.Min + bb.Max) / 2; }
                 if (pt != null) { row.X = pt.X * 304.8; row.Y = pt.Y * 304.8; }
+                Level lvObj = doc.GetElement(e.LevelId) as Level;
+                if (lvObj == null)
+                {
+                    Parameter lp0 = e.get_Parameter(BuiltInParameter.FAMILY_BASE_LEVEL_PARAM) ?? e.get_Parameter(BuiltInParameter.WALL_BASE_CONSTRAINT) ?? e.get_Parameter(BuiltInParameter.INSTANCE_REFERENCE_LEVEL_PARAM);
+                    if (lp0 != null && lp0.StorageType == StorageType.ElementId) lvObj = doc.GetElement(lp0.AsElementId()) as Level;
+                }
+                row.LevelZ = lvObj != null ? lvObj.Elevation * 304.8 : (pt != null ? pt.Z * 304.8 : 0);
                 if (row.Level.Length == 0)
                 {
                     Parameter lp = e.get_Parameter(BuiltInParameter.FAMILY_BASE_LEVEL_PARAM) ?? e.get_Parameter(BuiltInParameter.WALL_BASE_CONSTRAINT) ?? e.get_Parameter(BuiltInParameter.INSTANCE_REFERENCE_LEVEL_PARAM);
