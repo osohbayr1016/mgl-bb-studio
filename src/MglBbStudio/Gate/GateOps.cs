@@ -2745,6 +2745,12 @@ namespace MglBb.Gate
                 case "stairbuild":
                     sb.Append(GateStair.Build(doc, kv));
                     break;
+                case "liramodel":
+                    sb.Append(GateLiraModel.Run(doc, kv));
+                    break;
+                case "liraimg":
+                    sb.Append(GateLiraModel.Image(doc, kv, outDir));
+                    break;
                 case "linkadd":
                     sb.Append(GateStair.LinkAdd(doc, kv));
                     break;

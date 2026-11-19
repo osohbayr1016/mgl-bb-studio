@@ -17,6 +17,7 @@ namespace MglLiraSections
     internal static class Program
     {
         private static string _bin;
+        private static bool _geom;
 
         /// <summary>Файлыг илүү шинэ LIRA хадгалсан (энэ хувилбар «earlier version» гэж асуусан) — дараагийн хувилбараар.</summary>
         private const int NeedNewer = 4;
@@ -25,6 +26,9 @@ namespace MglLiraSections
         private static int Main(string[] args)
         {
             Console.OutputEncoding = new UTF8Encoding(false);
+            // «--geom»: огтлолын өнгөний оронд бүх геометр (LIRA → Revit загвар).
+            _geom = args.Contains("--geom");
+            args = args.Where(a => a != "--geom").ToArray();
             if (args.Length < 2) { Console.Error.WriteLine("MglLiraSections.exe <model.fep> <out.tsv> [bin64]"); return 1; }
             string fep = Path.GetFullPath(args[0]), outPath = Path.GetFullPath(args[1]);
             if (args.Length < 3)
@@ -35,14 +39,16 @@ namespace MglLiraSections
                 int code = 2;
                 foreach (string b in bins)
                 {
-                    var psi = new System.Diagnostics.ProcessStartInfo(Assembly.GetExecutingAssembly().Location, Quote(fep) + " " + Quote(outPath) + " " + Quote(b))
+                    var psi = new System.Diagnostics.ProcessStartInfo(Assembly.GetExecutingAssembly().Location, Quote(fep) + " " + Quote(outPath) + " " + Quote(b) + (_geom ? " --geom" : ""))
                     {
                         UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true,
                         StandardErrorEncoding = Encoding.UTF8, StandardOutputEncoding = Encoding.UTF8,
                     };
                     using (var p = System.Diagnostics.Process.Start(psi))
                     {
-                        string so = p.StandardOutput.ReadToEnd(), se = p.StandardError.ReadToEnd();
+                        // stderr-ийг зэрэг уншина — дараалуулбал их бичвэртэй үед хоёр процесс бие биеэ хүлээж гацна.
+                        var seTask = p.StandardError.ReadToEndAsync();
+                        string so = p.StandardOutput.ReadToEnd(), se = seTask.Result;
                         p.WaitForExit();
                         code = p.ExitCode;
                         if (so.Length > 0) Console.Write(so);
@@ -109,6 +115,7 @@ namespace MglLiraSections
             Type t = api.GetTypes().First(x => x.Name == "CLiraAPI");
             object model = t.GetMethod("OpenLiraModel", BindingFlags.Public | BindingFlags.Static).Invoke(null, new object[] { fep });
             if (model == null) throw new InvalidOperationException("OpenLiraModel → null");
+            if (_geom) { Geometry.Run(model, fep, outPath); return; }
             object container = Call(model, "getSectionContainer");
             int n = Convert.ToInt32(Call(container, "getSectionNumber"));
             var rows = new List<Row>();
@@ -185,9 +192,9 @@ namespace MglLiraSections
 
         private static string Clean(string s) { return (s ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ').Trim(); }
 
-        private static T Try<T>(Func<T> f, T fallback) { try { return f(); } catch { return fallback; } }
+        internal static T Try<T>(Func<T> f, T fallback) { try { return f(); } catch { return fallback; } }
 
-        private static object Call(object o, string name, params object[] args)
+        internal static object Call(object o, string name, params object[] args)
         {
             // Overload-ыг аргументын төрлөөр (getElement(Int32) ба getElement(IKeyExternalProgram) хоёулаа 1 аргументтай).
             string sig = string.Join(",", args.Select(a => a == null ? "null" : a.GetType().Name));
@@ -237,7 +244,7 @@ namespace MglLiraSections
             public readonly List<string> OtherTypes = new List<string>();
         }
 
-        private sealed class RefEq : IEqualityComparer<object>
+        internal sealed class RefEq : IEqualityComparer<object>
         {
             public static readonly RefEq Instance = new RefEq();
             public new bool Equals(object x, object y) { return ReferenceEquals(x, y); }

@@ -57,6 +57,16 @@ namespace MglBb.Gate
                 return "opened «" + ud.Document.Title + "» worksets open " + new FilteredWorksetCollector(ud.Document).OfKind(WorksetKind.UserWorkset).Count(w => w.IsOpen)
                     + " / " + new FilteredWorksetCollector(ud.Document).OfKind(WorksetKind.UserWorkset).Count();
             }
+            // Template-ээс шинэ төсөл үүсгэж хадгалаад нээх (хоосон загварт туршихад): newproject:<.rte>|<.rvt>
+            if ((args ?? "").StartsWith("newproject:", StringComparison.Ordinal))
+            {
+                string[] pp = args.Substring("newproject:".Length).Split('|');
+                Document nd = app.Application.NewProjectDocument(pp[0].Trim());
+                nd.SaveAs(pp[1].Trim(), new SaveAsOptions { OverwriteExistingFile = true });
+                nd.Close(false);
+                UIDocument ud = app.OpenAndActivateDocument(pp[1].Trim());
+                return "new project «" + ud.Document.Title + "»";
+            }
             Document doc = app.ActiveUIDocument?.Document;
             if (doc == null) return "no active document";
             Directory.CreateDirectory(outDir);
