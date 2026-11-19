@@ -246,6 +246,17 @@ namespace MglBb.Commands
     }
 
     [Transaction(TransactionMode.Manual)]
+    public sealed class StairLinkCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return Flows.StairLinkFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Шат (БА link)", ex); }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
     public sealed class RebarRoleCommand : IExternalCommand
     {
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)

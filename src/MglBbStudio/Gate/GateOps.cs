@@ -2727,6 +2727,33 @@ namespace MglBb.Gate
                 case "stairprobe":
                     sb.Append(GateSlab.StairProbe(doc, kv));
                     break;
+                case "stairstudy":
+                    sb.Append(GateStair.Study(doc, kv));
+                    break;
+                case "stairsynth":
+                    sb.Append(GateStair.Synth(doc, kv));
+                    break;
+                case "stairfaces":
+                    sb.Append(GateStair.Faces(doc, kv));
+                    break;
+                case "box3d":
+                    sb.Append(GateStair.Box3D(doc, kv));
+                    break;
+                case "stairlinks":
+                    sb.Append(GateStair.Links(doc, kv));
+                    break;
+                case "stairbuild":
+                    sb.Append(GateStair.Build(doc, kv));
+                    break;
+                case "linkadd":
+                    sb.Append(GateStair.LinkAdd(doc, kv));
+                    break;
+                case "famdump":
+                    sb.Append(GateStair.FamDump(doc, kv));
+                    break;
+                case "linkrefs":
+                    sb.Append(GateStair.LinkRefs(kv));
+                    break;
                 case "slabowned":
                     sb.Append(GateSlab.SlabOwned(doc, kv));
                     break;

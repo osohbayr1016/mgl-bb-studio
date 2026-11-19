@@ -1,0 +1,509 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Architecture;
+using Autodesk.Revit.DB.Structure;
+using MglBb.Core;
+
+namespace MglBb.RevitSide
+{
+    /// <summary>БА холбоосын нэг шат (олон давхрын шатны нэг давхрын хуулбар) — хост координатаар.</summary>
+    internal sealed class BbLinkStair
+    {
+        public RevitLinkInstance Link;
+        public Stairs Stairs;
+        public int Copy;
+        public double BaseZ, TopZ;   // мм, хост
+        public string Key;           // «BB-ШАТ|‹link›|‹stairs UniqueId›|‹copy›»
+        public string Label;
+        public List<BbStairRunIn> Runs = new List<BbStairRunIn>();
+        public List<BbStairLandingIn> Landings = new List<BbStairLandingIn>();
+        public List<string> Skipped = new List<string>();
+        public double X0, Y0, X1, Y1; // мм, марш + тавцангийн хүрээ
+    }
+
+    /// <summary>
+    /// «Шат (БА link)»: архитектурын холбоосын Stairs-ийг дагаж бүтээцийн шатыг Structural Framing-аар («SFR-Шат,Цутгамал+Энгийн») үүсгэнэ —
+    /// хэрэглэгч 2026-11-19: Revit-ийн үндсэн шатны хэрэгслийн бетоны түүвэр асуудалтай тул GATEWAY C-д шатыг framing-аар хийсэн.
+    /// Марш бүр = нэг instance (тэнхлэг давхрын түвшинд, z Justification = Top, z Offset = маршийн дээд гадаргуу − тэнхлэг), дээд тавцан = маршийн сунгалт;
+    /// маршийн тэгш өнцөгтөд багтаагүй тавцангийн үлдэгдэл = бүтээцийн хавтан («ББ Шатны тавцан»).
+    /// </summary>
+    internal static class BbStairFromLink
+    {
+        public const string Tag = "BB-ШАТ";
+        public const string FamilyName = "SFR-Шат,Цутгамал+Энгийн";
+        const double Mm = 304.8;
+
+        public static bool IsBbStair(Element e)
+        {
+            string c = e?.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() ?? "";
+            return c.StartsWith(Tag + "|", StringComparison.Ordinal);
+        }
+
+        /// <summary>Шат агуулсан ачаалагдсан холбоосууд — нэрэнд БА / BA / AR / АЗ орсон нь эхэнд.</summary>
+        public static List<RevitLinkInstance> StairLinks(Document doc)
+        {
+            var res = new List<RevitLinkInstance>();
+            foreach (RevitLinkInstance li in new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>())
+            {
+                Document ld = null;
+                try { ld = li.GetLinkDocument(); } catch { }
+                if (ld == null) continue;
+                if (new FilteredElementCollector(ld).OfClass(typeof(Stairs)).GetElementCount() == 0) continue;
+                res.Add(li);
+            }
+            return res.OrderByDescending(l => ArchScore(l.Name)).ThenBy(l => l.Name).ToList();
+        }
+
+        static int ArchScore(string n)
+        {
+            n = (n ?? "").ToUpperInvariant();
+            int s = 0;
+            foreach (string k in new[] { "_БА", "БА_", "_BA", "BA_", "АРХ", "ARCH", "_AR", "АЗ" }) if (n.Contains(k)) s += 2;
+            if (n.Contains("_BB") || n.Contains("ББ")) s -= 3;
+            return s;
+        }
+
+        /// <summary>Холбоосын бүх шат (олон давхрын шат давхар бүрээр), доод өндрөөр.</summary>
+        public static List<BbLinkStair> Read(RevitLinkInstance li, ICollection<ElementId> only = null)
+        {
+            var res = new List<BbLinkStair>();
+            Document ld = li.GetLinkDocument();
+            if (ld == null) return res;
+            Transform t = li.GetTotalTransform();
+            string linkName = ld.Title;
+            foreach (Stairs s in new FilteredElementCollector(ld).OfClass(typeof(Stairs)).Cast<Stairs>())
+            {
+                if (only != null && only.Count > 0 && !only.Contains(s.Id)) continue;
+                var dzs = new List<double> { 0 };
+                try
+                {
+                    if (s.MultistoryStairsId != null && s.MultistoryStairsId != ElementId.InvalidElementId && ld.GetElement(s.MultistoryStairsId) is MultistoryStairs ms)
+                    {
+                        Level bl = ld.GetElement(s.get_Parameter(BuiltInParameter.STAIRS_BASE_LEVEL_PARAM)?.AsElementId() ?? ElementId.InvalidElementId) as Level;
+                        if (bl != null)
+                            foreach (ElementId lid in ms.GetStairsPlacementLevels(s))
+                                if (ld.GetElement(lid) is Level lv) dzs.Add(lv.Elevation - bl.Elevation);
+                    }
+                    else if (s.NumberOfStories > 1)
+                        for (int k = 1; k < s.NumberOfStories; k++) dzs.Add(k * s.Height);
+                }
+                catch { }
+                dzs = dzs.Select(d => Math.Round(d * Mm)).Distinct().OrderBy(d => d).Select(d => d / Mm).ToList();
+                for (int k = 0; k < dzs.Count; k++)
+                {
+                    BbLinkStair ls = ReadOne(ld, s, t, dzs[k]);
+                    ls.Link = li;
+                    ls.Copy = k;
+                    ls.Key = Tag + "|" + linkName + "|" + s.UniqueId + "|" + k;
+                    res.Add(ls);
+                }
+            }
+            return res.OrderBy(x => x.BaseZ).ThenBy(x => x.X0).ToList();
+        }
+
+        static BbLinkStair ReadOne(Document ld, Stairs s, Transform t, double dz)
+        {
+            var ls = new BbLinkStair { Stairs = s };
+            XYZ up = new XYZ(0, 0, dz);
+            double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+            Action<XYZ> grow = p => { x0 = Math.Min(x0, p.X * Mm); y0 = Math.Min(y0, p.Y * Mm); x1 = Math.Max(x1, p.X * Mm); y1 = Math.Max(y1, p.Y * Mm); };
+            double tread = s.ActualTreadDepth * Mm;
+            int ri = 0;
+            foreach (ElementId rid in s.GetStairsRuns())
+            {
+                StairsRun r = ld.GetElement(rid) as StairsRun;
+                if (r == null) continue;
+                ri++;
+                if (r.StairsRunStyle != StairsRunStyle.Straight) { ls.Skipped.Add("марш " + ri + ": шулуун биш (" + r.StairsRunStyle + ") — гараар"); continue; }
+                CurveLoop path, fp;
+                try { path = r.GetStairsPath(); fp = r.GetFootprintBoundary(); } catch { ls.Skipped.Add("марш " + ri + ": геометр уншигдсангүй"); continue; }
+                List<Curve> pc = path.ToList();
+                if (pc.Count == 0) continue;
+                XYZ a = t.OfPoint(pc[0].GetEndPoint(0) + up), b = t.OfPoint(pc[pc.Count - 1].GetEndPoint(1) + up);
+                XYZ d = new XYZ(b.X - a.X, b.Y - a.Y, 0);
+                if (d.GetLength() < 1e-6) continue;
+                d = d.Normalize();
+                XYZ n = new XYZ(-d.Y, d.X, 0);
+                double v0 = double.MaxValue, v1 = double.MinValue, u0 = double.MaxValue;
+                double fz = 0;
+                foreach (Curve c in fp)
+                {
+                    XYZ p = t.OfPoint(c.GetEndPoint(0) + up);
+                    fz = p.Z;
+                    grow(p);
+                    double v = (p - a).DotProduct(n), u = (p - a).DotProduct(d);
+                    v0 = Math.Min(v0, v); v1 = Math.Max(v1, v); u0 = Math.Min(u0, u);
+                }
+                double c0 = (v0 + v1) / 2;
+                XYZ st = a + n * c0 + d * (Math.Abs(u0) * Mm < 30 ? u0 : 0);
+                var run = new BbStairRunIn
+                {
+                    Key = r.UniqueId,
+                    Sx = st.X * Mm, Sy = st.Y * Mm, Dx = d.X, Dy = d.Y,
+                    PathLen = (b - a).DotProduct(d) * Mm,
+                    Width = (v1 - v0) * Mm,
+                    Tread = tread,
+                    Risers = r.ActualRisersNumber,
+                    EndsWithRiser = r.EndsWithRiser,
+                    BaseZ = (fz + r.BaseElevation) * Mm,
+                    TopZ = (fz + r.TopElevation) * Mm,
+                };
+                run.Riser = run.Risers > 0 ? (run.TopZ - run.BaseZ) / run.Risers : 0;
+                ls.Runs.Add(run);
+            }
+            foreach (ElementId lid in s.GetStairsLandings())
+            {
+                StairsLanding l = ld.GetElement(lid) as StairsLanding;
+                if (l == null) continue;
+                CurveLoop fp;
+                try { fp = l.GetFootprintBoundary(); } catch { continue; }
+                var poly = new List<double[]>();
+                double fz = 0;
+                foreach (Curve c in fp)
+                {
+                    // нум ирмэгийг хэсэглэнэ
+                    IList<XYZ> pts = c is Line ? new List<XYZ> { c.GetEndPoint(0) } : c.Tessellate().Take(c.Tessellate().Count - 1).ToList();
+                    foreach (XYZ q in pts) { XYZ p = t.OfPoint(q + up); fz = p.Z; grow(p); poly.Add(new[] { p.X * Mm, p.Y * Mm }); }
+                }
+                poly = Simplify(poly);
+                ls.Landings.Add(new BbStairLandingIn { Key = l.UniqueId, Poly = poly, TopZ = (fz + l.BaseElevation) * Mm });
+            }
+            if (ls.Runs.Count > 0)
+            {
+                ls.BaseZ = ls.Runs.Min(r => r.BaseZ);
+                ls.TopZ = ls.Runs.Max(r => r.TopZ);
+            }
+            ls.X0 = x0; ls.Y0 = y0; ls.X1 = x1; ls.Y1 = y1;
+            ls.Label = (s.Name ?? "Шат") + "  " + (ls.BaseZ / 1000).ToString("0.00") + " ÷ " + (ls.TopZ / 1000).ToString("0.00") + " · " + ls.Runs.Count + " марш, " + ls.Landings.Count + " тавцан" +
+                       (ls.Copy > 0 ? "" : "") + " · #" + s.Id.Value + (dz != 0 ? " (олон давхрын +" + (dz * Mm / 1000).ToString("0.00") + ")" : "");
+            return ls;
+        }
+
+        /// <summary>Шулуун дээрх илүү оройг хасна.</summary>
+        static List<double[]> Simplify(List<double[]> p)
+        {
+            var q = new List<double[]>();
+            for (int i = 0; i < p.Count; i++)
+            {
+                double[] a = p[(i - 1 + p.Count) % p.Count], b = p[i], c = p[(i + 1) % p.Count];
+                if (Math.Abs(b[0] - a[0]) < 1 && Math.Abs(b[1] - a[1]) < 1) continue;
+                double cr = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+                double la = Math.Sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1])), lc = Math.Sqrt((c[0] - b[0]) * (c[0] - b[0]) + (c[1] - b[1]) * (c[1] - b[1]));
+                if (la * lc > 0 && Math.Abs(cr) / (la * lc) < 1e-3) continue;
+                q.Add(b);
+            }
+            return q.Count >= 3 ? q : p;
+        }
+
+        // ---------- үүсгэх ----------
+
+        public sealed class Result
+        {
+            public int Flights, Floors, Replaced, StairsDone;
+            public List<string> Notes = new List<string>();
+            public List<ElementId> Created = new List<ElementId>();
+        }
+
+        /// <summary>Шатны гэр бүлийн төрлүүд (байхгүй бол нэмэлтийн дотор хадгалсан RFA-г ачаалж үзнэ).</summary>
+        public static List<FamilySymbol> StairSymbols(Document doc, bool load)
+        {
+            Func<List<FamilySymbol>> find = () => new FilteredElementCollector(doc).OfClass(typeof(FamilySymbol)).OfCategory(BuiltInCategory.OST_StructuralFraming).Cast<FamilySymbol>()
+                .Where(fs => fs.FamilyName == FamilyName).OrderBy(fs => fs.Name == "Стандарт" ? 0 : 1).ThenBy(fs => fs.Name).ToList();
+            List<FamilySymbol> res = find();
+            if (res.Count > 0 || !load) return res;
+            string tmp = Path.Combine(Path.GetTempPath(), FamilyName + ".rfa");
+            try
+            {
+                using (Stream st = Assembly.GetExecutingAssembly().GetManifestResourceStream("MglBb.stair-family.rfa"))
+                {
+                    if (st == null) return res;
+                    using (FileStream fs = File.Create(tmp)) st.CopyTo(fs);
+                }
+                using (var tr = new Transaction(doc, "MGL ББ: шатны гэр бүл ачаалах"))
+                {
+                    tr.Start();
+                    doc.LoadFamily(tmp, out Family _);
+                    tr.Commit();
+                }
+            }
+            catch { }
+            return find();
+        }
+
+        static string Norm(string s)
+        {
+            s = (s ?? "").Trim().ToLowerInvariant();
+            // гэр бүлд «Сунгалm» (латин m) гэж бичигдсэн
+            return s.Replace('m', 'т').Replace('a', 'а').Replace('o', 'о').Replace('e', 'е').Replace('c', 'с').Replace('x', 'х').Replace('p', 'р');
+        }
+
+        static Parameter Find(Element e, string name)
+        {
+            string n = Norm(name);
+            foreach (Parameter p in e.Parameters)
+                if (p?.Definition != null && Norm(p.Definition.Name) == n) return p;
+            return null;
+        }
+
+        static bool SetLen(Element e, string name, double mm, List<string> miss)
+        {
+            Parameter p = Find(e, name);
+            if (p == null || p.IsReadOnly || p.StorageType != StorageType.Double) { miss?.Add(name); return false; }
+            p.Set(mm / Mm);
+            return true;
+        }
+
+        static bool SetInt(Element e, string name, int v, List<string> miss)
+        {
+            Parameter p = Find(e, name);
+            if (p == null || p.IsReadOnly || p.StorageType != StorageType.Integer) { miss?.Add(name); return false; }
+            p.Set(v);
+            return true;
+        }
+
+        static double GetLen(Element e, string name, double def)
+        {
+            Parameter p = Find(e, name);
+            return p != null && p.StorageType == StorageType.Double ? p.AsDouble() * Mm : def;
+        }
+
+        /// <summary>Төрлийн хязгаар (их өгсөлт, бага гишгүүр, бага өргөн) архитектурын шатанд хүрэлцэхгүй бол «‹нэр› (БА)» хувилбар.</summary>
+        static FamilySymbol FitType(Document doc, FamilySymbol sym, IEnumerable<BbStairRunIn> runs, List<string> notes)
+        {
+            double maxR = runs.Max(r => r.Riser), minT = runs.Min(r => r.Tread), minW = runs.Min(r => r.Width);
+            double tR = GetLen(sym, "Хамгийн их Өгсөлт Өндөр", 9999), tT = GetLen(sym, "Хамгийн бага Гишгүүрийн Гүн", 0), tW = GetLen(sym, "Хамгийн бага Маршийн Өргөн", 0);
+            if (maxR <= tR + 0.5 && minT >= tT - 0.5 && minW >= tW - 0.5) return sym;
+            string nm = sym.Name + " (БА)";
+            FamilySymbol fit = new FilteredElementCollector(doc).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>().FirstOrDefault(x => x.FamilyName == sym.FamilyName && x.Name == nm)
+                               ?? (FamilySymbol)sym.Duplicate(nm);
+            SetLen(fit, "Хамгийн их Өгсөлт Өндөр", Math.Max(tR, Math.Ceiling(maxR) + 1), null);
+            SetLen(fit, "Хамгийн бага Гишгүүрийн Гүн", Math.Min(tT, Math.Floor(minT)), null);
+            SetLen(fit, "Хамгийн бага Маршийн Өргөн", Math.Min(tW, Math.Floor(minW)), null);
+            notes.Add("«" + sym.Name + "» төрлийн хязгаар (өгсөлт ≤ " + tR.ToString("0") + ", гишгүүр ≥ " + tT.ToString("0") + ", өргөн ≥ " + tW.ToString("0") + ") БА-ын шатанд багадсан тул «" + nm + "» төрөл ашиглав.");
+            return fit;
+        }
+
+        static Level NearestLevel(Document doc, double zMm)
+        {
+            return new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().OrderBy(l => Math.Abs(l.Elevation * Mm - zMm)).FirstOrDefault();
+        }
+
+        /// <summary>Гараар хийсэн (BB-гүй) шатны framing энэ шатны хүрээнд байна уу.</summary>
+        static List<Element> ManualStairsIn(Document doc, BbLinkStair s)
+        {
+            var ol = new Outline(new XYZ((s.X0 + 100) / Mm, (s.Y0 + 100) / Mm, (s.BaseZ + 100) / Mm), new XYZ((s.X1 - 100) / Mm, (s.Y1 - 100) / Mm, (s.TopZ - 100) / Mm));
+            if (!ol.IsEmpty && ol.MaximumPoint.X > ol.MinimumPoint.X && ol.MaximumPoint.Y > ol.MinimumPoint.Y && ol.MaximumPoint.Z > ol.MinimumPoint.Z)
+                return new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralFraming).WhereElementIsNotElementType().WherePasses(new BoundingBoxIntersectsFilter(ol))
+                    .Where(e => BbGeom.IsStairModel(e) && !IsBbStair(e)).ToList();
+            return new List<Element>();
+        }
+
+        /// <summary>
+        /// Сонгосон шатнуудыг үүсгэнэ (нэг transaction-д дуудна).  Өмнө нь энэ хэрэгслээр үүсгэсэн нэг шатны элементийг сольж, гараар хийсэн шат
+        /// байгаа газрыг алгасна (<paramref name="overManual"/> = true бол тэр шатыг ч үүсгэнэ, гарынхыг хөндөхгүй).
+        /// </summary>
+        public static Result Build(Document doc, FamilySymbol sym, IList<BbLinkStair> stairs, bool overManual = false)
+        {
+            var res = new Result();
+            if (!sym.IsActive) { sym.Activate(); doc.Regenerate(); }
+            var allRuns = stairs.SelectMany(s => s.Runs).ToList();
+            if (allRuns.Count == 0) { res.Notes.Add("Шулуун марш олдсонгүй."); return res; }
+            FamilySymbol type = FitType(doc, sym, allRuns, res.Notes);
+            if (!type.IsActive) { type.Activate(); doc.Regenerate(); }
+            var bbOld = new FilteredElementCollector(doc).WhereElementIsNotElementType().WherePasses(new LogicalOrFilter(new ElementCategoryFilter(BuiltInCategory.OST_StructuralFraming), new ElementCategoryFilter(BuiltInCategory.OST_Floors)))
+                .Where(IsBbStair).GroupBy(e => KeyOf(e)).ToDictionary(g => g.Key, g => g.Select(e => e.Id).ToList());
+            double thick = GetLen(type, "Амрах Тавцан Хийцийн Зузаан", 160);
+            foreach (BbLinkStair s in stairs)
+            {
+                foreach (string k in s.Skipped) res.Notes.Add(s.Label + ": " + k);
+                if (s.Runs.Count == 0) continue;
+                if (bbOld.TryGetValue(s.Key, out List<ElementId> old))
+                {
+                    doc.Delete(old);
+                    res.Replaced += old.Count;
+                }
+                List<Element> manual = ManualStairsIn(doc, s);
+                if (manual.Count > 0 && !overManual)
+                {
+                    res.Notes.Add(s.Label + ": гараар хийсэн шат байгаа тул алгасав (" + manual.Count + " элемент, жишээ #" + manual[0].Id.Value + ").");
+                    continue;
+                }
+                Level lvl = NearestLevel(doc, s.TopZ);
+                List<BbStairFlight> fl = BbStairPlan.Plan(s.Runs, s.Landings);
+                var made = new List<FamilyInstance>();
+                int idx = 0;
+                foreach (BbStairFlight f in fl)
+                {
+                    idx++;
+                    double z = lvl.Elevation;
+                    Line ln = Line.CreateBound(new XYZ(f.Sx / Mm, f.Sy / Mm, z), new XYZ(f.Ex / Mm, f.Ey / Mm, z));
+                    FamilyInstance fi = doc.Create.NewFamilyInstance(ln, type, lvl, StructuralType.Beam);
+                    try { StructuralFramingUtils.DisallowJoinAtEnd(fi, 0); StructuralFramingUtils.DisallowJoinAtEnd(fi, 1); } catch { }
+                    try { fi.StructuralUsage = StructuralInstanceUsage.Other; } catch { }
+                    var miss = new List<string>();
+                    fi.get_Parameter(BuiltInParameter.Y_JUSTIFICATION)?.Set((int)YJustification.Origin);
+                    fi.get_Parameter(BuiltInParameter.Y_OFFSET_VALUE)?.Set(0.0);
+                    fi.get_Parameter(BuiltInParameter.YZ_JUSTIFICATION)?.Set(0);
+                    fi.get_Parameter(BuiltInParameter.Z_JUSTIFICATION)?.Set((int)ZJustification.Top);
+                    SetLen(fi, "Шаардлагатай Шатны Өндөр", f.Run.TopZ - f.Run.BaseZ, miss);
+                    SetInt(fi, "Шаардлагатай Алхмын Тоо", f.Run.Risers, miss);
+                    SetLen(fi, "Шаардлагатай Гишгүүрийн Гүн", f.Run.Tread, miss);
+                    SetLen(fi, "Шаардлагатай Маршийн Өргөн", f.Run.Width, miss);
+                    SetLen(fi, "Амрах тавцан Сунгалт Зүүн", f.Left, miss);
+                    SetLen(fi, "Амрах тавцан Сунгалт Баруун", f.Right, miss);
+                    SetInt(fi, "Төгсөл Өгсөлт", f.Run.EndsWithRiser ? 1 : 0, miss);
+                    SetInt(fi, "Эхний Өгсөлт", 0, null);
+                    SetInt(fi, "Эцсийн Өгсөлт", 0, null);
+                    fi.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set(s.Key + "|" + idx);
+                    doc.Regenerate();
+                    double cz = ((fi.Location as LocationCurve)?.Curve.GetEndPoint(0).Z ?? z) * Mm;
+                    fi.get_Parameter(BuiltInParameter.Z_OFFSET_VALUE)?.Set((f.Run.TopZ - cz) / Mm);
+                    if (miss.Count > 0) res.Notes.Add(s.Label + ": гэр бүлд параметр алга — " + string.Join(", ", miss.Distinct()));
+                    made.Add(fi);
+                    res.Created.Add(fi.Id);
+                    res.Flights++;
+                }
+                doc.Regenerate();
+                // маршийн сунгалтад багтаагүй тавцан → хавтан
+                foreach (BbStairLandingIn l in s.Landings)
+                {
+                    BbStairFlight owner = fl.FirstOrDefault(f => f.LandingKey == l.Key);
+                    if (owner != null && owner.LandingCovered) continue;
+                    try
+                    {
+                        int n = LandingRest(doc, l, thick, lvl, made, type, s.Key + "|L" + l.Key, res);
+                        res.Floors += n;
+                    }
+                    catch (Exception ex) { res.Notes.Add(s.Label + ": тавцангийн үлдэгдэл үүссэнгүй (" + ex.Message + ")."); }
+                }
+                res.StairsDone++;
+            }
+            return res;
+        }
+
+        static string KeyOf(Element e)
+        {
+            string c = e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() ?? "";
+            string[] p = c.Split('|');
+            return p.Length >= 4 ? string.Join("|", p.Take(4)) : c;
+        }
+
+        static IEnumerable<Solid> Solids(Element e)
+        {
+            var opt = new Options { ComputeReferences = false, DetailLevel = ViewDetailLevel.Fine };
+            GeometryElement ge = e.get_Geometry(opt);
+            if (ge == null) yield break;
+            foreach (GeometryObject o in ge)
+            {
+                if (o is Solid s && s.Volume > 1e-6) yield return s;
+                else if (o is GeometryInstance gi)
+                    foreach (GeometryObject q in gi.GetInstanceGeometry())
+                        if (q is Solid s2 && s2.Volume > 1e-6) yield return s2;
+            }
+        }
+
+        /// <summary>Тавцангийн олон өнцөгтөөс маршуудын эзэлсэн хэсгийг хасаад үлдсэнийг бүтээцийн хавтан болгоно.</summary>
+        static int LandingRest(Document doc, BbStairLandingIn l, double thick, Level lvl, List<FamilyInstance> flights, FamilySymbol sym, string key, Result res)
+        {
+            var loop = new CurveLoop();
+            double zb = (l.TopZ - thick) / Mm;
+            for (int i = 0; i < l.Poly.Count; i++)
+            {
+                double[] a = l.Poly[i], b = l.Poly[(i + 1) % l.Poly.Count];
+                loop.Append(Line.CreateBound(new XYZ(a[0] / Mm, a[1] / Mm, zb), new XYZ(b[0] / Mm, b[1] / Mm, zb)));
+            }
+            if (loop.IsCounterclockwise(XYZ.BasisZ) == false) loop.Flip();
+            Solid rest = GeometryCreationUtilities.CreateExtrusionGeometry(new List<CurveLoop> { loop }, XYZ.BasisZ, thick / Mm);
+            foreach (FamilyInstance f in flights)
+                foreach (Solid s in Solids(f))
+                {
+                    try { rest = BooleanOperationsUtils.ExecuteBooleanOperation(rest, s, BooleanOperationsType.Difference); } catch { }
+                    if (rest == null || rest.Volume < 1e-6) return 0;
+                }
+            if (rest.Volume * 0.0283168 < 0.003) return 0;
+            FloorType ft = LandingFloorType(doc, thick, sym);
+            int n = 0;
+            foreach (Face fc in rest.Faces)
+            {
+                if (!(fc is PlanarFace pf) || pf.FaceNormal.Z < 0.99 || Math.Abs(pf.Origin.Z * Mm - l.TopZ) > 5) continue;
+                double area = pf.Area * 0.092903;
+                if (area < 0.02) continue;
+                IList<CurveLoop> loops = CleanLoops(pf.GetEdgesAsCurveLoops());
+                if (loops.Count == 0) continue;
+                Floor fl = Floor.Create(doc, loops, ft.Id, lvl.Id, true, null, 0);
+                fl.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set(key);
+                doc.Regenerate();
+                BoundingBoxXYZ bb = fl.get_BoundingBox(null);
+                Parameter off = fl.get_Parameter(BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM);
+                if (bb != null && off != null)
+                {
+                    bool ok = off.Set(off.AsDouble() + (l.TopZ / Mm - bb.Max.Z));
+                    doc.Regenerate();
+                    BoundingBoxXYZ b2 = fl.get_BoundingBox(null);
+                    if (!ok || b2 == null || Math.Abs(b2.Max.Z * Mm - l.TopZ) > 2)
+                        res.Notes.Add("тавцангийн хавтан #" + fl.Id.Value + ": өндөр " + (b2 == null ? "?" : (b2.Max.Z * Mm).ToString("0")) + " ≠ " + l.TopZ.ToString("0") + " (set " + ok + ", readonly " + off.IsReadOnly + ")");
+                }
+                res.Created.Add(fl.Id);
+                n++;
+            }
+            return n;
+        }
+
+        /// <summary>Boolean-ийн дараах нүүрний хүрээ: 5 мм-ээс ойр оройг нэгтгэж, шулуун дээрхийг хасаж шулуун хэрчмээр дахин бүтээнэ (Floor.Create богино ирмэгт унадаг).</summary>
+        static IList<CurveLoop> CleanLoops(IList<CurveLoop> src)
+        {
+            var res = new List<CurveLoop>();
+            double tol = 5 / Mm;
+            foreach (CurveLoop cl in src)
+            {
+                var pts = new List<XYZ>();
+                foreach (Curve c in cl)
+                {
+                    IList<XYZ> tp = c.Tessellate();
+                    for (int i = 0; i < tp.Count - 1; i++)
+                        if (pts.Count == 0 || pts[pts.Count - 1].DistanceTo(tp[i]) > tol) pts.Add(tp[i]);
+                }
+                if (pts.Count > 1 && pts[0].DistanceTo(pts[pts.Count - 1]) <= tol) pts.RemoveAt(pts.Count - 1);
+                bool changed = true;
+                while (changed && pts.Count >= 3)
+                {
+                    changed = false;
+                    for (int i = 0; i < pts.Count && pts.Count >= 3; i++)
+                    {
+                        XYZ a = pts[(i - 1 + pts.Count) % pts.Count], b = pts[i], c = pts[(i + 1) % pts.Count];
+                        XYZ ab = b - a, bc = c - b;
+                        if (ab.GetLength() <= tol || ab.CrossProduct(bc).GetLength() / (ab.GetLength() * Math.Max(bc.GetLength(), 1e-9)) < 1e-3) { pts.RemoveAt(i); changed = true; break; }
+                    }
+                }
+                if (pts.Count < 3) continue;
+                var loop = new CurveLoop();
+                for (int i = 0; i < pts.Count; i++) loop.Append(Line.CreateBound(pts[i], pts[(i + 1) % pts.Count]));
+                res.Add(loop);
+            }
+            return res;
+        }
+
+        static FloorType LandingFloorType(Document doc, double thick, FamilySymbol sym)
+        {
+            string nm = "ББ Шатны тавцан " + thick.ToString("0");
+            var types = new FilteredElementCollector(doc).OfClass(typeof(FloorType)).Cast<FloorType>().ToList();
+            FloorType ft = types.FirstOrDefault(t => t.Name == nm);
+            if (ft != null) return ft;
+            FloorType src = types.FirstOrDefault(t => t.IsFoundationSlab == false && t.GetCompoundStructure() != null && t.GetCompoundStructure().LayerCount == 1) ?? types.First(t => !t.IsFoundationSlab);
+            ft = (FloorType)src.Duplicate(nm);
+            CompoundStructure cs = ft.GetCompoundStructure();
+            ElementId mat = sym.get_Parameter(BuiltInParameter.STRUCTURAL_MATERIAL_PARAM)?.AsElementId() ?? ElementId.InvalidElementId;
+            var layer = new CompoundStructureLayer(thick / Mm, MaterialFunctionAssignment.Structure, mat);
+            cs.SetLayers(new List<CompoundStructureLayer> { layer });
+            cs.SetNumberOfShellLayers(ShellLayerType.Exterior, 0);
+            cs.SetNumberOfShellLayers(ShellLayerType.Interior, 0);
+            cs.StructuralMaterialIndex = 0;
+            ft.SetCompoundStructure(cs);
+            return ft;
+        }
+    }
+}

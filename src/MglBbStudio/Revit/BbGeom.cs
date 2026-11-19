@@ -190,6 +190,7 @@ namespace MglBb.RevitSide
         /// </summary>
         public static bool IsStairModel(Element e)
         {
+            if (e is Floor && (e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() ?? "").StartsWith(BbStairFromLink.Tag + "|", StringComparison.Ordinal)) return true;   // «Шат (БА link)»-ийн тавцангийн үлдэгдэл
             if (e == null || (e.Category?.Id.Value ?? 0) != (long)BuiltInCategory.OST_StructuralFraming) return false;
             FamilyInstance fi = e as FamilyInstance;
             if (fi == null) return false;
