@@ -23,6 +23,8 @@ namespace MglBb.Core
         public string AreaNote = "";
         /// <summary>Олонлог бүрийн {жин кг, хэрэглэгчийн «# Тоо ширхэг» (0 = тавиагүй)} — нэгдсэн түүврийн тоо, нийт жинд.</summary>
         public readonly List<double[]> SteelCounts = new List<double[]>();
+        /// <summary>Арматурын Partition бүрийн олонлогууд {жин, «# Тоо ширхэг»} — хостын арматурын задаргаа (хавтан суурийн гаргалгаа, босоо нэмэлт …).</summary>
+        public readonly Dictionary<string, List<double[]>> Parts = new Dictionary<string, List<double[]>>(StringComparer.Ordinal);
         /// <summary>Бетоны эзлэхүүн, м³.</summary>
         public double VolumeM3;
         /// <summary>Арматурын жин, кг; ширхэг; олонлог.</summary>
@@ -140,6 +142,8 @@ namespace MglBb.Core
             public double VolumeM3, SteelKg;
             /// <summary>Тоо хэрэглэгчийн «# Тоо ширхэг»-ээс (эсвэл тэмдгийн ширхгээр тоолсон).</summary>
             public bool UserCount;
+            /// <summary>Дээрх элементийн арматурын хэсэг (Partition) — бетон «-», нийтэд дахин нэмэгдэхгүй.</summary>
+            public bool IsPart;
             public double UnitM3 { get { return Count > 0 ? VolumeM3 / Count : 0; } }
             public double UnitKg { get { return Count > 0 ? SteelKg / Count : 0; } }
         }
@@ -205,7 +209,25 @@ namespace MglBb.Core
                 double unitKg = set != null ? ws.Sum(r => r.SteelKg) : ws.Sum(r => r.SteelKg) / ws.Count;
                 res.Add(Make(f, mark, g, ws, count, unitM3, unitKg, set != null));
             }
-            return res.OrderBy(r => SheetKey(r.Sheet), StringComparer.Ordinal).ThenBy(r => r.Name, StringComparer.Ordinal).ToList();
+            var ordered = res.OrderBy(r => SheetKey(r.Sheet), StringComparer.Ordinal).ThenBy(r => r.Name, StringComparer.Ordinal).ToList();
+            // Хостын арматур хэд хэдэн хэсэгтэй бол (хавтан суурь: доод, дээд үе, босоо нэмэлт, баганын гаргалгаа, хөндийрүүлэгч …) мөр бүрийн доор задаргаа.
+            var withParts = new List<SummaryRow>();
+            foreach (SummaryRow p in ordered)
+            {
+                withParts.Add(p);
+                var ws = rows.Where(r => r.SteelKg > 0 && r.Category == p.Category && (r.Mark.Length > 0 ? r.Mark : "(" + r.Type + ")") == p.Mark).ToList();
+                var parts = ws.SelectMany(r => r.Parts).GroupBy(kv => kv.Key).ToList();
+                if (parts.Count < 2) continue;
+                foreach (var pg in parts.OrderBy(x => x.Key, StringComparer.Ordinal))
+                {
+                    var sets = pg.SelectMany(x => x.Value).ToList();
+                    var uc = sets.Where(x => x[1] > 0).GroupBy(x => (int)Math.Round(x[1])).OrderByDescending(x => x.Count()).FirstOrDefault();
+                    int cnt = uc != null ? uc.Key : p.Count;
+                    double total = sets.Sum(x => x[0] * (x[1] > 0 ? x[1] : p.Count));
+                    withParts.Add(new SummaryRow { Name = pg.Key.Length > 0 ? pg.Key : "(хэсэггүй арматур)", Category = p.Category, Mark = p.Mark, Count = cnt, SteelKg = total, IsPart = true, UserCount = uc != null });
+                }
+            }
+            return withParts;
         }
 
         /// <summary>Нэг тэнхлэгийн огтлолцол дээрх баганын давхрууд нэг багц гэж үзэх төлөвлөгөөний зай, мм.</summary>
@@ -265,9 +287,21 @@ namespace MglBb.Core
             sh.Left.Add(1); sh.Left.Add(2);
             int i = 0;
             foreach (SummaryRow r in sum)
+            {
+                if (r.IsPart)
+                {
+                    // Задаргааны мөр: бетон «-», ган өөрийн тоогоор (нийтэд дахин нэмэхгүй).
+                    sh.Rows.Add(new List<string> { "", "", "     " + r.Name, r.Count.ToString(), "-", "-", N(r.UnitKg, "0.00"), N(r.SteelKg, "0.00") });
+                    continue;
+                }
+                sh.Bold.Add(sh.Rows.Count);
                 sh.Rows.Add(new List<string> { (++i).ToString(), r.Sheet.Length > 0 ? "Хуудас " + r.Sheet : "", r.Name, r.Count.ToString(),
                     N(r.UnitM3, "0.00"), N(r.VolumeM3, "0.00"), N(r.UnitKg, "0.00"), N(r.SteelKg, "0.00") });
-            sh.Rows.Add(new List<string> { "", "", "НИЙТ", sum.Sum(r => r.Count).ToString(), "", N(sum.Sum(r => r.VolumeM3), "0.00"), "", N(sum.Sum(r => r.SteelKg), "0.00") });
+            }
+            // Задаргаатай мөрүүд л тод (бусад нь энгийн).
+            foreach (int bi in sh.Bold.ToList()) if (bi + 1 >= sh.Rows.Count || !sh.Rows[bi + 1][2].StartsWith("     ", StringComparison.Ordinal)) sh.Bold.Remove(bi);
+            var top = sum.Where(r => !r.IsPart).ToList();
+            sh.Rows.Add(new List<string> { "", "", "НИЙТ", top.Sum(r => r.Count).ToString(), "", N(top.Sum(r => r.VolumeM3), "0.00"), "", N(top.Sum(r => r.SteelKg), "0.00") });
             return sh;
         }
 
@@ -293,7 +327,9 @@ namespace MglBb.Core
             var reinforced = rows.Where(r => r.SteelKg > 0).ToList();
             foreach (BbRatioRow r in rows)
             {
-                if (r.SteelKg > 0 || r.Mark.Length == 0) { steelOf[r.Id] = r.SteelKg; continue; }
+                // Нөхөх нь зөвхөн зургийн дүрмээр нэг л элементийг арматурладаг тэмдэгт: багана, түвшний тэмдэгтэй хучилт (давтагдах давхар).  Суурь, бэлтгэл,
+                // хана г.м. бусдын арматургүй хэсгийг нөхөхгүй (хэрэглэгч 2026-11-19: бэлтгэл бетон, «Суурь» түвшний хавтан нөхөгдөж байв).
+                if (r.SteelKg > 0 || r.Mark.Length == 0 || !(r.Category == "Багана" || (r.Category == "Хучилт" && LevelLike(r.Mark)))) { steelOf[r.Id] = r.SteelKg; continue; }
                 var cand = reinforced.Where(x => x.Category == r.Category && x.Mark == r.Mark).ToList();
                 if (cand.Count == 0) { steelOf[r.Id] = 0; continue; }
                 var sameType = cand.Where(x => x.Type == r.Type).ToList();
@@ -406,6 +442,10 @@ namespace MglBb.Core
                     sh.Rows.Add(new List<string> { g.Key, r.Id.ToString(), r.Category, r.Mark, r.Type, r.RawAreaM2 > 0 ? N(r.RawAreaM2, "0.0") : "", r.RawAreaM2 > 0 ? N(au, "0.0") : "", why,
                         N(r.VolumeM3, "0.00"), N(kg, "0.0"), src });
                     a += au; v += r.VolumeM3; st += kg;
+                    if (r.Parts.Count >= 2)
+                        foreach (var pk in r.Parts.OrderBy(x => x.Key, StringComparer.Ordinal))
+                            sh.Rows.Add(new List<string> { g.Key, "", "", "     " + (pk.Key.Length > 0 ? pk.Key : "(хэсэггүй арматур)"), "", "", "", "", "-", N(pk.Value.Sum(x => x[0]), "0.0"),
+                                pk.Value.Any(x => x[1] > 0) ? "«# Тоо ширхэг» " + string.Join("/", pk.Value.Where(x => x[1] > 0).Select(x => x[1].ToString("0", CultureInfo.InvariantCulture)).Distinct()) + " (энд 1 ширхгийн жин)" : "загварт" });
                 }
                 sh.Bold.Add(sh.Rows.Count);
                 sh.Rows.Add(new List<string> { g.Key, "", "", "ДАВХРЫН НИЙТ", "", "", N(a, "0.0"), "", N(v, "0.00"), N(st, "0.0"), "" });

@@ -86,7 +86,11 @@ namespace MglBb.RevitSide
                     double lenM = TotalLengthM(r);
                     double kg = BbRebarRatio.Kg(dMm, lenM);
                     row.SteelKg += kg;
-                    row.SteelCounts.Add(new[] { kg, UserCount(r) });
+                    double uc = UserCount(r);
+                    row.SteelCounts.Add(new[] { kg, uc });
+                    string part = (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").Trim();
+                    if (!row.Parts.TryGetValue(part, out List<double[]> pl)) row.Parts[part] = pl = new List<double[]>();
+                    pl.Add(new[] { kg, uc });
                     row.SteelM3 += BbRebarRatio.M3(dMm, lenM);
                     row.Sets++;
                     row.Bars += Math.Max(1, r.Quantity);

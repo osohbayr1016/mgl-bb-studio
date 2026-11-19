@@ -132,6 +132,19 @@ namespace MglBb.Tests
             Assert.Near(70000, sum[1].SteelKg, 1e-6, "хучилтын нийт ган = 5000 × 14");
             BbXlsx.Sheet sh = BbRebarRatio.SummarySheet(sum, "ЦУТГАМАЛ ТӨМӨР БЕТОН ЭЛЕМЕНТИЙН НЭГДСЭН ТҮҮВЭР");
             Assert.True(sh.Header.Count == 8 && sh.Header2[6] == "Нэгж жин /кг/" && sh.Rows.Count == 3, "толгой, мөр: " + sh.Rows.Count);
+            // Хавтан суурь: хоёр хэсэг (доод үе 1 ширхэг, гаргалгаа ×5) → мөрийн доор задаргаа, нийтэд давхардахгүй.
+            var raft = new BbRatioRow { Id = 20, Category = "Суурь", Mark = "Хавтан суурь", VolumeM3 = 100, SteelKg = 1200 };
+            raft.SteelCounts.Add(new[] { 1000.0, 1 }); raft.SteelCounts.Add(new[] { 200.0, 5 });
+            raft.Parts["ХАВТАН СУУРЬ ДООД ҮЕ"] = new List<double[]> { new[] { 1000.0, 1 } };
+            raft.Parts["БАГАНЫН ГАРГАЛГАА БГ-1"] = new List<double[]> { new[] { 200.0, 5 } };
+            List<BbRebarRatio.SummaryRow> rs = BbRebarRatio.Summary(new List<BbRatioRow> { raft });
+            Assert.True(rs.Count == 3 && !rs[0].IsPart && rs[1].IsPart && rs[2].IsPart, "хавтан + 2 хэсэг: " + rs.Count);
+            Assert.Near(2000, rs[0].SteelKg, 1e-6, "нийт = 1000 + 200 × 5");
+            BbRebarRatio.SummaryRow bg = rs.First(r => r.Name.StartsWith("БАГАНЫН"));
+            Assert.True(bg.Count == 5, "гаргалгаа 5 ширхэг");
+            Assert.Near(1000, bg.SteelKg, 1e-6, "гаргалгаа нийт 200 × 5");
+            BbXlsx.Sheet rsh = BbRebarRatio.SummarySheet(rs, "Т");
+            Assert.True(rsh.Rows.Last()[7] == "2000.00", "нийт мөрөнд хэсгүүд давхардахгүй: " + rsh.Rows.Last()[7]);
             Assert.True(sh.Rows[2][2] == "НИЙТ" && sh.Rows[2][7] == "71200.00", "нийт: " + sh.Rows[2][7]);
         }
 
