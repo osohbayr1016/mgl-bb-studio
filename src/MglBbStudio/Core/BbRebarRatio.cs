@@ -16,6 +16,8 @@ namespace MglBb.Core
         public double X, Y;
         /// <summary>Түвшний өндөр (мм) — давхраар эрэмбэлэх, давтагдах давхрын төлөөлөгчийг олох.</summary>
         public double LevelZ;
+        /// <summary>Хучилт / хавтан суурийн талбай, м² (давхрын талбай).</summary>
+        public double AreaM2;
         /// <summary>Олонлог бүрийн {жин кг, хэрэглэгчийн «# Тоо ширхэг» (0 = тавиагүй)} — нэгдсэн түүврийн тоо, нийт жинд.</summary>
         public readonly List<double[]> SteelCounts = new List<double[]>();
         /// <summary>Бетоны эзлэхүүн, м³.</summary>
@@ -270,8 +272,8 @@ namespace MglBb.Core
         public sealed class LevelRow
         {
             public string Level = "", Name = "", Category = "", Note = "";
-            public double LevelZ, VolumeM3, SteelKg;
-            public int Count;
+            public double LevelZ, VolumeM3, SteelKg, AreaM2;
+            public int Count, Estimated;
         }
 
         static readonly string[] CatOrder = { "Суурь", "Багана", "Хана", "Дамнуруу", "Хучилт" };
@@ -310,7 +312,7 @@ namespace MglBb.Core
                 res.Add(new LevelRow
                 {
                     Level = f.Level.Length > 0 ? f.Level : "(давхар тодорхойгүй)", LevelZ = f.Level.Length > 0 ? f.LevelZ : double.MaxValue, Category = f.Category, Name = ItemName(f.Category, mark), Count = g.Count(),
-                    VolumeM3 = g.Sum(r => r.VolumeM3), SteelKg = g.Sum(r => steelOf[r.Id]),
+                    VolumeM3 = g.Sum(r => r.VolumeM3), SteelKg = g.Sum(r => steelOf[r.Id]), AreaM2 = g.Sum(r => r.AreaM2), Estimated = est,
                     Note = est == 0 ? "" : (est < g.Count() ? est + " нь " : "") + string.Join(", ", notes.Take(2)),
                 });
             }
@@ -318,30 +320,61 @@ namespace MglBb.Core
             return res.OrderBy(r => r.LevelZ).ThenBy(r => r.Level, StringComparer.Ordinal).ThenBy(r => CO(r.Category)).ThenBy(r => r.Name, StringComparer.Ordinal).ToList();
         }
 
-        /// <summary>Давхрын түүврийн Excel хуудас: давхар бүрийн мөрүүд + давхрын дэд нийт (тод), эцэст нь нийт.</summary>
-        public static BbXlsx.Sheet LevelSheet(IList<LevelRow> lr, string title)
+        /// <summary>Давхрын нэгтгэл: талбай, бетон, ган ба харьцаанууд.</summary>
+        public sealed class StoreyRow
+        {
+            public string Level = "", Note = "";
+            public double LevelZ, AreaM2, VolumeM3, SteelKg;
+            public double M3PerM2 { get { return AreaM2 > 1e-9 ? VolumeM3 / AreaM2 : 0; } }
+            public double KgPerM2 { get { return AreaM2 > 1e-9 ? SteelKg / AreaM2 : 0; } }
+            public double KgPerM3 { get { return VolumeM3 > 1e-9 ? SteelKg / VolumeM3 : 0; } }
+            /// <summary>Давхруудын кг/м² медианаас зөрүү, %.</summary>
+            public double VsMedianPct;
+        }
+
+        /// <summary>
+        /// Давхар бүрийн нэгдсэн түүвэр (хэрэглэгч 2026-11-19: «давхарын түүврээс тухайн давхарын түүвэр байхад хангалттай, мөн м² талбайтай, харьцуулсан
+        /// түүвэр»): давхар бүр нэг мөр — талбай (хучилт / хавтан суурийн талбай), бетон, ган (<see cref="PerLevel"/>-ийн нөхөлттэй), м³/м², кг/м², кг/м³,
+        /// давхруудын кг/м²-ийн медиантай харьцуулалт.
+        /// </summary>
+        public static List<StoreyRow> Storeys(IList<BbRatioRow> rows)
+        {
+            // Талбай: зөвхөн арматуртай (эсвэл ижил тэмдэг нь арматуртай — давтагдах давхар) хучилт / суурийн талбай; бусад хучилт (шал г.м.) оруулахгүй.
+            var withSteel = new HashSet<string>(rows.Where(r => r.SteelKg > 0 && r.Mark.Length > 0).Select(r => r.Category + "" + r.Mark));
+            var areaRows = rows.Select(r => new BbRatioRow { Id = r.Id, Category = r.Category, Mark = r.Mark, Level = r.Level, Type = r.Type, LevelZ = r.LevelZ, VolumeM3 = r.VolumeM3, SteelKg = r.SteelKg, SteelM3 = r.SteelM3, X = r.X, Y = r.Y,
+                AreaM2 = r.SteelKg > 0 || withSteel.Contains(r.Category + "" + r.Mark) ? r.AreaM2 : 0 }).ToList();
+            var res = PerLevel(areaRows).GroupBy(r => r.Level).Select(g =>
+            {
+                int est = g.Sum(r => r.Estimated);
+                return new StoreyRow
+                {
+                    Level = g.Key, LevelZ = g.First().LevelZ, AreaM2 = g.Sum(r => r.AreaM2), VolumeM3 = g.Sum(r => r.VolumeM3), SteelKg = g.Sum(r => r.SteelKg),
+                    Note = est > 0 ? est + " элементийн ганг ижил тэмдгийн арматуртай элементээр" : "",
+                };
+            }).OrderBy(r => r.LevelZ).ToList();
+            double med = Median(res.Where(r => r.AreaM2 > 1e-9 && r.SteelKg > 0).Select(r => r.KgPerM2));
+            foreach (StoreyRow r in res) r.VsMedianPct = med > 0 && r.AreaM2 > 1e-9 ? 100 * (r.KgPerM2 - med) / med : 0;
+            return res;
+        }
+
+        /// <summary>Давхрын нэгдсэн түүврийн Excel хуудас.</summary>
+        public static BbXlsx.Sheet StoreySheet(IList<StoreyRow> st, string title)
         {
             Func<double, string, string> N = (v, f) => v.ToString(f, CultureInfo.InvariantCulture);
             var sh = new BbXlsx.Sheet { Name = "Давхраар", Title = title, BoldLast = true };
-            sh.Header.AddRange(new[] { "№", "Давхар", "НЭР", "Тоо/ш", "Бетон эзлэхүүн /м3/", "", "Гангийн жин", "", "Тайлбар" });
-            sh.Header2.AddRange(new[] { "", "", "", "", "Нэгж/м3/", "Нийт/м3/", "Нэгж жин /кг/", "Нийт жин /кг/", "" });
-            sh.Widths.AddRange(new double[] { 5, 13, 40, 8, 11, 11, 13, 13, 30 });
-            sh.Merges.Add(new[] { 1, 4, 1, 5 });
-            sh.Merges.Add(new[] { 1, 6, 1, 7 });
-            foreach (int c in new[] { 3, 4, 5, 6, 7 }) sh.Numeric.Add(c);
-            sh.Left.Add(1); sh.Left.Add(2); sh.Left.Add(8);
+            sh.Header.AddRange(new[] { "№", "Давхар", "Талбай /м2/", "Бетон /м3/", "Гангийн жин /кг/", "Харьцаа", "", "", "Давхруудын медианаас /кг/м2, %/", "Тайлбар" });
+            sh.Header2.AddRange(new[] { "", "", "", "", "", "Бетон /м3/м2/", "Ган /кг/м2/", "Ган /кг/м3/", "", "" });
+            sh.Widths.AddRange(new double[] { 5, 18, 12, 12, 15, 12, 12, 12, 16, 44 });
+            sh.Merges.Add(new[] { 1, 5, 1, 7 });
+            foreach (int c in new[] { 2, 3, 4, 5, 6, 7, 8 }) sh.Numeric.Add(c);
+            sh.Left.Add(1); sh.Left.Add(9);
             int i = 0;
-            foreach (var g in lr.GroupBy(r => r.Level))
-            {
-                foreach (LevelRow r in g)
-                    sh.Rows.Add(new List<string> { (++i).ToString(), r.Level, r.Name, r.Count.ToString(), N(r.Count > 0 ? r.VolumeM3 / r.Count : 0, "0.00"), N(r.VolumeM3, "0.00"),
-                        N(r.Count > 0 ? r.SteelKg / r.Count : 0, "0.00"), N(r.SteelKg, "0.00"), r.Note });
-                double v = g.Sum(r => r.VolumeM3), s = g.Sum(r => r.SteelKg);
-                sh.Bold.Add(sh.Rows.Count);
-                sh.Rows.Add(new List<string> { "", g.Key, "ДАВХРЫН НИЙТ", g.Sum(r => r.Count).ToString(), "", N(v, "0.00"), "", N(s, "0.00"), v > 1e-9 ? N(s / v, "0") + " кг/м³" : "" });
-            }
-            double tv = lr.Sum(r => r.VolumeM3), ts = lr.Sum(r => r.SteelKg);
-            sh.Rows.Add(new List<string> { "", "", "НИЙТ", lr.Sum(r => r.Count).ToString(), "", N(tv, "0.00"), "", N(ts, "0.00"), tv > 1e-9 ? N(ts / tv, "0") + " кг/м³" : "" });
+            foreach (StoreyRow r in st)
+                sh.Rows.Add(new List<string> { (++i).ToString(), r.Level, N(r.AreaM2, "0.0"), N(r.VolumeM3, "0.00"), N(r.SteelKg, "0.0"),
+                    r.AreaM2 > 1e-9 ? N(r.M3PerM2, "0.000") : "", r.AreaM2 > 1e-9 ? N(r.KgPerM2, "0.0") : "", N(r.KgPerM3, "0"),
+                    r.AreaM2 > 1e-9 && r.SteelKg > 0 ? N(r.VsMedianPct, "0") : "", r.Note });
+            double a = st.Sum(r => r.AreaM2), v = st.Sum(r => r.VolumeM3), s = st.Sum(r => r.SteelKg);
+            sh.Rows.Add(new List<string> { "", "НИЙТ", N(a, "0.0"), N(v, "0.00"), N(s, "0.0"), a > 1e-9 ? N(v / a, "0.000") : "", a > 1e-9 ? N(s / a, "0.0") : "", v > 1e-9 ? N(s / v, "0") : "", "", "" });
             return sh;
         }
 

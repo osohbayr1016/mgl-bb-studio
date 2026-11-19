@@ -152,8 +152,15 @@ namespace MglBb.Tests
             Assert.Near(600, b6.SteelKg, 1e-6, "давтагдах давхар: 200 кг/м³ × 3 м³");
             Assert.True(b6.Note.Contains("Давхар 5-тай адил"), "тайлбар: " + b6.Note);
             Assert.Near(0, lr.First(r => r.Category == "Дамнуруу").SteelKg, 1e-9, "арматургүй тэмдэг — бетон л");
-            BbXlsx.Sheet sh = BbRebarRatio.LevelSheet(lr, "ДАВХАР БҮРИЙН ТҮҮВЭР");
-            Assert.True(sh.Rows.Count == 3 + 2 + 1 && sh.Bold.Count == 2, "мөр + давхрын нийт + нийт: " + sh.Rows.Count);
+            rows[0].AreaM2 = 100; rows[1].AreaM2 = 0;
+            rows.Add(new BbRatioRow { Id = 5, Category = "Хучилт", Mark = "5.00", Level = "Давхар 6", LevelZ = 21600, VolumeM3 = 20, SteelKg = 2000, AreaM2 = 125 });
+            List<BbRebarRatio.StoreyRow> st = BbRebarRatio.Storeys(rows);
+            Assert.True(st.Count == 2 && st[0].Level == "Давхар 5" && st[1].Level == "Давхар 6", "давхар бүр нэг мөр");
+            Assert.Near(4, st[0].KgPerM2, 1e-6, "давхар 5: 400 кг / 100 м²");
+            Assert.Near(2600 / 125.0, st[1].KgPerM2, 1e-6, "давхар 6: (600 + 2000) / 125 м²");
+            Assert.True(st[1].Note.Contains("2 элемент"), "нөхсөн элементийн тайлбар: " + st[1].Note);
+            BbXlsx.Sheet sh = BbRebarRatio.StoreySheet(st, "ДАВХАР БҮРИЙН ТҮҮВЭР");
+            Assert.True(sh.Rows.Count == 3 && sh.Rows[2][1] == "НИЙТ", "2 давхар + нийт: " + sh.Rows.Count);
         }
     }
 }

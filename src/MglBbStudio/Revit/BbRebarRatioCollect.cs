@@ -60,6 +60,9 @@ namespace MglBb.RevitSide
                     Parameter lp0 = e.get_Parameter(BuiltInParameter.FAMILY_BASE_LEVEL_PARAM) ?? e.get_Parameter(BuiltInParameter.WALL_BASE_CONSTRAINT) ?? e.get_Parameter(BuiltInParameter.INSTANCE_REFERENCE_LEVEL_PARAM);
                     if (lp0 != null && lp0.StorageType == StorageType.ElementId) lvObj = doc.GetElement(lp0.AsElementId()) as Level;
                 }
+                // Давхрын талбай: бүтээцийн хучилт / хавтан суурь (бэлтгэл, шал зэрэг бүтээцийн бус хучилт оруулахгүй).
+                if (e is Floor && (e.get_Parameter(BuiltInParameter.FLOOR_PARAM_IS_STRUCTURAL)?.AsInteger() ?? 1) == 1 && !LeanConcrete(row.Type))
+                    row.AreaM2 = UnitUtils.ConvertFromInternalUnits(e.get_Parameter(BuiltInParameter.HOST_AREA_COMPUTED)?.AsDouble() ?? 0, UnitTypeId.SquareMeters);
                 row.LevelZ = lvObj != null ? lvObj.Elevation * 304.8 : (pt != null ? pt.Z * 304.8 : 0);
                 if (row.Level.Length == 0)
                 {
@@ -102,6 +105,13 @@ namespace MglBb.RevitSide
                     return m.Contains("суурь") || m.Contains(" fn") ? "Суурь" : "Хучилт";
                 default: return e.Category.Name;
             }
+        }
+
+        /// <summary>Бэлтгэл / шалны бетон (төрлийн нэрэнд B15-аас бага анги: «B10 50», «B7.5 …») — давхрын талбайд оруулахгүй.</summary>
+        static bool LeanConcrete(string type)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(type ?? "", @"(?:^|[^A-Za-zА-Яа-я])[BВ]\s?(\d+(?:[.,]\d+)?)");
+            return m.Success && double.TryParse(m.Groups[1].Value.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double b) && b < 15;
         }
 
         /// <summary>Хэрэглэгчийн «# Тоо ширхэг» (нэгдсэн түүврийн тоо); тавиагүй / уншигдахгүй бол 0.</summary>
