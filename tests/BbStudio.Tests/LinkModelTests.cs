@@ -59,6 +59,20 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void LevelsAndGridsMatch()
+        {
+            var lv = new List<double> { 0, 3300, 6650 };
+            Assert.Eq(2, BbLinkModelPlan.SameLevel(lv, 6600), "50 mm off (BB slab top above BA) is the same storey");
+            Assert.Eq(-1, BbLinkModelPlan.SameLevel(lv, 9900), "new storey");
+            Assert.Eq("1", BbLinkModelPlan.UniqueName("1", new HashSet<string> { "A" }));
+            Assert.Eq("A (link 2)", BbLinkModelPlan.UniqueName("A", new HashSet<string> { "A", "A (link)" }));
+            Assert.True(BbLinkModelPlan.SameSegment(new double[] { 0, 0, 10000, 0 }, new double[] { 10000, 2, 0, -1 }), "reversed grid is the same");
+            Assert.True(!BbLinkModelPlan.SameSegment(new double[] { 0, 0, 10000, 0 }, new double[] { 0, 0, 12000, 0 }));
+            Assert.True(BbLinkModelPlan.Collinear(new double[] { 0, 0, 10000, 0 }, new double[] { -2000, 1, 12000, 1 }), "longer grid on the same line");
+            Assert.True(!BbLinkModelPlan.Collinear(new double[] { 0, 0, 10000, 0 }, new double[] { 0, 600, 10000, 600 }));
+        }
+
+        [Test]
         public static void SameBoxAndOpeningClip()
         {
             Assert.True(BbLinkModelPlan.SameBox(new double[] { 0, 0, 0, 500, 500, 3000 }, new double[] { 10, -5, 0, 505, 490, 3020 }));

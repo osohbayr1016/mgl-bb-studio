@@ -275,6 +275,8 @@ namespace MglBb.RevitSide
             public double DzMm;
             public bool Refresh;        // өмнө үүсгэснийг устгаад дахин
             public bool SkipOccupied = true;
+            public bool Levels = true, Grids = true, LevelPlans = true;   // link-ийн түвшин, тэнхлэг; шинэ түвшинд бүтээцийн план
+            public double SameLevelTolMm = 100;                            // таны түвшинтэй ийм ойр бол шинээр үүсгэхгүй
             public bool NoGeometryJoins, NoEndJoins;   // gate шалгалтад
         }
 
@@ -282,9 +284,10 @@ namespace MglBb.RevitSide
         {
             public Dictionary<BbLinkKind, int> Made = new Dictionary<BbLinkKind, int>();
             public int Openings, FloorOpenings, KeptOld, Replaced, Occupied, Failed, Joins, Unjoined;
+            public int LevelsMade, LevelsSame, GridsMade, GridsSame, PlansMade;
             public List<ElementId> Created = new List<ElementId>();
             public List<string> Notes = new List<string>();
-            public int Total { get { return Made.Values.Sum(); } }
+            public int Total { get { return Made.Values.Sum() + LevelsMade + GridsMade; } }
             public void Count(BbLinkKind k) { Made[k] = (Made.TryGetValue(k, out int n) ? n : 0) + 1; }
         }
 
@@ -354,6 +357,9 @@ namespace MglBb.RevitSide
                 Levels = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().OrderBy(l => l.Elevation).ToList(),
             };
             c.LevelMm = c.Levels.Select(l => l.Elevation * Mm).ToList();
+            // Түвшин, тэнхлэг эхэнд — элементүүд шинэ түвшиндээ шууд холбогдоно.
+            if (c.Opt.Levels) MakeLevels(c);
+            if (c.Opt.Grids) MakeGrids(c);
             if (c.Levels.Count == 0) { res.Notes.Add("таны файлд түвшин (Level) алга"); return res; }
             string prefix = Tag + "|" + ld.Title + "|";
 
@@ -448,6 +454,123 @@ namespace MglBb.RevitSide
         /// Link-ийн хавтангийн нүх (Opening by face — хавтанд хостлогдсон) ба Shaft (түвшнээс түвшин) — тусдаа элемент тул хавтангийн sketch-д байдаггүй
         /// (MODERN LIFE: хавтан бүр ≈ 16 м² их гарсан).  Хостлогдсон нүх: шинэ хавтан үүссэн бол; Shaft: үргэлж (түлхүүрээр давхардуулахгүй).
         /// </summary>
+        /// <summary>
+        /// Link-ийн түвшин: таны түвшинтэй <see cref="Options.SameLevelTolMm"/>-ээс ойр бол тэрийг хэрэглэнэ (ББ-ийн хавтангийн дээд тал БА-ын түвшнээс 50 мм
+        /// дээр байх нь ердийн), үгүй бол link-ийн нэрээр шинэ түвшин + бүтээцийн план (таны бусад бүтээцийн планы төрлөөр).
+        /// </summary>
+        static void MakeLevels(Ctx c)
+        {
+            Document doc = c.Doc;
+            var names = new HashSet<string>(new FilteredElementCollector(doc).OfClass(typeof(Level)).Select(e => e.Name));
+            var viewNames = new HashSet<string>(new FilteredElementCollector(doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>().Where(v => !v.IsTemplate).Select(v => v.Name));
+            ViewFamilyType vft = null;
+            if (c.Opt.LevelPlans)
+            {
+                var plans = new FilteredElementCollector(doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>().Where(v => !v.IsTemplate && v.ViewType == ViewType.EngineeringPlan).ToList();
+                ElementId common = plans.GroupBy(v => v.GetTypeId()).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
+                var vfts = new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>().ToList();
+                vft = (common != null ? doc.GetElement(common) as ViewFamilyType : null)
+                      ?? vfts.FirstOrDefault(v => v.ViewFamily == ViewFamily.StructuralPlan) ?? vfts.FirstOrDefault(v => v.ViewFamily == ViewFamily.FloorPlan);
+            }
+            foreach (Level ll in new FilteredElementCollector(c.Ld).OfClass(typeof(Level)).Cast<Level>().OrderBy(l => l.Elevation))
+            {
+                double z = c.Z(ll.Elevation);
+                int same = BbLinkModelPlan.SameLevel(c.LevelMm, z * Mm, c.Opt.SameLevelTolMm);
+                if (same >= 0) { c.Res.LevelsSame++; continue; }
+                using (var st = new SubTransaction(doc))
+                {
+                    st.Start();
+                    try
+                    {
+                        Level nl = Level.Create(doc, z);
+                        string nm = BbLinkModelPlan.UniqueName(ll.Name, names);
+                        nl.Name = nm;
+                        names.Add(nm);
+                        if (nm != ll.Name) c.Res.Notes.Add("түвшин «" + ll.Name + "» нэр таны файлд өөр өндөрт байгаа тул «" + nm + "» болов");
+                        if (vft != null)
+                        {
+                            ViewPlan vp = ViewPlan.Create(doc, vft.Id, nl.Id);
+                            string vn = BbLinkModelPlan.UniqueName(nm, viewNames);
+                            try { vp.Name = vn; viewNames.Add(vn); } catch { }
+                            c.Res.PlansMade++;
+                        }
+                        st.Commit();
+                        c.Res.Created.Add(nl.Id);
+                        c.Res.LevelsMade++;
+                        int at = c.LevelMm.FindIndex(v => v > z * Mm);
+                        if (at < 0) at = c.LevelMm.Count;
+                        c.Levels.Insert(at, nl);
+                        c.LevelMm.Insert(at, z * Mm);
+                    }
+                    catch (Exception ex)
+                    {
+                        if (st.HasStarted() && !st.HasEnded()) st.RollBack();
+                        c.Res.Notes.Add("түвшин «" + ll.Name + "»: " + ex.Message);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Link-ийн тэнхлэг: таны тэнхлэг тэр шугам дээр (урт нь өөр ч) байвал алгасна, үгүй бол link-ийн нэрээр (давхцвал «… (link)»), босоо хязгаар нь бүх түвшинг хамарна.
+        /// Олон хэсэгтэй тэнхлэг (Multi-Segment) — тайланд, гараар.
+        /// </summary>
+        static void MakeGrids(Ctx c)
+        {
+            Document doc = c.Doc;
+            var hostLines = new List<double[]>();
+            var hostArcs = new List<double[]>();
+            var names = new HashSet<string>();
+            foreach (Grid g in new FilteredElementCollector(doc).OfClass(typeof(Grid)).Cast<Grid>())
+            {
+                names.Add(g.Name);
+                if (g.Curve is Line hl) hostLines.Add(Seg(hl));
+                else if (g.Curve is Arc ha) hostArcs.Add(new[] { ha.Center.X * Mm, ha.Center.Y * Mm, ha.Radius * Mm });
+            }
+            var gridTypes = new FilteredElementCollector(doc).OfClass(typeof(GridType)).Cast<GridType>().ToList();
+            double zLo = (c.LevelMm.Count > 0 ? c.LevelMm.Min() : 0) - 2000, zHi = (c.LevelMm.Count > 0 ? c.LevelMm.Max() : 3000) + 2000;
+            int multi = 0;
+            foreach (Grid lg in new FilteredElementCollector(c.Ld).OfClass(typeof(Grid)).Cast<Grid>())
+            {
+                try { if (MultiSegmentGrid.GetMultiSegementGridId(lg) != ElementId.InvalidElementId) { multi++; continue; } } catch { }
+                Curve cv;
+                try { cv = lg.Curve.CreateTransformed(c.T); } catch { continue; }
+                if (cv is Line ln) { double[] s = Seg(ln); if (hostLines.Any(h => BbLinkModelPlan.Collinear(h, s))) { c.Res.GridsSame++; continue; } }
+                else if (cv is Arc ar) { if (hostArcs.Any(h => Math.Abs(h[0] - ar.Center.X * Mm) < 5 && Math.Abs(h[1] - ar.Center.Y * Mm) < 5 && Math.Abs(h[2] - ar.Radius * Mm) < 5)) { c.Res.GridsSame++; continue; } }
+                else continue;
+                using (var st = new SubTransaction(doc))
+                {
+                    st.Start();
+                    try
+                    {
+                        Grid ng = cv is Line l2 ? Grid.Create(doc, l2) : Grid.Create(doc, (Arc)cv);
+                        string nm = BbLinkModelPlan.UniqueName(lg.Name, names);
+                        ng.Name = nm;
+                        names.Add(nm);
+                        if (nm != lg.Name) c.Res.Notes.Add("тэнхлэг «" + lg.Name + "» нэр таны файлд өөр байранд байгаа тул «" + nm + "» болов");
+                        string tn = c.Ld.GetElement(lg.GetTypeId())?.Name;
+                        GridType gt = gridTypes.FirstOrDefault(t => t.Name == tn);
+                        if (gt != null && gt.Id != ng.GetTypeId()) ng.ChangeTypeId(gt.Id);
+                        double lo = zLo, hi = zHi;
+                        try { Outline ext = lg.GetExtents(); lo = Math.Min(lo, c.Z(ext.MinimumPoint.Z) * Mm); hi = Math.Max(hi, c.Z(ext.MaximumPoint.Z) * Mm); } catch { }
+                        try { ng.SetVerticalExtents(lo / Mm, hi / Mm); } catch { }
+                        st.Commit();
+                        c.Res.Created.Add(ng.Id);
+                        c.Res.GridsMade++;
+                        if (cv is Line l3) hostLines.Add(Seg(l3));
+                    }
+                    catch (Exception ex)
+                    {
+                        if (st.HasStarted() && !st.HasEnded()) st.RollBack();
+                        c.Res.Notes.Add("тэнхлэг «" + lg.Name + "»: " + ex.Message);
+                    }
+                }
+            }
+            if (multi > 0) c.Res.Notes.Add("олон хэсэгтэй тэнхлэг (Multi-Segment) " + multi + " хэсэг — API-аар үүсгэхгүй, гараар зурна уу");
+        }
+
+        static double[] Seg(Line l) { XYZ a = l.GetEndPoint(0), b = l.GetEndPoint(1); return new[] { a.X * Mm, a.Y * Mm, b.X * Mm, b.Y * Mm }; }
+
         static void FloorOpenings(Ctx c, string prefix, Dictionary<string, Element> mine)
         {
             Document doc = c.Doc;

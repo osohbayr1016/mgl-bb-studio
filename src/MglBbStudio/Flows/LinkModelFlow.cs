@@ -85,6 +85,12 @@ namespace MglBb.Flows
             dlg.Add(linkRow);
 
             var kindRow = new WrapPanel { Margin = new Thickness(0, 6, 0, 2) };
+            var lvlCheck = new CheckBox { Content = "Түвшин", IsChecked = true, Margin = new Thickness(0, 0, 14, 0),
+                ToolTip = "Link-ийн түвшин таны түвшнээс 100 мм-ээс илүү зөрвөл link-ийн нэрээр шинэ түвшин + бүтээцийн план.  Ойр бол таных хэрэглэгдэнэ." };
+            var gridCheck = new CheckBox { Content = "Тэнхлэг", IsChecked = true, Margin = new Thickness(0, 0, 14, 0),
+                ToolTip = "Link-ийн тэнхлэг таны тэнхлэгтэй нэг шугам дээр байвал алгасна, үгүй бол link-ийн нэрээр шинэ тэнхлэг (бүх түвшинг хамарна)." };
+            kindRow.Children.Add(lvlCheck);
+            kindRow.Children.Add(gridCheck);
             var kindChecks = new Dictionary<BbLinkKind, CheckBox>();
             foreach (BbLinkKind k in AllKinds)
             {
@@ -170,6 +176,7 @@ namespace MglBb.Flows
             dzRow.Children.Add(dzLabel);
             dzRow.Children.Add(dzBox);
             dlg.Add(dzRow);
+            CheckBox plans = dlg.Check("Шинэ түвшин бүрд бүтээцийн план үүсгэх", true, "Таны файлын бусад бүтээцийн планы төрлөөр (view template нь тэр төрлийнх).");
             CheckBox occ = dlg.Check("Таны файлд яг тэр байранд ижил ангиллын элемент байвал алгасах", true, "Гараар хийсэн багана, ханыг давхардуулахгүй (хүрээ нь 30 мм-ийн дотор таарвал).");
             CheckBox refresh = dlg.Check("Энэ хэрэгслээр өмнө үүсгэснийг устгаад дахин үүсгэх", false,
                 "Анхдагчаар өмнө үүсгэсэн элемент хэвээр үлдэнэ (арматур, шошго нь хадгалагдана) — зөвхөн шинэ элементүүд нэмэгдэнэ.  Link өөрчлөгдсөн бол үүнийг сонгоно.");
@@ -206,19 +213,30 @@ namespace MglBb.Flows
                                                                          Elems = p.Item1.Elems.Where(e => picked.Contains(e.Id)).ToList() }, p.Item2))
                            .Where(p => p.Item1.Elems.Count > 0).ToList();
             }
-            if (plan.Count == 0) { TaskDialog.Show(Title, "Үүсгэх элемент сонгогдсонгүй (бүх мөр «Алгасах» эсвэл сонгосон элемент жагсаалтад алга)."); return Result.Cancelled; }
+            bool doLevels = lvlCheck.IsChecked == true, doGrids = gridCheck.IsChecked == true && dlg.ResultCode != 2;
+            if (plan.Count == 0 && !doLevels && !doGrids) { TaskDialog.Show(Title, "Үүсгэх элемент сонгогдсонгүй (бүх мөр «Алгасах» эсвэл сонгосон элемент жагсаалтад алга)."); return Result.Cancelled; }
 
             BbLinkModel.Result res;
             using (var t = new Transaction(doc, "MGL ББ: link-ээс загвар"))
             {
                 t.Start();
                 FlowCommon.Swallow(t);
-                res = BbLinkModel.Build(doc, link, plan, new BbLinkModel.Options { DzMm = dz, Refresh = refresh.IsChecked == true, SkipOccupied = occ.IsChecked == true });
+                res = BbLinkModel.Build(doc, link, plan, new BbLinkModel.Options
+                {
+                    DzMm = dz, Refresh = refresh.IsChecked == true, SkipOccupied = occ.IsChecked == true,
+                    Levels = doLevels, Grids = doGrids, LevelPlans = plans.IsChecked == true,
+                });
                 if (res.Total == 0 && res.Replaced == 0) t.RollBack(); else t.Commit();
             }
             if (res.Created.Count > 0) try { uidoc.Selection.SetElementIds(res.Created.Where(id => doc.GetElement(id) != null).ToList()); } catch { }
-            string made = string.Join(", ", res.Made.Where(kv => kv.Value > 0).Select(kv => BbLinkModelPlan.KindName(kv.Key).ToLowerInvariant() + " " + kv.Value));
+            var madeParts = new List<string>();
+            if (res.LevelsMade > 0) madeParts.Add("түвшин " + res.LevelsMade);
+            if (res.GridsMade > 0) madeParts.Add("тэнхлэг " + res.GridsMade);
+            madeParts.AddRange(res.Made.Where(kv => kv.Value > 0).Select(kv => BbLinkModelPlan.KindName(kv.Key).ToLowerInvariant() + " " + kv.Value));
+            string made = string.Join(", ", madeParts);
             var lines = new List<string>();
+            if (res.PlansMade > 0) lines.Add("Шинэ түвшинд " + res.PlansMade + " бүтээцийн план.");
+            if (res.LevelsSame > 0 || res.GridsSame > 0) lines.Add("Таны файлд аль хэдийн байсан: түвшин " + res.LevelsSame + ", тэнхлэг " + res.GridsSame + " — хөндөөгүй.");
             if (res.Openings > 0) lines.Add("Хананд " + res.Openings + " нүх (хаалга, цонх, нүх).");
             if (res.FloorOpenings > 0) lines.Add("Хавтангийн нүх, shaft: " + res.FloorOpenings + ".");
             if (res.Joins > 0) lines.Add("Link-ийнх шиг " + res.Joins + " Join (хавтан ↔ хана, багана …).");

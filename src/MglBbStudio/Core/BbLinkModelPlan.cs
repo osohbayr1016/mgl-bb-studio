@@ -181,6 +181,51 @@ namespace MglBb.Core
             return low;
         }
 
+        /// <summary>Link-ийн түвшин <paramref name="z"/> (мм)-тэй ижилд тооцох таны түвшин: |Δ| ≤ <paramref name="tol"/> хамгийн ойр нь, үгүй бол −1 (шинээр үүсгэнэ).</summary>
+        public static int SameLevel(IList<double> elevations, double z, double tol = 100)
+        {
+            int best = -1; double bd = double.MaxValue;
+            for (int i = 0; i < (elevations?.Count ?? 0); i++)
+            {
+                double d = Math.Abs(elevations[i] - z);
+                if (d <= tol && d < bd) { bd = d; best = i; }
+            }
+            return best;
+        }
+
+        /// <summary>Давхардахгүй нэр: «A» эзлэгдсэн бол «A (link)», «A (link 2)» …</summary>
+        public static string UniqueName(string name, ICollection<string> taken)
+        {
+            name = string.IsNullOrWhiteSpace(name) ? "link" : name.Trim();
+            if (taken == null || !taken.Contains(name)) return name;
+            string n = name + " (link)";
+            for (int k = 2; taken.Contains(n); k++) n = name + " (link " + k + ")";
+            return n;
+        }
+
+        /// <summary>Хоёр хэрчим (x0,y0,x1,y1 мм) ижил уу — аль ч чиглэлээр, төгсгөл бүр <paramref name="tol"/>-д.</summary>
+        public static bool SameSegment(double[] a, double[] b, double tol = 5)
+        {
+            if (a == null || b == null || a.Length < 4 || b.Length < 4) return false;
+            Func<double, double, double, double, double> d = (x0, y0, x1, y1) => Math.Sqrt((x0 - x1) * (x0 - x1) + (y0 - y1) * (y0 - y1));
+            bool fwd = d(a[0], a[1], b[0], b[1]) <= tol && d(a[2], a[3], b[2], b[3]) <= tol;
+            bool rev = d(a[0], a[1], b[2], b[3]) <= tol && d(a[2], a[3], b[0], b[1]) <= tol;
+            return fwd || rev;
+        }
+
+        /// <summary>Хоёр шулуун нэг шугам дээр үү (чиглэл ≤ 0.01°, зай ≤ <paramref name="tol"/> мм) — урт нь өөр ч ижил тэнхлэг.</summary>
+        public static bool Collinear(double[] a, double[] b, double tol = 5)
+        {
+            if (a == null || b == null) return false;
+            double ax = a[2] - a[0], ay = a[3] - a[1], bx = b[2] - b[0], by = b[3] - b[1];
+            double la = Math.Sqrt(ax * ax + ay * ay), lb = Math.Sqrt(bx * bx + by * by);
+            if (la < 1e-6 || lb < 1e-6) return false;
+            double cross = Math.Abs(ax * by - ay * bx) / (la * lb);
+            if (cross > Math.Sin(0.01 * Math.PI / 180)) return false;
+            Func<double, double, double> dist = (px, py) => Math.Abs((px - a[0]) * ay - (py - a[1]) * ax) / la;
+            return dist(b[0], b[1]) <= tol && dist(b[2], b[3]) <= tol;
+        }
+
         /// <summary>Хоёр хүрээ (x0,y0,z0,x1,y1,z1 мм) ижил байр уу: зургаан хязгаар бүгд <paramref name="tol"/>-д.</summary>
         public static bool SameBox(double[] a, double[] b, double tol = 30)
         {

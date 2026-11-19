@@ -73,8 +73,10 @@ namespace MglBb.Gate
                     SkipOccupied = !kv.ContainsKey("nooccupied"),
                     NoGeometryJoins = kv.ContainsKey("nojoin"),
                     NoEndJoins = kv.ContainsKey("noendjoin"),
+                    Levels = !kv.ContainsKey("nolevels"), Grids = !kv.ContainsKey("nogrids"), LevelPlans = !kv.ContainsKey("noplans"),
                 };
                 BbLinkModel.Result r = BbLinkModel.Build(doc, li, plan, opt);
+                sb.AppendLine("levels made " + r.LevelsMade + " same " + r.LevelsSame + " plans " + r.PlansMade + "; grids made " + r.GridsMade + " same " + r.GridsSame);
                 sb.AppendLine("made " + string.Join(", ", r.Made.Select(x => x.Key + " " + x.Value)) + " openings " + r.Openings + " floor openings " + r.FloorOpenings + " joins " + r.Joins + " unjoined-foreign " + r.Unjoined + " kept " + r.KeptOld + " replaced " + r.Replaced + " occupied " + r.Occupied + " failed " + r.Failed);
                 foreach (string n in r.Notes) sb.AppendLine("  note " + n);
                 doc.Regenerate();
