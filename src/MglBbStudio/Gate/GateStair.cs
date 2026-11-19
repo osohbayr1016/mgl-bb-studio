@@ -95,8 +95,8 @@ namespace MglBb.Gate
                 MglBb.Flows.FlowCommon.Swallow(t);
                 var mode = kv.ContainsKey("replace") ? BbStairFromLink.ManualMode.Replace : kv.ContainsKey("over") ? BbStairFromLink.ManualMode.Overlap : BbStairFromLink.ManualMode.Skip;
                 BbStairFromLink.Result r = BbStairFromLink.Build(doc, sym, st, mode, kv.TryGetValue("dz", out string dzs) ? double.Parse(dzs, CultureInfo.InvariantCulture) : 0,
-                    kv.ContainsKey("floors") ? BbStairFromLink.StairShape.AllFloors : BbStairFromLink.StairShape.FramingFlights);
-                sb.AppendLine("link «" + li.Name + "» stairs " + st.Count + " done " + r.StairsDone + " flights " + r.Flights + " floors " + r.Floors + " replaced " + r.Replaced + " manual deleted " + r.ManualDeleted);
+                    kv.ContainsKey("floors") ? BbStairFromLink.StairShape.AllFloors : kv.ContainsKey("families") ? BbStairFromLink.StairShape.Families : BbStairFromLink.StairShape.FramingFlights);
+                sb.AppendLine("link «" + li.Name + "» stairs " + st.Count + " done " + r.StairsDone + " flights " + r.Flights + " floors " + r.Floors + " replaced " + r.Replaced + " manual deleted " + r.ManualDeleted + " landings " + r.Landings + " joins " + r.Joins);
                 foreach (string n in r.Notes) sb.AppendLine("  note " + n);
                 doc.Regenerate();
                 foreach (ElementId id in r.Created.Take(kv.ContainsKey("all") ? 9999 : 12))

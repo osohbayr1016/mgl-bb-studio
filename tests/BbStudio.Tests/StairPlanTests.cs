@@ -82,6 +82,44 @@ namespace MglBb.Tests
             Assert.Near(3360, f.Length, 1);
         }
 
+        /// <summary>Маршийн профиль: энгийн (өөрийгөө огтлохгүй) олон өнцөгт, талбай = гишгүүрүүд + налуу хавтан.</summary>
+        [Test]
+        public static void FlightProfileIsSimple()
+        {
+            var r = new BbStairRunIn { Key = "r", PathLen = 2520, Width = 1350, Tread = 280, Risers = 10, Riser = 161.5, BaseZ = 0, TopZ = 1615 };
+            List<double[]> p = BbStairPlan.FlightProfile(r, 160);
+            for (int i = 0; i < p.Count; i++)
+            {
+                double[] a = p[i], b = p[(i + 1) % p.Count];
+                Assert.True(System.Math.Abs(a[0] - b[0]) + System.Math.Abs(a[1] - b[1]) > 1, "zero edge at " + i);
+                for (int j = i + 2; j < p.Count; j++)
+                {
+                    if (i == 0 && j == p.Count - 1) continue;
+                    double[] c = p[j], d = p[(j + 1) % p.Count];
+                    Assert.False(Cross(a, b, c, d), "edges " + i + " and " + j + " cross: " + string.Join(" ", p.Select(q => "(" + q[0].ToString("0") + "," + q[1].ToString("0") + ")")));
+                }
+            }
+            Assert.True(BbStairPlan.Area(p) != 0);
+            // буцаж давхцсан ирмэггүй (ижил шулуун дээр эсрэг чиглэлтэй хоёр дараалсан ирмэг)
+            for (int i = 0; i < p.Count; i++)
+            {
+                double[] a = p[i], b = p[(i + 1) % p.Count], c = p[(i + 2) % p.Count];
+                double ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - b[0], vy = c[1] - b[1];
+                bool collinear = System.Math.Abs(ux * vy - uy * vx) < 1e-6;
+                Assert.False(collinear && ux * vx + uy * vy < 0, "edge folds back at vertex " + ((i + 1) % p.Count));
+            }
+            // маршийн дээд цэг = сүүлийн гишгүүр (9 × 161.5), сүүлийн өгсөлт нь тавцангийнх
+            Assert.Near(9 * 161.5, p.Max(q => q[1]), 0.01);
+            Assert.Near(9 * 161.5, BbStairPlan.FlightTop(r), 0.01);
+        }
+
+        static bool Cross(double[] a, double[] b, double[] c, double[] d)
+        {
+            System.Func<double[], double[], double[], double> o = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+            double d1 = o(a, b, c), d2 = o(a, b, d), d3 = o(c, d, a), d4 = o(c, d, b);
+            return ((d1 > 1e-6 && d2 < -1e-6) || (d1 < -1e-6 && d2 > 1e-6)) && ((d3 > 1e-6 && d4 < -1e-6) || (d3 < -1e-6 && d4 > 1e-6));
+        }
+
         /// <summary>Өндөр нь таарахгүй тавцан хамаарахгүй.</summary>
         [Test]
         public static void LandingAtOtherHeightIgnored()

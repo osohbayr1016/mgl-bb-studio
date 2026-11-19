@@ -62,10 +62,12 @@ namespace MglBb.Flows
             {
                 "Марш: «" + BbStairFromLink.FamilyName + "» (Framing),  тавцан: Floor",
                 "Марш ба тавцан хоёулаа Floor (гишгүүр тус бүр)",
-            }, syms.Count == 0 ? 1 : Math.Max(0, Math.Min(1, lastShape)));
+                "Марш 1, тавцан 1 — программ үүсгэсэн гэр бүл (Framing, БА-ын хэлбэрээр яг)",
+            }, syms.Count == 0 && lastShape == 0 ? 2 : Math.Max(0, Math.Min(2, lastShape)));
             ComboBox typeCb = dlg.Combo("Маршийн төрөл (Framing)", syms.Count > 0 ? syms.Select(s => s.Name).ToList() : new List<string> { "(гэр бүл төсөлд алга)" }, 0);
             dlg.Note("Framing: марш бүр нэг элемент (дамнурууны түүвэрт), тэгш өнцөгт тавцан маршийн үргэлжлэл, бусад тавцан БА-ын хэлбэрээр Floor.  " +
-                     "Floor: налуу хавтан + гишгүүр бүр нэг хавтан + тавцан, бүгд хавтангийн түүвэрт; давхцлыг Join-оор хасна.");
+                     "Floor: налуу хавтан + гишгүүр бүр нэг хавтан + тавцан, бүгд хавтангийн түүвэрт; давхцлыг Join-оор хасна.  " +
+                     "Гэр бүл: марш бүр нэг, тавцан бүр нэг Structural Framing элемент («ББ Шат марш …», «ББ Шат тавцан …» гэр бүлийг программ өөрөө үүсгэнэ; ижил нь дахин ашиглагдана).");
             dlg.Section("Шатнууд (өндрөөр; олон давхрын шат давхар бүрээр)");
             var lb = new ListBox { Height = 260, SelectionMode = SelectionMode.Extended, Margin = new Thickness(0, 2, 0, 4) };
             var count = dlg.Note("");
@@ -110,7 +112,7 @@ namespace MglBb.Flows
                 return Result.Cancelled;
             }
             try { System.IO.File.WriteAllText(DzPath, dz.ToString(System.Globalization.CultureInfo.InvariantCulture)); } catch { }
-            var shape = shapeCb.SelectedIndex == 1 ? BbStairFromLink.StairShape.AllFloors : BbStairFromLink.StairShape.FramingFlights;
+            var shape = shapeCb.SelectedIndex == 1 ? BbStairFromLink.StairShape.AllFloors : shapeCb.SelectedIndex == 2 ? BbStairFromLink.StairShape.Families : BbStairFromLink.StairShape.FramingFlights;
             try { System.IO.File.WriteAllText(ShapePath, shapeCb.SelectedIndex.ToString()); } catch { }
             if (shape == BbStairFromLink.StairShape.FramingFlights && syms.Count == 0)
             {
@@ -172,15 +174,17 @@ namespace MglBb.Flows
                 t.Start();
                 FlowCommon.Swallow(t);
                 res = BbStairFromLink.Build(doc, sym, chosen, mode, dz, shape);
-                if (res.Flights == 0 && res.Floors == 0) { t.RollBack(); }
+                if (res.Flights == 0 && res.Floors == 0 && res.Landings == 0) { t.RollBack(); }
                 else t.Commit();
             }
             if (res.Created.Count > 0) try { uidoc.Selection.SetElementIds(res.Created.Where(id => doc.GetElement(id) != null).ToList()); } catch { }
             // Floor горимд марш (framing) 0 байдаг — үүссэн эсэхийг нийт элементээр шалгана.  Cancelled буцаавал Revit командын өөрчлөлтийг бүгдийг буцаадаг
             // (0.2.0.172-д Floor горимын шат ингэж устаж «Шат үүсгэсэнгүй» гэж гарсан, хэрэглэгч 2026-11-19).
-            bool made = res.Flights > 0 || res.Floors > 0;
+            bool made = res.Flights > 0 || res.Floors > 0 || res.Landings > 0;
             string what = shape == BbStairFromLink.StairShape.AllFloors
                 ? res.Floors + " хавтан (налуу марш, гишгүүр, тавцан)"
+                : shape == BbStairFromLink.StairShape.Families
+                ? res.Flights + " марш, " + res.Landings + " тавцан (үүсгэсэн гэр бүлээр)"
                 : res.Flights + " марш" + (res.Floors > 0 ? ", " + res.Floors + " тавцангийн хавтан" : "");
             new TaskDialog(Title)
             {

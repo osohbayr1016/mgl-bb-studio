@@ -203,7 +203,7 @@ namespace MglBb.RevitSide
 
         public sealed class Result
         {
-            public int Flights, Floors, Replaced, StairsDone, ManualDeleted, Joins;
+            public int Flights, Floors, Replaced, StairsDone, ManualDeleted, Joins, Landings;
             public List<string> Notes = new List<string>();
             public List<ElementId> Created = new List<ElementId>();
         }
@@ -315,7 +315,7 @@ namespace MglBb.RevitSide
         }
 
         /// <summary>Шатны хэлбэр: марш = SFR-Шат framing (үндсэн), эсвэл марш ба тавцан бүгд Floor.</summary>
-        public enum StairShape { FramingFlights, AllFloors }
+        public enum StairShape { FramingFlights, AllFloors, Families }
 
         public static Result Build(Document doc, FamilySymbol sym, IList<BbLinkStair> stairs, ManualMode manualMode, double zOffsetMm, StairShape shape = StairShape.FramingFlights)
         {
@@ -346,6 +346,7 @@ namespace MglBb.RevitSide
             double thick = type != null ? GetLen(type, "Амрах Тавцан Хийцийн Зузаан", 160) : 160;
             double waist = type != null ? GetLen(type, "Хийцийн гүн", 160) : 160;
             var allMade = new List<Tuple<FamilyInstance, BbStairFlight>>();
+            string template = null;
             foreach (BbLinkStair s in stairs)
             {
                 foreach (string k in s.Skipped) res.Notes.Add(s.Label + ": " + k);
@@ -374,6 +375,18 @@ namespace MglBb.RevitSide
                     res.ManualDeleted += manual.Count;
                 }
                 Level lvl = NearestLevel(doc, s.TopZ);
+                if (shape == StairShape.Families)
+                {
+                    if (template == null)
+                    {
+                        template = BbStairFamilies.Template(doc.Application) ?? "";
+                        if (template.Length == 0) res.Notes.Add("Generic Model гэр бүлийн загвар (.rft) олдсонгүй — Revit-ийн Family Templates суусан эсэхийг шалгана уу.");
+                    }
+                    if (template.Length == 0) break;
+                    BuildFamilies(doc, s, lvl, thick, waist, type, template, res);
+                    res.StairsDone++;
+                    continue;
+                }
                 if (shape == StairShape.AllFloors)
                 {
                     BuildFloors(doc, s, lvl, thick, waist, type, res);
@@ -666,6 +679,48 @@ namespace MglBb.RevitSide
                 }
             foreach (var m in made) res.Created.Add(m.Item1.Id);
             res.Floors += made.Count;
+        }
+
+        /// <summary>Марш бүр нэг, тавцан бүр нэг үүсгэсэн гэр бүлийн элемент (БА-ын хэлбэрээр яг) — <see cref="BbStairFamilies"/>.</summary>
+        static void BuildFamilies(Document doc, BbLinkStair s, Level lvl, double thick, double waist, FamilySymbol sym, string template, Result res)
+        {
+            ElementId mat = ConcreteMat(doc, sym);
+            int ri = 0;
+            foreach (BbStairRunIn r in s.Runs)
+            {
+                ri++;
+                try
+                {
+                    FamilySymbol fs = BbStairFamilies.Flight(doc, r, waist, template, mat);
+                    FamilyInstance fi = BbStairFamilies.Place(doc, fs, lvl, r.Sx, r.Sy, r.BaseZ, Math.Atan2(r.Dy, r.Dx), BbStairPlan.FlightTop(r), res.Notes);
+                    SetKey(fi, s.Key + "|G" + ri);
+                    res.Created.Add(fi.Id);
+                    res.Flights++;
+                }
+                catch (Exception ex) { res.Notes.Add(s.Label + ": марш " + ri + " үүссэнгүй (" + ex.Message + ")."); }
+            }
+            int li = 0;
+            foreach (BbStairLandingIn l in s.Landings)
+            {
+                li++;
+                try
+                {
+                    FamilySymbol ls = BbStairFamilies.Landing(doc, l, thick, template, mat, out double ox, out double oy);
+                    FamilyInstance fi = BbStairFamilies.Place(doc, ls, lvl, ox, oy, l.TopZ, 0, l.TopZ, res.Notes);
+                    SetKey(fi, s.Key + "|GL" + li);
+                    res.Created.Add(fi.Id);
+                    res.Landings++;
+                }
+                catch (Exception ex) { res.Notes.Add(s.Label + ": тавцан " + li + " үүссэнгүй (" + ex.Message + ")."); }
+            }
+        }
+
+        static ElementId ConcreteMat(Document doc, FamilySymbol sym)
+        {
+            ElementId mat = sym?.get_Parameter(BuiltInParameter.STRUCTURAL_MATERIAL_PARAM)?.AsElementId() ?? ElementId.InvalidElementId;
+            if (mat != ElementId.InvalidElementId) return mat;
+            return new FilteredElementCollector(doc).OfClass(typeof(Material)).Cast<Material>().Where(m => (m.Name ?? "").IndexOf("B30", StringComparison.OrdinalIgnoreCase) >= 0 || (m.Name ?? "").IndexOf("Бетон", StringComparison.OrdinalIgnoreCase) >= 0 || (m.Name ?? "").IndexOf("Concrete", StringComparison.OrdinalIgnoreCase) >= 0)
+                .OrderBy(m => (m.Name ?? "").IndexOf("B30", StringComparison.OrdinalIgnoreCase) >= 0 ? 0 : 1).Select(m => m.Id).FirstOrDefault() ?? ElementId.InvalidElementId;
         }
 
         static void SetKey(Element e, string key) { e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set(key); }

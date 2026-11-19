@@ -127,6 +127,32 @@ namespace MglBb.Core
             return res;
         }
 
+        /// <summary>
+        /// Маршийн хажуугийн профиль (u = өгсөх чиг, z = маршийн эхлэл түвшнээс; мм): гишгүүрүүд + налуу хавтан (дотор булангуудын шугамаас
+        /// <paramref name="waist"/>-ээр перпендикуляр доош).  Хаалттай, давхардсан оройгүй.
+        /// </summary>
+        public static List<double[]> FlightProfile(BbStairRunIn r, double waist)
+        {
+            int n = Math.Max(1, (int)Math.Round(r.PathLen / r.Tread));
+            double t = r.Tread, h = r.Riser, len = n * t;
+            double hc = waist / Math.Cos(Math.Atan2(h, t));
+            // Сүүлийн өгсөлт (u = n·t) нь тавцангийн ирмэг — марш сүүлийн гишгүүрийн дээр төгсөнө (дээш гараад буцаж буух «нуруу» Revit-д хүчингүй байв).
+            var pts = new List<double[]> { new[] { 0, -hc }, new[] { 0, h } };
+            for (int i = 1; i <= n; i++)
+            {
+                pts.Add(new[] { i * t, i * h });
+                if (i < n) pts.Add(new[] { i * t, (i + 1) * h });
+            }
+            pts.Add(new[] { len, len * h / t - hc });
+            return pts;
+        }
+
+        /// <summary>Маршийн биетийн дээд цэг (мм, абсолют): сүүлийн гишгүүрийн гадаргуу.</summary>
+        public static double FlightTop(BbStairRunIn r)
+        {
+            return r.BaseZ + Math.Max(1, (int)Math.Round(r.PathLen / r.Tread)) * r.Riser;
+        }
+
         /// <summary>Олон өнцөгтийг маршийн (u = өгсөх чиг, v = зүүн) системд.</summary>
         public static void Frame(List<double[]> poly, BbStairRunIn r, out List<double[]> loc)
         {
