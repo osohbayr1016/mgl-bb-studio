@@ -502,6 +502,9 @@ namespace MglBb.RevitSide
             }
             var jobOf = new Dictionary<BbSlabBarSet, Tuple<BbSlabRebar, XYZ, XYZ, Func<double, double, double, XYZ>>>();
             foreach (var job in jobs) foreach (BbSlabBarSet x in job.Item1.Sets) jobOf[x] = job;
+            // Бүлэгт байгаа арматурыг устгаж / өөрчилж болохгүй — эхлээд задална (id хэвээр), төгсгөлд дахин бүлэглэнэ.
+            int ungrouped = BbSlabGroups.Ungroup(doc, new Element[] { f });
+            if (ungrouped > 0) doc.Regenerate();
             var keep = new BbRebarKeep(doc, new List<Element> { f }, deltaDelete ?? DeleteSet(doc, f, replaceForeign));
             keep.Build(o, () =>
             {
@@ -698,6 +701,8 @@ namespace MglBb.RevitSide
             }
             doc.Regenerate();
             NumberByLength(doc, f, PosTolMm, null);
+            // Алтан дүрэм rebarRule.PlateGroupOnButton: үүсгэхэд бүлэглэхгүй — хэрэглэгч засаад «Арматур бүлэглэх» товчоор.
+            if (ungrouped > 0) o.Notes.Add("Хучилт «" + Name(f) + "»: дахин үүсгэхийн тулд " + ungrouped + " арматурын бүлгийг задлав — засаж дуусаад «Арматур бүлэглэх» товчийг дахин дарна.");
             return o;
         }
 

@@ -2742,6 +2742,9 @@ namespace MglBb.Gate
                 case "slabskew":
                     sb.Append(GateSlab.SlabSkew(doc, kv));
                     break;
+                case "slabgroup":
+                    sb.Append(GateSlab.SlabGroup(doc, kv));
+                    break;
                 case "slabprobe":
                     sb.Append(GateSlab.Probe(doc, kv));
                     break;

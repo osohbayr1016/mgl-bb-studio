@@ -936,5 +936,31 @@ namespace MglBb.Gate
             }
             return sb.ToString();
         }
+
+        /// <summary>slabgroup:level=&lt;давхар&gt;[;ids=a|b][;view=нэр][;sheet=дугаар][;ungroup=1][;dry=1] — хучилт / ханын арматурыг бүлэглэнэ (эсвэл задална); view / sheet = «Арматур бүлэглэх» товчийн адил.</summary>
+        public static string SlabGroup(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            var floors = new List<Floor>();
+            foreach (string id in (kv.TryGetValue("ids", out string ids) ? ids : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0))
+                if (doc.GetElement(new ElementId(long.Parse(id))) is Floor f0) floors.Add(f0);
+            if (kv.TryGetValue("level", out string lvl))
+                floors.AddRange(new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>().Where(f => (doc.GetElement(f.LevelId) as Level)?.Name == lvl && BbBeamRebarGen.RebarsOf(doc, f).Any()));
+            using (var t = new Transaction(doc, "MGL ББ: хучилтын арматурын бүлэг"))
+            {
+                t.Start();
+                MglBb.Flows.FlowCommon.Swallow(t);
+                var notes = new List<string>();
+                View gv = null;
+                if (kv.TryGetValue("sheet", out string shn)) gv = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().FirstOrDefault(x => x.SheetNumber == shn);
+                if (kv.TryGetValue("view", out string vn)) gv = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => !x.IsTemplate && x.Name == vn);
+                if (kv.ContainsKey("ungroup")) sb.AppendLine("задалсан бүлэг " + BbSlabGroups.Ungroup(doc, floors.Cast<Element>()));
+                else if (gv != null) foreach (string g in BbSlabGroups.GroupInView(doc, gv, notes)) sb.AppendLine("  " + g);
+                else foreach (string g in BbSlabGroups.Group(doc, floors.Cast<Element>(), notes)) sb.AppendLine("  " + g);
+                foreach (string n in notes) sb.AppendLine("  ! " + n);
+                sb.AppendLine("floors " + string.Join(",", floors.Select(f => BbGeom.Mark(f) + "#" + f.Id.Value)) + " · " + (kv.ContainsKey("dry") ? t.RollBack() : t.Commit()));
+            }
+            return sb.ToString();
+        }
     }
 }

@@ -245,6 +245,32 @@ namespace MglBb.Commands
         }
     }
 
+    /// <summary>Алтан дүрэм rebarRule.PlateGroupOnButton: идэвхтэй харагдацын хучилт / ханын арматурыг үе × чигээр бүлэглэнэ.</summary>
+    [Transaction(TransactionMode.Manual)]
+    public sealed class GroupRebarCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try
+            {
+                Document doc = uidoc.Document;
+                var notes = new System.Collections.Generic.List<string>();
+                System.Collections.Generic.List<string> made;
+                using (var t = new Transaction(doc, "MGL ББ: арматур бүлэглэх"))
+                {
+                    t.Start();
+                    made = RevitSide.BbSlabGroups.GroupInView(doc, uidoc.ActiveView, notes);
+                    if (made.Count == 0) { t.RollBack(); TaskDialog.Show("MGL ББ — Арматур бүлэглэх", string.Join("\n", System.Linq.Enumerable.DefaultIfEmpty(notes, "Бүлэглэх арматур олдсонгүй."))); return Result.Cancelled; }
+                    t.Commit();
+                }
+                TaskDialog.Show("MGL ББ — Арматур бүлэглэх", made.Count + " бүлэг:\n" + string.Join("\n", made) + (notes.Count > 0 ? "\n\n" + string.Join("\n", notes) : ""));
+                return Result.Succeeded;
+            }
+            catch (Exception ex) { return CommandGuard.Fail("Арматур бүлэглэх", ex); }
+        }
+    }
+
     [Transaction(TransactionMode.Manual)]
     public sealed class HostFixCommand : IExternalCommand
     {

@@ -50,6 +50,12 @@
         /// </summary>
         public bool SlabSkewZones = true;
 
+        /// <summary>
+        /// Хучилт, ханын арматур үүсгэхэд Revit бүлэг хийхгүй; хэрэглэгч засаж дуусаад «Арматур бүлэглэх» товч дарахад тухайн харагдацын арматурыг
+        /// хучилт — үе × X / Y, хана — нүүр × хэвтээ / босоо (+ C хомут) бүлэгт оруулна (хэрэглэгч 2026-11-19, алтан дүрэм).
+        /// </summary>
+        public bool PlateGroupOnButton = true;
+
         public static BbRebarRules Current = new BbRebarRules();
     }
 }
