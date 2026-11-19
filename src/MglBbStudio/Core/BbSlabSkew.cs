@@ -45,6 +45,7 @@ namespace MglBb.Core
                 cand.Add(s);
             }
             var used = new HashSet<string>();
+            var specs = new List<Spec>();
             foreach (BbSlabSupport a in cand)
             {
                 // Local тэнхлэгүүд дэлхийн X / Y-тэй ойр (давамгай бүрэлдэхүүн эерэг): дамнуруу Y-д ойр бол local Y = дамнурууны чиг (iu = 1), X-д ойр бол local X.
@@ -74,22 +75,44 @@ namespace MglBb.Core
                 if (best == null) continue;
                 string key = Math.Round(va / 50) + "|" + Math.Round(vb / 50) + "|" + Math.Round(Math.Max(ua0, ub0) / 500);
                 if (!used.Add(key)) continue;
-                // Дагуу хязгаар: хоёр дамнуруу ойролцоо цэгт дуусвал хучилтын зах хүртэл нээлттэй; үгүй бол богинынх нь төгсгөлд перпендикуляраар тасална.
-                double big = 1e7;
-                double lo = Math.Abs(ua0 - ub0) <= EndTol ? -big : Math.Max(ua0, ub0), hi = Math.Abs(ua1 - ub1) <= EndTol ? big : Math.Min(ua1, ub1);
-                double x0 = va - a.W / 2 - 20, x1 = vb + best.W / 2 + 20;
+                // Дагуу хязгаар: хоёр дамнуруу ойролцоо цэгт дуусвал консолийн үзүүр (хучилтын зах) хүртэл — гэхдээ дамнурууны төгсгөлөөс «1.5 × зай»-аас
+                // (≤ 6 м) цааш биш: хязгааргүй сунгавал цагираг хэлбэрийн хучилтын алслагдсан хэсгийг ч хамарч саваа давхардана (GATEWAY C 8.60, 2026-11-19).
+                // Үгүй бол богинынх нь төгсгөлд перпендикуляраар тасална.
+                double ext = Math.Min(6000, 1.5 * bestGap);
+                double lo = Math.Abs(ua0 - ub0) <= EndTol ? Math.Min(ua0, ub0) - ext : Math.Max(ua0, ub0), hi = Math.Abs(ua1 - ub1) <= EndTol ? Math.Max(ua1, ub1) + ext : Math.Min(ua1, ub1);
+                specs.Add(new Spec { Z = z, Iu = iu, Iv = iv, V0 = va - a.W / 2 - 20, V1 = vb + best.W / 2 + 20, Lo = lo, Hi = hi, Need = 0.4 * bestGap * (Math.Min(ua1, ub1) - Math.Max(ua0, ub0)) });
+            }
+            // Ижил чигтэй, хөндлөн муж нь шүргэлцсэн / давхцсан зурвасуудыг нэгтгэнэ (зэргэлдээ хоёр алгасал = нэг бүс) — давхцсан бүс саваа давхардуулна.
+            for (bool again = true; again;)
+            {
+                again = false;
+                for (int i = 0; i < specs.Count && !again; i++)
+                    for (int k = i + 1; k < specs.Count && !again; k++)
+                    {
+                        Spec p = specs[i], q = specs[k];
+                        if (p.Iu != q.Iu || Math.Abs(p.Z.EyX * q.Z.ExX + p.Z.EyY * q.Z.ExY) > Math.Sin(ParallelTolDeg * Math.PI / 180)) continue;
+                        if (Math.Min(p.V1, q.V1) - Math.Max(p.V0, q.V0) < -50 || Math.Min(p.Hi, q.Hi) - Math.Max(p.Lo, q.Lo) < 0) continue;
+                        p.V0 = Math.Min(p.V0, q.V0); p.V1 = Math.Max(p.V1, q.V1); p.Lo = Math.Min(p.Lo, q.Lo); p.Hi = Math.Max(p.Hi, q.Hi); p.Need = Math.Max(p.Need, q.Need);
+                        specs.RemoveAt(k);
+                        again = true;
+                    }
+            }
+            foreach (Spec sp in specs)
+            {
+                BbSlabSkewZone z = sp.Z;
                 var loc = outer.Select(q => { double[] t = z.ToLocal(q[0], q[1]); return q.Length > 2 ? new[] { t[0], t[1], q[2] } : t; }).ToList();
-                loc = Clip(loc, iv, x0, true); loc = Clip(loc, iv, x1, false); loc = Clip(loc, iu, lo, true); loc = Clip(loc, iu, hi, false);
+                loc = Clip(loc, sp.Iv, sp.V0, true); loc = Clip(loc, sp.Iv, sp.V1, false); loc = Clip(loc, sp.Iu, sp.Lo, true); loc = Clip(loc, sp.Iu, sp.Hi, false);
                 loc = Clean(loc);
                 if (loc.Count < 3) continue;
-                double area = Math.Abs(Area(loc)), ovl = Math.Min(ua1, ub1) - Math.Max(ua0, ub0);
-                if (area < 0.4 * bestGap * ovl) continue;
+                if (Math.Abs(Area(loc)) < sp.Need) continue;
                 z.Local = loc;
                 z.World = loc.Select(q => { double[] t = z.ToWorld(q[0], q[1]); return q.Length > 2 ? new[] { t[0], t[1], q[2] } : t; }).ToList();
                 res.Add(z);
             }
             return res;
         }
+
+        sealed class Spec { public BbSlabSkewZone Z; public int Iu, Iv; public double V0, V1, Lo, Hi, Need; }
 
         /// <summary>Тулгуурын тэнхлэгийн цэгүүдийн ихэнх нь (≥ 60 %) хүрээний ирмэгээс «өргөний хагас + 350» дотор — захын дамнуруу.</summary>
         static bool OnEdge(List<double[]> poly, BbSlabSupport s)

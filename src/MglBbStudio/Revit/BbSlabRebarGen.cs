@@ -388,6 +388,20 @@ namespace MglBb.RevitSide
                 zoneSups[pl] = sz;
                 zonePlans.Add(new KeyValuePair<BbSlabSkewZone, BbSlabRebar>(z, pl));
             }
+            // Хамгаалалт: бүстэй төлөвлөгөөний нийт саваа бүсгүй (энгийн) төлөвлөгөөнөөс 15 %-иас илүү гарвал бүсүүд давхцсан / буруу танигдсан гэж үзэж
+            // бүсийг хэрэглэхгүй (GATEWAY C 8.60, 2026-11-19: давхцсан хоёр бүс саваа давхардуулсан).
+            if (zones.Count > 0)
+            {
+                foreach (BbSlabSkewZone z in zones) p.Loops.Remove(z.World);
+                BbSlabRebar plain = BbSlabMeshPlan.Plan(p, sup, lapMm);
+                int nPlain = plain.Sets.Sum(x => x.Count), nZone = plan.Sets.Sum(x => x.Count) + zonePlans.Sum(zp => zp.Value.Sets.Sum(x => x.Count));
+                if (nZone > 1.15 * nPlain)
+                {
+                    o.Notes.Add("Хучилт «" + Name(f) + "»: ташуу консолийн зурвас хэрэглэсэнгүй — савааны тоо " + nPlain + " → " + nZone + " болж өссөн (бүс давхцсан байж болно).");
+                    zones.Clear(); zonePlans.Clear(); zoneSups.Clear(); plan = plain;
+                }
+                else foreach (BbSlabSkewZone z in zones) p.Loops.Add(z.World);
+            }
             if (zones.Count > 0) o.Notes.Add("Хучилт «" + Name(f) + "»: " + zones.Count + " ташуу консолийн зурваст торыг дамнурууны чигээр эргүүлж тавив (" + string.Join(", ", zones.Select(z => z.AngleDeg.ToString("0.0") + "°")) + ").");
             List<ElementId> deltaDelete = null;
             if (Delta != null && dump == null)
