@@ -2727,6 +2727,18 @@ namespace MglBb.Gate
                 case "stairprobe":
                     sb.Append(GateSlab.StairProbe(doc, kv));
                     break;
+                case "stairstudy":
+                    sb.Append(GateStair.Study(doc, kv));
+                    break;
+                case "linkadd":
+                    sb.Append(GateStair.LinkAdd(doc, kv));
+                    break;
+                case "famdump":
+                    sb.Append(GateStair.FamDump(doc, kv));
+                    break;
+                case "linkrefs":
+                    sb.Append(GateStair.LinkRefs(kv));
+                    break;
                 case "slabowned":
                     sb.Append(GateSlab.SlabOwned(doc, kv));
                     break;
@@ -2774,7 +2786,16 @@ namespace MglBb.Gate
                         {
                             t.Start();
                             MglBb.Flows.FlowCommon.Swallow(t);
+                            if (kv.ContainsKey("mkold"))
+                            {
+                                MglBb.RevitSide.BbRebarRoleApply.MakeLegacyParam(doc);
+                                doc.Regenerate();
+                                foreach (var x in rbs) x.get_Parameter(MglBb.Core.BbRebarRoles.OldParamGuid)?.Set(role + " (хуучин)");
+                                sb.AppendLine("legacy param made, values " + rbs.Count);
+                                if (kv.ContainsKey("only")) { t.Commit(); break; }
+                            }
                             int n = MglBb.RevitSide.BbRebarRoleApply.Apply(doc, rbs, role, prm, rn);
+                            if (rbs.Count > 0) { Parameter q = rbs[0].get_Parameter(MglBb.Core.BbRebarRoles.ParamGuid); sb.AppendLine("new param readOnly(UI) " + q?.IsReadOnly + " value «" + q?.AsString() + "» old exists " + (SharedParameterElement.Lookup(doc, MglBb.Core.BbRebarRoles.OldParamGuid) != null)); }
                             sb.AppendLine("rebar " + rbs.Count + " (in groups " + rbs.Count(x => x.GroupId != ElementId.InvalidElementId) + ") written " + n + " · " + (kv.ContainsKey("dry") ? t.RollBack() : t.Commit()));
                         }
                         foreach (string x in rn) sb.AppendLine("  note " + x);

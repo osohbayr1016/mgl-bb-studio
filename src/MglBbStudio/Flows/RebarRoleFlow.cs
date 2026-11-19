@@ -21,6 +21,7 @@ namespace MglBb.Flows
     {
         const string Title = "MGL ББ — Арматурын үүрэг";
         public static string RolesPath { get { return Path.Combine(Paths.Root, "rebar-roles.txt"); } }
+        static string LastPath { get { return Path.Combine(Paths.Root, "rebar-role-last.txt"); } }
 
         sealed class RebarOrGroup : ISelectionFilter
         {
@@ -31,45 +32,26 @@ namespace MglBb.Flows
         public static Result Run(UIDocument uidoc)
         {
             Document doc = uidoc.Document;
-            List<Rebar> rebars = BbRebarRoleApply.Expand(doc, uidoc.Selection.GetElementIds());
-            if (rebars.Count == 0)
-            {
-                try
-                {
-                    // Бүлэг доторх арматурыг Tab-аар сонгож болно; бүлгийг сонговол түүний бүх арматур.
-                    IList<Reference> refs = uidoc.Selection.PickObjects(ObjectType.Element, new RebarOrGroup(), "Арматур (эсвэл бүлэг) сонгоод «Finish» дарна уу — бүлэг доторх арматурыг Tab-аар");
-                    rebars = BbRebarRoleApply.Expand(doc, refs.Select(r => r.ElementId));
-                }
-                catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
-            }
-            if (rebars.Count == 0) { TaskDialog.Show(Title, "Арматур сонгогдсонгүй."); return Result.Cancelled; }
+            // Хэрэглэгч 2026-11-19: «эхлээд үүргээ сонгоод дараа нь арматураа сонгодог байя» — урьдчилан сонгосон арматур байвал түүнд, үгүй бол үүрэг сонгосны дараа сонгуулна.
+            List<Rebar> pre = BbRebarRoleApply.Expand(doc, uidoc.Selection.GetElementIds());
+            string last = "";
+            try { if (File.Exists(LastPath)) last = File.ReadAllText(LastPath).Trim(); } catch { }
 
-            int inGroups = rebars.Count(r => r.GroupId != ElementId.InvalidElementId);
-            // Санал болгох үүрэг: хостуудын ангиллын давамгай.
-            string suggest = rebars.Select(r =>
-            {
-                Element h = doc.GetElement(r.GetHostId());
-                string cat = h?.Category == null ? "" : ((BuiltInCategory)h.Category.Id.Value).ToString();
-                return BbRebarRoles.Suggest(cat, r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString());
-            }).Where(x => x.Length > 0).GroupBy(x => x).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault() ?? "";
-            string current = string.Join(", ", rebars.Select(r => r.LookupParameter(BbRebarRoles.DefaultParam)?.AsString() ?? "").Where(x => x.Length > 0).Distinct().Take(4));
-
-            var dlg = new BbDialog(Title, rebars.Count + " арматур сонгосон" + (inGroups > 0 ? " (" + inGroups + " нь бүлэгт)" : "") + "." +
-                (current.Length > 0 ? "  Одоогийн үүрэг: " + current + "." : "  Одоогоор үүрэг заагаагүй."), 520);
-            dlg.OkButton.Content = "Үүрэг заах";
+            var dlg = new BbDialog(Title, "Үүргээ сонгоод «Арматур сонгох» дарж тэр үүрэгтэй болгох арматураа сонгоно (бүлэг доторх арматурыг Tab-аар, эсвэл бүхэл бүлэг)." +
+                (pre.Count > 0 ? "  Урьдчилан сонгосон " + pre.Count + " арматурт шууд заана." : ""), 520);
+            dlg.OkButton.Content = pre.Count > 0 ? "Сонгосон " + pre.Count + " арматурт заах" : "Арматур сонгох";
+            dlg.ResultButton("Энэ үүрэгтэйг харуулах", 2).ToolTip = "Идэвхтэй харагдацад сонгосон үүрэгтэй арматурыг сонгож харуулна.";
             dlg.Section("Үүрэг");
-            var roles = BbRebarRoles.All(RolesPath);
             var lb = new ListBox { Height = 200, SelectionMode = SelectionMode.Single, Margin = new Thickness(0, 2, 0, 4) };
             Action fill = () =>
             {
                 string keep = lb.SelectedItem as string;
                 lb.Items.Clear();
                 foreach (string r in BbRebarRoles.All(RolesPath)) lb.Items.Add(r);
-                lb.SelectedItem = keep != null && lb.Items.Contains(keep) ? keep : (lb.Items.Contains(suggest) ? suggest : lb.Items[0]);
+                lb.SelectedItem = keep != null && lb.Items.Contains(keep) ? keep : (lb.Items.Contains(last) ? last : lb.Items[0]);
             };
             fill();
             dlg.Add(lb);
-            // Шинэ үүрэг нэмэх / нэмснийг хасах.
             var row = new DockPanel { Margin = new Thickness(0, 4, 0, 2) };
             var del = new Button { Content = "Хасах", MinWidth = 70, Margin = new Thickness(6, 0, 0, 0), ToolTip = "Нэмсэн үүргийг жагсаалтаас хасна (үндсэн үүргийг хасахгүй)." };
             var add = new Button { Content = "Нэмэх", MinWidth = 70, Margin = new Thickness(6, 0, 0, 0) };
@@ -82,18 +64,34 @@ namespace MglBb.Flows
             row.Children.Add(add);
             row.Children.Add(box);
             dlg.Add(row);
-            dlg.Note("Үүрэг нь «" + BbRebarRoles.DefaultParam + "» параметрт (Properties → Construction) бичигдэнэ; төсөлд байхгүй бол автоматаар нэмнэ.  " +
-                     "«" + BbRebarRoles.MirrorParam + "» параметр байвал түүнд ч бичнэ — нэгдсэн түүврүүд үүгээр шүүнэ.");
-            ComboBox pc = null;
-            List<string> pars = BbRebarRoleApply.TextParams(rebars[0]);
-            if (!pars.Contains(BbRebarRoles.DefaultParam)) pars.Insert(0, BbRebarRoles.DefaultParam);
-            dlg.Group("Параметр");
-            pc = dlg.Combo("Бичих параметр", pars, pars.IndexOf(BbRebarRoles.DefaultParam));
-            dlg.EndGroup();
+            dlg.Note("Үүрэг нь «" + BbRebarRoles.DefaultParam + "» параметрт (Properties → Construction) бичигдэнэ — Properties-д гараар солих боломжгүй, зөвхөн энэ товчоор.  " +
+                     "Төсөлд байхгүй бол автоматаар нэмнэ.  «" + BbRebarRoles.MirrorParam + "» параметр байвал түүнд ч бичнэ — нэгдсэн түүврүүд үүгээр шүүнэ.");
             if (!dlg.Show(uidoc.Application.MainWindowHandle)) return Result.Cancelled;
             string role = lb.SelectedItem as string;
             if (string.IsNullOrEmpty(role)) return Result.Cancelled;
-            string param = pc?.SelectedItem as string ?? BbRebarRoles.DefaultParam;
+            try { File.WriteAllText(LastPath, role); } catch { }
+
+            if (dlg.ResultCode == 2)
+            {
+                // Идэвхтэй харагдацын энэ үүрэгтэй арматур (бүлгийн гишүүн ч) сонгоно.
+                var ids = new FilteredElementCollector(doc, uidoc.ActiveView.Id).OfClass(typeof(Rebar)).Cast<Rebar>().Where(r => BbRebarRoleApply.RoleOf(r) == role).Select(r => r.Id).ToList();
+                uidoc.Selection.SetElementIds(ids);
+                TaskDialog.Show(Title, "«" + uidoc.ActiveView.Name + "»-д «" + role + "» үүрэгтэй " + ids.Count + " арматурыг сонгов.");
+                return Result.Succeeded;
+            }
+
+            List<Rebar> rebars = pre;
+            if (rebars.Count == 0)
+            {
+                try
+                {
+                    IList<Reference> refs = uidoc.Selection.PickObjects(ObjectType.Element, new RebarOrGroup(), "«" + role + "» үүрэгтэй болгох арматураа (эсвэл бүлэг) сонгоод «Finish» дарна уу — бүлэг доторх арматурыг Tab-аар");
+                    rebars = BbRebarRoleApply.Expand(doc, refs.Select(r => r.ElementId));
+                }
+                catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
+            }
+            if (rebars.Count == 0) { TaskDialog.Show(Title, "Арматур сонгогдсонгүй."); return Result.Cancelled; }
+            string param = BbRebarRoles.DefaultParam;
 
             var notes = new List<string>();
             int n;
@@ -105,7 +103,8 @@ namespace MglBb.Flows
                 if (n == 0) { t.RollBack(); TaskDialog.Show(Title, "Үүрэг бичигдсэнгүй." + (notes.Count > 0 ? Environment.NewLine + string.Join(Environment.NewLine, notes) : "")); return Result.Failed; }
                 t.Commit();
             }
-            new TaskDialog(Title) { MainInstruction = n + " арматурт «" + role + "» үүрэг заав.", MainContent = string.Join(Environment.NewLine, notes) }.Show();
+            int inGroups = rebars.Count(r => r.GroupId != ElementId.InvalidElementId);
+            new TaskDialog(Title) { MainInstruction = n + " арматурт «" + role + "» үүрэг заав" + (inGroups > 0 ? " (" + inGroups + " нь бүлэгт)" : "") + ".", MainContent = string.Join(Environment.NewLine, notes) }.Show();
             return Result.Succeeded;
         }
     }

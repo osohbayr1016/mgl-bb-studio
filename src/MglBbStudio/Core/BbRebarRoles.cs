@@ -20,7 +20,12 @@ namespace MglBb.Core
         /// программ суулгасан хэрэглэгчид харагдах ёстой».  Төсөлд байхгүй бол хэрэгсэл өөрөө тогтмол GUID-аар нэмнэ (хэн суулгасан ч ижил параметр).
         /// </summary>
         public const string DefaultParam = "Арматурын үүрэг";
-        public static readonly Guid ParamGuid = new Guid("6b1f2d64-6a4f-4e5b-9f0e-2c7a3b8d4e51");
+        /// <summary>
+        /// Хэрэглэгч гараар сольж болохгүй (UserModifiable = false — Properties-д саарал, зөвхөн «Арматурын үүрэг» товчоор; хэрэглэгч 2026-11-19).
+        /// 0.2.0.165-ын засагдах хувилбар (<see cref="OldParamGuid"/>) байвал утгыг нь хадгалж энэ рүү шилжүүлнэ.
+        /// </summary>
+        public static readonly Guid ParamGuid = new Guid("0d3b7c52-91a4-4f6e-b8d2-5e17c4a9f063");
+        public static readonly Guid OldParamGuid = new Guid("6b1f2d64-6a4f-4e5b-9f0e-2c7a3b8d4e51");
         /// <summary>Төслийн нэгдсэн түүврүүдийн шүүлтүүрийн параметр (байвал үүргийг давхар бичнэ).</summary>
         public const string MirrorParam = "Эдлэхүүн дэх байрлал эсвэл барилгын хэсэг";
 

@@ -44,9 +44,9 @@ namespace MglBb.RevitSide
             int n = 0, missing = 0, ro = 0, failed = 0;
             foreach (Rebar r in rebars)
             {
-                Parameter p = r.LookupParameter(paramName);
+                Parameter p = paramName == BbRebarRoles.DefaultParam ? (r.get_Parameter(BbRebarRoles.ParamGuid) ?? r.LookupParameter(paramName)) : r.LookupParameter(paramName);
                 if (p == null) { missing++; continue; }
-                if (p.IsReadOnly || p.StorageType != StorageType.String) { ro++; continue; }
+                if (p.StorageType != StorageType.String || (p.IsReadOnly && paramName != BbRebarRoles.DefaultParam)) { ro++; continue; }
                 try { if ((p.AsString() ?? "") != role) p.Set(role); n++; }
                 catch (Exception ex) { failed++; if (failed == 1) notes?.Add("Бичиж чадсангүй: " + ex.Message.Split((char)10)[0]); }
             }
@@ -59,9 +59,40 @@ namespace MglBb.RevitSide
         /// «Арматурын үүрэг» параметрийг (тогтмол GUID-тай shared parameter, Structural Rebar, instance, «Construction» бүлэг, бүлгийн гишүүнд тус тусдаа) төсөлд
         /// баталгаажуулна — нээлттэй Transaction дотор.  Түр shared parameter файл ашиглаж, хэрэглэгчийн тохиргоог буцаана.
         /// </summary>
+        /// <summary>Зөвхөн gate (шилжилтийн туршилт): 0.2.0.165-ын засагддаг параметрийг (хуучин GUID) үүсгэнэ.</summary>
+        internal static void MakeLegacyParam(Document doc)
+        {
+            var app = doc.Application;
+            string old = app.SharedParametersFilename, tmp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "mgl-bb-legacy-" + Guid.NewGuid().ToString("N") + ".txt");
+            try
+            {
+                System.IO.File.WriteAllText(tmp, "");
+                app.SharedParametersFilename = tmp;
+                Definition def = app.OpenSharedParameterFile().Groups.Create("MGL ББ").Definitions.Create(new ExternalDefinitionCreationOptions(BbRebarRoles.DefaultParam, SpecTypeId.String.Text) { GUID = BbRebarRoles.OldParamGuid, UserModifiable = true });
+                CategorySet cs = app.Create.NewCategorySet();
+                cs.Insert(Category.GetCategory(doc, BuiltInCategory.OST_Rebar));
+                doc.ParameterBindings.Insert(def, app.Create.NewInstanceBinding(cs), GroupTypeId.Construction);
+                SharedParameterElement.Lookup(doc, BbRebarRoles.OldParamGuid)?.GetDefinition()?.SetAllowVaryBetweenGroups(doc, true);
+            }
+            finally { try { app.SharedParametersFilename = old ?? ""; } catch { } try { System.IO.File.Delete(tmp); } catch { } }
+        }
+
         public static void EnsureRoleParam(Document doc, List<string> notes)
         {
             SharedParameterElement spe = SharedParameterElement.Lookup(doc, BbRebarRoles.ParamGuid);
+            // 0.2.0.165-ын засагдах параметр: утгыг уншиж, устгаад засагдахгүй шинээр үүсгэж буцааж бичнэ.
+            var carry = new Dictionary<long, string>();
+            SharedParameterElement oldSpe = spe == null ? SharedParameterElement.Lookup(doc, BbRebarRoles.OldParamGuid) : null;
+            if (oldSpe != null)
+            {
+                foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
+                {
+                    string v = r.get_Parameter(BbRebarRoles.OldParamGuid)?.AsString();
+                    if (!string.IsNullOrEmpty(v)) carry[r.Id.Value] = v;
+                }
+                try { doc.Delete(oldSpe.Id); notes?.Add("Хуучин (засагддаг) «" + BbRebarRoles.DefaultParam + "» параметрийг засагдахгүй хувилбараар солив, " + carry.Count + " утгыг хадгалав."); }
+                catch (Exception ex) { notes?.Add("Хуучин параметрийг сольж чадсангүй: " + ex.Message.Split((char)10)[0]); return; }
+            }
             if (spe == null)
             {
                 var app = doc.Application;
@@ -75,7 +106,7 @@ namespace MglBb.RevitSide
                     DefinitionGroup g = df.Groups.Create("MGL ББ");
                     var opt = new ExternalDefinitionCreationOptions(BbRebarRoles.DefaultParam, SpecTypeId.String.Text)
                     {
-                        GUID = BbRebarRoles.ParamGuid, Visible = true, UserModifiable = true,
+                        GUID = BbRebarRoles.ParamGuid, Visible = true, UserModifiable = false,
                         Description = "Арматурын үүрэг (суурь, хана, багана, дамнуруу, хучилт …) — MGL ББ Студи «Арматурын үүрэг» товч",
                     };
                     Definition def = g.Definitions.Create(opt);
@@ -92,6 +123,15 @@ namespace MglBb.RevitSide
                     try { System.IO.File.Delete(tmp); } catch { }
                 }
                 spe = SharedParameterElement.Lookup(doc, BbRebarRoles.ParamGuid);
+                if (spe != null && carry.Count > 0)
+                {
+                    doc.Regenerate();
+                    try { InternalDefinition d0 = spe.GetDefinition(); if (!d0.VariesAcrossGroups) d0.SetAllowVaryBetweenGroups(doc, true); } catch { }
+                    foreach (var kv in carry)
+                    {
+                        try { (doc.GetElement(new ElementId(kv.Key)) as Rebar)?.get_Parameter(BbRebarRoles.ParamGuid)?.Set(kv.Value); } catch { }
+                    }
+                }
             }
             try
             {
@@ -105,12 +145,18 @@ namespace MglBb.RevitSide
         {
             try
             {
-                Parameter p = sample.LookupParameter(paramName);
+                Parameter p = paramName == BbRebarRoles.DefaultParam ? (sample.get_Parameter(BbRebarRoles.ParamGuid) ?? sample.LookupParameter(paramName)) : sample.LookupParameter(paramName);
                 if (!(p?.Definition is InternalDefinition def) || def.VariesAcrossGroups) return;
                 def.SetAllowVaryBetweenGroups(doc, true);
                 notes?.Add("«" + paramName + "» параметрийг бүлгийн гишүүнд тус тусдаа утгатай байж болохоор тохируулав.");
             }
             catch (Exception ex) { notes?.Add("«" + paramName + "»-ийг бүлгийн гишүүнд тусад нь бичих тохиргоо амжилтгүй: " + ex.Message.Split((char)10)[0]); }
+        }
+
+        /// <summary>Үүргийн утга (шинэ параметр, үгүй бол нэрээр).</summary>
+        public static string RoleOf(Rebar r)
+        {
+            return (r.get_Parameter(BbRebarRoles.ParamGuid) ?? r.LookupParameter(BbRebarRoles.DefaultParam))?.AsString() ?? "";
         }
 
         /// <summary>Арматурын текст параметрүүдийн нэр (сонгох жагсаалтад).</summary>
