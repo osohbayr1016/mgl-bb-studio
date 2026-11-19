@@ -229,9 +229,15 @@ namespace MglBb.RevitSide
 
         static XYZ[] TieLoop(Func<double, double, double, XYZ> P, double x0, double x1, double y0, double y1, double z)
         {
+            // Эхний тал = УРТ тал: ижил хэмжээтэй дотор хомут X-ээр ба Y-ээр эргэсэн байхад A/B сольж бичигдэн «ХЭСГИЙН ТОДОРХОЙЛОЛТ»-д
+            // variable гарч байв (хэрэглэгч 2026-11-19).  X тал урт бол X-ээс эхэлнэ (цагийн зүүний эсрэг хэвээр).
+            if (x1 - x0 > y1 - y0 + 1e-6)
+                return LoopCcw
+                    ? new[] { P(x0, y0, z), P(x1, y0, z), P(x1, y1, z), P(x0, y1, z) }
+                    : new[] { P(x1, y0, z), P(x0, y0, z), P(x0, y1, z), P(x1, y1, z) };
             return LoopCcw
                 ? new[] { P(x0, y1, z), P(x0, y0, z), P(x1, y0, z), P(x1, y1, z) }
-                : new[] { P(x0, y1, z), P(x1, y1, z), P(x1, y0, z), P(x0, y0, z) };
+                : new[] { P(x0, y0, z), P(x0, y1, z), P(x1, y1, z), P(x1, y0, z) };
         }
 
         /// <summary>Үүсгэхэд устгагдах арматур (<see cref="BbDeleteImpact"/>-ийн урьдчилсан шалгалтад).</summary>

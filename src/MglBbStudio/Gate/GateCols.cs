@@ -557,5 +557,143 @@ namespace MglBb.Gate
             if (kv.TryGetValue("out", out string o)) { File.WriteAllText(o, sb.ToString().Replace("\\t", ((char)9).ToString()), new UTF8Encoding(false)); return "written " + o; }
             return sb.ToString().Replace("\\t", ((char)9).ToString());
         }
+
+        /// <summary>Битүү хомутын хүрээ (centerline, дэгээгүй): эхний 2 сегментийн чиглэл, урт ба тэгш өнцөгтийн булан.</summary>
+        internal static bool TieBox(Rebar r, out XYZ d1, out double l1, out XYZ d2, out double l2, out XYZ origin)
+        {
+            d1 = d2 = origin = null; l1 = l2 = 0;
+            IList<Curve> cs;
+            try { cs = r.GetCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0); } catch { return false; }
+            var lines = cs.OfType<Line>().Where(l => l.Length > 0.05).ToList();
+            if (lines.Count < 4) return false;
+            d1 = lines[0].Direction.Normalize(); d2 = lines[1].Direction.Normalize();
+            if (Math.Abs(d1.DotProduct(d2)) > 0.05) return false;
+            XYZ p0 = lines[0].GetEndPoint(0);
+            var pts = lines.SelectMany(l => new[] { l.GetEndPoint(0), l.GetEndPoint(1) }).ToList();
+            XYZ a = d1, b = d2;
+            double u0 = pts.Min(q => (q - p0).DotProduct(a)), u1 = pts.Max(q => (q - p0).DotProduct(a));
+            double v0 = pts.Min(q => (q - p0).DotProduct(b)), v1 = pts.Max(q => (q - p0).DotProduct(b));
+            l1 = u1 - u0; l2 = v1 - v0;
+            origin = p0 + u0 * a + v0 * b;
+            return l1 > 0 && l2 > 0;
+        }
+
+        static string ParamStr(Element e, string n)
+        {
+            Parameter p = e.LookupParameter(n);
+            if (p == null) return "";
+            return p.StorageType == StorageType.Double ? F(p.AsDouble()) : (p.AsValueString() ?? p.AsString() ?? "");
+        }
+
+        /// <summary>
+        /// Битүү хомутыг A = урт тал болгоно: ScaleToBox-ын 8 хувилбараас (урт/богино тэнхлэг, тэмдэг) A &gt; B, хэмжээ ижил, хуваарилалтын нормаль
+        /// хэвээр байгааг SubTransaction-д сонгож, төвийг нь анхны байранд нь шилжүүлнэ.  null = амжилттай.  Элемент хэвээр (тэмдэглэгээ, бүлэг үлдэнэ).
+        /// </summary>
+        internal static string FlipTie(Document doc, Rebar r, double a, double b, XYZ d1, double l1, XYZ d2, double l2, XYZ org, StringBuilder dbg = null)
+        {
+            RebarShapeDrivenAccessor acc = r.GetShapeDrivenAccessor();
+            XYZ n0 = acc.Normal;
+            XYZ c0 = org + d1 * (l1 / 2) + d2 * (l2 / 2);
+            XYZ ld = l1 >= l2 ? d1 : d2, sd = l1 >= l2 ? d2 : d1;
+            double lc = Math.Max(l1, l2), sc = Math.Min(l1, l2);
+            double lp = Math.Max(a, b) / 304.8, sp = Math.Min(a, b) / 304.8;
+            var vs = new List<XYZ[]>();
+            foreach (int k in new[] { 1, -1 }) foreach (int m in new[] { 1, -1 })
+                {
+                    vs.Add(new[] { ld * (k * lp), sd * (m * sp) });
+                    vs.Add(new[] { sd * (m * sp), ld * (k * lp) });
+                }
+            foreach (XYZ[] v in vs)
+            {
+                using (var st = new SubTransaction(doc))
+                {
+                    st.Start();
+                    try
+                    {
+                        r.GetShapeDrivenAccessor().ScaleToBox(c0 - (v[0] + v[1]) / 2, v[0], v[1]);
+                        doc.Regenerate();
+                        if (!TieBox(r, out XYZ e1, out double m1, out XYZ e2, out double m2, out XYZ o2)) { st.RollBack(); continue; }
+                        double a2 = double.TryParse(ParamStr(r, "A"), NumberStyles.Any, CultureInfo.InvariantCulture, out double x) ? x : 0;
+                        double b2 = double.TryParse(ParamStr(r, "B"), NumberStyles.Any, CultureInfo.InvariantCulture, out double y) ? y : 0;
+                        bool okN = r.GetShapeDrivenAccessor().Normal.DotProduct(n0) > 0.999;
+                        bool okSize = Math.Abs(Math.Max(m1, m2) - lc) < 1.5 / 304.8 && Math.Abs(Math.Min(m1, m2) - sc) < 1.5 / 304.8;
+                        dbg?.AppendLine("    v " + v[0] + " / " + v[1] + " → A " + a2 + " B " + b2 + " seg " + F(m1) + "/" + F(m2) + " N " + r.GetShapeDrivenAccessor().Normal + " (was " + n0 + ")");
+                        if (!(okN && okSize && a2 > b2 + 1)) { st.RollBack(); continue; }
+                        XYZ c2 = o2 + e1 * (m1 / 2) + e2 * (m2 / 2);
+                        XYZ dv = c0 - c2;
+                        if (dv.GetLength() > 1e-6) { r.GetShapeDrivenAccessor().ScaleToBox(c0 - (v[0] + v[1]) / 2 + dv, v[0], v[1]); doc.Regenerate(); }
+                        TieBox(r, out e1, out m1, out e2, out m2, out o2);
+                        c2 = o2 + e1 * (m1 / 2) + e2 * (m2 / 2);
+                        dbg?.AppendLine("    move " + F(dv.GetLength()) + " " + dv + " → after " + F(c2.DistanceTo(c0)) + " c0 " + c0 + " c2 " + c2);
+                        if (c2.DistanceTo(c0) > 1 / 304.8) { st.RollBack(); continue; }
+                        st.Commit();
+                        return null;
+                    }
+                    catch (Exception ex) { dbg?.AppendLine("    ex " + ex.Message); if (st.HasStarted() && !st.HasEnded()) st.RollBack(); }
+                }
+            }
+            return "хувилбар олдсонгүй";
+        }
+
+        /// <summary>
+        /// colties:[fix=1][;id=…][;mode=0..3] — баганын битүү хомут: A, B ба эхний сегментийн урт.  Ижил хэмжээтэй хомут A/B сольж бичигдсэн бол
+        /// (A &lt; B) fix=1 нь ScaleToBox-оор нэг элементийг (тэмдэглэгээ, бүлэг хэвээр) A = урт тал болгож эргүүлнэ (хэрэглэгч 2026-11-19).
+        /// </summary>
+        public static string ColTies(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            bool fix = kv.ContainsKey("fix");
+            long only = kv.TryGetValue("id", out string ids) ? long.Parse(ids) : 0;
+            int mode = kv.TryGetValue("mode", out string ms) ? int.Parse(ms) : 0;
+            var stat = new Dictionary<string, int>();
+            int fixedN = 0, failedN = 0, n = 0;
+            foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
+            {
+                if (only != 0 && r.Id.Value != only) continue;
+                Element host = doc.GetElement(r.GetHostId());
+                if (host?.Category == null || host.Category.Id.Value != (long)BuiltInCategory.OST_StructuralColumns) continue;
+                if (!TieBox(r, out XYZ d1, out double l1, out XYZ d2, out double l2, out XYZ org)) continue;
+                n++;
+                string A = ParamStr(r, "A"), B = ParamStr(r, "B");
+                double a = double.TryParse(A, NumberStyles.Any, CultureInfo.InvariantCulture, out double av) ? av : 0, b = double.TryParse(B, NumberStyles.Any, CultureInfo.InvariantCulture, out double bv) ? bv : 0;
+                string key = BbGeom.Mark(host) + " " + Math.Max(a, b) + "x" + Math.Min(a, b) + (a < b - 1 ? " A<B" : a > b + 1 ? " A>B" : " A=B");
+                stat[key] = stat.TryGetValue(key, out int c) ? c + 1 : 1;
+                if (kv.ContainsKey("ids") && a < b - 1 && stat[key] <= 1) sb.AppendLine("  sample " + key + " id " + r.Id.Value);
+                if (only != 0)
+                    sb.AppendLine("id " + r.Id.Value + " shape " + doc.GetElement(r.GetShapeId())?.Name + " A " + A + " B " + B + " seg1 " + F(l1) + " seg2 " + F(l2) + " d1 " + d1 + " d2 " + d2 + " n " + r.Quantity + " grp " + r.GroupId.Value);
+                if (!fix || !(a < b - 1)) continue;
+                string res = FlipTie(doc, r, a, b, d1, l1, d2, l2, org, only != 0 ? sb : null);
+                if (res == null) fixedN++;
+                else { failedN++; if (failedN < 8) sb.AppendLine("  ! " + r.Id.Value + " " + res); }
+                if (only != 0) sb.AppendLine("  after A " + ParamStr(r, "A") + " B " + ParamStr(r, "B") + " " + (res ?? "ok"));
+            }
+            sb.AppendLine("closed column ties " + n + " fixed " + fixedN + " failed " + failedN);
+            foreach (var kvp in stat.OrderBy(x => x.Key, StringComparer.Ordinal)) sb.AppendLine("  " + kvp.Key + " : " + kvp.Value);
+            return sb.ToString();
+        }
+
+        /// <summary>schedvaries:like=… — нэрэнд like агуулсан түүврийн их биеийн нүднүүдээс «varies»/«Varies» мөрийг тоолно.</summary>
+        public static string SchedVaries(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string like = kv.TryGetValue("like", out string lk) ? lk : "";
+            int tot = 0, bad = 0;
+            foreach (ViewSchedule vs in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().Where(v => !v.IsTemplate && v.Name.IndexOf(like, StringComparison.OrdinalIgnoreCase) >= 0).OrderBy(v => v.Name, StringComparer.Ordinal))
+            {
+                tot++;
+                TableSectionData body = vs.GetTableData().GetSectionData(SectionType.Body);
+                var hits = new List<string>();
+                for (int r = 0; r < body.NumberOfRows; r++)
+                    for (int c = 0; c < body.NumberOfColumns; c++)
+                    {
+                        string t = vs.GetCellText(SectionType.Body, r, c) ?? "";
+                        if (t.IndexOf("varies", StringComparison.OrdinalIgnoreCase) >= 0 || t.IndexOf("variable", StringComparison.OrdinalIgnoreCase) >= 0)
+                            hits.Add("r" + r + "c" + c + " «" + vs.GetCellText(SectionType.Body, r, 0) + "|" + (c > 1 ? vs.GetCellText(SectionType.Body, r, 1) : "") + "»");
+                    }
+                if (hits.Count > 0) { bad++; sb.AppendLine("«" + vs.Name + "» " + hits.Count + ": " + string.Join(", ", hits.Take(6))); }
+            }
+            sb.AppendLine("schedules " + tot + " with varies " + bad);
+            return sb.ToString();
+        }
     }
 }

@@ -2417,6 +2417,20 @@ namespace MglBb.Gate
                 case "colgen":
                     sb.Append(GateCols.ColGen(doc, kv));
                     break;
+                case "colties":
+                    {
+                        using (var t = new Transaction(doc, "MGL ББ: хомутын A/B"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            sb.Append(GateCols.ColTies(doc, kv));
+                            sb.AppendLine(kv.ContainsKey("fix") ? t.Commit().ToString() : t.RollBack().ToString());
+                        }
+                        break;
+                    }
+                case "schedvaries":
+                    sb.Append(GateCols.SchedVaries(doc, kv));
+                    break;
                 case "colkeepone":
                     sb.Append(GateCols.ColKeepOne(doc, kv));
                     break;
