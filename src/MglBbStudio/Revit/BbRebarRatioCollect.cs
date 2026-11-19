@@ -1,0 +1,114 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
+using MglBb.Core;
+
+namespace MglBb.RevitSide
+{
+    /// <summary>Загвараас элемент бүрийн бетоны эзлэхүүн ба түүнд хостлогдсон арматурын жинг уншина (<see cref="BbRebarRatio"/>).</summary>
+    internal static class BbRebarRatioCollect
+    {
+        static readonly BuiltInCategory[] Cats =
+        {
+            BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_StructuralFraming, BuiltInCategory.OST_Walls,
+            BuiltInCategory.OST_Floors, BuiltInCategory.OST_StructuralFoundation,
+        };
+
+        /// <summary><paramref name="ids"/> хоосон бол бүх загвар.  Арматур хостлох боломжтой, эзлэхүүнтэй элементүүд.</summary>
+        public static List<BbRatioRow> Collect(Document doc, ICollection<ElementId> ids)
+        {
+            var els = new List<Element>();
+            if (ids != null && ids.Count > 0)
+            {
+                foreach (ElementId id in ids)
+                {
+                    Element e = doc.GetElement(id);
+                    if (e is Rebar rb) e = doc.GetElement(rb.GetHostId());
+                    if (e != null && !els.Any(x => x.Id == e.Id)) els.Add(e);
+                }
+            }
+            else
+                foreach (BuiltInCategory c in Cats) els.AddRange(new FilteredElementCollector(doc).OfCategory(c).WhereElementIsNotElementType());
+            var diaCache = new Dictionary<long, double>();
+            var rows = new List<BbRatioRow>();
+            foreach (Element e in els)
+            {
+                if (e.Category == null || !Cats.Any(c => (long)c == e.Category.Id.Value)) continue;
+                if (!RebarHostData.IsValidHost(e)) continue;
+                double vol = e.get_Parameter(BuiltInParameter.HOST_VOLUME_COMPUTED)?.AsDouble() ?? 0;
+                double m3 = UnitUtils.ConvertFromInternalUnits(vol, UnitTypeId.CubicMeters);
+                if (m3 < 0.01) continue;
+                IList<Rebar> rebars;
+                try { rebars = RebarHostData.GetRebarHostData(e)?.GetRebarsInHost() ?? new List<Rebar>(); } catch { rebars = new List<Rebar>(); }
+                string cat = CategoryName(e);
+                // Бүтээцийн бус хучилт / хана (бэлтгэл бетон, шал, хөрс …) арматургүй бол тооцохгүй.
+                if (rebars.Count == 0 && (e is Floor || e is Wall) && (e.get_Parameter(e is Floor ? BuiltInParameter.FLOOR_PARAM_IS_STRUCTURAL : BuiltInParameter.WALL_STRUCTURAL_SIGNIFICANT)?.AsInteger() ?? 1) == 0) continue;
+                var row = new BbRatioRow
+                {
+                    Id = e.Id.Value, Category = cat, Mark = (BbGeom.Mark(e) ?? "").Trim(),
+                    Level = (doc.GetElement(e.LevelId) as Level)?.Name ?? (e is FamilyInstance fi && fi.Host is Level hl ? hl.Name : ""),
+                    Type = doc.GetElement(e.GetTypeId())?.Name ?? "", VolumeM3 = m3,
+                };
+                if (row.Level.Length == 0)
+                {
+                    Parameter lp = e.get_Parameter(BuiltInParameter.FAMILY_BASE_LEVEL_PARAM) ?? e.get_Parameter(BuiltInParameter.WALL_BASE_CONSTRAINT) ?? e.get_Parameter(BuiltInParameter.INSTANCE_REFERENCE_LEVEL_PARAM);
+                    if (lp != null && lp.StorageType == StorageType.ElementId) row.Level = doc.GetElement(lp.AsElementId())?.Name ?? "";
+                }
+                foreach (Rebar r in rebars)
+                {
+                    long tid = r.GetTypeId().Value;
+                    if (!diaCache.TryGetValue(tid, out double dMm))
+                    {
+                        RebarBarType bt = doc.GetElement(r.GetTypeId()) as RebarBarType;
+                        dMm = bt == null ? 0 : UnitUtils.ConvertFromInternalUnits(bt.BarNominalDiameter, UnitTypeId.Millimeters);
+                        diaCache[tid] = dMm;
+                    }
+                    double lenM = TotalLengthM(r);
+                    row.SteelKg += BbRebarRatio.Kg(dMm, lenM);
+                    row.SteelM3 += BbRebarRatio.M3(dMm, lenM);
+                    row.Sets++;
+                    row.Bars += Math.Max(1, r.Quantity);
+                }
+                rows.Add(row);
+            }
+            return rows;
+        }
+
+        /// <summary>Ангиллын монгол нэр; «суурь» тэмдэг / төрөлтэй хучилт (хавтан суурь) = «Суурь».</summary>
+        static string CategoryName(Element e)
+        {
+            switch ((BuiltInCategory)e.Category.Id.Value)
+            {
+                case BuiltInCategory.OST_StructuralColumns: return "Багана";
+                case BuiltInCategory.OST_StructuralFraming: return "Дамнуруу";
+                case BuiltInCategory.OST_Walls: return "Хана";
+                case BuiltInCategory.OST_StructuralFoundation: return "Суурь";
+                case BuiltInCategory.OST_Floors:
+                    string m = ((BbGeom.Mark(e) ?? "") + " " + (e.Document.GetElement(e.GetTypeId())?.Name ?? "")).ToLowerInvariant();
+                    return m.Contains("суурь") || m.Contains(" fn") ? "Суурь" : "Хучилт";
+                default: return e.Category.Name;
+            }
+        }
+
+        /// <summary>Олонлогийн нийт урт, м: «Total Bar Length» параметр; уншигдахгүй / 0 бол саваа бүрийн тэнхлэгийн уртын нийлбэр (урт нь хувьсах олонлог).</summary>
+        static double TotalLengthM(Rebar r)
+        {
+            double ft = r.get_Parameter(BuiltInParameter.REBAR_ELEM_TOTAL_LENGTH)?.AsDouble() ?? 0;
+            if (ft <= 1e-9)
+            {
+                try
+                {
+                    for (int k = 0; k < r.NumberOfBarPositions; k++)
+                    {
+                        if (!r.DoesBarExistAtPosition(k)) continue;
+                        foreach (Curve c in r.GetTransformedCenterlineCurves(false, false, false, MultiplanarOption.IncludeAllMultiplanarCurves, k)) ft += c.Length;
+                    }
+                }
+                catch { }
+            }
+            return UnitUtils.ConvertFromInternalUnits(ft, UnitTypeId.Meters);
+        }
+    }
+}

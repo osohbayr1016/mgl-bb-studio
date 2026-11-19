@@ -734,7 +734,7 @@ namespace MglBb.Gate
                 string lay = "";
                 foreach (string pn in new[] { "Үе", "Бүлэглэл", "Comments", "# Тоо ширхэг", "# Тоо ширхэг Багц" }) { Parameter q = r.LookupParameter(pn); if (q != null && q.HasValue) lay += " " + pn + "=«" + (q.AsString() ?? q.AsValueString()) + "»"; }
                 double len = r.get_Parameter(BuiltInParameter.REBAR_ELEM_LENGTH)?.AsDouble() ?? 0;
-                sb.AppendLine("BAR " + r.Id.Value + " " + cs + " cr " + cr + " chg " + who + " no " + num + " «" + (doc.GetElement(r.GetTypeId())?.Name) + "» qty " + r.Quantity + " L " + F(len) + " " + r.LayoutRule + " sd " + r.IsRebarShapeDriven() + (b == null ? "" : " x " + F(b.Min.X) + ".." + F(b.Max.X) + " y " + F(b.Min.Y) + ".." + F(b.Max.Y) + " z " + F(b.Min.Z) + ".." + F(b.Max.Z)) + lay);
+                sb.AppendLine("BAR " + r.Id.Value + " " + cs + " cr " + cr + " chg " + who + " no " + num + " «" + (doc.GetElement(r.GetTypeId())?.Name) + "» qty " + r.Quantity + " L " + F(len) + " grp «" + ((doc.GetElement(r.GroupId) as Group)?.GroupType.Name ?? "") + "» part «" + r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() + "» " + r.LayoutRule + " sd " + r.IsRebarShapeDriven() + (b == null ? "" : " x " + F(b.Min.X) + ".." + F(b.Max.X) + " y " + F(b.Min.Y) + ".." + F(b.Max.Y) + " z " + F(b.Min.Z) + ".." + F(b.Max.Z)) + lay);
             }
             sb.AppendLine("level «" + lvl + "» floors " + string.Join(",", fids) + " rebar sets " + total + " owned by current user " + owned);
             return sb.ToString();

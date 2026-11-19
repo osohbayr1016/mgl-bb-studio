@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using MglBb.Core;
 
 namespace MglBb.Tests
@@ -77,6 +78,30 @@ namespace MglBb.Tests
             Assert.True(ps.SlabSecDropDimsOnly);
             Assert.True(ps.SlabSecBreakLines);
             Assert.True(ps.SlabSecOnePerGridBay);
+        }
+
+        [Test]
+        public static void RebarRatioFlagsOutliersAgainstCategoryAndMark()
+        {
+            // Ø12, 100 м = 88.8 кг (7850 · π · 0.012² / 4 · 100).
+            Assert.Near(88.78, BbRebarRatio.Kg(12, 100), 0.05, "жин");
+            var rows = new List<BbRatioRow>
+            {
+                new BbRatioRow { Id = 1, Category = "Багана", Mark = "Б-1", VolumeM3 = 2, SteelKg = 400 },
+                new BbRatioRow { Id = 2, Category = "Багана", Mark = "Б-1", VolumeM3 = 2, SteelKg = 400 },
+                new BbRatioRow { Id = 3, Category = "Багана", Mark = "Б-1", VolumeM3 = 2, SteelKg = 600 },
+                new BbRatioRow { Id = 4, Category = "Багана", Mark = "Б-2", VolumeM3 = 2, SteelKg = 1000 },
+                new BbRatioRow { Id = 5, Category = "Багана", Mark = "Б-3", VolumeM3 = 2, SteelKg = 0 },
+                new BbRatioRow { Id = 6, Category = "Хучилт", Mark = "4.40", VolumeM3 = 10, SteelKg = 900 },
+            };
+            List<BbRatioGroup> cats = BbRebarRatio.Analyse(rows);
+            Assert.True(cats.Count == 2, "2 ангилал");
+            BbRatioGroup col = cats.First(c => c.Key == "Багана");
+            Assert.Near(250, col.Median, 1e-6, "баганын медиан кг/м³ (200, 200, 300, 500)");
+            Assert.True(col.NoRebar == 1 && rows[4].Flag == "арматургүй", "арматургүй: " + rows[4].Flag);
+            Assert.True(rows[3].Flag.Contains("2.0× их"), "Б-2 медианаас их: " + rows[3].Flag);
+            Assert.True(rows[2].Flag.Contains("«Б-1» дунджаас +29 %"), "Б-1 доторх зөрүү: " + rows[2].Flag);
+            Assert.True(rows[0].Flag.Length == 0 && rows[5].Flag.Length == 0, "хэвийн элемент тэмдэглэгдэхгүй");
         }
     }
 }

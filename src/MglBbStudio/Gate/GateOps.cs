@@ -2745,6 +2745,18 @@ namespace MglBb.Gate
                 case "slabgroup":
                     sb.Append(GateSlab.SlabGroup(doc, kv));
                     break;
+                case "ratio":
+                    {
+                        // ratio:[ids=a|b][;rows=N] — бетон / арматурын харьцаа (товчийн адил), Excel бичнэ.
+                        var rids = (kv.TryGetValue("ids", out string rid) ? rid : "").Split('|').Where(x => x.Trim().Length > 0).Select(x => new ElementId(long.Parse(x.Trim()))).ToList();
+                        var rr = MglBb.Flows.RatioFlow.Compute(doc, rids, true);
+                        sb.Append(rr.Summary);
+                        sb.AppendLine("excel " + rr.Path + " " + rr.Error + " flagged " + rr.Flagged.Count);
+                        int show = kv.TryGetValue("rows", out string rs) ? int.Parse(rs) : 25;
+                        foreach (var x in rr.Rows.Where(q => q.Flag.Length > 0).OrderByDescending(q => q.KgPerM3).Take(show))
+                            sb.AppendLine("  " + x.Id + " " + x.Category + " «" + x.Mark + "» " + x.Level + " V " + x.VolumeM3.ToString("0.00") + " kg " + x.SteelKg.ToString("0") + " kg/m3 " + x.KgPerM3.ToString("0") + " mu " + x.MuPct.ToString("0.00") + " | " + x.Flag);
+                        break;
+                    }
                 case "slabprobe":
                     sb.Append(GateSlab.Probe(doc, kv));
                     break;

@@ -245,6 +245,17 @@ namespace MglBb.Commands
         }
     }
 
+    [Transaction(TransactionMode.Manual)]
+    public sealed class RatioCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return Flows.RatioFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Арматурын харьцаа", ex); }
+        }
+    }
+
     /// <summary>Алтан дүрэм rebarRule.PlateGroupOnButton: идэвхтэй харагдацын хучилт / ханын арматурыг үе × чигээр бүлэглэнэ.</summary>
     [Transaction(TransactionMode.Manual)]
     public sealed class GroupRebarCommand : IExternalCommand
