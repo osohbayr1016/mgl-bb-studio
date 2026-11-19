@@ -57,7 +57,8 @@ namespace MglBb.Flows
                     var cats = res.Rows.Select(r => r.Category).Distinct().ToList();
                     string pre = cats.Count == 1 ? (cats[0] == "Суурь" ? "СУУРИЙН " : cats[0] == "Багана" ? "БАГАНЫН " : cats[0] == "Хучилт" ? "ХУЧИЛТЫН " : cats[0] == "Хана" ? "ХАНЫН " : cats[0] == "Дамнуруу" ? "ДАМНУРУУНЫ " : "") : "";
                     var sheetsOut = new List<BbXlsx.Sheet> { BbRebarRatio.SummarySheet(BbRebarRatio.Summary(res.Rows), pre + "ЦУТГАМАЛ ТӨМӨР БЕТОН ЭЛЕМЕНТИЙН НЭГДСЭН ТҮҮВЭР"),
-                        BbRebarRatio.StoreySheet(BbRebarRatio.Storeys(res.Rows), "ДАВХАР БҮРИЙН " + pre + "ЦУТГАМАЛ ТӨМӨР БЕТОНЫ НЭГДСЭН ТҮҮВЭР") };
+                        BbRebarRatio.StoreySheet(BbRebarRatio.Storeys(res.Rows), "ДАВХАР БҮРИЙН " + pre + "ЦУТГАМАЛ ТӨМӨР БЕТОНЫ НЭГДСЭН ТҮҮВЭР"),
+                        BbRebarRatio.StoreyDetailSheet(res.Rows, "ДАВХРЫН ЗАДАРГАА — ЭЛЕМЕНТ БҮРЭЭР") };
                     sheetsOut.AddRange(BbRebarRatio.Sheets(res.Rows, res.Cats, res.Marks));
                     BbXlsx.Write(res.Path, sheetsOut);
                 }

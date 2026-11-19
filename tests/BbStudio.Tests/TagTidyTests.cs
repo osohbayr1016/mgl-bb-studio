@@ -159,6 +159,12 @@ namespace MglBb.Tests
             Assert.Near(4, st[0].KgPerM2, 1e-6, "давхар 5: 400 кг / 100 м²");
             Assert.Near(2600 / 125.0, st[1].KgPerM2, 1e-6, "давхар 6: (600 + 2000) / 125 м²");
             Assert.True(st[1].Note.Contains("2 элемент"), "нөхсөн элементийн тайлбар: " + st[1].Note);
+            rows.Add(new BbRatioRow { Id = 6, Category = "Хучилт", Mark = "Шал", Level = "Давхар 6", LevelZ = 21600, VolumeM3 = 5, RawAreaM2 = 50, AreaNote = "бэлтгэл / шалны бетон (B15-аас доош)" });
+            Assert.Near(0, BbRebarRatio.AreaUsed(rows, rows[5], out string why), 1e-9, "шал талбайд орохгүй");
+            Assert.True(why.Contains("B15"), "шалтгаан: " + why);
+            BbXlsx.Sheet det = BbRebarRatio.StoreyDetailSheet(rows, "ЗАДАРГАА");
+            Assert.True(det.Rows.Count == 6 + 2 && det.Rows.Any(r => r[1] == "6" && r[7].Contains("B15")), "задаргаа: элемент + давхрын нийт: " + det.Rows.Count);
+            st = BbRebarRatio.Storeys(rows);
             BbXlsx.Sheet sh = BbRebarRatio.StoreySheet(st, "ДАВХАР БҮРИЙН ТҮҮВЭР");
             Assert.True(sh.Rows.Count == 3 && sh.Rows[2][1] == "НИЙТ", "2 давхар + нийт: " + sh.Rows.Count);
         }

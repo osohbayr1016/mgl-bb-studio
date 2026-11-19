@@ -18,6 +18,9 @@ namespace MglBb.Core
         public double LevelZ;
         /// <summary>Хучилт / хавтан суурийн талбай, м² (давхрын талбай).</summary>
         public double AreaM2;
+        /// <summary>Хучилтын бүх талбай (шүүлтгүй) ба талбайд оруулаагүй шалтгаан.</summary>
+        public double RawAreaM2;
+        public string AreaNote = "";
         /// <summary>Олонлог бүрийн {жин кг, хэрэглэгчийн «# Тоо ширхэг» (0 = тавиагүй)} — нэгдсэн түүврийн тоо, нийт жинд.</summary>
         public readonly List<double[]> SteelCounts = new List<double[]>();
         /// <summary>Бетоны эзлэхүүн, м³.</summary>
@@ -284,12 +287,10 @@ namespace MglBb.Core
         /// ижил тэмдэг, төрлийн арматуртай элементийн кг/м³-ээр тооцогдоно: эхлээд ижил давхрынх, үгүй бол доод талын хамгийн ойр давхрынх; тайлбарт бичнэ.
         /// Арматургүй тэмдгийн (дамнуруу, хана одоогоор) бетон л.
         /// </summary>
-        public static List<LevelRow> PerLevel(IList<BbRatioRow> rows)
+        /// <summary>Элемент бүрийн (нөхсөн) ган ба тайлбар — давхрын түүвэр, задаргаанд.</summary>
+        public static void FillSteel(IList<BbRatioRow> rows, Dictionary<long, double> steelOf, Dictionary<long, string> noteOf)
         {
-            var res = new List<LevelRow>();
             var reinforced = rows.Where(r => r.SteelKg > 0).ToList();
-            var steelOf = new Dictionary<long, double>();
-            var noteOf = new Dictionary<long, string>();
             foreach (BbRatioRow r in rows)
             {
                 if (r.SteelKg > 0 || r.Mark.Length == 0) { steelOf[r.Id] = r.SteelKg; continue; }
@@ -303,6 +304,14 @@ namespace MglBb.Core
                 steelOf[r.Id] = rep.KgPerM3 * r.VolumeM3;
                 noteOf[r.Id] = rep.Level == r.Level ? "ижил давхрын «" + r.Mark + "»-тэй адил" : rep.Level + "-тай адил";
             }
+        }
+
+        public static List<LevelRow> PerLevel(IList<BbRatioRow> rows)
+        {
+            var res = new List<LevelRow>();
+            var steelOf = new Dictionary<long, double>();
+            var noteOf = new Dictionary<long, string>();
+            FillSteel(rows, steelOf, noteOf);
             foreach (var g in rows.GroupBy(r => r.Level + "\u0001" + r.Category + "\u0001" + (r.Mark.Length > 0 ? r.Mark : "(" + r.Type + ")")))
             {
                 BbRatioRow f = g.First();
@@ -339,10 +348,8 @@ namespace MglBb.Core
         /// </summary>
         public static List<StoreyRow> Storeys(IList<BbRatioRow> rows)
         {
-            // Талбай: зөвхөн арматуртай (эсвэл ижил тэмдэг нь арматуртай — давтагдах давхар) хучилт / суурийн талбай; бусад хучилт (шал г.м.) оруулахгүй.
-            var withSteel = new HashSet<string>(rows.Where(r => r.SteelKg > 0 && r.Mark.Length > 0).Select(r => r.Category + "" + r.Mark));
             var areaRows = rows.Select(r => new BbRatioRow { Id = r.Id, Category = r.Category, Mark = r.Mark, Level = r.Level, Type = r.Type, LevelZ = r.LevelZ, VolumeM3 = r.VolumeM3, SteelKg = r.SteelKg, SteelM3 = r.SteelM3, X = r.X, Y = r.Y,
-                AreaM2 = r.SteelKg > 0 || withSteel.Contains(r.Category + "" + r.Mark) ? r.AreaM2 : 0 }).ToList();
+                AreaM2 = AreaUsed(rows, r, out string _) }).ToList();
             var res = PerLevel(areaRows).GroupBy(r => r.Level).Select(g =>
             {
                 int est = g.Sum(r => r.Estimated);
@@ -355,6 +362,56 @@ namespace MglBb.Core
             double med = Median(res.Where(r => r.AreaM2 > 1e-9 && r.SteelKg > 0).Select(r => r.KgPerM2));
             foreach (StoreyRow r in res) r.VsMedianPct = med > 0 && r.AreaM2 > 1e-9 ? 100 * (r.KgPerM2 - med) / med : 0;
             return res;
+        }
+
+        /// <summary>
+        /// Давхрын талбайд орох талбай: бүтээцийн хучилт / хавтан суурь, арматуртай эсвэл ижил тэмдэг нь арматуртай (давтагдах давхар); бусдыг шалтгаантай нь 0.
+        /// </summary>
+        public static double AreaUsed(IList<BbRatioRow> rows, BbRatioRow r, out string reason)
+        {
+            reason = "";
+            if (r.RawAreaM2 <= 0 && r.AreaM2 <= 0) return 0;
+            if (r.AreaNote.Length > 0) { reason = r.AreaNote; return 0; }
+            if (r.SteelKg > 0) { reason = "арматуртай"; return r.AreaM2; }
+            if (r.Mark.Length > 0 && rows.Any(x => x.SteelKg > 0 && x.Category == r.Category && x.Mark == r.Mark)) { reason = "ижил тэмдэг «" + r.Mark + "» арматуртай"; return r.AreaM2; }
+            reason = r.Mark.Length == 0 ? "тэмдэггүй, арматургүй" : "арматургүй тэмдэг";
+            return 0;
+        }
+
+        /// <summary>Давхрын задаргаа: давхар бүрийн элемент тус бүр — талбай (орсон / ороогүй, шалтгаан), бетон, ган (загварт / нөхсөн).</summary>
+        public static BbXlsx.Sheet StoreyDetailSheet(IList<BbRatioRow> rows, string title)
+        {
+            Func<double, string, string> N = (v, f) => v.ToString(f, CultureInfo.InvariantCulture);
+            var steelOf = new Dictionary<long, double>();
+            var noteOf = new Dictionary<long, string>();
+            FillSteel(rows, steelOf, noteOf);
+            var sh = new BbXlsx.Sheet { Name = "Давхрын задаргаа", Title = title, BoldLast = true };
+            sh.Header.AddRange(new[] { "Давхар", "Id", "Ангилал", "Тэмдэг", "Төрөл", "Талбай /м2/", "", "", "Бетон /м3/", "Гангийн жин /кг/", "" });
+            sh.Header2.AddRange(new[] { "", "", "", "", "", "Хучилтын", "Тооцсон", "Тайлбар", "", "Тооцсон", "Эх үүсвэр" });
+            sh.Widths.AddRange(new double[] { 16, 11, 11, 16, 26, 11, 11, 30, 11, 13, 30 });
+            sh.Merges.Add(new[] { 1, 5, 1, 7 });
+            sh.Merges.Add(new[] { 1, 9, 1, 10 });
+            foreach (int c in new[] { 1, 5, 6, 8, 9 }) sh.Numeric.Add(c);
+            foreach (int c in new[] { 0, 2, 3, 4, 7, 10 }) sh.Left.Add(c);
+            string[] order = { "Суурь", "Багана", "Хана", "Дамнуруу", "Хучилт" };
+            Func<string, int> CO = c => { int i = Array.IndexOf(order, c); return i < 0 ? 99 : i; };
+            foreach (var g in rows.GroupBy(r => r.Level.Length > 0 ? r.Level : "(давхар тодорхойгүй)").OrderBy(g => g.First().Level.Length > 0 ? g.Min(r => r.LevelZ) : double.MaxValue))
+            {
+                double a = 0, v = 0, st = 0;
+                foreach (BbRatioRow r in g.OrderBy(r => CO(r.Category)).ThenBy(r => r.Mark, StringComparer.Ordinal).ThenBy(r => r.Id))
+                {
+                    double au = AreaUsed(rows, r, out string why);
+                    double kg = steelOf.TryGetValue(r.Id, out double k) ? k : r.SteelKg;
+                    string src = r.SteelKg > 0 ? "загварт" : noteOf.TryGetValue(r.Id, out string nt) ? nt : (kg > 0 ? "" : "арматургүй");
+                    sh.Rows.Add(new List<string> { g.Key, r.Id.ToString(), r.Category, r.Mark, r.Type, r.RawAreaM2 > 0 ? N(r.RawAreaM2, "0.0") : "", r.RawAreaM2 > 0 ? N(au, "0.0") : "", why,
+                        N(r.VolumeM3, "0.00"), N(kg, "0.0"), src });
+                    a += au; v += r.VolumeM3; st += kg;
+                }
+                sh.Bold.Add(sh.Rows.Count);
+                sh.Rows.Add(new List<string> { g.Key, "", "", "ДАВХРЫН НИЙТ", "", "", N(a, "0.0"), "", N(v, "0.00"), N(st, "0.0"), "" });
+            }
+            sh.Bold.Remove(sh.Rows.Count - 1);
+            return sh;
         }
 
         /// <summary>Давхрын нэгдсэн түүврийн Excel хуудас.</summary>

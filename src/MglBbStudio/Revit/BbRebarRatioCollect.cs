@@ -61,8 +61,13 @@ namespace MglBb.RevitSide
                     if (lp0 != null && lp0.StorageType == StorageType.ElementId) lvObj = doc.GetElement(lp0.AsElementId()) as Level;
                 }
                 // Давхрын талбай: бүтээцийн хучилт / хавтан суурь (бэлтгэл, шал зэрэг бүтээцийн бус хучилт оруулахгүй).
-                if (e is Floor && (e.get_Parameter(BuiltInParameter.FLOOR_PARAM_IS_STRUCTURAL)?.AsInteger() ?? 1) == 1 && !LeanConcrete(row.Type))
-                    row.AreaM2 = UnitUtils.ConvertFromInternalUnits(e.get_Parameter(BuiltInParameter.HOST_AREA_COMPUTED)?.AsDouble() ?? 0, UnitTypeId.SquareMeters);
+                if (e is Floor)
+                {
+                    row.RawAreaM2 = UnitUtils.ConvertFromInternalUnits(e.get_Parameter(BuiltInParameter.HOST_AREA_COMPUTED)?.AsDouble() ?? 0, UnitTypeId.SquareMeters);
+                    if ((e.get_Parameter(BuiltInParameter.FLOOR_PARAM_IS_STRUCTURAL)?.AsInteger() ?? 1) == 0) row.AreaNote = "бүтээцийн бус хучилт";
+                    else if (LeanConcrete(row.Type)) row.AreaNote = "бэлтгэл / шалны бетон (B15-аас доош)";
+                    else row.AreaM2 = row.RawAreaM2;
+                }
                 row.LevelZ = lvObj != null ? lvObj.Elevation * 304.8 : (pt != null ? pt.Z * 304.8 : 0);
                 if (row.Level.Length == 0)
                 {
