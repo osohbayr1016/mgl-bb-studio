@@ -61,7 +61,7 @@ namespace MglBb.Flows
             var body = new StackPanel { Margin = new Thickness(14, 12, 14, 12) };
 
             // Үүргүүд: өнгөт тэмдэгтэй мөр + энэ харагдацад байгаа арматурын тоо.
-            var list = new ListBox { BorderThickness = new Thickness(0), Background = Brushes.Transparent, MaxHeight = 280 };
+            var list = new ListBox { BorderThickness = new Thickness(0), Background = Brushes.Transparent, MaxHeight = 280, HorizontalContentAlignment = HorizontalAlignment.Stretch };
             ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
             Action fill = () =>
             {
