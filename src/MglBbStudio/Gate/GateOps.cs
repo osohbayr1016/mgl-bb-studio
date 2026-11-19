@@ -2760,6 +2760,26 @@ namespace MglBb.Gate
                 case "rebarparam":
                     sb.Append(GateSlab.RebarParam(doc, kv));
                     break;
+                case "rebarrole":
+                    {
+                        // rebarrole:role=Хучилт[;ids=a|b (арматур / бүлэг)][;part=<Partition эхлэл>][;param=…][;dry=1] — «Арматурын үүрэг» товчийн адил.
+                        string role = kv.TryGetValue("role", out string rl) ? rl : "";
+                        string prm = kv.TryGetValue("param", out string pm) ? pm : MglBb.Core.BbRebarRoles.DefaultParam;
+                        var rids = (kv.TryGetValue("ids", out string ri) ? ri : "").Split('|').Where(x => x.Trim().Length > 0).Select(x => new ElementId(long.Parse(x.Trim()))).ToList();
+                        if (kv.TryGetValue("part", out string pp))
+                            rids.AddRange(new FilteredElementCollector(doc).OfClass(typeof(Autodesk.Revit.DB.Structure.Rebar)).Where(x => (x.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").StartsWith(pp, StringComparison.Ordinal)).Select(x => x.Id));
+                        var rbs = MglBb.RevitSide.BbRebarRoleApply.Expand(doc, rids);
+                        var rn = new List<string>();
+                        using (var t = new Transaction(doc, "MGL ББ: арматурын үүрэг"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            int n = MglBb.RevitSide.BbRebarRoleApply.Apply(doc, rbs, role, prm, rn);
+                            sb.AppendLine("rebar " + rbs.Count + " (in groups " + rbs.Count(x => x.GroupId != ElementId.InvalidElementId) + ") written " + n + " · " + (kv.ContainsKey("dry") ? t.RollBack() : t.Commit()));
+                        }
+                        foreach (string x in rn) sb.AppendLine("  note " + x);
+                        break;
+                    }
                 case "slabprobe":
                     sb.Append(GateSlab.Probe(doc, kv));
                     break;
