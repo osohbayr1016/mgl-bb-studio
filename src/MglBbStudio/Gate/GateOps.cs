@@ -1499,6 +1499,106 @@ namespace MglBb.Gate
                         foreach (string n in rep.Notes.Take(20)) sb.AppendLine("  note " + n);
                         break;
                     }
+                case "colelevfix":
+                    {
+                        // colelevfix:like=…[;dry=1] — баганын дэлгээс А блок шиг (хэрэглэгч 2026-11-20 «хий»): хомут FirstLast (эхний, сүүлийн), алхмын
+                        // хэмжээсийн төрөл «… / Алхам Нийт урт» («100х44 =4400»).  Арматур / загвар өөрчлөгдөхгүй (зөвхөн харагдацын тохиргоо, хэмжээсийн төрөл).
+                        string lk = kv.TryGetValue("like", out string l1) ? l1 : "";
+                        bool dry = kv.ContainsKey("dry");
+                        DimensionType total = new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>()
+                            .FirstOrDefault(t => t.Name.IndexOf("Алхам Нийт урт", StringComparison.Ordinal) >= 0 && t.Name.StartsWith("Арматур хэмжээ - 2.5", StringComparison.Ordinal))
+                            ?? new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>().FirstOrDefault(t => t.Name.IndexOf("Алхам Нийт урт", StringComparison.Ordinal) >= 0);
+                        sb.AppendLine("dim type «Алхам Нийт урт»: " + (total?.Name ?? "АЛГА"));
+                        int nt = 0, nd = 0;
+                        using (var t = new Transaction(doc, "MGL ББ: баганын дэлгээс А блок шиг"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            foreach (View vw in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>()
+                                         .Where(x => !x.IsTemplate && x is ViewSection && lk.Length > 0 && x.Name.IndexOf(lk, StringComparison.Ordinal) >= 0).ToList())
+                            {
+                                BbViewSample smp = BbLearner.Classify(doc, (ViewSection)vw);
+                                if (smp == null || smp.Kind != BbMemberKind.Column || smp.IsSection) continue;
+                                int a = 0, b = 0;
+                                var ties = new HashSet<long>();
+                                foreach (Autodesk.Revit.DB.Structure.Rebar rb in new FilteredElementCollector(doc, vw.Id).OfClass(typeof(Autodesk.Revit.DB.Structure.Rebar)).Cast<Autodesk.Revit.DB.Structure.Rebar>())
+                                {
+                                    if (!(doc.GetElement(rb.GetShapeId()) is Autodesk.Revit.DB.Structure.RebarShape rs) || rs.RebarStyle != Autodesk.Revit.DB.Structure.RebarStyle.StirrupTie) continue;
+                                    ties.Add(rb.Id.Value);
+                                    try
+                                    {
+                                        if (rb.NumberOfBarPositions > 1 && rb.GetPresentationMode(vw) != Autodesk.Revit.DB.Structure.RebarPresentationMode.FirstLast)
+                                        { if (!dry) rb.SetPresentationMode(vw, Autodesk.Revit.DB.Structure.RebarPresentationMode.FirstLast); a++; }
+                                    }
+                                    catch { }
+                                }
+                                if (total != null)
+                                    foreach (Dimension d in new FilteredElementCollector(doc, vw.Id).OfClass(typeof(Dimension)).Cast<Dimension>().ToList())
+                                    {
+                                        try
+                                        {
+                                            if (d.GetTypeId() == total.Id) continue;
+                                            string tn = doc.GetElement(d.GetTypeId())?.Name ?? "";
+                                            if (tn.IndexOf("Алхам", StringComparison.Ordinal) < 0) continue;
+                                            var refIds = d.References.Cast<Reference>().Select(r => r.ElementId.Value).ToList();
+                                            // Хомутын алхмын хэмжээс: ижил хомутын олон байрлал.
+                                            if (refIds.Count < 3 || !refIds.All(id => ties.Contains(id))) continue;
+                                            if (!dry) d.ChangeTypeId(total.Id);
+                                            b++;
+                                        }
+                                        catch { }
+                                    }
+                                if (a + b > 0) sb.AppendLine("  «" + vw.Name + "» хомут FirstLast " + a + ", алхмын хэмжээс " + b);
+                                nt += a; nd += b;
+                            }
+                            if (dry) t.RollBack(); else t.Commit();
+                        }
+                        sb.AppendLine("ties " + nt + " dims " + nd + (dry ? " (dry)" : ""));
+                        break;
+                    }
+                case "rebargrp":
+                    {
+                        // rebargrp:part=…;name=… — Partition-д part агуулсан арматурын параметрийн утгын тархалт (Бүлэглэлээр).
+                        string part = kv.TryGetValue("part", out string pp) ? pp : "", pn = kv.TryGetValue("name", out string pn0) ? pn0 : "# Тоо ширхэг";
+                        var st = new SortedDictionary<string, int>(StringComparer.Ordinal);
+                        foreach (var r in new FilteredElementCollector(doc).OfClass(typeof(Autodesk.Revit.DB.Structure.Rebar)).Cast<Autodesk.Revit.DB.Structure.Rebar>()
+                                     .Where(x => (x.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") == part))
+                        {
+                            Parameter p = r.LookupParameter(pn);
+                            string v = p == null ? "(none)" : p.StorageType == StorageType.String ? (p.AsString() ?? "") : p.StorageType == StorageType.Integer ? p.AsInteger().ToString() : p.AsValueString();
+                            string g = r.LookupParameter("Бүлэглэл")?.AsString() ?? "";
+                            string k = g + " → «" + v + "»";
+                            st[k] = st.TryGetValue(k, out int c) ? c + 1 : 1;
+                        }
+                        foreach (var x in st) sb.AppendLine("  " + x.Key + " ×" + x.Value);
+                        break;
+                    }
+                case "elevinfo":
+                    {
+                        // elevinfo:view=… — дэлгээсийн template, шүүлтүүр, хомут/гол арматурын харагдах байдал (А блокийн хомутгүй дэлгээсийг судлах).
+                        string vn = kv.TryGetValue("view", out string v0) ? v0 : "";
+                        View vw = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => !x.IsTemplate && x.Name == vn);
+                        if (vw == null) { sb.AppendLine("view not found"); break; }
+                        sb.AppendLine("template " + (doc.GetElement(vw.ViewTemplateId)?.Name ?? "—") + " scale " + vw.Scale + " detail " + vw.DetailLevel);
+                        foreach (ElementId fid in vw.GetFilters())
+                            sb.AppendLine("  filter «" + doc.GetElement(fid)?.Name + "» visible " + vw.GetFilterVisibility(fid) + " halftone " + vw.GetFilterOverrides(fid).Halftone);
+                        try { sb.AppendLine("  cat Rebar hidden " + vw.GetCategoryHidden(new ElementId(BuiltInCategory.OST_Rebar))); } catch { }
+                        int tShown = 0, tHidden = 0, mShown = 0, mHidden = 0;
+                        var modes = new Dictionary<string, int>();
+                        foreach (Autodesk.Revit.DB.Structure.Rebar rb in new FilteredElementCollector(doc, vw.Id).OfClass(typeof(Autodesk.Revit.DB.Structure.Rebar)).Cast<Autodesk.Revit.DB.Structure.Rebar>())
+                        {
+                            bool tie = doc.GetElement(rb.GetShapeId()) is Autodesk.Revit.DB.Structure.RebarShape rs && rs.RebarStyle == Autodesk.Revit.DB.Structure.RebarStyle.StirrupTie;
+                            bool hid = rb.IsHidden(vw);
+                            string mode = "?";
+                            try { mode = rb.GetPresentationMode(vw).ToString(); } catch { }
+                            string key = (tie ? "tie " : "main ") + (hid ? "hidden " : "shown ") + mode + " unobscured " + rb.IsUnobscuredInView(vw);
+                            modes[key] = modes.TryGetValue(key, out int c0) ? c0 + 1 : 1;
+                            if (tie) { if (hid) tHidden++; else tShown++; } else { if (hid) mHidden++; else mShown++; }
+                        }
+                        sb.AppendLine("  ties shown " + tShown + " hidden " + tHidden + " · main shown " + mShown + " hidden " + mHidden);
+                        foreach (var m in modes) sb.AppendLine("    " + m.Key + " ×" + m.Value);
+                        break;
+                    }
                 case "listviews":
                     {
                         // Огтлол / дэлгээсийн нэр (like= шүүлтүүр), хуудастай эсэх, ангилал.
@@ -1968,7 +2068,7 @@ namespace MglBb.Gate
                             for (int i = 0; i < d.GetFieldCount(); i++)
                             {
                                 ScheduleField f = d.GetField(i);
-                                sb.AppendLine("  F" + i + " «" + f.GetName() + "» param " + f.ParameterId.Value + " type " + f.FieldType + (f.IsHidden ? " hidden" : ""));
+                                sb.AppendLine("  F" + i + " «" + f.GetName() + "» param " + f.ParameterId.Value + " type " + f.FieldType + (f.IsHidden ? " hidden" : "") + " disp " + f.DisplayType + " calc " + f.IsCalculatedField + " hdr «" + f.ColumnHeading + "»");
                             }
                             for (int i = 0; i < d.GetFilterCount(); i++)
                             {
@@ -1979,9 +2079,9 @@ namespace MglBb.Gate
                             for (int i = 0; i < d.GetSortGroupFieldCount(); i++)
                             {
                                 ScheduleSortGroupField g = d.GetSortGroupField(i);
-                                sb.AppendLine("  SORT «" + d.GetField(g.FieldId)?.GetName() + "» " + g.SortOrder + (g.ShowHeader ? " header" : "") + (g.ShowFooter ? " footer" : ""));
+                                sb.AppendLine("  SORT «" + d.GetField(g.FieldId)?.GetName() + "» " + g.SortOrder + (g.ShowHeader ? " header" : "") + (g.ShowFooter ? " footer" : "") + (g.ShowFooterCount ? " fcount" : "") + (g.ShowFooterTitle ? " ftitle" : "") + (g.ShowBlankLine ? " blank" : ""));
                             }
-                            sb.AppendLine("  itemized " + d.IsItemized + " grand " + d.ShowGrandTotal);
+                            sb.AppendLine("  itemized " + d.IsItemized + " grand " + d.ShowGrandTotal + " gcount " + d.ShowGrandTotalCount + " gtitle " + d.ShowGrandTotalTitle + " «" + d.GrandTotalTitle + "»");
                             try
                             {
                                 TableSectionData body = vs.GetTableData().GetSectionData(SectionType.Body);
