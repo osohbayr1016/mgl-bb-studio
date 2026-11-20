@@ -2253,7 +2253,7 @@ namespace MglBb.Gate
                     }
                 case "wallrebar":
                     {
-                        // wallrebar:mark=ЦХ-1[;ids=1|2][;d=16;s=200;tie=8;ta=800;tu=400][;dry=1] — ханын хоёр нүүрний тор + C хомут (BbWallRebarGen, A блокийн ЦХ-1 хэв маяг).
+                        // wallrebar:mark=ЦХ-1[;ids=1|2][;d=16;s=200;tie=8;ta=800;tu=400][;da=дээд ханын Ø;db=доод ханын Ø][;dry=1] — ханын хоёр нүүрний тор + C хомут (BbWallRebarGen, A блокийн ЦХ-1 хэв маяг).
                         Func<string, double, double> WN = (k, dflt) => kv.TryGetValue(k, out string v) ? double.Parse(v, System.Globalization.CultureInfo.InvariantCulture) : dflt;
                         var ws = new List<Wall>();
                         if (kv.TryGetValue("ids", out string wid)) ws.AddRange(wid.Split('|').Select(x => doc.GetElement(new ElementId(long.Parse(x.Trim()))) as Wall).Where(x => x != null));
@@ -2275,7 +2275,8 @@ namespace MglBb.Gate
                             {
                                 t.Start();
                                 MglBb.Flows.FlowCommon.Swallow(t);
-                                BbBeamRebarGen.Outcome wo = BbWallRebarGen.Generate(doc, ww, (int)WN("d", 16), WN("s", 200), (int)WN("tie", 8), WN("ta", 800), WN("tu", 400), kv.TryGetValue("group", out string wg) ? wg : null);
+                                BbBeamRebarGen.Outcome wo = BbWallRebarGen.Generate(doc, ww, (int)WN("d", 16), WN("s", 200), (int)WN("tie", 8), WN("ta", 800), WN("tu", 400), kv.TryGetValue("group", out string wg) ? wg : null,
+                                    new BbWallRebarGen.Opts { DAbove = (int)WN("da", 0), DBelow = (int)WN("db", 0) });
                                 TransactionStatus st = kv.ContainsKey("dry") ? t.RollBack() : t.Commit();
                                 sb.AppendLine("#" + ww.Id.Value + " «" + BbGeom.Mark(ww) + "»: " + st + " created " + wo.Created + " deleted " + wo.Deleted + " failed " + wo.Failed + " · " + sw.ElapsedMilliseconds + " ms");
                                 foreach (string nn in wo.Notes.Distinct().Take(20)) sb.AppendLine("   note " + nn);
@@ -3212,6 +3213,9 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "wallx":
+                    sb.Append(GateWallX.Run(doc, kv));
+                    break;
                 case "wallbars":
                     sb.Append(GateSlab.WallBars(doc, kv));
                     break;

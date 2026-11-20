@@ -1,0 +1,112 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
+using MglBb.Core;
+using MglBb.RevitSide;
+
+namespace MglBb.Gate
+{
+    /// <summary>wallx:mark=ЦХ-11 — тэмдгийн ханууд (давхар бүр) ба Partition-д тэмдэг орсон БҮХ арматур: хост, хэлбэр, Ø, тоо, алхам, ханын локал (t, z) цэгүүд.</summary>
+    internal static class GateWallX
+    {
+        static string F(double ft) { return (ft * 304.8).ToString("0"); }
+
+        public static string Run(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string mark = kv["mark"];
+            var walls = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>()
+                .Where(x => BbGeom.Mark(x) == mark).OrderBy(x => x.get_BoundingBox(null)?.Min.Z ?? 0).ToList();
+            if (walls.Count == 0) return "no walls";
+            Line lc = (walls[0].Location as LocationCurve)?.Curve as Line;
+            XYZ a = new XYZ(lc.GetEndPoint(0).X, lc.GetEndPoint(0).Y, 0);
+            XYZ u = new XYZ(lc.GetEndPoint(1).X - a.X, lc.GetEndPoint(1).Y - a.Y, 0).Normalize(), n = new XYZ(-u.Y, u.X, 0);
+            Func<XYZ, string> P = q => "(" + F((q - a).DotProduct(u)) + "," + F((q - a).DotProduct(n)) + "," + F(q.Z) + ")";
+            foreach (Wall w in walls)
+            {
+                BoundingBoxXYZ b = w.get_BoundingBox(null);
+                Line l = (w.Location as LocationCurve)?.Curve as Line;
+                sb.AppendLine("WALL " + w.Id.Value + " «" + (doc.GetElement(w.LevelId) as Level)?.Name + "» z " + F(b.Min.Z) + ".." + F(b.Max.Z) + " t " + F(w.Width)
+                    + (l != null ? " loc " + P(l.GetEndPoint(0)) + "→" + P(l.GetEndPoint(1)) : "") + " type «" + w.WallType?.Name + "»");
+            }
+            if (kv.ContainsKey("around"))
+            {
+                // Ижил шугам дээрх бусад хана (тэмдэг хамаарахгүй), ойрын багана, суурь, тэдгээрийн доторх / ойрын гаргалгаа.
+                double len = lc.Length;
+                Func<XYZ, bool> near = q => { double t = (q - a).DotProduct(u), s2 = (q - a).DotProduct(n); return t > -5 && t < len + 5 && Math.Abs(s2) < 3; };
+                foreach (Wall w in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>().OrderBy(x => x.get_BoundingBox(null)?.Min.Z ?? 0))
+                {
+                    if (BbGeom.Mark(w) == mark) continue;
+                    Line l = (w.Location as LocationCurve)?.Curve as Line;
+                    if (l == null) continue;
+                    XYZ m = (l.GetEndPoint(0) + l.GetEndPoint(1)) / 2;
+                    if (!near(new XYZ(m.X, m.Y, 0))) continue;
+                    BoundingBoxXYZ b = w.get_BoundingBox(null);
+                    sb.AppendLine("OTHERWALL " + w.Id.Value + " mark «" + BbGeom.Mark(w) + "» «" + (doc.GetElement(w.LevelId) as Level)?.Name + "» z " + F(b.Min.Z) + ".." + F(b.Max.Z) + " t " + F(w.Width) + " loc " + P(l.GetEndPoint(0)) + "→" + P(l.GetEndPoint(1))
+                        + " dir·u " + Math.Abs(l.Direction.DotProduct(u)).ToString("0.00") + " rebar " + BbBeamRebarGen.RebarsOf(doc, w).Count());
+                }
+                foreach (Element c in new FilteredElementCollector(doc).WhereElementIsNotElementType().Where(x => x.Category != null && (x.Category.Id.Value == (long)BuiltInCategory.OST_StructuralColumns || x.Category.Id.Value == (long)BuiltInCategory.OST_StructuralFoundation || x.Category.Id.Value == (long)BuiltInCategory.OST_Floors || x.Category.Id.Value == (long)BuiltInCategory.OST_StructuralFraming)))
+                {
+                    BoundingBoxXYZ b = c.get_BoundingBox(null);
+                    if (b == null) continue;
+                    XYZ m = (b.Min + b.Max) / 2;
+                    bool col = c.Category.Id.Value == (long)BuiltInCategory.OST_StructuralColumns;
+                    if (col && !near(new XYZ(m.X, m.Y, 0))) continue;
+                    if (!col)
+                    {
+                        // хананы тэнхлэгийн дунд цэгийг хамарсан эсэх
+                        XYZ wm = a + u * (len / 2);
+                        if (wm.X < b.Min.X - 1 || wm.X > b.Max.X + 1 || wm.Y < b.Min.Y - 1 || wm.Y > b.Max.Y + 1) continue;
+                        if (c.Category.Id.Value == (long)BuiltInCategory.OST_StructuralFraming && Math.Abs((m - a).DotProduct(n)) > 3) continue;
+                    }
+                    sb.AppendLine((col ? "COL " : c.Category.Name.ToUpperInvariant() + " ") + c.Id.Value + " mark «" + BbGeom.Mark(c) + "» «" + c.Name + "» box " + P(b.Min) + ".." + P(b.Max));
+                }
+                foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
+                {
+                    string part = r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "";
+                    if (part.IndexOf("ГАРГАЛГАА", StringComparison.Ordinal) < 0) continue;
+                    IList<Curve> cs;
+                    try { cs = r.GetTransformedCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, 0); } catch { continue; }
+                    if (cs.Count == 0) continue;
+                    Curve vc = cs.OrderByDescending(x => Math.Abs(x.GetEndPoint(1).Z - x.GetEndPoint(0).Z)).First();
+                    XYZ q = vc.GetEndPoint(0);
+                    if (!near(new XYZ(q.X, q.Y, 0))) continue;
+                    double dia = (doc.GetElement(r.GetTypeId()) as RebarBarType)?.BarModelDiameter ?? 0;
+                    double sp = 0;
+                    try { if (r.LayoutRule != RebarLayoutRule.Single) sp = r.MaxSpacing; } catch { }
+                    IList<Curve> ce = null;
+                    try { if (r.NumberOfBarPositions > 1) ce = r.GetTransformedCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, r.NumberOfBarPositions - 1); } catch { }
+                    sb.AppendLine("STARTER " + r.Id.Value + " host " + doc.GetElement(r.GetHostId())?.Category?.Name + "#" + r.GetHostId().Value + " part «" + part + "» Ø" + Math.Round(dia * 304.8) + " shape «" + doc.GetElement(r.GetShapeId())?.Name + "» qty " + r.Quantity + (sp > 0 ? " @" + F(sp) : "")
+                        + " | " + string.Join(" ", cs.Select(c => P(c.GetEndPoint(0)) + "→" + P(c.GetEndPoint(1)))) + (ce != null && ce.Count > 0 ? " | last " + P(ce[0].GetEndPoint(0)) : ""));
+                }
+                return sb.ToString();
+            }
+            var hostIds = new HashSet<long>(walls.Select(x => x.Id.Value));
+            foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
+            {
+                string part = r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "";
+                bool onWall = hostIds.Contains(r.GetHostId().Value);
+                if (!onWall && part.IndexOf(mark, StringComparison.Ordinal) < 0) continue;
+                Element h = doc.GetElement(r.GetHostId());
+                double dia = (doc.GetElement(r.GetTypeId()) as RebarBarType)?.BarModelDiameter ?? 0;
+                string pos = r.LookupParameter(BbRebarPos.Param)?.AsValueString() ?? r.get_Parameter(BuiltInParameter.REBAR_ELEM_SCHEDULE_MARK)?.AsString() ?? "";
+                double sp = 0;
+                try { if (r.LayoutRule != RebarLayoutRule.Single) sp = r.MaxSpacing; } catch { }
+                IList<Curve> cs;
+                try { cs = r.GetTransformedCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, 0); } catch { cs = new List<Curve>(); }
+                IList<Curve> ce = null;
+                try { if (r.NumberOfBarPositions > 1) ce = r.GetTransformedCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, r.NumberOfBarPositions - 1); } catch { }
+                string who = "";
+                try { who = WorksharingUtils.GetWorksharingTooltipInfo(doc, r.Id).LastChangedBy; } catch { }
+                sb.AppendLine("R " + r.Id.Value + " host " + (h?.Category?.Name ?? "?") + "#" + r.GetHostId().Value + (onWall ? "" : " «" + BbGeom.Mark(h) + "»") + " part «" + part + "» pos " + pos
+                    + " Ø" + Math.Round(dia * 304.8) + " shape «" + doc.GetElement(r.GetShapeId())?.Name + "» qty " + r.Quantity + (sp > 0 ? " @" + F(sp) : "") + " by " + who
+                    + " | " + string.Join(" ", cs.Select(c => P(c.GetEndPoint(0)) + "→" + P(c.GetEndPoint(1))))
+                    + (ce != null && ce.Count > 0 ? " | last " + P(ce[0].GetEndPoint(0)) : ""));
+            }
+            return sb.ToString();
+        }
+    }
+}

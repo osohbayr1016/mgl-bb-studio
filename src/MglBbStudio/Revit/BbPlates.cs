@@ -782,7 +782,10 @@ namespace MglBb.RevitSide
                         RfSetMraContext ctx = RfSetMraService.Analyze(doc, view, h);
                         if (rebar && ctx.Sets.Count == 0) continue;
                         RfSetMraReport r = RfSetMraService.Render(ctx, ui, dimType);
-                        int mid = r.Made > 0 && slab ? BbPlateMraMid.Apply(doc, view, r.Created, ps) : 0;
+                        // Хана (хэрэглэгч 2026-11-20 «MRA-г хучилтын ажлын зурагтай ижил цэгцтэй»): хоёр нүүрний давхцсан олонлогт нэг MRA, уртын дунд, шошго цэгцэлнэ.
+                        bool wallTidy = !slab && role == RoleRebar && BbRebarRules.Current.WallMraTidy;
+                        if (wallTidy && r.Made > 0) { int dd = BbWallMraDedupe.Run(doc, view, r.Created); if (dd > 0) { r.Made -= dd; rep.Notes.Add(mark + " «" + view.Name + "»: хоёр нүүрний давхцсан MRA " + dd + " хасав."); } }
+                        int mid = r.Made > 0 && (slab || wallTidy) ? BbPlateMraMid.Apply(doc, view, r.Created, ps) : 0;
                         if (slab)
                         {
                             int skew = BbPlateMraMid.Retry(doc, view, r.Failures, ui.MraTypeId, dimType, ps, r.Created, rep.Notes);
@@ -803,7 +806,7 @@ namespace MglBb.RevitSide
                         rep.Notes.Add(mark + " «" + view.Name + "»: " + ex.Message.Split('\n')[0]);
                     }
                 }
-                if (frame && rebar && ps.FrameSlabMraTidy && allMras.Count > 0)
+                if (((frame && ps.FrameSlabMraTidy) || (!slab && role == RoleRebar && BbRebarRules.Current.WallMraTidy)) && rebar && allMras.Count > 0)
                 {
                     try
                     {

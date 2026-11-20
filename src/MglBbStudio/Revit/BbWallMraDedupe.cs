@@ -1,0 +1,72 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
+using MglBb.Core;
+
+namespace MglBb.RevitSide
+{
+    /// <summary>
+    /// Ханын дэлгээсэд хоёр нүүрний ижил олонлог (ижил позиц, голч, тархалтын муж) нэг дээрээ давхцаж харагддаг тул MRA-г харагчид ОЙР нүүрнийхээр нэг л
+    /// үлдээнэ (хэрэглэгч 2026-11-20: «MRA-г хучилтын ажлын зурагтай ижил цэгцтэй байрлуулаарай» — хучилтын төлөвлөгөө дээд / доод үеэр тусдаа байдаг).
+    /// ⚠️ Нээлттэй Transaction ДОТОР.  Устгасан MRA-ийн тоо; <paramref name="mraIds"/>-аас хасагдана.
+    /// </summary>
+    internal static class BbWallMraDedupe
+    {
+        private sealed class It { public ElementId Id; public string Key; public double A0, A1, Depth; }
+
+        public static int Run(Document doc, View view, List<ElementId> mraIds)
+        {
+            XYZ vd = view.ViewDirection, o = view.Origin;
+            var items = new List<It>();
+            foreach (ElementId id in mraIds)
+            {
+                try
+                {
+                    if (!(doc.GetElement(id) is MultiReferenceAnnotation m)) continue;
+                    var d = doc.GetElement(m.DimensionId) as Dimension;
+                    if (d == null || !(d.Curve is Line dl)) continue;
+                    Rebar rb = d.References.Cast<Reference>().Select(r => doc.GetElement(r.ElementId)).OfType<Rebar>().FirstOrDefault();
+                    if (rb == null) continue;
+                    XYZ spread = dl.Direction, along = vd.CrossProduct(spread).Normalize();
+                    double s0 = double.MaxValue, s1 = double.MinValue, a0 = double.MaxValue, a1 = double.MinValue, depth = 0;
+                    int np = Math.Max(1, rb.NumberOfBarPositions), cntp = 0;
+                    foreach (int i in new[] { 0, np - 1 }.Distinct())
+                        foreach (Curve c in rb.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, i))
+                            foreach (XYZ p in new[] { c.GetEndPoint(0), c.GetEndPoint(1) })
+                            {
+                                double s = (p - o).DotProduct(spread), a = (p - o).DotProduct(along);
+                                s0 = Math.Min(s0, s); s1 = Math.Max(s1, s); a0 = Math.Min(a0, a); a1 = Math.Max(a1, a);
+                                depth += (p - o).DotProduct(vd); cntp++;
+                            }
+                    if (cntp == 0) continue;
+                    double dia = (doc.GetElement(rb.GetTypeId()) as RebarBarType)?.BarModelDiameter ?? 0;
+                    string pos = rb.get_Parameter(BuiltInParameter.REBAR_ELEM_SCHEDULE_MARK)?.AsString() ?? "";
+                    // Тархалтын чиглэл (± ижил), позиц, голч, тархалтын муж (20 мм).
+                    string dir = Math.Abs(spread.DotProduct(view.RightDirection)) > 0.7 ? "H" : "V";
+                    items.Add(new It
+                    {
+                        Id = id, Depth = depth / cntp, A0 = a0, A1 = a1,
+                        Key = dir + "|" + pos + "|" + Math.Round(dia * 304.8) + "|" + Math.Round(s0 * 304.8 / 20) + "|" + Math.Round(s1 * 304.8 / 20) + "|" + rb.Quantity,
+                    });
+                }
+                catch { }
+            }
+            int del = 0;
+            foreach (var g in items.GroupBy(x => x.Key))
+            {
+                // Харагчид ойр (ViewDirection дагуу их) нь эхэнд; савааны дагуу ≥ 50 % давхцсан бол хойд талынхыг устгана.
+                var kept = new List<It>();
+                foreach (It it in g.OrderByDescending(x => x.Depth))
+                {
+                    bool dup = kept.Any(k => Math.Min(k.A1, it.A1) - Math.Max(k.A0, it.A0) > 0.5 * Math.Min(k.A1 - k.A0, it.A1 - it.A0));
+                    if (!dup) { kept.Add(it); continue; }
+                    try { doc.Delete(it.Id); mraIds.Remove(it.Id); del++; } catch { }
+                }
+            }
+            if (del > 0) doc.Regenerate();
+            return del;
+        }
+    }
+}
