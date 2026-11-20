@@ -177,9 +177,12 @@ namespace MglBb.RevitSide
                 if (any && mainHost != null) BbElevLeaders.AvoidWitness(doc, view, done.First(c => c.Host.Id == mainHost.Id));
                 // Багана: хэмжээс баруун талд, MRA зүүн талд баганад ойр (хэрэглэгч 2026-11-11).
                 if (colCreated.Count > 0) BbColElevSides.Apply(doc, view, hosts, colCreated, ms, rep, mark);
+                // Давхар хоорондын зангилааны хомутын гинж «50 | 200 | 50» (хэрэглэгчийн засвар 2026-11-20).
+                if (colCreated.Count > 0) rep.ElevSpans += BbColJointDims.Place(doc, view, hosts.Where(h => h.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns).ToList(), ui.DimTypeId, rep.Notes);
                 BbElevStirrupDims.Restore(doc, view);
                 if (any)
                 {
+                    BbDimDedupe.Run(doc, view, id => !before.Contains(id));   // алтан дүрэм rebarRule.DimFirstBarNoDup
                     BbAnnoStore.Record(doc, view, before);
                     BbSwallowWarnings.LastErrors.Clear();
                     TransactionStatus ts = t.Commit();

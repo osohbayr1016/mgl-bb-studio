@@ -821,6 +821,7 @@ namespace MglBb.RevitSide
                 }
                 if (made > 0)
                 {
+                    BbDimDedupe.Run(doc, view, id => !before.Contains(id));   // алтан дүрэм rebarRule.DimFirstBarNoDup
                     BbAnnoStore.Record(doc, view, before);
                     BbSwallowWarnings.LastErrors.Clear();
                     TransactionStatus ts = t.Commit();

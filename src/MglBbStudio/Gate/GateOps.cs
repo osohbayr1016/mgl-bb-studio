@@ -2665,6 +2665,58 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "dimdump":
+                    sb.Append(GateDims.DimDump(doc, kv));
+                    break;
+                case "dimdedupe":
+                    {
+                        // dimdedupe:view=…|like=…[;dry=1] — давхар арматурын хэмжээсийг (ижил шугам, утга, позиц) эхний арматурынхаар үлдээнэ.
+                        using (var t = new Transaction(doc, "MGL ББ: давхар хэмжээс"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            string vn = kv.TryGetValue("view", out string v1) ? v1 : null, lk = kv.TryGetValue("like", out string l1) ? l1 : null;
+                            int tot = 0;
+                            foreach (View vw in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>()
+                                         .Where(x => !x.IsTemplate && !(x is ViewSheet) && !(x is ViewSchedule) && (vn != null ? x.Name == vn : lk != null && x.Name.IndexOf(lk, StringComparison.Ordinal) >= 0)).ToList())
+                            {
+                                int c = BbDimDedupe.Run(doc, vw, null);
+                                if (c > 0) sb.AppendLine("  «" + vw.Name + "» " + c);
+                                tot += c;
+                            }
+                            sb.AppendLine("deleted " + tot + " " + (kv.ContainsKey("dry") ? t.RollBack() : t.Commit()));
+                        }
+                        break;
+                    }
+                case "coljoint":
+                    {
+                        // coljoint:view=…|like=…[;dry=1] — баганын дэлгээсэд зангилааны хомутын гинж (харагдацын нэрэн дэх тэмдгийн баганууд).
+                        using (var t = new Transaction(doc, "MGL ББ: зангилааны хомутын хэмжээс"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            string vn = kv.TryGetValue("view", out string v1) ? v1 : null, lk = kv.TryGetValue("like", out string l1) ? l1 : null;
+                            var marks = BbPartitionHide.MarkIndex(doc);
+                            int tot = 0;
+                            var notes = new List<string>();
+                            foreach (View vw in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>()
+                                         .Where(x => !x.IsTemplate && x is ViewSection && (vn != null ? x.Name == vn : lk != null && x.Name.IndexOf(lk, StringComparison.Ordinal) >= 0)).ToList())
+                            {
+                                var mk = marks.Keys.Where(m => MglBb.Core.BbNames.IndexOfMark(vw.Name, m) >= 0).OrderByDescending(m => m.Length).FirstOrDefault();
+                                if (mk == null) continue;
+                                var inView = new HashSet<long>(new FilteredElementCollector(doc, vw.Id).OfCategory(BuiltInCategory.OST_StructuralColumns).ToElementIds().Select(x => x.Value));
+                                var cols = marks[mk].Where(e => e.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns && inView.Contains(e.Id.Value)).ToList();
+                                // Хэмжээсийн төрөл: харагдацын хомутын алхмын хэмжээсийнх.
+                                ElementId dt = new FilteredElementCollector(doc, vw.Id).OfClass(typeof(Dimension)).Cast<Dimension>().Select(d => d.GetTypeId()).FirstOrDefault() ?? ElementId.InvalidElementId;
+                                int c = BbColJointDims.Place(doc, vw, cols, dt, notes, kv.ContainsKey("redo"));
+                                if (c > 0) sb.AppendLine("  «" + vw.Name + "» " + c);
+                                tot += c;
+                            }
+                            foreach (string x in notes.Take(10)) sb.AppendLine("  ! " + x);
+                            sb.AppendLine("placed " + tot + " " + (kv.ContainsKey("dry") ? t.RollBack() : t.Commit()));
+                        }
+                        break;
+                    }
                 case "schedvaries":
                     sb.Append(GateCols.SchedVaries(doc, kv));
                     break;
