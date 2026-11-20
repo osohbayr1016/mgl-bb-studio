@@ -1583,7 +1583,7 @@ namespace MglBb.Gate
                             try { plan.Name = planName; } catch { }
                             try { plan.DetailLevel = ViewDetailLevel.Coarse; } catch { }
                             // Зөвхөн тэнхлэг, багана.
-                            var keep = new HashSet<long> { (long)BuiltInCategory.OST_StructuralColumns, (long)BuiltInCategory.OST_Grids, (long)BuiltInCategory.OST_TextNotes };
+                            var keep = new HashSet<long> { (long)BuiltInCategory.OST_StructuralColumns, (long)BuiltInCategory.OST_Grids, (long)BuiltInCategory.OST_TextNotes, (long)BuiltInCategory.OST_Dimensions, (long)BuiltInCategory.OST_GridHeads };
                             foreach (Category c in doc.Settings.Categories)
                             {
                                 try { if (!keep.Contains(c.Id.Value) && plan.CanCategoryBeHidden(c.Id)) plan.SetCategoryHidden(c.Id, true); } catch { }
@@ -1603,20 +1603,84 @@ namespace MglBb.Gate
                             FillPatternElement solid = new FilteredElementCollector(doc).OfClass(typeof(FillPatternElement)).Cast<FillPatternElement>().FirstOrDefault(f => f.GetFillPattern().IsSolidFill);
                             var ogsOn = new OverrideGraphicSettings();
                             if (solid != null) { ogsOn.SetCutForegroundPatternId(solid.Id); ogsOn.SetCutForegroundPatternColor(new Color(0, 0, 0)); ogsOn.SetSurfaceForegroundPatternId(solid.Id); ogsOn.SetSurfaceForegroundPatternColor(new Color(0, 0, 0)); }
-                            var ogsOff = new OverrideGraphicSettings(); ogsOff.SetHalftone(true);
+                            // А блок шиг: бусад багана саарал дүүргэлттэй.
+                            var ogsOff = new OverrideGraphicSettings();
+                            if (solid != null) { ogsOff.SetCutForegroundPatternId(solid.Id); ogsOff.SetCutForegroundPatternColor(new Color(192, 192, 192)); ogsOff.SetSurfaceForegroundPatternId(solid.Id); ogsOff.SetSurfaceForegroundPatternColor(new Color(192, 192, 192)); }
+                            else ogsOff.SetHalftone(true);
                             var markIds = mcols.Select(c => c.Id.Value).ToHashSet();
-                            TextNoteType tnt = new FilteredElementCollector(doc).OfClass(typeof(TextNoteType)).Cast<TextNoteType>().OrderBy(x => x.get_Parameter(BuiltInParameter.TEXT_SIZE)?.AsDouble() ?? 1).FirstOrDefault(x => (x.get_Parameter(BuiltInParameter.TEXT_SIZE)?.AsDouble() ?? 0) * 304.8 >= 2.0);
+                            // Хүрээгүй (TEXT_BOX_VISIBILITY = 0), ≥ 2 мм бичгийн төрөл (А блокийн «Б-1» шошго хүрээгүй).
+                            var tnts = new FilteredElementCollector(doc).OfClass(typeof(TextNoteType)).Cast<TextNoteType>()
+                                .Where(x => (x.get_Parameter(BuiltInParameter.TEXT_SIZE)?.AsDouble() ?? 0) * 304.8 >= 2.0).OrderBy(x => x.get_Parameter(BuiltInParameter.TEXT_SIZE)?.AsDouble() ?? 1).ToList();
+                            TextNoteType tnt = tnts.FirstOrDefault(x => (x.get_Parameter(BuiltInParameter.TEXT_BOX_VISIBILITY)?.AsInteger() ?? 1) == 0) ?? tnts.FirstOrDefault();
                             int nm = 0;
                             foreach (Element c in allCols)
                             {
                                 if (markIds.Contains(c.Id.Value))
                                 {
                                     plan.SetElementOverrides(c.Id, ogsOn); nm++;
+                                    // «Б-1» шошго сумтай зүүлттэй (А блок шиг: зүүн дээд талд).
                                     if (tnt != null && c.Location is LocationPoint lp)
-                                        try { TextNote.Create(doc, plan.Id, lp.Point + new XYZ(-1500 / 304.8, 1200 / 304.8, 0), mk, tnt.Id); } catch { }
+                                        try
+                                        {
+                                            TextNote tn = TextNote.Create(doc, plan.Id, lp.Point + new XYZ(-5500 / 304.8, 4000 / 304.8, 0), mk, tnt.Id);
+                                            Leader ld = tn.AddLeader(TextNoteLeaderTypes.TNLT_STRAIGHT_R);
+                                            ld.End = new XYZ(lp.Point.X, lp.Point.Y, ld.End.Z);
+                                        }
+                                        catch { }
                                 }
                                 else plan.SetElementOverrides(c.Id, ogsOff);
                             }
+                            // Тэнхлэг (А блок шиг): X (босоо) тэнхлэгийн бөмбөлөг доор, Y (хэвтээ) — баруун талд; хоорондын хэмжээсийн гинж доор ба баруун талд.
+                            var grids = new FilteredElementCollector(doc, plan.Id).OfClass(typeof(Grid)).Cast<Grid>().Where(g => g.Curve is Line).ToList();
+                            foreach (Grid g in grids)
+                            {
+                                try
+                                {
+                                    Line gl = (Line)g.Curve;
+                                    XYZ e0 = gl.GetEndPoint(0), e1 = gl.GetEndPoint(1);
+                                    bool vert = Math.Abs(gl.Direction.Y) > Math.Abs(gl.Direction.X);
+                                    bool keep0 = vert ? e0.Y < e1.Y : e0.X > e1.X;
+                                    g.ShowBubbleInView(keep0 ? DatumEnds.End0 : DatumEnds.End1, plan);
+                                    g.HideBubbleInView(keep0 ? DatumEnds.End1 : DatumEnds.End0, plan);
+                                }
+                                catch { }
+                            }
+                            Func<bool, List<Grid>> parallelSet = vert =>
+                            {
+                                var set = grids.Where(g => (Math.Abs(((Line)g.Curve).Direction.Y) > Math.Abs(((Line)g.Curve).Direction.X)) == vert).ToList();
+                                if (set.Count < 2) return new List<Grid>();
+                                // Хамгийн олон тэнхлэгтэй чиглэл (0.5°) — хазайсан тэнхлэгт хэмжээс тавигдахгүй.
+                                // Яг параллель (≤ 0.05°) тэнхлэгүүд л — хазайсантай холилдвол Revit урт туслах шугамтай буруу гинж зурдаг.
+                                var best = set.GroupBy(g => Math.Round(Math.Atan2(Math.Abs(((Line)g.Curve).Direction.Y), Math.Abs(((Line)g.Curve).Direction.X)) * 180 / Math.PI * 20) / 20).OrderByDescending(x => x.Count()).First();
+                                return best.ToList();
+                            };
+                            int ndim = 0;
+                            if (x0 < x1)
+                            {
+                                foreach (bool vert in new[] { true, false })
+                                {
+                                    var gs = parallelSet(vert);
+                                    if (gs.Count < 2) continue;
+                                    // Хэмжээсийн шугам хүртэл сунасан тэнхлэг л (дээд хэсгийн богино тэнхлэг урт туслах шугам татдаг).
+                                    gs = gs.Where(g =>
+                                    {
+                                        Line q = (Line)g.Curve;
+                                        return vert ? Math.Min(q.GetEndPoint(0).Y, q.GetEndPoint(1).Y) <= y0 + 1000 / 304.8
+                                                    : Math.Max(q.GetEndPoint(0).X, q.GetEndPoint(1).X) >= x1 - 1000 / 304.8;
+                                    }).ToList();
+                                    if (gs.Count < 2) continue;
+                                    var ra = new ReferenceArray();
+                                    foreach (Grid g in gs.OrderBy(g => vert ? ((Line)g.Curve).Origin.X : ((Line)g.Curve).Origin.Y)) ra.Append(new Reference(g));
+                                    // Схем ба бөмбөлгийн хооронд (А блок шиг): бөмбөлөг талын тэнхлэгийн үзүүр ба баганын хүрээний дунд.
+                                    double yb = grids.Where(g => Math.Abs(((Line)g.Curve).Direction.Y) > Math.Abs(((Line)g.Curve).Direction.X)).Select(g => Math.Min(((Line)g.Curve).GetEndPoint(0).Y, ((Line)g.Curve).GetEndPoint(1).Y)).DefaultIfEmpty(y0 - pad).Max();
+                                    double xr = grids.Where(g => Math.Abs(((Line)g.Curve).Direction.Y) <= Math.Abs(((Line)g.Curve).Direction.X)).Select(g => Math.Max(((Line)g.Curve).GetEndPoint(0).X, ((Line)g.Curve).GetEndPoint(1).X)).DefaultIfEmpty(x1 + pad).Min();
+                                    double yd = Math.Min(y0 - 1000 / 304.8, (Math.Max(yb, y0 - pad) + y0) / 2), xd = Math.Max(x1 + 1000 / 304.8, (Math.Min(xr, x1 + pad) + x1) / 2);
+                                    Line dl = vert ? Line.CreateBound(new XYZ(x0 - pad, yd, 0), new XYZ(x1 + pad, yd, 0))
+                                                   : Line.CreateBound(new XYZ(xd, y0 - pad, 0), new XYZ(xd, y1 + pad, 0));
+                                    try { if (doc.Create.NewDimension(plan, dl, ra) != null) ndim++; } catch (Exception ex) { sb.AppendLine("  тэнхлэгийн хэмжээс: " + ex.Message.Split('\n')[0]); }
+                                }
+                            }
+                            sb.AppendLine("  тэнхлэг " + grids.Count + ", хэмжээсийн гинж " + ndim);
                             // Нэгдсэн түүвэр: А файлаас «202.ББ.РАМ.АРМАТУР НЭГДСЭН Б-1 НИЙТ»-ийг хуулж, нэр / шүүлтүүрийг солино.
                             ViewSchedule sched = new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().FirstOrDefault(v => v.Name == schedName);
                             if (sched == null)
@@ -1671,7 +1735,10 @@ namespace MglBb.Gate
                             Viewport vp = Viewport.Create(doc, sh.Id, plan.Id, new XYZ(sx0 + 140 / 304.8, sy1 - 90 / 304.8, 0));
                             doc.Regenerate();
                             Outline ol = vp.GetBoxOutline();
-                            vp.SetBoxCenter(vp.GetBoxCenter() + new XYZ(sx0 + 25 / 304.8 - ol.MinimumPoint.X, sy1 - 20 / 304.8 - ol.MaximumPoint.Y, 0));
+                            vp.SetBoxCenter(vp.GetBoxCenter() + new XYZ(sx0 + 25 / 304.8 - ol.MinimumPoint.X, sy1 - 30 / 304.8 - ol.MaximumPoint.Y, 0));
+                            doc.Regenerate();
+                            // Гарчиг схемийн дээр (А блок шиг).
+                            try { MglBb.TitleTop.TitleTopFlow.Apply(doc, new[] { vp }); } catch { }
                             doc.Regenerate();
                             ol = vp.GetBoxOutline();
                             if (sched != null) ScheduleSheetInstance.Create(doc, sh.Id, sched.Id, new XYZ(ol.MaximumPoint.X + 15 / 304.8, sy1 - 20 / 304.8, 0));
