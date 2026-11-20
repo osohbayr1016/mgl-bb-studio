@@ -33,7 +33,7 @@ namespace MglBb.RevitSide
                 // Хучилтын / рамын төлөвлөгөө бүтэн хуудсыг эзэлдэг (ЖИШЭЭ-1 7-10 … 7-12, ЖИШЭЭ-2 3-1) — түүврийн зурвас нөөцлөхгүй.
                 _reserve = false;
                 res = PlaceOnce(doc, mark, kind, elevs, secs, std, issues, notes);
-                Number(doc, res, secs);
+                Number(doc, res, secs, kind == BbMemberKind.Wall);
                 return res;
             }
             foreach (bool narrow in new[] { true, false })
@@ -51,7 +51,7 @@ namespace MglBb.RevitSide
                         st.Commit();
                         issues.AddRange(i1);
                         notes.AddRange(n1);
-                        Number(doc, res, secs);
+                        Number(doc, res, secs, kind == BbMemberKind.Wall);
                         return res;
                     }
                     st.RollBack();
@@ -59,11 +59,15 @@ namespace MglBb.RevitSide
             _reserve = false;
             res = PlaceOnce(doc, mark, kind, elevs, secs, std, issues, notes);
             if (res.Count > 0) notes.Add(mark + ": хүснэгтийн (түүвэр) зурвасгүйгээр бүтэн өргөнөөр байрлуулав — түүврийг зайтай хэсэгт/дараагийн хуудсанд.");
-            Number(doc, res, secs);
+            Number(doc, res, secs, kind == BbMemberKind.Wall);
             return res;
         }
 
-        private static void Number(Document doc, List<ViewSheet> sheets, IList<View> secs)
+        /// <summary>
+        /// Харагдацын (viewport) дугаар.  <paramref name="global"/> (хана, хэрэглэгч 2026-11-20): огтлолын дугаар тухайн бүтээцийн БҮХ хуудсанд нэвт (1, 2, 3 …) —
+        /// өмнө нь хуудас бүрд 1-ээс эхэлж «ОГТЛОЛ 1 – 1» хоёр хуудсанд давтагддаг байв.
+        /// </summary>
+        private static void Number(Document doc, List<ViewSheet> sheets, IList<View> secs, bool global = false)
         {
             var secIds = new List<ElementId>((secs ?? new List<View>()).Select(v => v.Id));
             foreach (ViewSheet sh in sheets)
@@ -72,6 +76,12 @@ namespace MglBb.RevitSide
                 int t = 0;
                 foreach (Viewport vp in vps) Set(vp, "~" + (++t));     // түр — дугаар хуудсанд давтагдахгүй байх ёстой
                 int k = 0;
+                if (global)
+                {
+                    foreach (Viewport vp in vps.Where(v => secIds.Contains(v.ViewId))) Set(vp, (secIds.IndexOf(vp.ViewId) + 1).ToString());
+                    k = secIds.Count;
+                }
+                else
                 foreach (Viewport vp in vps.Where(v => secIds.Contains(v.ViewId)).OrderBy(v => secIds.IndexOf(v.ViewId))) Set(vp, (++k).ToString());
                 foreach (Viewport vp in vps.Where(v => !secIds.Contains(v.ViewId))) Set(vp, (++k).ToString());
             }

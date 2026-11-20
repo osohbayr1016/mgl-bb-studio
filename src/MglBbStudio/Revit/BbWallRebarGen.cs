@@ -516,7 +516,7 @@ namespace MglBb.RevitSide
                        && Math.Abs(ord[j + 1].Leg0 - ord[i].Leg0) < 1 && Math.Abs(ord[j + 1].Leg1 - ord[i].Leg1) < 1)
                 {
                     double dt = ord[j + 1].T - ord[j].T;
-                    if (dt < 20) break;
+                    if (dt < 20 || dt > 2 * step + 1) break;      // хол зайтай хоёр саваа нэг олонлог биш («Ø18x3375» гэж шошгологддог байв)
                     if (j == i) st = dt; else if (Math.Abs(dt - st) > 1) break;
                     j++;
                 }

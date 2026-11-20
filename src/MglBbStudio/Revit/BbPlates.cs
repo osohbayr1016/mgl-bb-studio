@@ -797,6 +797,7 @@ namespace MglBb.RevitSide
             string mraName = slab ? (frame && Exists(doc, ps.FrameSlabMraType, typeof(MultiReferenceAnnotationType)) ? ps.FrameSlabMraType : ps.SlabMraType) : ps.WallMraType;
             string mraDimName = slab ? (frame && Exists(doc, ps.FrameSlabMraDimType, typeof(DimensionType)) ? ps.FrameSlabMraDimType : ps.SlabMraDimType) : ps.WallMraDimType;
             var allMras = new List<ElementId>();
+            bool wallDone = false;
             var ui = new RfSetMraUi
             {
                 MraTypeId = rebar ? MraType(doc, mraName, rep, mark) : ElementId.InvalidElementId,
@@ -839,7 +840,13 @@ namespace MglBb.RevitSide
                         // Хана (хэрэглэгч 2026-11-20 «MRA-г хучилтын ажлын зурагтай ижил цэгцтэй»): хоёр нүүрний давхцсан олонлогт нэг MRA, уртын дунд, шошго цэгцэлнэ.
                         bool wallTidy = !slab && role == RoleRebar && BbRebarRules.Current.WallMraTidy;
                         if (wallTidy && r.Made > 0) { int dd = BbWallMraDedupe.Run(doc, view, r.Created); if (dd > 0) { r.Made -= dd; rep.Notes.Add(mark + " «" + view.Name + "»: хоёр нүүрний давхцсан MRA " + dd + " хасав."); } }
-                        int mid = r.Made > 0 && (slab || wallTidy) ? BbPlateMraMid.Apply(doc, view, r.Created, ps) : 0;
+                        int mid = r.Made > 0 && slab ? BbPlateMraMid.Apply(doc, view, r.Created, ps) : 0;
+                        // Хана: хэвтээ торны MRA баруун талд нэг баганаар, босоо торных давхрын оройн доор нэг мөрөөр («Хана ББ» жишээ зураг).
+                        if (wallTidy && r.Made > 0)
+                        {
+                            int wl = BbWallMraLayout.Apply(doc, view, r.Created, h, hosts);
+                            if (wl > 0) rep.Notes.Add(mark + " «" + view.Name + "»: MRA " + wl + " — хэвтээ баруун баганад, босоо давхрын оройн доорх мөрөнд.");
+                        }
                         if (slab)
                         {
                             int skew = BbPlateMraMid.Retry(doc, view, r.Failures, ui.MraTypeId, dimType, ps, r.Created, rep.Notes);
@@ -882,11 +889,17 @@ namespace MglBb.RevitSide
                     BbAnnoStore.Record(doc, view, before);
                     BbSwallowWarnings.LastErrors.Clear();
                     TransactionStatus ts = t.Commit();
-                    if (ts == TransactionStatus.Committed) rep.Views++;
+                    if (ts == TransactionStatus.Committed) { rep.Views++; wallDone = true; }
                     else BbAnnotate.RolledBack(rep, mark, view, ts);
                 }
                 // Шинэ тэмдэглэгээ үүсээгүй бол өмнөхийг ч устгахгүй (буруу ангилал/хоосон үр дүн хэрэглэгчийн зургийг арилгахгүй).
                 else t.RollBack();
+            }
+            // Ханын дэлгээс: муфтээр залгасан (Ø ≥ 18) босоо савааны залгаас бүрд муфтын тэмдэг (баганынхтай ижил; олонлогийн эхний / сүүлийн саваанд).
+            if (wallDone && !slab && role == RoleRebar && BbRebarRules.Current.WallMraTidy && view is ViewSection wvs)
+            {
+                try { BbElevEndSymbols.WallCouplers(doc, wvs, hosts, rep, mark); }
+                catch (Exception ex) { rep.Notes.Add(mark + " «" + view.Name + "»: муфтын тэмдэг — " + ex.Message.Split('\n')[0]); }
             }
         }
 

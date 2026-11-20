@@ -313,7 +313,13 @@ namespace MglBb.RevitSide
             return del.Count;
         }
 
-        private static int ColumnArrows(Document doc, ViewSection view, IList<Element> hosts, BbAnnoReport rep, string mark, System.Text.StringBuilder log)
+        /// <summary>Ханын дэлгээс: Ø ≥ <see cref="BbWallRebarGen.CouplerMinD"/> босоо савааны залгаасанд муфтын тэмдэг (олонлогийн эхний / сүүлийн саваанд).  ⚠️ Нээлттэй Transaction-гүй үед.</summary>
+        public static int WallCouplers(Document doc, ViewSection view, IList<Element> hosts, BbAnnoReport rep, string mark)
+        {
+            return ColumnArrows(doc, view, hosts, rep, mark, new System.Text.StringBuilder(), BbWallRebarGen.CouplerMinD, RfBarSetMode.FirstLast);
+        }
+
+        private static int ColumnArrows(Document doc, ViewSection view, IList<Element> hosts, BbAnnoReport rep, string mark, System.Text.StringBuilder log, int minDia = 0, RfBarSetMode barSet = RfBarSetMode.All)
         {
             var notes = new List<string>();
             FamilySymbol sym = BbCouplerFamily.Ensure(doc, notes);
@@ -341,6 +347,7 @@ namespace MglBb.RevitSide
                 {
                     if (!seen.Add(rb.Id.Value) || IsStirrup(doc, rb)) continue;
                     try { if (rb.IsHidden(view)) continue; } catch { }
+                    if (minDia > 0 && BbGeom.ToMm((doc.GetElement(rb.GetTypeId()) as RebarBarType)?.BarModelDiameter ?? 0) < minDia - 0.5) continue;
                     IList<Curve> cs;
                     try { cs = rb.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0); } catch { continue; }
                     if (cs == null || cs.Count == 0) continue;
@@ -361,7 +368,7 @@ namespace MglBb.RevitSide
                         SymbolNaturalDeg = 0,
                         OffsetFt = 0,
                         IncludeHooks = false,
-                        BarSet = RfBarSetMode.All,
+                        BarSet = barSet,
                     };
                     try
                     {
