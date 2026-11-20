@@ -125,7 +125,7 @@ namespace MglBb.SlabRebar
             lab(1, 0, "Дээд үе"); lab(1, 1, "диаметр Ø, мм"); TextBox tD = box(1, 2, ch.TopD.ToString()); lab(1, 3, "алхам а, мм"); TextBox tS = box(1, 4, ch.TopStep.ToString(CultureInfo.InvariantCulture));
             body.Children.Add(BbTheme.Card("Арматур (хоёр чиглэлд ижил)", g));
 
-            var draw = new CheckBox { Content = "Дараа нь ажлын зураг үүсгэх: хэвний байгуулалт (давхцуулсан огтлолтой), доод үе, дээд үе", IsChecked = ch.Drawings, Margin = new Thickness(2, 2, 0, 10) };
+            var draw = new CheckBox { Content = "Дараа нь арматурын зураг үүсгэх: доод үе, дээд үе (хэвний байгуулалт — «Хэвний зураг» товч)", IsChecked = ch.Drawings, Margin = new Thickness(2, 2, 0, 10) };
             body.Children.Add(draw);
 
             var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
@@ -173,7 +173,7 @@ namespace MglBb.SlabRebar
                     List<GenerateFlow.Item> items = GenerateFlow.BuildItems(doc, floors.Cast<Element>().ToList(), GenerateFlow.GridDirection.Load());
                     BbStandard std = BbStore.LoadForProject(doc, out string src, out string optName);
                     GenerateFlow.Choices gc = GenerateFlow.Choices.Load();
-                    var opt = new BbGenOptions { SectionMode = "auto", Existing = "skip", HideForeignRebar = gc.HideForeignRebar, ForeignMarks = gc.ForeignMarks, NeighbourMiddle = gc.NeighbourMiddle, Datums = gc.Datums };
+                    var opt = new BbGenOptions { SectionMode = "auto", SlabParts = "rebar", Existing = "skip", HideForeignRebar = gc.HideForeignRebar, ForeignMarks = gc.ForeignMarks, NeighbourMiddle = gc.NeighbourMiddle, Datums = gc.Datums };
                     if (doc.IsWorkshared) { if (opt.ForeignMarks == "all") opt.ForeignMarks = "new"; opt.NeighbourMiddle = false; opt.Datums = false; }
                     GenerateFlow.GenRun gr = GenerateFlow.Execute(doc, items, std, opt, true, true, false);
                     sheets = gr.Sheets;

@@ -2318,6 +2318,32 @@ namespace MglBb.Gate
                 case "frsec":
                     sb.Append(GateRaft.FrameSections(doc, kv));
                     break;
+                case "formlist":
+                    // «Хэвний зураг» цонхны жагсаалт (загвар өөрчлөхгүй).
+                    foreach (var fl in BbFramePlan.Levels(doc)) sb.AppendLine("frame: " + Generate.GenerateFlow.FrameText(fl));
+                    foreach (var it in Generate.FormworkFlow.SlabItems(doc)) sb.AppendLine("form: " + it.Text);
+                    break;
+                case "formflow":
+                    {
+                        // «Хэвний зураг»-ын цонхгүй урсгал: frames=<түвшин>|… (рамын байгуулалт), forms=<түвшин>|… (хучилтын хэвний байгуулалт).
+                        var fitems = new List<MglBb.Generate.GenerateFlow.Item>();
+                        var want = new HashSet<string>((kv.TryGetValue("frames", out string ffr) ? ffr : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0));
+                        foreach (var fl in BbFramePlan.Levels(doc).Where(x => x.Level != null && want.Contains(x.Level.Name)))
+                            fitems.Add(new MglBb.Generate.GenerateFlow.Item { Mark = fl.LevelText, Frame = fl, Text = MglBb.Generate.GenerateFlow.FrameText(fl) });
+                        var wantF = new HashSet<string>((kv.TryGetValue("forms", out string ffo) ? ffo : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0));
+                        fitems.AddRange(Generate.FormworkFlow.SlabItems(doc).Where(x => wantF.Contains(x.Slab.Level.Name)));
+                        foreach (var it in fitems) sb.AppendLine("  " + it.Text);
+                        var fopt = new BbGenOptions { SlabParts = "form", Existing = "new", ForeignMarks = "none", NeighbourMiddle = false, Datums = false };
+                        var fg = MglBb.Generate.GenerateFlow.Execute(doc, fitems, LoadStd(kv, outDir), fopt, true, true, false);
+                        sb.AppendLine("төлөвлөгөө " + fg.Elevs + ", огтлол " + fg.Secs + ", хуудас " + fg.Sheets + " · " + fg.Watch.ElapsedMilliseconds + " ms");
+                        foreach (string nn in fg.Notes.Take(12)) sb.AppendLine("  note " + nn);
+                        foreach (ViewSheet sh in fg.CreatedSheets)
+                        {
+                            sb.AppendLine("  sheet " + sh.SheetNumber + " «" + sh.Name + "» viewports " + sh.GetAllViewports().Count);
+                            if (kv.ContainsKey("img")) sb.AppendLine("     img " + ExportImage(doc, sh, outDir));
+                        }
+                        break;
+                    }
                 case "frfix":
                     sb.Append(GateRaft.FrameFix(doc, kv));
                     break;
