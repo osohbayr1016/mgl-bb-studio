@@ -2998,6 +2998,26 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "viewsnew":
+                    {
+                        // viewsnew:minid=N[;like=a|b][;del=1] — Id ≥ N харагдац, хуудас, түүвэр (туршилтаар үүссэн) жагсаана / устгана.
+                        long minid = long.Parse(kv["minid"]);
+                        var likes = (kv.TryGetValue("like", out string lk9) ? lk9 : "").Split('|').Where(x => x.Length > 0).ToList();
+                        var vs = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>()
+                            .Where(v => !v.IsTemplate && v.Id.Value >= minid && (likes.Count == 0 || likes.Any(l => v.Name.IndexOf(l, StringComparison.Ordinal) >= 0))).OrderBy(v => v.Id.Value).ToList();
+                        foreach (View v in vs)
+                            sb.AppendLine(v.Id.Value + " " + v.ViewType + " «" + (v is ViewSheet sh0 ? sh0.SheetNumber + " " : "") + v.Name + "» sheet=" + (v.get_Parameter(BuiltInParameter.VIEWPORT_SHEET_NUMBER)?.AsString() ?? "-"));
+                        if (kv.ContainsKey("del"))
+                            using (var t = new Transaction(doc, "MGL ББ: туршилтын харагдац устгах"))
+                            {
+                                t.Start();
+                                BbFrameSectionFix.Quiet(t);
+                                int n = 0;
+                                foreach (View v in vs) { try { if (v.IsValidObject) { doc.Delete(v.Id); n++; } } catch (Exception ex) { sb.AppendLine("  ! " + v.Id.Value + " " + ex.Message); } }
+                                sb.AppendLine("deleted " + n + " commit " + t.Commit());
+                            }
+                        break;
+                    }
                 case "delsheets":
                     {
                         // delsheets:nums=4-2,4-3 — хуудас ба түүнд байрласан харагдацуудыг (түүврээс бусад) устгана (дахин үүсгэхийн өмнө).
