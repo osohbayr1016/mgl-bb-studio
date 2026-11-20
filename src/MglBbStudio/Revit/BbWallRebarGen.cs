@@ -526,7 +526,7 @@ namespace MglBb.RevitSide
                 pH.CoverTop = pH.CoverBottom = Cover; pH.CoverSide = EndCover; pH.LapD = p.LapD; pH.StockMm = p.StockMm;
                 planH = BbSlabMeshPlan.Plan(pH, new List<BbSlabSupport>(), Math.Round(50.0 * dH / 50) * 50);
             }
-            int hSets = 0, vSets = 0, hBars = 0, vBars = 0, anch = 0, bent = 0, wallAnch = 0, beamAnch = 0, slabBend = 0, stockCut = 0;
+            int hSets = 0, vSets = 0, hBars = 0, vBars = 0, anch = 0, bent = 0, wallAnch = 0, jambAnch = 0, beamAnch = 0, slabBend = 0, stockCut = 0;
             double legLen = 15 * d, legH = 15 * dH;
             var vb = new List<VBar>();
             double lanH = Lan(dH);
@@ -593,6 +593,22 @@ namespace MglBb.RevitSide
                     // Богино хэрчмийг зоолт нэмсний дараа шалгана: хаалга ба баганын хоорондох нарийн хэсгийн саваа баганад зоогдоод хангалттай урт болдог
                     // (өмнө нь зоолтоос өмнө хаягдаж тэр хэсэгт хэвтээ саваагүй үлддэг байв, 2026-11-20).
                     if (b1 - b0 < 300) continue;
+                    // Нээлхийн ирмэг (ханын төгсгөл биш) дээр хөндлөн хана нийлсэн: үндсэн хэвтээ саваа П саваагаар битүүлэгдэхгүй, харин матаж хөндлөн хана руу
+                    // зоолтын уртаар орно (хэрэглэгч 2026-11-20, ОГТЛОЛ 3: «ханатай уулзаж байна — П биш, үндсэн арматурыг матаж хана руу зоо»).
+                    foreach (double[] cw in crossW)
+                    {
+                        if (c < cw[4] - 1 || cLast > cw[5] + 1) continue;
+                        double ext1 = cw[3] - sm1, ext0 = sm0 - cw[2];
+                        double dirN = ext1 >= 300 && ext1 >= ext0 ? 1 : ext0 >= 300 ? -1 : 0;
+                        if (dirN == 0) continue;
+                        // Хөл: савааны тэнхлэгээс энэ ханын нүүр хүртэл + хөндлөн ханан дотор зоолтын урт (хөндлөн ханын цаад захаас хэтрэхгүй).
+                        double legJ = Math.Min(lanH + (dirN > 0 ? sm1 - sN : sN - sm0), (dirN > 0 ? cw[3] - sN : sN - cw[2]) - EndCover);
+                        if (legJ < 15 * dH) continue;
+                        // Хөндлөн ханаас хол нүүрний саваа нэг голч + 15 мм-ээр наана матна (хоёр хөл нэг шугамд давхцахгүй).
+                        double back = (far == (dirN > 0)) ? 0 : dH + 15;
+                        if (!e0 && b0 > tMin + EndCover + 80 && b0 >= cw[0] - 10 && b0 <= cw[1] + 80) { e0 = true; b0 += back; leg0 = dirN * legJ; jambAnch++; }
+                        if (!e1 && b1 < tMax - EndCover - 80 && b1 <= cw[1] + 10 && b1 >= cw[0] - 80) { e1 = true; b1 -= back; leg1 = dirN * legJ; jambAnch++; }
+                    }
                     var hp = new List<XYZ>();
                     if (leg0 != 0) hp.Add(P(b0, sN + leg0, c));
                     hp.Add(P(b0, sN, c)); hp.Add(P(b1, sN, c));
@@ -780,6 +796,10 @@ namespace MglBb.RevitSide
                         int zn = (int)Math.Floor((rc[3] - 60 - zA) / stepH) + 1;
                         foreach (double sg in new[] { -1.0, 1.0 })
                         {
+                            // Энэ ирмэг дээр хөндлөн хана нийлсэн бол П саваа тавихгүй — үндсэн хэвтээ саваа тэр хана руу матаж зоогдсон.
+                            double tEdge = sg < 0 ? rc[0] : rc[1];
+                            if (crossW.Any(cw => tEdge - (sg < 0 ? EndCover : -EndCover) >= cw[0] - 10 - 80 && tEdge <= cw[1] + 80 + 10 && tEdge >= cw[0] - 80 - 10
+                                                 && cw[4] < rc[3] && cw[5] > rc[2] && (cw[3] - sm1 >= 300 || sm0 - cw[2] >= 300))) continue;
                             double tE = sg < 0 ? rc[0] - EndCover : rc[1] + EndCover, tL = sg < 0 ? Math.Max(tMin + EndCover, tE - legUH) : Math.Min(tMax - EndCover, tE + legUH);
                             if (zn >= 1) tL = sg < 0 ? Math.Max(tL, SideLimit(rc, zA, zA + (zn - 1) * stepH, true)) : Math.Min(tL, SideLimit(rc, zA, zA + (zn - 1) * stepH, false));
                             if (zn < 1 || Math.Abs(tL - tE) < 200 || (sg < 0 ? tL > tE : tL < tE)) continue;
@@ -832,7 +852,7 @@ namespace MglBb.RevitSide
             o.Notes.Add("Хана «" + name + "» #" + w.Id.Value + ": " + L.ToString("0") + "×" + H.ToString("0") + "×" + T.ToString("0") + " мм, нээлхий " + (p.Loops.Count - 1) + " — хэвтээ Ø" + dH + " а" + stepH.ToString("0") + ": " + hSets + " олонлог / " + hBars + " саваа, босоо Ø" + d + " а" + step.ToString("0") + ": " + vSets + " / " + vBars
                 + (above ? (coupler && dAbove >= CouplerMinD ? " (муфт, шатлал " + projLen[0].ToString("0") + " / " + projLen[1].ToString("0") + ")" : " (оройд " + lapUp + " зөрүүлэг)") : "")
                 + ", гарч ирсэн саваан дээр " + onProj + ", баганад зоосон үзүүр " + anch + " (lan " + lanH.ToString("0") + "), нээлхий " + openings + " / хүчитгэл " + openBars + " / П саваа " + uBars
-                + (bent > 0 ? ", баганад матсан " + bent : "") + (wallAnch > 0 ? ", хөндлөн хананд матсан " + wallAnch : "") + (beamAnch > 0 ? ", дамнуруунд зоосон " + beamAnch : "")
+                + (bent > 0 ? ", баганад матсан " + bent : "") + (wallAnch > 0 ? ", хөндлөн хананд матсан " + wallAnch : "") + (jambAnch > 0 ? ", нээлхийн ирмэгийн хөндлөн хананд матаж зоосон " + jambAnch : "") + (beamAnch > 0 ? ", дамнуруунд зоосон " + beamAnch : "")
                 + (slabBend > 0 ? ", хучилт руу матсан " + slabBend : "") + (stockCut > 0 ? ", тайралтаар богиносгосон " + stockCut : "") + ", C хомут " + ties + ".");
             return o;
         }
