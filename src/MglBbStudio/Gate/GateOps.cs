@@ -1928,6 +1928,7 @@ namespace MglBb.Gate
                             MglBb.Flows.FlowCommon.Swallow(t);
                             foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().ToList())
                             {
+                                if (!si.IsValidObject) continue;   // өмнөх 202 мөрийг энэ давталтад устгасан байж болно
                                 var vs = doc.GetElement(si.ScheduleId) as ViewSchedule;
                                 string nm = vs?.Name ?? "";
                                 if (!nm.StartsWith("201.ББ.РАМ.АРМАТУР " + mk + " ", StringComparison.Ordinal)) continue;
@@ -1942,7 +1943,7 @@ namespace MglBb.Gate
                                 string rowName = "202.ББ.РАМ.АРМАТУР НЭГДСЭН " + mk + " " + gm.Value.Trim();
                                 if (kv.ContainsKey("dry")) { sb.AppendLine("  " + sh.SheetNumber + " «" + nm + "» → «" + rowName + "»"); n++; continue; }
                                 // 201: «Нийт:» мөргүй.
-                                if (d1.ShowGrandTotal) d1.ShowGrandTotal = false;
+                                if (d1.ShowGrandTotal) { d1.ShowGrandTotal = false; doc.Regenerate(); }   // хүснэгт богиноссоны дараах хүрээгээр байрлуулна
                                 ViewSchedule row = new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().FirstOrDefault(v => v.Name == rowName);
                                 if (row == null)
                                 {
@@ -1953,6 +1954,23 @@ namespace MglBb.Gate
                                     ScheduleField gf = Enumerable.Range(0, d2.GetFieldCount()).Select(i => d2.GetField(i)).FirstOrDefault(f => f.GetName() == "Бүлэглэл");
                                     if (gf != null) d2.AddFilter(new ScheduleFilter(gf.FieldId, ScheduleFilterType.Equal, grp));
                                 }
+                                // Баганын өргөн 201-тэй давхцана (А блок): [поз] [нэр = тэмдэглэгээ…L] [тоо] [нэгж] [нийт].
+                                try
+                                {
+                                    Func<ScheduleDefinition, List<ScheduleField>> vis = dd => dd.GetFieldOrder().Select(id => dd.GetField(id)).Where(f => !f.IsHidden).ToList();
+                                    var f1 = vis(d1); var f2 = vis(row.Definition);
+                                    if (f1.Count >= 4 && f2.Count == 5)
+                                    {
+                                        int k = f1.Count;
+                                        f2[0].GridColumnWidth = f1[0].GridColumnWidth;
+                                        f2[1].GridColumnWidth = f1.Skip(1).Take(k - 4).Sum(f => f.GridColumnWidth);
+                                        f2[2].GridColumnWidth = f1[k - 3].GridColumnWidth;
+                                        f2[3].GridColumnWidth = f1[k - 2].GridColumnWidth;
+                                        f2[4].GridColumnWidth = f1[k - 1].GridColumnWidth;
+                                    }
+                                    else sb.AppendLine("  багана: 201 " + f1.Count + ", 202 " + f2.Count);
+                                }
+                                catch (Exception ex) { sb.AppendLine("  багана өргөн: " + ex.Message); }
                                 // Байрлал: 201-ийн доор, зүүн ирмэгээр.
                                 foreach (ScheduleSheetInstance old in new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Where(x => x.ScheduleId == row.Id).ToList()) doc.Delete(old.Id);
                                 doc.Regenerate();
