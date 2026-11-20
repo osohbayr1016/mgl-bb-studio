@@ -2026,7 +2026,12 @@ namespace MglBb.Gate
                                             foreach (double x in new[] { b2.Min.X, b2.Max.X }) foreach (double y in new[] { b2.Min.Y, b2.Max.Y }) foreach (double z in new[] { b2.Min.Z, b2.Max.Z }) add(bt.OfPoint(new XYZ(x, y, z)));
                                         }
                                         // Тэнхлэг / түвшний шугамыг тооцохгүй — огтлолын урт тэнхлэгийн шугам хүрээг хуудас дамжуулан томруулдаг.
-                                        if (kv.ContainsKey("datums")) MglBb.RevitSide.BbDatums.AddExtents(doc, vv, add);
+                                        // Төлөвлөгөөнд (байршлын схем) тэнхлэгийн бөмбөлөг хүрээний нэг хэсэг.
+                                        if (kv.ContainsKey("datums") || vv is ViewPlan)
+                                        {
+                                            MglBb.RevitSide.BbDatums.AddExtents(doc, vv, add);
+                                            if (vv is ViewPlan) { ax0 -= 6 * mmf; ay0 -= 8 * mmf; ax1 += 6 * mmf; }   // бөмбөлгийн радиус
+                                        }
                                     }
                                     catch { }
                                     if (ax0 > ax1) { Outline b = v.GetBoxOutline(); ax0 = b.MinimumPoint.X; ay0 = b.MinimumPoint.Y; ax1 = b.MaximumPoint.X; ay1 = b.MaximumPoint.Y; }
@@ -2043,6 +2048,8 @@ namespace MglBb.Gate
                                 }
                                 // Хүрээ: зүүн 20, бусад 5 мм; доод тайлбар / булангийн хүснэгтийн зурвас 50 мм.
                                 double fx0 = tb.Min.X + 22 * mmf, fx1 = tb.Max.X - 7 * mmf, fy0 = tb.Min.Y + 52 * mmf, fy1 = tb.Max.Y - 7 * mmf;
+                                // Ерөнхий мэдээллийн хуудсанд огтлолын тэнхлэгийн шугам хүрээнээс гарахгүй — дээд талд 40 мм.
+                                if ((sh.Name ?? "").EndsWith("ЕРӨНХИЙ МЭДЭЭЛЭЛ")) fy1 = tb.Max.Y - 40 * mmf;
                                 double[] me = rectOf(vp);
                                 double w = me[2] - me[0], h = me[3] - me[1], gap = 3 * mmf;
                                 Func<double[], double[], bool> hit = (a, b) => a[0] < b[2] + gap && b[0] < a[2] + gap && a[1] < b[3] + gap && b[1] < a[3] + gap;
