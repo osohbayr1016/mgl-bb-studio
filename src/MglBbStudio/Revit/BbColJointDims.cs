@@ -70,11 +70,30 @@ namespace MglBb.RevitSide
                     Dimension nd = dimTypeId != null && dimTypeId != ElementId.InvalidElementId
                         ? doc.Create.NewDimension(view, Line.CreateBound(a, b), ra, doc.GetElement(dimTypeId) as DimensionType)
                         : doc.Create.NewDimension(view, Line.CreateBound(a, b), ra);
-                    if (nd != null) { made++; dims.Add(nd); }
+                    if (nd != null) { made++; dims.Add(nd); TextLayout(nd, view); }
                 }
                 catch (Exception ex) { notes?.Add(view.Name + ": зангилааны хомутын хэмжээс — " + ex.Message.Split((char)10)[0]); }
             }
             return made;
+        }
+
+        /// <summary>
+        /// Жижиг хэрчмийн бичвэр давхцахгүй — хэрэглэгчийн засвар (Б-1 /-9.20 ÷ -4.50/, цаасан мм): дээд «50» 2 мм дээш, дунд «200» зүүн 6 мм + дээш 7 мм
+        /// (зураастай), доод «50» 2 мм доош.
+        /// </summary>
+        internal static void TextLayout(Dimension d, View view)
+        {
+            try
+            {
+                if (d.NumberOfSegments != 3) return;
+                double k = Math.Max(1, view.Scale) / 304.8;
+                XYZ up = view.UpDirection, right = view.RightDirection;
+                var segs = d.Segments.Cast<DimensionSegment>().OrderByDescending(s => s.Origin.DotProduct(up)).ToList();
+                segs[0].TextPosition = segs[0].Origin + up * (2 * k);
+                segs[1].TextPosition = segs[1].Origin + right * (-6 * k) + up * (7 * k);
+                segs[2].TextPosition = segs[2].Origin + up * (-2 * k);
+            }
+            catch { }
         }
 
         /// <summary>Баганын гадна битүү хомут (хамгийн том хэвтээ хүрээтэй).</summary>

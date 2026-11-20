@@ -38,7 +38,12 @@ namespace MglBb.Gate
                 }
                 catch { }
                 var vals = new List<string>();
-                if (d.NumberOfSegments > 0) foreach (DimensionSegment s in d.Segments) vals.Add(s.ValueString);
+                if (d.NumberOfSegments > 0) foreach (DimensionSegment s in d.Segments)
+                    {
+                        string tp = "";
+                        if (kv.ContainsKey("text")) { try { XYZ q = s.TextPosition - s.Origin; tp = " @(" + F(q.DotProduct(R) / v.Scale) + "," + F(q.DotProduct(U) / v.Scale) + ")mm"; } catch { } }
+                        vals.Add(s.ValueString + tp);
+                    }
                 else vals.Add(d.ValueString);
                 var refs = new List<string>();
                 foreach (Reference r in d.References)
