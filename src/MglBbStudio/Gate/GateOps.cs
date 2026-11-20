@@ -2688,6 +2688,32 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "colsplice":
+                    {
+                        // colsplice:view=…|like=…[;dry=1] — баганын муфтын гинжийг хучилтын дээд нүүрээс болгоно.
+                        using (var t = new Transaction(doc, "MGL ББ: муфтын гинж хучилтаас"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            string vn = kv.TryGetValue("view", out string v1) ? v1 : null, lk = kv.TryGetValue("like", out string l1) ? l1 : null;
+                            var marks = BbPartitionHide.MarkIndex(doc);
+                            int tot = 0;
+                            var notes = new List<string>();
+                            foreach (View vw in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>()
+                                         .Where(x => !x.IsTemplate && x is ViewSection && (vn != null ? x.Name == vn : lk != null && x.Name.IndexOf(lk, StringComparison.Ordinal) >= 0)).ToList())
+                            {
+                                var mk = marks.Keys.Where(m => MglBb.Core.BbNames.IndexOfMark(vw.Name, m) >= 0).OrderByDescending(m => m.Length).FirstOrDefault();
+                                if (mk == null) continue;
+                                var cols = marks[mk].Where(e => e.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns).ToList();
+                                int c = BbColJointDims.SpliceFromSlab(doc, vw, cols, ElementId.InvalidElementId, notes);
+                                if (c > 0) sb.AppendLine("  «" + vw.Name + "» " + c);
+                                tot += c;
+                            }
+                            foreach (string x in notes.Take(10)) sb.AppendLine("  ! " + x);
+                            sb.AppendLine("replaced " + tot + " " + (kv.ContainsKey("dry") ? t.RollBack() : t.Commit()));
+                        }
+                        break;
+                    }
                 case "coljoint":
                     {
                         // coljoint:view=…|like=…[;dry=1] — баганын дэлгээсэд зангилааны хомутын гинж (харагдацын нэрэн дэх тэмдгийн баганууд).

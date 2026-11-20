@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Autodesk.Revit.DB;
@@ -73,6 +73,87 @@ namespace MglBb.RevitSide
                     if (nd != null) { made++; dims.Add(nd); TextLayout(nd, view); }
                 }
                 catch (Exception ex) { notes?.Add(view.Name + ": зангилааны хомутын хэмжээс — " + ex.Message.Split((char)10)[0]); }
+            }
+            return made;
+        }
+
+        /// <summary>
+        /// Муфтын (залгаасын) гинжийг баганын ГАРГАЛГААНЫ өндрөөр: лавлах нь баганын ёроол дахь ХУЧИЛТЫН ДЭЭД НҮҮР (түвшин биш, муфт хооронд биш) —
+        /// хэрэглэгч 2026-11-20 GATEWAY C Б-1 «1050 | 1250», «Хэмжээг муфтнаас биш баганын гаргалгааны өндрөөс авна … А блоктой адил».  Хөдөлгүүрийн
+        /// «арматурын үзүүрүүд (+ Level)» гинжийг ижил шугамд «хучилтын дээд нүүр + үзүүрүүд» болгож дахин үүсгэнэ.  Ёроолд хучилт (OST_Floors) байхгүй
+        /// (суурь) бол хэвээр.  Нээлттэй Transaction дотор.  Сольсон тоо.
+        /// </summary>
+        public static int SpliceFromSlab(Document doc, View view, IList<Element> columns, ElementId dimTypeId, List<string> notes, Func<ElementId, bool> onlyIds = null)
+        {
+            if (!BbRebarRules.Current.ColSpliceFromSlabTop || columns == null || columns.Count == 0) return 0;
+            XYZ up = view.UpDirection, right = view.RightDirection, o = view.Origin;
+            Func<XYZ, double> U = p => (p - o).DotProduct(up);
+            double tol = 200 / 304.8;
+            var colIds = new HashSet<long>(columns.Select(c => c.Id.Value));
+            // Харагдацын хучилтын дээд нүүрнүүд.
+            var tops = new List<Ln>();
+            foreach (Floor f in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Floor)).Cast<Floor>())
+                if (f.Category?.Id.Value == (long)BuiltInCategory.OST_Floors) tops.AddRange(Faces(f, view, U, up, down: false));
+            // Хучилт баганын ёроолд (±200 мм) байх ёстой — муфтын савааны хост доод давхрын багана байж болно.
+            var colBots = columns.Select(c => c.get_BoundingBox(null)).Where(b => b != null).Select(b => Math.Min(U(b.Min), U(b.Max))).ToList();
+            tops = tops.Where(t => colBots.Any(cb => Math.Abs(cb - t.U) <= tol)).ToList();
+            if (tops.Count == 0) return 0;
+            int made = 0;
+            foreach (Dimension d in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Dimension)).Cast<Dimension>().ToList())
+            {
+                try
+                {
+                    if (onlyIds != null && !onlyIds(d.Id)) continue;
+                    if (!(d.Curve is Line l) || Math.Abs(l.Direction.DotProduct(up)) < 0.9) continue;
+                    var refs = d.References.Cast<Reference>().ToList();
+                    var keep = new List<Reference>();
+                    Element host = null;
+                    bool ok = true, hadLevel = false;
+                    foreach (Reference r in refs)
+                    {
+                        Element e = doc.GetElement(r.ElementId);
+                        if (e is Level) { hadLevel = true; continue; }
+                        if (!(e is Rebar rb) || !colIds.Contains(rb.GetHostId().Value)
+                            || (doc.GetElement(rb.GetShapeId()) is RebarShape sh && sh.RebarStyle == RebarStyle.StirrupTie)) { ok = false; break; }
+                        host = host ?? doc.GetElement(rb.GetHostId());
+                        keep.Add(r);
+                    }
+                    if (!ok || host == null || keep.Count == 0 || (!hadLevel && keep.Count < 2)) continue;
+                    // Гинжийн доод цэг.
+                    double lo = double.MaxValue;
+                    if (d.NumberOfSegments > 1) foreach (DimensionSegment s in d.Segments) lo = Math.Min(lo, U(s.Origin) - (s.Value ?? 0) / 2);
+                    else lo = U(d.Origin) - (d.Value ?? 0) / 2;
+                    // Гинжийн доод цэгээс доош хамгийн ойр хучилтын дээд нүүр.
+                    Ln top = tops.Where(t => t.U <= lo + (hadLevel ? tol : 1 / 304.8)).OrderByDescending(t => t.U).FirstOrDefault();
+                    if (top == null) continue;   // суурь дээр — хэвээр
+                    var ra = new ReferenceArray();
+                    ra.Append(top.Ref);
+                    foreach (Reference r in keep) ra.Append(r);
+                    DimensionType dt = doc.GetElement(d.GetTypeId()) as DimensionType
+                                       ?? (dimTypeId != null && dimTypeId != ElementId.InvalidElementId ? doc.GetElement(dimTypeId) as DimensionType : null);
+                    Line line = Line.CreateUnbound(l.Origin, up);
+                    Dimension nd = dt != null ? doc.Create.NewDimension(view, line, ra, dt) : doc.Create.NewDimension(view, line, ra);
+                    if (nd == null) continue;
+                    // Ижил хучилт, ижил утгатай гинж аль хэдийн байвал (гараар ч) шинийг үлдээхгүй.
+                    Func<Dimension, List<long>> vals = x => x.NumberOfSegments > 1 ? x.Segments.Cast<DimensionSegment>().Select(g => (long)Math.Round((g.Value ?? 0) * 304.8)).OrderBy(v => v).ToList()
+                                                                                    : new List<long> { (long)Math.Round((x.Value ?? 0) * 304.8) };
+                    List<long> nv = vals(nd);
+                    bool dup = new FilteredElementCollector(doc, view.Id).OfClass(typeof(Dimension)).Cast<Dimension>().Any(x =>
+                    {
+                        try
+                        {
+                            if (x.Id == nd.Id || x.Id == d.Id) return false;
+                            if (!x.References.Cast<Reference>().Any(r => r.ElementId == top.Ref.ElementId)) return false;
+                            List<long> xv = vals(x);
+                            return xv.Count == nv.Count && xv.Zip(nv, (p, q) => Math.Abs(p - q) <= 1).All(b => b);
+                        }
+                        catch { return false; }
+                    });
+                    if (dup) doc.Delete(nd.Id);
+                    doc.Delete(d.Id);
+                    made++;
+                }
+                catch (Exception ex) { notes?.Add(view.Name + ": муфтын гинж хучилтаас — " + ex.Message.Split((char)10)[0]); }
             }
             return made;
         }

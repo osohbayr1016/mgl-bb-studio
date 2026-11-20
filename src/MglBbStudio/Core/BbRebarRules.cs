@@ -82,6 +82,12 @@
         /// </summary>
         public bool ColJointTieDims = true;
 
+        /// <summary>
+        /// Баганын муфтын гинж гаргалгааны өндрөөр — хучилтын дээд нүүрээс (түвшин / муфт хооронд биш; хэрэглэгч 2026-11-20 «1050 | 1250»,
+        /// «А блоктой адил»).  Суурь дээр (ёроолд хучилтгүй) хэвээр.
+        /// </summary>
+        public bool ColSpliceFromSlabTop = true;
+
         public static BbRebarRules Current = new BbRebarRules();
     }
 }
