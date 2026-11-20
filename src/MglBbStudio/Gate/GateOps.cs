@@ -2713,7 +2713,7 @@ namespace MglBb.Gate
                                 if (mk == null) continue;
                                 var cols = marks[mk].Where(e => e.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns).ToList();
                                 int c = kv.ContainsKey("dry") ? 0 : BbColJointDims.SpliceFromSlab(doc, vw, cols, ElementId.InvalidElementId, notes, null, kv.ContainsKey("redo"));
-                                c += BbColJointDims.SpliceMissing(doc, vw, cols, ElementId.InvalidElementId, notes, kv.ContainsKey("dry"));
+                                c += BbColJointDims.SpliceMissing(doc, vw, cols, ElementId.InvalidElementId, notes, kv.ContainsKey("dry"), kv.ContainsKey("redo"));
                                 if (c > 0) sb.AppendLine("  «" + vw.Name + "» " + c);
                                 tot += c;
                             }
