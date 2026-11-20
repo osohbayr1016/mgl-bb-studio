@@ -263,33 +263,22 @@ namespace MglBb.Generate
         public static Result Run(UIDocument uidoc)
         {
             Document doc = uidoc.Document;
-            // Юу ч сонголгүй «Finish» дарвал зөвхөн рамын байгуулалт (түвшнээр).
+            // Рамын байгуулалт, хучилтын хэвний байгуулалт — тусдаа «Хэвний зураг» товч (FormworkFlow, хэрэглэгч 2026-11-20).
             List<Element> picked = Pick(uidoc);
             if (picked == null) return Result.Cancelled;
             BbStandard std = BbStore.LoadStandard(out string src);
 
             int dirWas = GridDirection.Load();
             List<Item> items = BuildItems(doc, picked, dirWas);
-            List<BbFrameLevel> frameLevels = BbFramePlan.Levels(doc);
-
-            var dlg = new BbDialog("MGL ББ — Ажлын зураг үүсгэх", "Сонгосон гишүүдийн загварчилсан арматураас компанийн стандартаар дэлгээс ба огтлол үүсгэнэ.");
-            if (items.Count > 0)
+            if (items.Count == 0)
             {
-                dlg.Section("Гишүүд (" + items.Count + ")");
-                dlg.List(items.Select(i => i.Text), Math.Min(110, 26 + 18 * items.Count));
-            }
-            System.Windows.Controls.ListBox frameBox = null;
-            if (frameLevels.Count > 0)
-            {
-                dlg.Section("Рамын байгуулалт — түвшин (" + frameLevels.Count + ")");
-                frameBox = dlg.Picker(frameLevels.Select(FrameText), Math.Min(140, 30 + 20 * frameLevels.Count));
-                dlg.Note("«" + std.Plate.FrameName.Replace("{level}", "…") + "» төлөвлөгөө (" + std.Sheet.FrameSheetPrefix + " цуврал).  Ctrl / Shift дарж олныг сонгоно; сонгоогүй бол үүсгэхгүй.");
-            }
-            if (items.Count == 0 && frameBox == null)
-            {
-                TaskDialog.Show("MGL ББ — Ажлын зураг үүсгэх", "Дамнуруу / багана / хана / хучилт сонгоогүй, рамын байгуулалт хийх түвшин ч алга.");
+                TaskDialog.Show("MGL ББ — Ажлын зураг үүсгэх", "Дамнуруу / багана / хана / хучилт сонгоогүй.  Рамын болон хэвний байгуулалтыг «Хэвний зураг» товчоор үүсгэнэ.");
                 return Result.Cancelled;
             }
+
+            var dlg = new BbDialog("MGL ББ — Ажлын зураг үүсгэх", "Сонгосон гишүүдийн загварчилсан арматураас компанийн стандартаар арматурын зураг үүсгэнэ.  Рамын / хэвний байгуулалт — «Хэвний зураг» товч.");
+            dlg.Section("Гишүүд (" + items.Count + ")");
+            dlg.List(items.Select(i => i.Text), Math.Min(110, 26 + 18 * items.Count));
             dlg.Section("Юу үүсгэх");
             var cElev = dlg.Check("Дэлгээс (арматурчлал)", true);
             var cSec = dlg.Check("Огтлол", true);
@@ -366,6 +355,8 @@ namespace MglBb.Generate
                 Elevation = cElev.IsChecked == true,
                 Sections = cSec.IsChecked == true,
                 SectionMode = new[] { "auto", "all", "mid", "supports" }[Math.Max(0, mode.SelectedIndex)],
+                // Хучилт: зөвхөн доод / дээд үеийн арматурчлал — хэвний байгуулалтыг «Хэвний зураг» хийнэ.
+                SlabParts = "rebar",
                 Existing = exist.SelectedIndex == 1 ? "new" : "skip",
                 HideForeignRebar = cHideBars.IsChecked == true,
                 ForeignMarks = new[] { "new", "all", "none" }[Math.Max(0, marks.SelectedIndex)],
@@ -383,14 +374,7 @@ namespace MglBb.Generate
                 if (cBreaks.IsChecked != true) { ms.SecBreakLines = false; ms.ElevBreakLines = false; }
                 if (cEndSym.IsChecked != true) ms.ElevEndSymbols = false;
             }
-            if (frameBox != null)
-                foreach (object sel in frameBox.SelectedItems)
-                {
-                    BbFrameLevel fl = frameLevels[frameBox.Items.IndexOf(sel)];
-                    items.Add(new Item { Mark = fl.LevelText, Frame = fl, Text = FrameText(fl) });
-                }
-            if (items.Count == 0) return Result.Cancelled;
-            if (!opt.Elevation && !opt.Sections && items.All(i => i.Frame == null)) return Result.Cancelled;
+            if (!opt.Elevation && !opt.Sections) return Result.Cancelled;
 
             GenJobHost.Start(uidoc, new GenJob(doc, items, std, opt, annotate, onSheet, cSched.IsChecked == true), src);
             return Result.Succeeded;
@@ -937,7 +921,7 @@ namespace MglBb.Generate
 
         private static string Label(string mark, Element e) { return string.IsNullOrEmpty(mark) ? "(тэмдэггүй #" + e.Id.Value + ")" : mark; }
 
-        internal static List<Element> Pick(UIDocument uidoc, string prompt = "Ажлын зураг гаргах дамнуруу / багана / хана / хучилтаа сонгоно уу (Finish — дуусгах; юу ч сонгохгүй Finish = зөвхөн рамын байгуулалт)")
+        internal static List<Element> Pick(UIDocument uidoc, string prompt = "Ажлын зураг гаргах дамнуруу / багана / хана / хучилтаа сонгоно уу (Finish — дуусгах; рамын / хэвний байгуулалт — «Хэвний зураг» товч)")
         {
             Document doc = uidoc.Document;
             var filter = new MemberFilter();
