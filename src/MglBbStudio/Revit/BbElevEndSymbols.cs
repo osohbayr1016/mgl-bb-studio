@@ -316,10 +316,39 @@ namespace MglBb.RevitSide
         /// <summary>Ханын дэлгээс: Ø ≥ <see cref="BbWallRebarGen.CouplerMinD"/> босоо савааны залгаасанд муфтын тэмдэг (олонлогийн эхний / сүүлийн саваанд).  ⚠️ Нээлттэй Transaction-гүй үед.</summary>
         public static int WallCouplers(Document doc, ViewSection view, IList<Element> hosts, BbAnnoReport rep, string mark)
         {
-            return ColumnArrows(doc, view, hosts, rep, mark, new System.Text.StringBuilder(), BbWallRebarGen.CouplerMinD, RfBarSetMode.FirstLast);
+            // Муфт = Ø ≥ 18 хоёр босоо савааны үзүүр нийлсэн цэг.  Нээлхийн хүчитгэлийн үзүүр, нээлхийн ирмэгт зогссон саваа, зөрүүлэгт гарсан орой муфт биш
+            // (хөндлөнгийн хяналт 2026-11-20) — үзүүр бүрийг өөр савааны үзүүртэй 30 мм дотор таарч буйгаар шалгана.
+            var ends = new List<KeyValuePair<long, XYZ>>();
+            try
+            {
+                var walls = new Dictionary<long, Wall>();
+                foreach (Wall hw in hosts.OfType<Wall>())
+                    foreach (Wall x in new[] { hw, BbWallRebarGen.Above(doc, hw), BbWallRebarGen.Below(doc, hw) }) if (x != null) walls[x.Id.Value] = x;
+                foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
+                {
+                    bool starter = (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").IndexOf("ГАРГАЛГАА", StringComparison.Ordinal) >= 0;
+                    if (!starter && !walls.ContainsKey(r.GetHostId().Value)) continue;
+                    if (BbGeom.ToMm((doc.GetElement(r.GetTypeId()) as RebarBarType)?.BarModelDiameter ?? 0) < BbWallRebarGen.CouplerMinD - 0.5 || IsStirrup(doc, r)) continue;
+                    int np;
+                    try { np = Math.Max(1, r.NumberOfBarPositions); } catch { continue; }
+                    for (int i = 0; i < np; i++)
+                    {
+                        IList<Curve> cs;
+                        try { cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, i); } catch { continue; }
+                        if (cs == null || cs.Count == 0) continue;
+                        ends.Add(new KeyValuePair<long, XYZ>(r.Id.Value, cs[0].GetEndPoint(0)));
+                        ends.Add(new KeyValuePair<long, XYZ>(r.Id.Value, cs[cs.Count - 1].GetEndPoint(1)));
+                    }
+                }
+            }
+            catch { }
+            double tol = BbGeom.Ft(30);
+            Func<Rebar, XYZ, bool> joined = (rb, p) => ends.Any(e => e.Key != rb.Id.Value && e.Value.DistanceTo(p) < tol);
+            return ColumnArrows(doc, view, hosts, rep, mark, new System.Text.StringBuilder(), BbWallRebarGen.CouplerMinD, RfBarSetMode.FirstLast, joined);
         }
 
-        private static int ColumnArrows(Document doc, ViewSection view, IList<Element> hosts, BbAnnoReport rep, string mark, System.Text.StringBuilder log, int minDia = 0, RfBarSetMode barSet = RfBarSetMode.All)
+        private static int ColumnArrows(Document doc, ViewSection view, IList<Element> hosts, BbAnnoReport rep, string mark, System.Text.StringBuilder log, int minDia = 0, RfBarSetMode barSet = RfBarSetMode.All,
+            Func<Rebar, XYZ, bool> endOk = null)
         {
             var notes = new List<string>();
             FamilySymbol sym = BbCouplerFamily.Ensure(doc, notes);
@@ -356,6 +385,11 @@ namespace MglBb.RevitSide
                     // Үзүүрийн хэрчим босоо (дэгээ/хэвтээ хэсэг биш) ба баганын дотор.
                     bool sOk = Math.Abs(s1.Y - s0.Y) > 2 * Math.Abs(s1.X - s0.X) && s0.Y > yLo + 0.3 && s0.Y < yHi - 0.3;
                     bool eOk = Math.Abs(e1.Y - e0.Y) > 2 * Math.Abs(e1.X - e0.X) && e0.Y > yLo + 0.3 && e0.Y < yHi - 0.3;
+                    if (endOk != null)
+                    {
+                        sOk = sOk && endOk(rb, cs[0].GetEndPoint(0));
+                        eOk = eOk && endOk(rb, cs[cs.Count - 1].GetEndPoint(1));
+                    }
                     if (!sOk && !eOk) continue;
                     bars++;
                     var o = new RfEndSymbolOptions

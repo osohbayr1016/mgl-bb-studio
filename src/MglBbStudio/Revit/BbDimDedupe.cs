@@ -55,6 +55,13 @@ namespace MglBb.RevitSide
                 if (!(d.Curve is Line l)) return null;
                 XYZ dir = l.Direction, perp = view.ViewDirection.CrossProduct(dir).Normalize();
                 double off = (l.Origin - view.Origin).DotProduct(perp);
+                // Шугамын ДАГУУХ байрлал (хэмжээсийн дунд цэг, 50 мм): нэг шугаман дээр өөр газарт байгаа ижил утгатай хэмжээс давхардал биш — ханын давхар бүрийн
+                // хэвтээ торны MRA нэг баганад эгнэхэд дээд давхруудынх устдаг байв (2026-11-20).
+                XYZ mid;
+                if (d.NumberOfSegments > 0) { DimensionSegment sa = d.Segments.get_Item(0), sb = d.Segments.get_Item(d.NumberOfSegments - 1); mid = (sa.Origin + sb.Origin) / 2; }
+                else mid = d.Origin;
+                double along = (mid - view.Origin).DotProduct(dir.Normalize());
+                if (dir.DotProduct(Math.Abs(dir.DotProduct(view.UpDirection)) > 0.9 ? view.UpDirection : view.RightDirection) < 0) along = -along;
                 var vals = new List<string>();
                 if (d.NumberOfSegments > 0) foreach (DimensionSegment s in d.Segments) vals.Add(s.ValueString ?? "");
                 else vals.Add(d.ValueString ?? "");
@@ -74,7 +81,7 @@ namespace MglBb.RevitSide
                 }
                 if (!anyRebar) return null;   // зөвхөн арматурын хэмжээс
                 string dirKey = Math.Abs(dir.DotProduct(view.UpDirection)) > 0.9 ? "V" : Math.Abs(dir.DotProduct(view.RightDirection)) > 0.9 ? "H" : "S";
-                return dirKey + "|" + Math.Round(off * 304.8).ToString(CultureInfo.InvariantCulture) + "|" + d.GetTypeId().Value + "|" + string.Join(",", vals) + "|" + string.Join(",", refs.OrderBy(x => x, StringComparer.Ordinal));
+                return dirKey + "|" + Math.Round(off * 304.8).ToString(CultureInfo.InvariantCulture) + "|" + Math.Round(along * 304.8 / 50).ToString(CultureInfo.InvariantCulture) + "|" + d.GetTypeId().Value + "|" + string.Join(",", vals) + "|" + string.Join(",", refs.OrderBy(x => x, StringComparer.Ordinal));
             }
             catch { return null; }
         }

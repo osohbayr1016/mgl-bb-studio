@@ -122,6 +122,8 @@ namespace MglBb.RevitSide
                     // Гинжийн доод цэгээс доош хамгийн ойр доод баганын дээд ирмэг.
                     Ln top = tops.Where(t => t.U <= lo + (hadLevel ? tol : 1 / 304.8)).OrderByDescending(t => t.U).FirstOrDefault();
                     if (top == null) continue;   // доор багана алга (суурь) — хэвээр
+                    // Гаргалгааны өндөр л: доод баганын орой гинжийн доод цэгээс 3.5 м-ээс хол бол энэ нь муфтын гинж биш — хөндөхгүй.
+                    if (lo - top.U > 3500 / 304.8) continue;
                     var ra = new ReferenceArray();
                     ra.Append(top.Ref);
                     foreach (Reference r in keep) ra.Append(r);

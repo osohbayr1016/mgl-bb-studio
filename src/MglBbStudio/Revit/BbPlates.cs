@@ -54,7 +54,7 @@ namespace MglBb.RevitSide
     /// </summary>
     internal static class BbPlates
     {
-        public const string RoleForm = "form", RoleRebar = "rebar", RoleCross = "cross", RoleCutForm = "cut-form", RoleCutRebar = "cut-rebar",
+        public const string RoleForm = "form", RoleRebar = "rebar", RoleCross = "cross", RoleCrossRebar = "cross-rebar", RoleCutForm = "cut-form", RoleCutRebar = "cut-rebar",
             RoleSlabForm = "slab-form", RoleSlabBottom = "slab-bottom", RoleSlabTop = "slab-top";
 
         // ── Хана ─────────────────────────────────────────────────────────
@@ -262,7 +262,8 @@ namespace MglBb.RevitSide
                         if (v == null) continue;
                         BbViews.Configure(doc, v, Template(doc, ps.WallCutRebarTemplate, mark, res), ps.WallCutRebarScale, BbGeom.Ft(250), BbGeom.UniqueViewName(doc, name), res, mark);
                         res.Sections.Add(v);
-                        roles[v.Id.Value] = RoleCutRebar;
+                        // Босоо арматурын огтлол: тэмдэг нь дэлгээст үлдэнэ (TidyMarks зөвхөн хэвтээ огтлолын тэмдгийг нуудаг).
+                        roles[v.Id.Value] = RoleCrossRebar;
                     }
                 }
             }
@@ -789,7 +790,7 @@ namespace MglBb.RevitSide
             bool hideForeign = true, bool neighbourMiddle = true)
         {
             bool slab = role.StartsWith("slab", StringComparison.Ordinal);
-            bool rebar = role == RoleRebar || role == RoleCutRebar || role == RoleSlabBottom || role == RoleSlabTop;
+            bool rebar = role == RoleRebar || role == RoleCutRebar || role == RoleCrossRebar || role == RoleSlabBottom || role == RoleSlabTop;
             // ЖИШЭЭ-1: хананы хэв/арматурын дэлгээс ба хучилтын бүх төлөвлөгөөнд тэнхлэг(/түвшин)-ий гинж.
             bool grids = role == RoleForm || role == RoleRebar || slab;
             if (!rebar && !grids) return;
@@ -825,7 +826,7 @@ namespace MglBb.RevitSide
                 HashSet<long> before = BbAnnoStore.Owned(doc, view);
                 guard.Before = before;
                 int made = 0;
-                if (hideForeign && (role == RoleRebar || role == RoleCutRebar)) HideForeignSlabBars(doc, view, hosts, mark, rep.Notes);
+                if (hideForeign && (role == RoleRebar || role == RoleCutRebar || role == RoleCrossRebar)) HideForeignSlabBars(doc, view, hosts, mark, rep.Notes);
                 if (role == RoleSlabBottom || role == RoleSlabTop) HideOtherFloorBars(doc, view, hosts, rep.Notes);
                 if (slab) HideLinks(doc, view);
                 if (role == RoleRebar || role == RoleSlabBottom || role == RoleSlabTop) made += MiddlePresentation(doc, view, hosts, neighbourMiddle);

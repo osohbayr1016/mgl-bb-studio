@@ -72,10 +72,21 @@ namespace MglBb.WallRebar
         }
 
         /// <summary>Санал болгох «дээш гарах урт»: босоо Ø ≥ муфтын голч бол «нүүр 1 / нүүр 2» (гаргалгаанаас уншсан шатлал), эс бөгөөс зөрүүлгийн урт.</summary>
-        static string ProjDefault(string dText, double[] pj)
+        static string ProjDefault(string dText, string dAboveText, double[] pj)
+        {
+            return CouplerRow(dText, dAboveText) ? pj[0].ToString("0") + " / " + pj[1].ToString("0") : BbWallRebarGen.LapUp.ToString("0");
+        }
+
+        /// <summary>
+        /// Энэ давхрын орой муфтээр залгагдах эсэх: энэ ба ДЭЭД давхрын босоо Ø хоёулаа муфтын голчтой.  Дээд давхар Ø16 ба доош бол шилжилт зөрүүлгээр —
+        /// «Дээш гарах» нь нэг тоо (өмнө нь тэр мөрөнд «нүүр 1 / нүүр 2» бичүүлээд утгыг нь хэрэглэдэггүй байв; хөндлөнгийн хяналт 2026-11-20).
+        /// </summary>
+        static bool CouplerRow(string dText, string dAboveText)
         {
             int.TryParse((dText ?? "").Trim(), out int d);
-            return d >= BbWallRebarGen.CouplerMinD ? pj[0].ToString("0") + " / " + pj[1].ToString("0") : BbWallRebarGen.LapUp.ToString("0");
+            int da = d;
+            if (dAboveText != null) int.TryParse(dAboveText.Trim(), out da);
+            return d >= BbWallRebarGen.CouplerMinD && da >= BbWallRebarGen.CouplerMinD;
         }
 
         static bool Num(string t, out double v)
@@ -141,6 +152,17 @@ namespace MglBb.WallRebar
             tablePanel.Children.Add(projHint);
 
             XYZ face1 = null;      // нүүр 1-ийн гадагш чиглэл (дэлгээсэд харагдах тал)
+            double[] projNow = { 2000, 1000 };
+            // Мөрүүд дээрээс доош жагссан: i-р мөрийн ДЭЭД давхар = i − 1 (хамгийн дээд мөрөнд дээд давхар байхгүй бол эгнээний дээр хана алга).
+            Action refreshProj = () =>
+            {
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    string nd = ProjDefault(rows[i].D.Text, i > 0 ? rows[i - 1].D.Text : null, projNow);
+                    if (rows[i].PDefault == null || rows[i].P.Text.Trim() == rows[i].PDefault) rows[i].P.Text = nd;
+                    rows[i].PDefault = nd;
+                }
+            };
             Action fill = () =>
             {
                 table.Children.Clear(); rows.Clear();
@@ -172,16 +194,8 @@ namespace MglBb.WallRebar
                         SH = new TextBox { Text = (esh > 0 ? esh : 200).ToString(CultureInfo.InvariantCulture), Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(3, 1, 3, 1) },
                         P = new TextBox { Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(3, 1, 3, 1) },
                     };
-                    row.PDefault = ProjDefault(row.D.Text, pj);
-                    row.P.Text = row.PDefault;
-                    // Босоо Ø солигдоход (муфт ↔ зөрүүлэг) хэрэглэгч засаагүй гарах урт саналаа дагана.
-                    Row rr = row;
-                    row.D.TextChanged += (s3, e3) =>
-                    {
-                        string nd = ProjDefault(rr.D.Text, pj);
-                        if (rr.P.Text.Trim() == rr.PDefault) rr.P.Text = nd;
-                        rr.PDefault = nd;
-                    };
+                    // Босоо Ø (энэ эсвэл дээд давхрын) солигдоход хэрэглэгч засаагүй гарах урт саналаа дагана (муфт ↔ зөрүүлэг).
+                    row.D.TextChanged += (s3, e3) => refreshProj();
                     string lvl = ((doc.GetElement(x.LevelId) as Level)?.Name ?? "") + "   /" + BbNames.LevelText(b.Min.Z * 304.8) + " ÷ " + BbNames.LevelText(b.Max.Z * 304.8) + "/";
                     var els = new UIElement[]
                     {
@@ -195,6 +209,9 @@ namespace MglBb.WallRebar
                     table.Children.Add(g);
                     rows.Add(row);
                 }
+                projNow = pj;
+                foreach (Row r in rows) r.PDefault = null;
+                refreshProj();
             };
             combo.SelectionChanged += (s, e) => fill();
             combo.SelectedIndex = 0;
@@ -240,6 +257,7 @@ namespace MglBb.WallRebar
                 jobs.Clear();
                 foreach (Row r in rows.Where(x => x.Pick.IsChecked == true))
                 {
+                    int ri = rows.IndexOf(r);
                     if (!int.TryParse(r.D.Text.Trim(), out int d) || !double.TryParse(r.S.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double st)
                         || !int.TryParse(r.DH.Text.Trim(), out int dh) || !double.TryParse(r.SH.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double sth)
                         || d < 8 || d > 40 || st < 50 || st > 600 || dh < 8 || dh > 40 || sth < 50 || sth > 600)
@@ -248,13 +266,14 @@ namespace MglBb.WallRebar
                     // Дээш гарах урт: муфт — «нүүр 1 / нүүр 2» (500…4000), зөрүүлэг — нэг тоо (300…3000).
                     string[] pp = r.P.Text.Split(new[] { '/', ';', '|' }, StringSplitOptions.RemoveEmptyEntries);
                     string lv = (doc.GetElement(r.Wall.LevelId) as Level)?.Name ?? "";
-                    if (d >= BbWallRebarGen.CouplerMinD)
+                    if (BbWallRebarGen.Above(doc, r.Wall) == null) { }      // хамгийн дээд давхар: дээш гарахгүй — утгыг шалгахгүй
+                    else if (CouplerRow(r.D.Text, ri > 0 ? rows[ri - 1].D.Text : null))
                     {
                         if (pp.Length != 2 || !Num(pp[0], out job.ProjA) || !Num(pp[1], out job.ProjB) || job.ProjA < 500 || job.ProjA > 4000 || job.ProjB < 500 || job.ProjB > 4000)
                         { MessageBox.Show(w, lv + ": муфтын «Дээш гарах» нь «нүүр 1 / нүүр 2» хэлбэртэй, тус бүр 500…4000 мм байна (жишээ нь 2000 / 1000).", Title); return; }
                     }
-                    else if (pp.Length < 1 || !Num(pp[0], out job.Lap) || job.Lap < 300 || job.Lap > 3000)
-                    { MessageBox.Show(w, lv + ": зөрүүлгийн «Дээш гарах» нь 300…3000 мм-ийн нэг тоо байна (жишээ нь 1000).", Title); return; }
+                    else if (pp.Length != 1 || !Num(pp[0], out job.Lap) || job.Lap < 300 || job.Lap > 3000)
+                    { MessageBox.Show(w, lv + ": энэ давхрын орой зөрүүлгээр залгагдана (энэ эсвэл дээд давхрын босоо Ø нь 16 ба доош) — «Дээш гарах» нь 300…3000 мм-ийн НЭГ тоо байна (жишээ нь 1000).", Title); return; }
                     jobs.Add(job);
                 }
                 if (jobs.Count == 0) { MessageBox.Show(w, "Дор хаяж нэг давхар тэмдэглэнэ үү.", Title); return; }

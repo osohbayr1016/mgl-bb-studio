@@ -2277,13 +2277,32 @@ namespace MglBb.Gate
                                 t.Start();
                                 MglBb.Flows.FlowCommon.Swallow(t);
                                 BbBeamRebarGen.Outcome wo = BbWallRebarGen.Generate(doc, ww, (int)WN("d", 16), WN("s", 200), (int)WN("tie", 8), WN("ta", BbWallRebarGen.TieStep), WN("tu", BbWallRebarGen.TieStep), kv.TryGetValue("group", out string wg) ? wg : null,
-                                    new BbWallRebarGen.Opts { DAbove = (int)WN("da", 0), DBelow = (int)WN("db", 0), StockCut = kv.ContainsKey("stock"), DH = (int)WN("dh", 0), StepH = WN("sh", 0), ProjA = WN("pa", 0), ProjB = WN("pb", 0), LapUpMm = WN("lap", 0) });
+                                    new BbWallRebarGen.Opts { DAbove = (int)WN("da", 0), DBelow = (int)WN("db", 0), StockCut = kv.ContainsKey("stock"), DH = (int)WN("dh", 0), StepH = WN("sh", 0), ProjA = WN("pa", 0), ProjB = WN("pb", 0), LapUpMm = WN("lap", 0), Face1Dir = kv.ContainsKey("f1") ? BbWallRebarGen.ViewerDir(doc, ww) : null });
                                 // Үүссэн савааны хэлбэрийн тойм (dry-д ч): Ø | хэлбэр → олонлог / саваа.
                                 string shapes = string.Join(", ", BbBeamRebarGen.RebarsOf(doc, ww).Where(BbBeamRebarGen.IsOwn)
                                     .GroupBy(r => "Ø" + Math.Round(((doc.GetElement(r.GetTypeId()) as Autodesk.Revit.DB.Structure.RebarBarType)?.BarModelDiameter ?? 0) * 304.8) + " «" + doc.GetElement(r.GetShapeId())?.Name + "»")
                                     .OrderBy(g => g.Key).Select(g => g.Key + " " + g.Count() + "/" + g.Sum(r => r.Quantity)));
+                                // Босоо савааны оройн гаралт нүүрээр (dry-д ч): «нүүр 1» = дэлгээсэд харагдах тал (ViewerDir).
+                                string tops = "";
+                                try
+                                {
+                                    XYZ f1 = BbWallRebarGen.ViewerDir(doc, ww);
+                                    BoundingBoxXYZ wbb = ww.get_BoundingBox(null);
+                                    XYZ wmid = (wbb.Min + wbb.Max) / 2;
+                                    tops = string.Join(", ", BbBeamRebarGen.RebarsOf(doc, ww).Where(BbBeamRebarGen.IsOwn).Select(r =>
+                                    {
+                                        IList<Curve> cs = r.GetTransformedCenterlineCurves(false, true, true, Autodesk.Revit.DB.Structure.MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                                        Curve c = cs.OrderByDescending(x => x.Length).FirstOrDefault();
+                                        if (c == null || Math.Abs(c.GetEndPoint(1).Z - c.GetEndPoint(0).Z) < 0.9 * c.Length || r.Quantity < 5) return null;
+                                        double top = Math.Max(c.GetEndPoint(0).Z, c.GetEndPoint(1).Z) - wbb.Max.Z;
+                                        bool face1 = f1 != null && (c.GetEndPoint(0) - wmid).DotProduct(f1) > 0;
+                                        return (face1 ? "нүүр1 " : "нүүр2 ") + Math.Round(top * 304.8);
+                                    }).Where(x => x != null).GroupBy(x => x).OrderBy(x => x.Key).Select(x => x.Key + " ×" + x.Count()));
+                                }
+                                catch (Exception ex) { tops = ex.Message; }
                                 TransactionStatus st = kv.ContainsKey("dry") ? t.RollBack() : t.Commit();
                                 sb.AppendLine("   shapes " + shapes);
+                                sb.AppendLine("   tops " + tops);
                                 sb.AppendLine("#" + ww.Id.Value + " «" + BbGeom.Mark(ww) + "»: " + st + " created " + wo.Created + " deleted " + wo.Deleted + " failed " + wo.Failed + " · " + sw.ElapsedMilliseconds + " ms");
                                 foreach (string nn in wo.Notes.Distinct().Take(20)) sb.AppendLine("   note " + nn);
                             }
