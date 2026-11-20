@@ -11,7 +11,7 @@ namespace MglRebarTag
 {
     /// <summary>
     /// «Tag align»: олон leader-тэй шошгоны нэг leader-ийн хугарлын цэг / төгсгөлийг гараар зассаны дараа энэ товчийг дарж шошгоо сонгоно —
-    /// бусад leader бүгд зассантай ижил болно (<see cref="BbTagAlign"/>).  Урьдчилан сонгосон шошгонд шууд ажиллана; үгүй бол шошго дээр
+    /// бусад leader бүгд зассантай ижил болно (<see cref="BbTagAlign"/>).  Зассан нь автоматаар ялгарахгүй бол (2 leader г.м.) эхний leader загвар.  Урьдчилан сонгосон шошгонд шууд ажиллана; үгүй бол шошго дээр
     /// дарж давтана, Esc — дуусгах.  Шошго бүр өөрийн transaction-д (Ctrl+Z нэг нэгээр).
     /// </summary>
     [Transaction(TransactionMode.Manual)]
@@ -88,25 +88,8 @@ namespace MglRebarTag
                     t.RollBack();
                     return "Бүх leader аль хэдийн ижил байна.  Эхлээд нэг leader-ийн хугарлын цэг (эсвэл төгсгөл)-ийг хүссэн байрлалдаа гараар зөөгөөд дахин дарна уу.";
                 }
-                int master = inf.Master;
-                if (!inf.Clear)
-                {
-                    // Аль leader-ийг зассан нь тодорхойгүй (хэд хэд нь өөр өөр) — хэрэглэгчээс асууна.
-                    var td = new TaskDialog(Title)
-                    {
-                        MainInstruction = "Аль leader-ийг загвар болгох вэ?",
-                        MainContent = "Leader-үүд хоорондоо өөр өөр байгаа тул зассан нь аль болохыг автоматаар ялгаж чадсангүй (нийт " + inf.Leaders.Count + ").",
-                        CommonButtons = TaskDialogCommonButtons.Cancel,
-                    };
-                    td.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Эхний leader (шошгоны бичвэрт хамгийн ойр)");
-                    td.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Сүүлийн leader (шошгоны бичвэрээс хамгийн хол)");
-                    if (master != 0 && master != inf.Leaders.Count - 1)
-                        td.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, (master + 1) + "-р leader (бусдаас хамгийн их ялгаатай)");
-                    TaskDialogResult res = td.Show();
-                    if (res == TaskDialogResult.CommandLink1) master = 0;
-                    else if (res == TaskDialogResult.CommandLink2) master = inf.Leaders.Count - 1;
-                    else if (res != TaskDialogResult.CommandLink3) { t.RollBack(); stop = true; return "Цуцлагдлаа."; }
-                }
+                // Зассан leader тодорхой ялгарч байвал тэр нь; үгүй бол (2 leader, эсвэл хэд хэд нь өөр өөр) ЭХНИЙ — шошгоны бичвэрт хамгийн ойр leader загвар.
+                int master = inf.Clear ? inf.Master : 0;
                 int n = BbTagAlign.Apply(doc, inf, master);
                 if (n == 0) { t.RollBack(); return "Leader-үүдийг өөрчилж чадсангүй."; }
                 t.Commit();
