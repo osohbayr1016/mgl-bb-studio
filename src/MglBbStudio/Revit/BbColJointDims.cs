@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Autodesk.Revit.DB;
@@ -78,25 +78,21 @@ namespace MglBb.RevitSide
         }
 
         /// <summary>
-        /// Муфтын (залгаасын) гинжийг баганын ГАРГАЛГААНЫ өндрөөр: лавлах нь баганын ёроол дахь ХУЧИЛТЫН ДЭЭД НҮҮР (түвшин биш, муфт хооронд биш) —
+        /// Муфтын (залгаасын) гинжийг баганын ГАРГАЛГААНЫ өндрөөр: лавлах нь ДООД БАГАНЫН ДЭЭД ИРМЭГ (түвшин биш, муфт хооронд биш, хучилт биш — хучилтгүй үед ч) —
         /// хэрэглэгч 2026-11-20 GATEWAY C Б-1 «1050 | 1250», «Хэмжээг муфтнаас биш баганын гаргалгааны өндрөөс авна … А блоктой адил».  Хөдөлгүүрийн
-        /// «арматурын үзүүрүүд (+ Level)» гинжийг ижил шугамд «хучилтын дээд нүүр + үзүүрүүд» болгож дахин үүсгэнэ.  Ёроолд хучилт (OST_Floors) байхгүй
+        /// «арматурын үзүүрүүд (+ Level)» гинжийг ижил шугамд «доод баганын дээд ирмэг + үзүүрүүд» болгож дахин үүсгэнэ.  Доор багана байхгүй
         /// (суурь) бол хэвээр.  Нээлттэй Transaction дотор.  Сольсон тоо.
         /// </summary>
-        public static int SpliceFromSlab(Document doc, View view, IList<Element> columns, ElementId dimTypeId, List<string> notes, Func<ElementId, bool> onlyIds = null)
+        public static int SpliceFromSlab(Document doc, View view, IList<Element> columns, ElementId dimTypeId, List<string> notes, Func<ElementId, bool> onlyIds = null, bool floorToo = false)
         {
             if (!BbRebarRules.Current.ColSpliceFromSlabTop || columns == null || columns.Count == 0) return 0;
             XYZ up = view.UpDirection, right = view.RightDirection, o = view.Origin;
             Func<XYZ, double> U = p => (p - o).DotProduct(up);
             double tol = 200 / 304.8;
             var colIds = new HashSet<long>(columns.Select(c => c.Id.Value));
-            // Харагдацын хучилтын дээд нүүрнүүд.
+            // Доод баганын дээд ирмэг (хучилтгүй үед ч хэмжээс тавигдана — хэрэглэгч 2026-11-20).
             var tops = new List<Ln>();
-            foreach (Floor f in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Floor)).Cast<Floor>())
-                if (f.Category?.Id.Value == (long)BuiltInCategory.OST_Floors) tops.AddRange(Faces(f, view, U, up, down: false));
-            // Хучилт баганын ёроолд (±200 мм) байх ёстой — муфтын савааны хост доод давхрын багана байж болно.
-            var colBots = columns.Select(c => c.get_BoundingBox(null)).Where(b => b != null).Select(b => Math.Min(U(b.Min), U(b.Max))).ToList();
-            tops = tops.Where(t => colBots.Any(cb => Math.Abs(cb - t.U) <= tol)).ToList();
+            foreach (Element c in columns) tops.AddRange(Faces(c, view, U, up, down: false));
             if (tops.Count == 0) return 0;
             int made = 0;
             foreach (Dimension d in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Dimension)).Cast<Dimension>().ToList())
@@ -112,7 +108,7 @@ namespace MglBb.RevitSide
                     foreach (Reference r in refs)
                     {
                         Element e = doc.GetElement(r.ElementId);
-                        if (e is Level) { hadLevel = true; continue; }
+                        if (e is Level || (floorToo && e is Floor && e.Category?.Id.Value == (long)BuiltInCategory.OST_Floors)) { hadLevel = true; continue; }
                         if (!(e is Rebar rb) || !colIds.Contains(rb.GetHostId().Value)
                             || (doc.GetElement(rb.GetShapeId()) is RebarShape sh && sh.RebarStyle == RebarStyle.StirrupTie)) { ok = false; break; }
                         host = host ?? doc.GetElement(rb.GetHostId());
@@ -123,9 +119,9 @@ namespace MglBb.RevitSide
                     double lo = double.MaxValue;
                     if (d.NumberOfSegments > 1) foreach (DimensionSegment s in d.Segments) lo = Math.Min(lo, U(s.Origin) - (s.Value ?? 0) / 2);
                     else lo = U(d.Origin) - (d.Value ?? 0) / 2;
-                    // Гинжийн доод цэгээс доош хамгийн ойр хучилтын дээд нүүр.
+                    // Гинжийн доод цэгээс доош хамгийн ойр доод баганын дээд ирмэг.
                     Ln top = tops.Where(t => t.U <= lo + (hadLevel ? tol : 1 / 304.8)).OrderByDescending(t => t.U).FirstOrDefault();
-                    if (top == null) continue;   // суурь дээр — хэвээр
+                    if (top == null) continue;   // доор багана алга (суурь) — хэвээр
                     var ra = new ReferenceArray();
                     ra.Append(top.Ref);
                     foreach (Reference r in keep) ra.Append(r);
@@ -153,7 +149,7 @@ namespace MglBb.RevitSide
                     doc.Delete(d.Id);
                     made++;
                 }
-                catch (Exception ex) { notes?.Add(view.Name + ": муфтын гинж хучилтаас — " + ex.Message.Split((char)10)[0]); }
+                catch (Exception ex) { notes?.Add(view.Name + ": муфтын гинж доод баганаас — " + ex.Message.Split((char)10)[0]); }
             }
             return made;
         }

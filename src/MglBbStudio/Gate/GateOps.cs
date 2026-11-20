@@ -2690,7 +2690,7 @@ namespace MglBb.Gate
                     }
                 case "colsplice":
                     {
-                        // colsplice:view=…|like=…[;dry=1] — баганын муфтын гинжийг хучилтын дээд нүүрээс болгоно.
+                        // colsplice:view=…|like=…[;redo=1][;dry=1] — баганын муфтын гинжийг доод баганын дээд ирмэгээс болгоно (redo = хучилтаас тавьсныг ч).
                         using (var t = new Transaction(doc, "MGL ББ: муфтын гинж хучилтаас"))
                         {
                             t.Start();
@@ -2705,7 +2705,7 @@ namespace MglBb.Gate
                                 var mk = marks.Keys.Where(m => MglBb.Core.BbNames.IndexOfMark(vw.Name, m) >= 0).OrderByDescending(m => m.Length).FirstOrDefault();
                                 if (mk == null) continue;
                                 var cols = marks[mk].Where(e => e.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns).ToList();
-                                int c = BbColJointDims.SpliceFromSlab(doc, vw, cols, ElementId.InvalidElementId, notes);
+                                int c = BbColJointDims.SpliceFromSlab(doc, vw, cols, ElementId.InvalidElementId, notes, null, kv.ContainsKey("redo"));
                                 if (c > 0) sb.AppendLine("  «" + vw.Name + "» " + c);
                                 tot += c;
                             }
