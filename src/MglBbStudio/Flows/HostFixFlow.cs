@@ -17,8 +17,8 @@ namespace MglBb.HostFix
     /// Аюулгүй байдал (2026-11-20, хэрэглэгч: «ойлгомжтой мөн аюулгүй болго», «аль зураг гэмтэхийг заа»):
     ///   • зөвхөн хостоосоо гадуурх арматур урьдчилан сонгогдоно, хоёр гишүүнд хуваагдсаныг инженер өөрөө сонгоно;
     ///   • өөр хүн эзэмшсэн / төвд өөрчлөгдсөн арматурыг хөндөхгүй;
-    ///   • засахаас өмнө аль хуудас, дэлгээс өөрчлөгдөх (нуугдах арматур, алга болох шошго / хэмжээс) жагсаалтыг харуулна;
-    ///   • засварын дараа аль нэг арматур байрлалаа өөрчилсөн бол бүгдийг буцаана.
+    ///   • дэлгээс Partition-аар шүүдэг тул хост засвар ямар ч зургийг өөрчлөхгүй гэдгийг цонхонд хэлнэ;
+    ///   • засварын дараа аль нэг арматур байрлалаа өөрчилсөн эсвэл шошго / хэмжээс устсан бол бүгдийг буцаана.
     /// </summary>
     internal static class HostFixFlow
     {
@@ -59,8 +59,6 @@ namespace MglBb.HostFix
             }
             var clear = fixes.Where(f => BbHostPick.IsClear(f.FromShare)).ToList();
             var split = fixes.Where(f => !BbHostPick.IsClear(f.FromShare)).ToList();
-            // Мөр бүрийн нөлөөг нэг удаа тооцно (сонголт өөрчлөгдөхөд зөвхөн шүүнэ).
-            List<BbHostImpact> impacts = BbRebarHost.Impacts(doc, fixes, std);
 
             var dlg = new BbDialog(Title,
                 where + ": " + checkedCount + " арматур шалгав.  " + all.Count + " арматур буруу гишүүнд харьяалагдсан (хост буруу) байна.\n" +
@@ -88,8 +86,9 @@ namespace MglBb.HostFix
                 dlg.List(blocked, Math.Min(100, 24 + 16 * blocked.Count));
             }
 
-            dlg.Section("Өөрчлөгдөх зураг (сонгосон мөрөөр)");
-            System.Windows.Controls.TextBox impactBox = dlg.List(new string[0], 110);
+            dlg.Section("Өөрчлөгдөх зураг: байхгүй");
+            dlg.Note("Ажлын зургийн дэлгээс, огтлол арматурыг хостоор биш Partition-аар шүүдэг тул хост солигдсон ч ямар ч хуудас, дэлгээс, шошго, хэмжээс өөрчлөгдөхгүй.  " +
+                     "Засварын дараа аль нэг шошго, хэмжээс устсан эсвэл арматур байрлалаа өөрчилсөн бол бүгдийг автоматаар буцаана.", false);
             Func<List<BbHostFix>> chosenOf = () =>
             {
                 var r = new List<BbHostFix>();
@@ -100,15 +99,13 @@ namespace MglBb.HostFix
             Action refresh = () =>
             {
                 List<BbHostFix> ch = chosenOf();
-                impactBox.Text = string.Join(Environment.NewLine, ImpactLines(impacts, new HashSet<BbHostFix>(ch)));
                 dlg.OkButton.Content = ch.Count > 0 ? ch.Count + " арматурын хост засах" : "Хост засах";
                 dlg.OkButton.IsEnabled = ch.Count > 0;
             };
             if (lbClear != null) lbClear.SelectionChanged += (s, e) => refresh();
             if (lbSplit != null) lbSplit.SelectionChanged += (s, e) => refresh();
             refresh();
-            dlg.Note("Хувь = арматурын тэнхлэгийн хэдэн хувь нь тухайн гишүүний бетон дотор байгаа.  " +
-                     "Засварын дараа аль нэг арматур байрлалаа өөрчилбөл бүгдийг автоматаар буцаана.  Буцаах: Ctrl+Z.");
+            dlg.Note("Хувь = арматурын тэнхлэгийн хэдэн хувь нь тухайн гишүүний бетон дотор байгаа.  Дараа нь буцаах бол Ctrl+Z.");
             dlg.ResultButton("Сонгосныг Revit-д харах", 1);
 
             if (!dlg.Show(uidoc.Application.MainWindowHandle)) return Result.Cancelled;
@@ -126,6 +123,7 @@ namespace MglBb.HostFix
             // Засахаас өмнөх байрлал — засварын дараа арматур хөдөлсөн бол буцаана.
             var before = new Dictionary<long, BoundingBoxXYZ>();
             foreach (BbHostFix f in chosen) before[f.Bar.Id.Value] = f.Bar.get_BoundingBox(null);
+            int annosBefore = BbRebarHost.AnnotationCount(doc);
 
             var errors = new List<string>();
             int done, shown, hidden;
@@ -142,6 +140,13 @@ namespace MglBb.HostFix
                         string.Join(Environment.NewLine, moved.Take(8).Select(f => "  " + Line(f))));
                     return Result.Failed;
                 }
+                int lost = annosBefore - BbRebarHost.AnnotationCount(doc);
+                if (lost > 0)
+                {
+                    t.RollBack();
+                    TaskDialog.Show(Title, "Хост засах буцаагдлаа — засвар " + lost + " шошго / хэмжээс устгах байсан.  Загвар өөрчлөгдөөгүй.");
+                    return Result.Failed;
+                }
                 BbSwallowWarnings.LastErrors.Clear();
                 if (t.Commit() != TransactionStatus.Committed)
                 {
@@ -150,39 +155,10 @@ namespace MglBb.HostFix
                 }
             }
             var lines = chosen.GroupBy(f => BbRebarHost.Plain(f.To)).Select(g => "→ " + g.Key + ": " + g.Count() + " арматур").ToList();
-            if (shown + hidden > 0) lines.Add("Дэлгээс: " + shown + " арматур харагдаж эхлэв, " + hidden + " нуугдав.");
             lines.AddRange(errors.Take(6).Select(e => "Алдаа " + e));
             lines.Add("Буцаах бол Ctrl+Z.  Огтлолын шошгыг «Стандартаар тэмдэглэх»-ээр дахин тавьж болно.");
             new TaskDialog(Title) { MainInstruction = done + " арматурын хостыг засав.", MainContent = string.Join(Environment.NewLine, lines.Take(16)) }.Show();
             return Result.Succeeded;
-        }
-
-        /// <summary>Сонгосон мөрөөр өөрчлөгдөх хуудас / дэлгээс — гэмтэл (нуугдах арматур, алга болох шошго) эхэнд.</summary>
-        private static IEnumerable<string> ImpactLines(List<BbHostImpact> impacts, HashSet<BbHostFix> chosen)
-        {
-            var hideLines = new List<string>();
-            var showLines = new List<string>();
-            foreach (BbHostImpact im in impacts)
-            {
-                List<BbHostFix> hide = im.Hide.Where(chosen.Contains).ToList();
-                List<BbHostFix> show = im.Show.Where(chosen.Contains).ToList();
-                if (hide.Count + show.Count == 0) continue;
-                string at = (im.Sheet.Length > 0 ? "Хуудас " + im.Sheet : "Хуудасгүй") + " · «" + im.View.Name + "»";
-                if (im.Locked) { hideLines.Add("⚠ " + at + ": дэлгээсийг өөр хүн эзэмшдэг — харагдац өөрчлөгдөхгүй (арматур хуучин байдлаараа харагдана)."); continue; }
-                if (hide.Count > 0)
-                {
-                    // Шошго / хэмжээсийг арматур бүрээр биш нийтээр тоолсон — сонголт хэсэгчилсэн бол дээд хязгаар.
-                    bool partial = hide.Count < im.Hide.Count;
-                    string anno = im.Tags + im.Dims > 0
-                        ? " — тэдгээрийн " + (partial ? "≤ " : "") + (im.Tags > 0 ? im.Tags + " шошго" : "") + (im.Tags > 0 && im.Dims > 0 ? ", " : "") + (im.Dims > 0 ? im.Dims + " хэмжээс" : "") + " зурагнаас алга болно"
-                        : "";
-                    hideLines.Add("⚠ " + at + ": " + hide.Count + " арматур нуугдана" + anno + ".");
-                }
-                if (show.Count > 0) showLines.Add("+ " + at + ": " + show.Count + " арматур харагдаж эхэлнэ.");
-            }
-            if (hideLines.Count + showLines.Count == 0)
-                return new[] { "Ямар ч зураг (дэлгээс) өөрчлөгдөхгүй — зөвхөн арматурын харьяалал солигдоно." };
-            return hideLines.Concat(showLines);
         }
 
         private static bool Moved(BoundingBoxXYZ a, BoundingBoxXYZ b)

@@ -15,18 +15,6 @@ namespace MglBb.RevitSide
         public double Share, FromShare;
     }
 
-    /// <summary>Хост засвараас нэг дэлгээс (зураг) хэрхэн өөрчлөгдөх.</summary>
-    internal sealed class BbHostImpact
-    {
-        public ViewSection View;
-        public string Sheet;
-        /// <summary>Дэлгээсийг өөр хүн эзэмшдэг — нуух / харуулах хийгдэхгүй.</summary>
-        public bool Locked;
-        public readonly List<BbHostFix> Hide = new List<BbHostFix>(), Show = new List<BbHostFix>();
-        /// <summary>Нуугдах арматурт наалттай шошго, хэмжээс (тэр зурагнаас алга болно).</summary>
-        public int Tags, Dims;
-    }
-
     /// <summary>
     /// «Хост засах»: арматурын тэнхлэг (эхний / дунд / сүүлийн байрлал) аль бүтээцийн биет дотор хамгийн их багтсаныг хэмжиж (<see cref="BbHostPick"/>)
     /// хост нь өөр бол <see cref="Rebar.SetHostId"/>-аар шилжүүлнэ.  Хэрэглэгч ТДН-4-ийн арматурыг тулгуур ДН-д хостлосноос дэлгээс түүнийг
@@ -179,73 +167,11 @@ namespace MglBb.RevitSide
             return done;
         }
 
-        /// <summary>
-        /// Шилжүүлэлт хийвэл аль зураг өөрчлөгдөхийг урьдчилан тооцно (<see cref="Apply"/>-ийн дэлгээсийн дүрэмтэй ижил): дэлгээс бүрт нуугдах /
-        /// харагдах арматур, нуугдах арматурт наалттай шошго, хэмжээсийн тоо.  Загварыг өөрчлөхгүй.
-        /// </summary>
-        public static List<BbHostImpact> Impacts(Document doc, IList<BbHostFix> fixes, BbStandard std)
+        /// <summary>Загварын бүх шошго, хэмжээсийн тоо — хост засварын өмнө / дараа харьцуулж, аль нэг нь устсан бол буцаана.</summary>
+        public static int AnnotationCount(Document doc)
         {
-            var res = new List<BbHostImpact>();
-            if (fixes.Count == 0) return res;
-            List<string> patterns = BbMarkTidy.ElevPatterns(std);
-            var marks = new HashSet<string>();
-            foreach (BbHostFix f in fixes)
-            {
-                if (f.From != null) marks.Add(BbGeom.Mark(f.From));
-                marks.Add(BbGeom.Mark(f.To));
-            }
-            marks.Remove("");
-            var views = new List<ViewSection>();
-            foreach (ViewSection v in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>())
-            {
-                if (v.IsTemplate) continue;
-                string m = BbMarkNames.MarkOf(v.Name, patterns);
-                if (m != null && marks.Contains(m)) views.Add(v);
-            }
-            if (views.Count == 0) return res;
-            var viewIds = new HashSet<long>(views.Select(v => v.Id.Value));
-            // Шошго, хэмжээс — OwnerViewId-аар (харагдацын collector нь харагдацыг дахин тооцдог).
-            var annos = new Dictionary<long, List<Element>>();
-            foreach (Element a in new FilteredElementCollector(doc).WherePasses(new LogicalOrFilter(new ElementClassFilter(typeof(IndependentTag)), new ElementClassFilter(typeof(Dimension)))))
-            {
-                long ov = a.OwnerViewId.Value;
-                if (!viewIds.Contains(ov)) continue;
-                if (!annos.TryGetValue(ov, out List<Element> l)) annos[ov] = l = new List<Element>();
-                l.Add(a);
-            }
-            foreach (ViewSection v in views)
-            {
-                string mark = BbMarkNames.MarkOf(v.Name, patterns);
-                var imp = new BbHostImpact { View = v, Sheet = v.get_Parameter(BuiltInParameter.VIEWPORT_SHEET_NUMBER)?.AsString() ?? "" };
-                try { imp.Locked = doc.IsWorkshared && WorksharingUtils.GetCheckoutStatus(doc, v.Id) == CheckoutStatus.OwnedByOtherUser; } catch { }
-                var hideIds = new HashSet<long>();
-                foreach (BbHostFix f in fixes)
-                {
-                    try
-                    {
-                        if (BbGeom.Mark(f.To) == mark && f.Bar.IsHidden(v)) imp.Show.Add(f);
-                        else if (f.From != null && BbGeom.Mark(f.From) == mark && BbGeom.Mark(f.To) != mark && !f.Bar.IsHidden(v) && f.Bar.CanBeHidden(v)) { imp.Hide.Add(f); hideIds.Add(f.Bar.Id.Value); }
-                    }
-                    catch { }
-                }
-                if (imp.Show.Count + imp.Hide.Count == 0) continue;
-                if (hideIds.Count > 0 && annos.TryGetValue(v.Id.Value, out List<Element> al))
-                    foreach (Element a in al)
-                    {
-                        try
-                        {
-                            if (a is IndependentTag t) { if (t.GetTaggedLocalElementIds().Any(id => hideIds.Contains(id.Value))) imp.Tags++; }
-                            else if (a is Dimension d)
-                            {
-                                foreach (Reference r in d.References)
-                                    if (r != null && hideIds.Contains(r.ElementId.Value)) { imp.Dims++; break; }
-                            }
-                        }
-                        catch { }
-                    }
-                res.Add(imp);
-            }
-            return res;
+            return new FilteredElementCollector(doc).WherePasses(new LogicalOrFilter(new ElementClassFilter(typeof(IndependentTag)), new ElementClassFilter(typeof(Dimension))))
+                .GetElementCount();
         }
 
         /// <summary>Арматурын засварлах боломжгүй шалтгаан (өөр хүн эзэмшсэн / төвд шинэчлэгдсэн), эсвэл null.</summary>
