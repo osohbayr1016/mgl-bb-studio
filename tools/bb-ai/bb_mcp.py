@@ -264,6 +264,24 @@ def bb_frame_sections_fix(sheet_prefix: str = "", kind: str = "frame", dry_run: 
 
 
 @mcp.tool()
+def bb_drawings_fix(sheets: list[str] | None = None, views: list[str] | None = None, parts: list[str] | None = None,
+                    touch_others: bool = False, dry_run: bool = False) -> dict[str, Any]:
+    """Fix ONLY the working drawings of the sheets / views the engineer named - same code as the «Ажлын зураг засах» button.
+
+    Values come from the latest APPROVED data only: the golden style (golden-style.txt -> styles\\<name>.json), company
+    rules, the approved rows of golden-rules.json and the project's option. The «Зургийн загвар» choice and the raw
+    learned standard.json are NOT used. sheets = sheet numbers (e.g. ["5-11"], all their viewports), views = view names
+    or "#id". parts (empty = all): "views" (view template + scale), "annot" (dims, tags, MRA - replaces BB's previous
+    annotation, manual ones stay), "schedules" (copy + place the member's required schedules that are on no sheet),
+    "sheets" (title-block flags, empty sheet parameters only). Rebar, members, walls, slabs are never changed: a model
+    fingerprint is compared before/after and everything is rolled back if anything would change. Views carrying other
+    people's annotations are skipped unless touch_others=True (ask the engineer first). dry_run=True runs and rolls back.
+    """
+    return _call("bb_drawings_fix", {"sheets": sheets or [], "views": views or [], "parts": parts or [],
+                                     "touch_others": touch_others, "dry_run": dry_run}, timeout=LONG)
+
+
+@mcp.tool()
 def bb_starter_negative_schedules(dry_run: bool = False) -> dict[str, Any]:
     """Copy the engineer's "negative" column starter-bar schedule (name ends with "/ Нийт хэмжээ сөрөг/") to every other БГ.
 

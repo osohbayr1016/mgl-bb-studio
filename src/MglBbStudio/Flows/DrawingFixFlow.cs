@@ -1,0 +1,418 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
+using Autodesk.Revit.UI;
+using MglBb.Core;
+using MglBb.Flows;
+using MglBb.Infra;
+using MglBb.RevitSide;
+
+namespace MglBb.Annotate
+{
+    /// <summary>Засах хэсгүүд — хэрэглэгч сонгоно.</summary>
+    internal sealed class BbFixParts
+    {
+        public bool Views = true, Annot = true, Schedules = true, Sheets = true;
+
+        /// <summary>"views,annot,schedules,sheets" (хоосон = бүгд).</summary>
+        public static BbFixParts Parse(IEnumerable<string> names)
+        {
+            var l = (names ?? Enumerable.Empty<string>()).Select(x => (x ?? "").Trim().ToLowerInvariant()).Where(x => x.Length > 0).ToList();
+            if (l.Count == 0 || l.Contains("all")) return new BbFixParts();
+            return new BbFixParts
+            {
+                Views = l.Contains("views") || l.Contains("view"),
+                Annot = l.Contains("annot") || l.Contains("dims") || l.Contains("tags") || l.Contains("mra"),
+                Schedules = l.Contains("schedules") || l.Contains("schedule"),
+                Sheets = l.Contains("sheets") || l.Contains("sheet"),
+            };
+        }
+
+        public string Describe()
+        {
+            var p = new List<string>();
+            if (Views) p.Add("харагдац (template, масштаб)");
+            if (Annot) p.Add("хэмжээс, шошго, MRA");
+            if (Schedules) p.Add("түүвэр");
+            if (Sheets) p.Add("хуудас (хүрээний тэмдэг)");
+            return p.Count == 0 ? "юу ч биш" : string.Join(", ", p);
+        }
+    }
+
+    internal sealed class BbFixResult
+    {
+        public string Source = "";
+        public int Views, ViewsChanged, TemplatesSet, ScalesSet, SchedulesPlaced, SheetsFlagged;
+        public bool RolledBack;
+        public string ModelGuard = "";
+        public readonly BbAnnoReport Anno = new BbAnnoReport();
+        public readonly List<string> Changes = new List<string>();
+        public readonly List<string> Skipped = new List<string>();
+    }
+
+    /// <summary>
+    /// «Ажлын зураг засах» (хэрэглэгч 2026-11-20): BB plug-in ба BB AI хоёул ижил эх сурвалжаас — ХАМГИЙН СҮҮЛД БАТАЛСАН утга (алтан загвар
+    /// golden-style.txt → styles\&lt;нэр&gt;.json, компанийн дүрэм, golden-rules.json-ий баталсан мөр, төслийн option) — ЗӨВХӨН хэрэглэгчийн заасан
+    /// хуудас / харагдацын зургийг засна: харагдацын template, масштаб, хэмжээс, шошго, MRA, түүвэр, хүрээний тэмдэг.  «Зургийн загвар» сонголт
+    /// (gen-style.txt) болон сурсан standard.json-ийг энд ХЭРЭГЛЭХГҮЙ.
+    /// Арматур, гишүүн, хана, хучилт, суурийг ХӨНДӨХГҮЙ: эхэнд ба төгсгөлд загварын хурууны хээ (<see cref="ModelPrint"/>) авч, өөрчлөгдсөн бол
+    /// бүх засварыг буцаана.
+    /// </summary>
+    internal static class BbDrawingFix
+    {
+        public static BbStandard Approved(Document doc, out string src)
+        {
+            BbStandard std = BbStore.LoadForProject(doc, out src, out string opt);
+            src = src + (string.IsNullOrEmpty(opt) ? "" : " · option «" + opt + "»") + " · алтан дүрэм: " + BbStore.GoldenPath;
+            return std;
+        }
+
+        /// <summary>Сонгосон хуудас (бүх viewport), viewport, харагдац → засах харагдац + хуудас.</summary>
+        public static List<View> Targets(Document doc, IEnumerable<Element> picked, List<ViewSheet> sheets)
+        {
+            var views = new List<View>();
+            var seen = new HashSet<long>();
+            void AddView(View v)
+            {
+                if (v == null || v.IsTemplate || !(v is ViewSection || v is ViewPlan)) return;
+                if (seen.Add(v.Id.Value)) views.Add(v);
+            }
+            foreach (Element e in picked ?? Enumerable.Empty<Element>())
+            {
+                if (e is ViewSheet sh)
+                {
+                    if (!sheets.Any(s => s.Id == sh.Id)) sheets.Add(sh);
+                    foreach (ElementId id in sh.GetAllViewports()) if (doc.GetElement(id) is Viewport vp) AddView(doc.GetElement(vp.ViewId) as View);
+                }
+                else if (e is Viewport vpt)
+                {
+                    AddView(doc.GetElement(vpt.ViewId) as View);
+                    if (doc.GetElement(vpt.SheetId) is ViewSheet s2 && !sheets.Any(s => s.Id == s2.Id)) sheets.Add(s2);
+                }
+                else if (e is View v) AddView(v);
+            }
+            return views;
+        }
+
+        public static BbFixResult Run(Document doc, List<View> views, List<ViewSheet> sheets, BbFixParts parts, BbStandard std, string src, bool dry = false)
+        {
+            var res = new BbFixResult { Source = src, Views = views.Count };
+            Dictionary<long, string> before = ModelPrint(doc);
+            using (var tg = new TransactionGroup(doc, "MGL ББ: ажлын зураг засах"))
+            {
+                tg.Start();
+                try
+                {
+                    var marks = new Dictionary<long, KeyValuePair<BbMemberKind, string>>();   // харагдац → (төрөл, марк)
+                    foreach (View v in views)
+                    {
+                        BbViewSample smp = v is ViewSection vs ? BbLearner.Classify(doc, vs) : null;
+                        if (smp != null && !string.IsNullOrEmpty(smp.Mark)) marks[v.Id.Value] = new KeyValuePair<BbMemberKind, string>(smp.Kind, smp.Mark);
+                        if (parts.Views) FixView(doc, v, smp, std, res);
+                        if (parts.Annot)
+                        {
+                            try { Generate.GenerateFlow.AnnotateOne(doc, v, std, res.Anno); res.Anno.Views++; }
+                            catch (Exception ex) { res.Skipped.Add("«" + v.Name + "»: тэмдэглэгээ — " + ex.Message); }
+                        }
+                    }
+                    if (parts.Schedules) FixSchedules(doc, views, sheets, marks, std, res);
+                    if (parts.Sheets) FixSheets(doc, sheets, std, res);
+
+                    Dictionary<long, string> after = ModelPrint(doc);
+                    string diff = Diff(doc, before, after);
+                    if (dry && diff == null)
+                    {
+                        tg.RollBack();
+                        res.RolledBack = true;
+                        res.ModelGuard = "Урьдчилан харах (dry_run) — юу ч хадгалсангүй; арматур, гишүүд өөрчлөгдөхгүй байсан.";
+                    }
+                    else if (diff != null)
+                    {
+                        tg.RollBack();
+                        res.RolledBack = true;
+                        res.ModelGuard = "⚠ Арматур / гишүүн өөрчлөгдөх байсан (" + diff + ") — бүх засварыг БУЦААВ.";
+                    }
+                    else
+                    {
+                        tg.Assimilate();
+                        res.ModelGuard = "Арматур, гишүүд өөрчлөгдөөгүй (" + before.Count + " элемент шалгав).";
+                    }
+                }
+                catch
+                {
+                    if (tg.HasStarted() && !tg.HasEnded()) tg.RollBack();
+                    throw;
+                }
+            }
+            return res;
+        }
+
+        // ── Харагдац: баталсан template ба масштаб
+
+        private static void FixView(Document doc, View v, BbViewSample smp, BbStandard std, BbFixResult res)
+        {
+            if (smp == null)
+            {
+                res.Skipped.Add("«" + v.Name + "»: харагдацын загвар — дамнуруу / баганын дэлгээс, огтлол биш (хана, хучилтын template-ийг засахгүй).");
+                return;
+            }
+            BbMemberStandard ms = std.For(smp.Kind);
+            string tplName = smp.IsSection ? ms.SecTemplate : ms.ElevTemplate;
+            int scale = smp.IsSection ? ms.SecScale : ms.ElevScale;
+            var did = new List<string>();
+            using (var t = new Transaction(doc, "MGL ББ: харагдац засах " + v.Name))
+            {
+                t.Start();
+                FlowCommon.Swallow(t);
+                if (!string.IsNullOrEmpty(tplName))
+                {
+                    View tpl = BbGeom.FindTemplate(doc, tplName);
+                    if (tpl == null) res.Skipped.Add("«" + v.Name + "»: template «" + tplName + "» төсөлд алга.");
+                    else if (v.ViewTemplateId != tpl.Id)
+                    {
+                        try { v.ViewTemplateId = tpl.Id; did.Add("template «" + tplName + "»"); res.TemplatesSet++; }
+                        catch (Exception ex) { res.Skipped.Add("«" + v.Name + "»: template — " + ex.Message); }
+                    }
+                }
+                if (scale > 0 && v.Scale != scale)
+                {
+                    try { v.Scale = scale; did.Add("1:" + scale); res.ScalesSet++; }
+                    catch { res.Skipped.Add("«" + v.Name + "»: масштабыг template удирддаг — 1:" + v.Scale + " хэвээр."); }
+                }
+                if (did.Count > 0) t.Commit(); else t.RollBack();
+            }
+            if (did.Count > 0) { res.ViewsChanged++; res.Changes.Add("«" + v.Name + "»: " + string.Join(", ", did)); }
+        }
+
+        // ── Түүвэр: гишүүний шаардлагатай түүвэр хуудсанд байхгүй бол хувилж байрлуулна
+
+        private static void FixSchedules(Document doc, List<View> views, List<ViewSheet> sheets, Dictionary<long, KeyValuePair<BbMemberKind, string>> marks,
+            BbStandard std, BbFixResult res)
+        {
+            var placedAnywhere = new HashSet<long>();
+            foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+                if (!si.IsTitleblockRevisionSchedule) placedAnywhere.Add(si.ScheduleId.Value);
+            var doneMarks = new HashSet<string>(StringComparer.Ordinal);
+            foreach (ViewSheet sh in sheets)
+            {
+                foreach (ElementId id in sh.GetAllViewports())
+                {
+                    if (!(doc.GetElement(id) is Viewport vp) || !marks.TryGetValue(vp.ViewId.Value, out var km)) continue;
+                    string mark = km.Value;
+                    if (!doneMarks.Add(mark)) continue;
+                    BbMemberKind kind = km.Key == BbMemberKind.BeamAux ? BbMemberKind.Beam : km.Key;
+                    BuiltInCategory cat = kind == BbMemberKind.Column ? BuiltInCategory.OST_StructuralColumns : kind == BbMemberKind.Wall ? BuiltInCategory.OST_Walls : BuiltInCategory.OST_StructuralFraming;
+                    var all = new FilteredElementCollector(doc).OfCategory(cat).WhereElementIsNotElementType().Select(BbGeom.Mark).Where(m => m.Length > 0).Distinct().ToList();
+                    List<BbSchedules.Role> roles = BbSchedules.RolesAnywhere(doc, all);
+                    if (roles.Any(r => BbCompanyRules.IsRequiredSchedule(r.Pattern))) roles = roles.Where(r => BbCompanyRules.IsRequiredSchedule(r.Pattern)).ToList();
+                    if (roles.Count == 0) { res.Skipped.Add(mark + ": хувилах жишээ түүвэр төсөлд алга."); continue; }
+                    using (var t = new Transaction(doc, "MGL ББ: түүвэр засах " + mark))
+                    {
+                        t.Start();
+                        FlowCommon.Swallow(t);
+                        var notes = new List<string>();
+                        List<ViewSchedule> list = BbSchedules.ForMember(doc, mark, roles, res.Anno.Issues, notes)
+                            .Where(s => !placedAnywhere.Contains(s.Id.Value)).ToList();
+                        int n = 0;
+                        if (list.Count > 0 && BbSchedules.PlaceOn(doc, sh, list, out n, std.Sheet) && n > 0)
+                        {
+                            res.SchedulesPlaced += n;
+                            res.Changes.Add(sh.SheetNumber + ": " + mark + "-ийн " + n + " түүвэр байрлуулав.");
+                            foreach (ViewSchedule s in list) placedAnywhere.Add(s.Id.Value);
+                            t.Commit();
+                        }
+                        else if (list.Count > 0)
+                        {
+                            t.RollBack();
+                            res.Skipped.Add(sh.SheetNumber + ": " + mark + "-ийн түүвэр хуудсанд багтсангүй.");
+                        }
+                        else t.RollBack();   // бүгд аль хэдийн хуудсанд — юу ч өөрчлөхгүй
+                    }
+                }
+            }
+        }
+
+        // ── Хуудас: хүрээний тэмдэг (алтан дүрэм rebarRule.SheetTitleBlockFlags), хоосон «* …» параметр
+
+        private static void FixSheets(Document doc, List<ViewSheet> sheets, BbStandard std, BbFixResult res)
+        {
+            foreach (ViewSheet sh in sheets)
+            {
+                BbMemberKind? kind = KindOf(sh, std.Sheet);
+                if (kind == null) { res.Skipped.Add(sh.SheetNumber + ": цуврал танигдсангүй — хүрээг засахгүй."); continue; }
+                using (var t = new Transaction(doc, "MGL ББ: хуудас засах " + sh.SheetNumber))
+                {
+                    t.Start();
+                    FlowCommon.Swallow(t);
+                    int n = 0;
+                    try { n = BbTitleBlockApply.Apply(doc, sh, kind.Value); } catch (Exception ex) { res.Skipped.Add(sh.SheetNumber + ": хүрээ — " + ex.Message); }
+                    n += FillEmpty(sh, SheetParams(std.Sheet, kind.Value));
+                    if (n > 0) { t.Commit(); res.SheetsFlagged++; res.Changes.Add(sh.SheetNumber + ": хуудасны " + n + " утга."); }
+                    else t.RollBack();
+                }
+            }
+        }
+
+        private static BbMemberKind? KindOf(ViewSheet sh, BbSheetStandard ss)
+        {
+            string num = sh.SheetNumber ?? "";
+            foreach (BbMemberKind k in new[] { BbMemberKind.Column, BbMemberKind.Beam, BbMemberKind.Wall, BbMemberKind.Slab, BbMemberKind.Frame })
+            {
+                string p = BbSheets.Prefix(ss, k);
+                if (!string.IsNullOrEmpty(p) && num.StartsWith(p, StringComparison.Ordinal)) return k;
+            }
+            return null;
+        }
+
+        private static string SheetParams(BbSheetStandard ss, BbMemberKind k)
+        {
+            return k == BbMemberKind.Column ? ss.ColumnSheetParams : k == BbMemberKind.Wall ? ss.WallSheetParams : k == BbMemberKind.Slab ? ss.SlabSheetParams
+                : k == BbMemberKind.Frame ? ss.FrameSheetParams : ss.BeamSheetParams;
+        }
+
+        /// <summary>Зөвхөн ХООСОН параметрийг бөглөнө — инженерийн бичсэн утгыг дарахгүй.</summary>
+        private static int FillEmpty(ViewSheet sh, string pairs)
+        {
+            int n = 0;
+            foreach (string pair in (pairs ?? "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int i = pair.IndexOf('=');
+                if (i <= 0) continue;
+                try
+                {
+                    Parameter p = sh.LookupParameter(pair.Substring(0, i));
+                    if (p == null || p.IsReadOnly || p.StorageType != StorageType.String || !string.IsNullOrEmpty(p.AsString())) continue;
+                    if (p.Set(pair.Substring(i + 1))) n++;
+                }
+                catch { }
+            }
+            return n;
+        }
+
+        // ── Загварын хамгаалалт
+
+        private static readonly BuiltInCategory[] ModelCats =
+        {
+            BuiltInCategory.OST_Rebar, BuiltInCategory.OST_AreaRein, BuiltInCategory.OST_PathRein, BuiltInCategory.OST_FabricReinforcement,
+            BuiltInCategory.OST_StructuralFraming, BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_Walls, BuiltInCategory.OST_Floors,
+            BuiltInCategory.OST_StructuralFoundation,
+        };
+
+        /// <summary>Арматур, гишүүн бүрийн хурууны хээ: төрөл, марк, байрлал, арматурын тоо / урт / диаметр / хост / Partition.</summary>
+        internal static Dictionary<long, string> ModelPrint(Document doc)
+        {
+            var res = new Dictionary<long, string>();
+            var filter = new ElementMulticategoryFilter(ModelCats);
+            foreach (Element e in new FilteredElementCollector(doc).WherePasses(filter).WhereElementIsNotElementType())
+            {
+                var sb = new System.Text.StringBuilder();
+                sb.Append(e.GetTypeId().Value).Append('|').Append(P(e, BuiltInParameter.ALL_MODEL_MARK));
+                if (e is Rebar rb)
+                {
+                    sb.Append('|').Append(rb.NumberOfBarPositions).Append('|').Append(rb.GetHostId().Value)
+                      .Append('|').Append(P(e, BuiltInParameter.REBAR_ELEM_LENGTH)).Append('|').Append(P(e, BuiltInParameter.REBAR_ELEM_TOTAL_LENGTH))
+                      .Append('|').Append(P(e, BuiltInParameter.NUMBER_PARTITION_PARAM));
+                }
+                else if (e.Location is LocationPoint lp) sb.Append('|').Append(R(lp.Point));
+                else if (e.Location is LocationCurve lc && lc.Curve != null) sb.Append('|').Append(R(lc.Curve.GetEndPoint(0))).Append(R(lc.Curve.GetEndPoint(1)));
+                res[e.Id.Value] = sb.ToString();
+            }
+            return res;
+        }
+
+        private static string P(Element e, BuiltInParameter bip)
+        {
+            try
+            {
+                Parameter p = e.get_Parameter(bip);
+                if (p == null) return "";
+                return p.StorageType == StorageType.Double ? Math.Round(p.AsDouble(), 6).ToString(CultureInfo.InvariantCulture) : p.AsValueString() ?? p.AsString() ?? "";
+            }
+            catch { return ""; }
+        }
+
+        private static string R(XYZ p)
+        {
+            return Math.Round(p.X, 5).ToString(CultureInfo.InvariantCulture) + "," + Math.Round(p.Y, 5).ToString(CultureInfo.InvariantCulture) + "," + Math.Round(p.Z, 5).ToString(CultureInfo.InvariantCulture) + ";";
+        }
+
+        /// <summary>null = ялгаагүй.</summary>
+        internal static string Diff(Document doc, Dictionary<long, string> a, Dictionary<long, string> b)
+        {
+            int changed = 0, gone = 0, added = 0;
+            var ex = new List<string>();
+            foreach (var kv in a)
+            {
+                if (!b.TryGetValue(kv.Key, out string v)) { gone++; if (ex.Count < 3) ex.Add("#" + kv.Key + " устах"); }
+                else if (v != kv.Value) { changed++; if (ex.Count < 3) ex.Add("#" + kv.Key + " өөрчлөгдөх"); }
+            }
+            foreach (long k in b.Keys) if (!a.ContainsKey(k)) { added++; if (ex.Count < 3) ex.Add("#" + k + " нэмэгдэх"); }
+            if (changed + gone + added == 0) return null;
+            return "өөрчлөгдөх " + changed + ", устах " + gone + ", нэмэгдэх " + added + ": " + string.Join(", ", ex);
+        }
+
+        public static List<string> Lines(BbFixResult r)
+        {
+            var l = new List<string>
+            {
+                "Эх сурвалж: " + r.Source,
+                r.ModelGuard,
+                "Харагдац " + r.Views + ": засварласан " + r.ViewsChanged + " (template " + r.TemplatesSet + ", масштаб " + r.ScalesSet + ")",
+                "Тэмдэглэгээ: огтлолын хэмжээс " + r.Anno.SecDims + ", шошго " + r.Anno.SecTags + "; дэлгээсийн шошго " + r.Anno.ElevTags + ", MRA " + r.Anno.ElevMras,
+                "Түүвэр байрлуулсан " + r.SchedulesPlaced + ", хуудас засварласан " + r.SheetsFlagged,
+                "",
+            };
+            l.AddRange(r.Changes.Take(6));
+            l.AddRange(r.Skipped.Take(6).Select(s => "⚠ " + s));
+            return l;
+        }
+    }
+
+    /// <summary>«Ажлын зураг засах» товч: Project Browser / хуудсан дээр сонгосон хуудас, viewport, харагдац (эсвэл идэвхтэй харагдац / хуудас).</summary>
+    internal static class DrawingFixFlow
+    {
+        private const string Title = "MGL ББ — Ажлын зураг засах";
+
+        public static Result Run(UIDocument uidoc)
+        {
+            Document doc = uidoc.Document;
+            var picked = uidoc.Selection.GetElementIds().Select(id => doc.GetElement(id)).Where(e => e != null).ToList();
+            if (picked.Count == 0 && uidoc.ActiveView != null) picked.Add(uidoc.ActiveView);
+            var sheets = new List<ViewSheet>();
+            List<View> views = BbDrawingFix.Targets(doc, picked, sheets);
+            if (views.Count == 0 && sheets.Count == 0)
+            {
+                TaskDialog.Show(Title, "Засах хуудас, дэлгээс эсвэл огтлолоо Project Browser-оос сонгох, эсвэл нээнэ үү.");
+                return Result.Cancelled;
+            }
+            BbStandard std = BbDrawingFix.Approved(doc, out string src);
+            var dlg = new BbDialog(Title, "Заасан хуудас, харагдацын ЗӨВХӨН зургийг хамгийн сүүлд баталсан утгаар засна.  Арматур, гишүүн, загварт хүрэхгүй — хүрэх байсан бол бүгдийг буцаана.", 640);
+            dlg.Section("Хуудас " + sheets.Count + ", харагдац " + views.Count);
+            dlg.List(sheets.Select(s => "▤ " + s.SheetNumber + " " + s.Name).Concat(views.Select(v => v.Name)), Math.Min(180, 26 + 18 * (sheets.Count + views.Count)));
+            dlg.Section("Засах хэсэг");
+            var cV = dlg.Check("Харагдац — template, масштаб", true);
+            var cA = dlg.Check("Хэмжээс, шошго, MRA (энэ хэрэгслийн өмнөх тэмдэглэгээг солино, гараар тавьсныг хөндөхгүй)", true);
+            var cS = dlg.Check("Түүвэр — хуудсанд байхгүй гишүүний түүврийг хувилж байрлуулна", true);
+            var cH = dlg.Check("Хуудас — хүрээний тэмдэг, хоосон параметр", true);
+            dlg.Note("Эх сурвалж: " + src);
+            if (!dlg.Show(uidoc.Application.MainWindowHandle)) return Result.Cancelled;
+            var parts = new BbFixParts { Views = cV.IsChecked == true, Annot = cA.IsChecked == true, Schedules = cS.IsChecked == true, Sheets = cH.IsChecked == true };
+            if (!parts.Views && !parts.Annot && !parts.Schedules && !parts.Sheets) return Result.Cancelled;
+            if (parts.Annot)
+            {
+                var spare = new BbAnnoReport();
+                if (!AnnotateFlow.SpareForeign(doc, views, spare)) return Result.Cancelled;
+            }
+            var sw = Stopwatch.StartNew();
+            BbFixResult r = BbDrawingFix.Run(doc, views, sheets, parts, std, src);
+            var lines = BbDrawingFix.Lines(r);
+            lines.Add("Хугацаа " + (sw.ElapsedMilliseconds / 1000.0).ToString("0", CultureInfo.InvariantCulture) + " сек");
+            FlowCommon.Summary(uidoc, "Ажлын зураг засах", r.RolledBack ? "Засвар буцаагдлаа." : "Ажлын зураг засагдлаа.", lines, r.Anno.Issues);
+            return Result.Succeeded;
+        }
+    }
+}
