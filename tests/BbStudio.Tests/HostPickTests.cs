@@ -53,6 +53,26 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void ColumnBarFullyInColumnStaysDespiteBeamPriority()
+        {
+            // GATEWAY C ЦХ-11: Б-9-ийн босоо Ø28 — 100% баганад, 51% нь зангилааны ДДН-5-д → баганадаа үлдэнэ.
+            var c = new List<BbHostCand> { C(1, "C:Б-9", BbHostPick.PriorityColumn, 1.0), C(2, "F:ДДН-5", BbHostPick.PriorityFraming, 0.51) };
+            Assert.Eq(0L, BbHostPick.Pick(1, 1, c, out double _, out double _));
+            // Хучилтад 0% хостлогдсон ТДН-ийн арматур — дамнуруу руу хэвээр шилжинэ.
+            var d = new List<BbHostCand> { C(5, "#5", BbHostPick.PriorityFloor, 0.0), C(7, "F:ТДН-5-2", BbHostPick.PriorityFraming, 0.94) };
+            Assert.Eq(7L, BbHostPick.Pick(5, 1, d, out double _, out double _));
+        }
+
+        [Test]
+        public static void OnlyBarsOutsideTheirHostArePreselected()
+        {
+            Assert.True(BbHostPick.IsClear(0.0), "0% — хостоосоо гадуур");
+            Assert.True(BbHostPick.IsClear(0.17), "17%");
+            Assert.True(!BbHostPick.IsClear(0.26), "26% — хуваагдсан");
+            Assert.True(!BbHostPick.IsClear(0.38), "38% суурь / 62% багана гарц");
+        }
+
+        [Test]
         public static void UnclearBarIsLeftAlone()
         {
             // Аль ч бүлэгт 50% хүрэхгүй (жишээ нь дамнуруу — баганын зангилаа) → хөндөхгүй.

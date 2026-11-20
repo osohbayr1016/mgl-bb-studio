@@ -27,6 +27,16 @@ namespace MglBb.Core
         /// <summary>Өндөр эрэмбийн одоогийн хост (дамнуруу) дээр арматурын энэ хувь нь багтвал доод эрэмбийнх (багана) рүү шилжүүлэхгүй — тулгуурын
         /// дээд арматурын тал нь баганад байдаг (ЖИШЭЭ-5 ДН-2: 47% дамнуруу / 52% багана).</summary>
         public const double KeepShare = 0.25;
+        /// <summary>Одоогийн хост дээр арматур илт илүү багтсан бол (≥ энэ зөрүүгээр) давуу эрэмбэ өндөр гишүүн рүү ч шилжүүлэхгүй — баганын босоо
+        /// Ø28 100% баганад, 51% нь зангилааны ДДН-д байхад дамнуруу руу санал болгож байсан (GATEWAY C ЦХ-11, 2026-11-20).</summary>
+        public const double ClearMargin = 0.25;
+
+        /// <summary>Одоогийн хостод тэнхлэгийн энэ хувиас бага нь багтсан бол «хостоосоо гадуур» — засах нь илт зөв, цонхонд урьдчилан сонгогдоно.
+        /// Түүнээс их бол арматур хоёр гишүүнд хуваагдсан (гарц, тулгуурын арматур) — инженер өөрөө сонгоно.</summary>
+        public const double OutsideShare = 0.2;
+
+        /// <summary>Санал илт зөв эсэх (цонхонд урьдчилан сонгох).</summary>
+        public static bool IsClear(double currentShare) { return currentShare < OutsideShare; }
 
         /// <summary>Шилжүүлэх хостын Id, эсвэл 0 (одоогийнх зөв / тодорхойгүй).  <paramref name="share"/> = зорилтот бүлэгт багтсан хувь.</summary>
         public static long Pick(long current, double total, IList<BbHostCand> cands, out double share, out double currentShare)
@@ -41,7 +51,8 @@ namespace MglBb.Core
             var best = groups.Where(g => g.Share >= MinShare).OrderByDescending(g => g.Priority).ThenByDescending(g => g.Share).FirstOrDefault();
             if (best == null) return 0;
             share = best.Share;
-            if (cur != null && (cur == best || (cur.Share >= MinShare && cur.Priority >= best.Priority) || (cur.Share >= KeepShare && cur.Priority > best.Priority))) return 0;
+            if (cur != null && (cur == best || (cur.Share >= MinShare && cur.Priority >= best.Priority) || (cur.Share >= KeepShare && cur.Priority > best.Priority)
+                                || (cur.Share >= MinShare && cur.Share >= best.Share + ClearMargin))) return 0;
             return best.Members.OrderByDescending(c => c.Inside).First().Id;
         }
     }

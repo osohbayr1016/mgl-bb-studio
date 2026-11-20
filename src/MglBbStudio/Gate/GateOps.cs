@@ -1794,6 +1794,10 @@ namespace MglBb.Gate
                         sb.AppendLine("checked " + chk + " unclear " + unc + " fixes " + fixes.Count + " in " + sw.ElapsedMilliseconds + " ms");
                         foreach (BbHostFix f in fixes.Take(60))
                             sb.AppendLine("  " + f.Bar.Id.Value + " " + doc.GetElement(f.Bar.GetTypeId())?.Name + " : " + BbRebarHost.Describe(f.From) + " " + (f.FromShare * 100).ToString("0") + "% -> " + BbRebarHost.Describe(f.To) + " " + (f.Share * 100).ToString("0") + "% | " + f.Bar.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() + " | by " + WorksharingUtils.GetWorksharingTooltipInfo(doc, f.Bar.Id).Creator);
+                        foreach (BbHostFix f in fixes.Take(60))
+                            sb.AppendLine("  clear=" + BbHostPick.IsClear(f.FromShare) + " blocked=" + (BbRebarHost.Blocked(doc, f.Bar) ?? "-") + " : " + BbRebarHost.Plain(f.From) + " -> " + BbRebarHost.Plain(f.To));
+                        foreach (BbHostImpact im in BbRebarHost.Impacts(doc, fixes, LoadStd(kv, outDir)))
+                            sb.AppendLine("  impact sheet=" + im.Sheet + " view=" + im.View.Name + " locked=" + im.Locked + " hide=" + im.Hide.Count + " show=" + im.Show.Count + " tags=" + im.Tags + " dims=" + im.Dims);
                         if (kv.ContainsKey("apply"))
                         {
                             BbStandard std = LoadStd(kv, outDir);
