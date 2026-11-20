@@ -20,6 +20,8 @@ namespace MglBb.RevitSide
         public const string ParamName = "Хэлбэрийн хэмжээ (мин…макс)";
         public static readonly Guid ParamGuid = new Guid("5c2e8a17-3d4b-4f9a-9b61-7e0d2c4a8f35");
         public const string Title = "Хэсгийн тодорхойлолт";
+        /// <summary>Бичвэрийн баганын өргөн, мм — «A=800… 1800» нэг мөрөнд (хэрэглэгчийн засвар 2026-11-20: 16.1 → 21.3).</summary>
+        public const double TextWidthMm = 21.3;
 
         /// <summary>Төсөлд текст параметр (Structural Rebar, instance, засагдахгүй) байхгүй бол нэмнэ.  Нээлттэй Transaction дотор.</summary>
         public static bool EnsureParam(Document doc, List<string> notes)
@@ -180,8 +182,8 @@ namespace MglBb.RevitSide
             doc.Regenerate();
             UngroupAll(vs);
             if (image != null) { try { image.IsHidden = false; } catch { } }
-            double w = 16.1 / 304.8;
-            if (combined != null) { try { w = combined.SheetColumnWidth; combined.IsHidden = true; } catch { } }
+            double w = TextWidthMm / 304.8;
+            if (combined != null) { try { combined.IsHidden = true; } catch { } }
             if (mine == null)
             {
                 SchedulableField sf = d.GetSchedulableFields().FirstOrDefault(x => x.ParameterId == SharedParameterElement.Lookup(doc, ParamGuid)?.Id);
@@ -191,14 +193,58 @@ namespace MglBb.RevitSide
             }
             try { mine.IsHidden = false; mine.ColumnHeading = ""; mine.GridColumnWidth = w; mine.SheetColumnWidth = w; mine.HorizontalAlignment = ScheduleHorizontalAlignment.Left; } catch { }
             doc.Regenerate();
+            UngroupAll(vs);
+            doc.Regenerate();
+            int imgCol = -1, vis = 0;
+            foreach (ScheduleFieldId id in d.GetFieldOrder())
+            {
+                ScheduleField f = d.GetField(id);
+                if (f.IsHidden) continue;
+                if (image != null && id == image.FieldId) imgCol = vis;
+                vis++;
+            }
+            try { if (vis >= 2 && vs.CanGroupHeaders(0, 0, 0, vis - 1)) vs.GroupHeaders(0, 0, 0, vis - 1, Title); } catch { }
+            doc.Regenerate();
+            // «Загвар» гарчиг зураг + бичвэр хоёр баганыг хамарна: хоорондох хүрээг арилгана (хэрэглэгчийн засвар 2026-11-20).
             try
             {
-                int vis = 0;
-                for (int i = 0; i < d.GetFieldCount(); i++) if (!d.GetField(i).IsHidden) vis++;
-                if (vis >= 2 && vs.CanGroupHeaders(0, 0, 0, vis - 1)) vs.GroupHeaders(0, 0, 0, vis - 1, Title);
+                TableSectionData body = vs.GetTableData().GetSectionData(SectionType.Body);
+                for (int r = 0; r < Math.Min(4, body.NumberOfRows) && imgCol >= 0 && imgCol + 1 < body.NumberOfColumns; r++)
+                {
+                    if ((vs.GetCellText(SectionType.Body, r, imgCol) ?? "").Trim() != (image?.ColumnHeading ?? "Загвар").Trim()) continue;
+                    NoBorder(body, r, imgCol, right: true);
+                    NoBorder(body, r, imgCol + 1, right: false);
+                    break;
+                }
             }
             catch { }
             return "хэлбэрийн зураг + бичвэр";
+        }
+
+        /// <summary>Түүвэрт «мин…макс» бичвэрийн багана аль хэдийн байгаа эсэх.</summary>
+        public static bool HasField(Document doc, ViewSchedule vs)
+        {
+            ElementId pid = SharedParameterElement.Lookup(doc, ParamGuid)?.Id;
+            if (pid == null) return false;
+            ScheduleDefinition d = vs.Definition;
+            for (int i = 0; i < d.GetFieldCount(); i++) if (d.GetField(i).ParameterId == pid) return true;
+            return false;
+        }
+
+        /// <summary>Нүдний нэг талын хүрээг арилгана (бусад тал нь 0.13 нимгэн шугам хэвээр — хэрэглэгчийн засвартай ижил).</summary>
+        private static void NoBorder(TableSectionData body, int r, int c, bool right)
+        {
+            TableCellStyle st = body.GetTableCellStyle(r, c);
+            TableCellStyleOverrideOptions o = st.GetCellStyleOverrideOptions();
+            o.BorderLeftLineStyle = o.BorderTopLineStyle = o.BorderRightLineStyle = o.BorderBottomLineStyle = true;
+            st.SetCellStyleOverrideOptions(o);
+            ElementId keep = st.BorderTopLineStyle;
+            if (keep == null || keep == ElementId.InvalidElementId) keep = st.BorderBottomLineStyle;
+            if (right) { st.BorderRightLineStyle = ElementId.InvalidElementId; if (st.BorderLeftLineStyle == ElementId.InvalidElementId) st.BorderLeftLineStyle = keep; }
+            else { st.BorderLeftLineStyle = ElementId.InvalidElementId; if (st.BorderRightLineStyle == ElementId.InvalidElementId) st.BorderRightLineStyle = keep; }
+            if (st.BorderTopLineStyle == ElementId.InvalidElementId) st.BorderTopLineStyle = keep;
+            if (st.BorderBottomLineStyle == ElementId.InvalidElementId) st.BorderBottomLineStyle = keep;
+            body.SetCellStyle(r, c, st);
         }
 
         /// <summary>Баганын толгойн бүх бүлгийг задална (Bending Detail хувилбарын нэмсэн «ХЭСГИЙН ТОДОРХОЙЛОЛТ» мөр ч).</summary>

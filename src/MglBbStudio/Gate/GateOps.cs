@@ -2558,13 +2558,31 @@ namespace MglBb.Gate
                             foreach (ViewSchedule vs in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
                                          .Where(v => !v.IsTemplate && (nm != null ? v.Name == nm : lk != null && v.Name.IndexOf(lk, StringComparison.Ordinal) >= 0)).ToList())
                             {
-                                if (!kv.ContainsKey("all") && !BbSlabSchedules.HasBendingField(vs) && !BbSlabSchedules.HasVariesCells(vs)) continue;
+                                if (!kv.ContainsKey("all") && !BbColShapeText.HasField(doc, vs) && !BbSlabSchedules.HasBendingField(vs) && !BbSlabSchedules.HasVariesCells(vs)) continue;
                                 sb.AppendLine("  «" + vs.Name + "» " + BbColShapeText.Apply(doc, vs, tn));
                                 cnt++;
                             }
                             foreach (string x in tn.Distinct()) sb.AppendLine("  " + x);
                             sb.AppendLine("schedules " + cnt + " " + t.Commit());
                         }
+                        break;
+                    }
+                case "cellstyle":
+                    {
+                        // cellstyle:name=…;rows=4 — их биеийн эхний мөрүүдийн нүдний загвар (хүрээ, override).
+                        ViewSchedule vs = new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().FirstOrDefault(v => v.Name == kv["name"]);
+                        TableSectionData body = vs.GetTableData().GetSectionData(SectionType.Body);
+                        int rows = kv.TryGetValue("rows", out string rr) ? int.Parse(rr) : 4;
+                        Func<ElementId, string> ln = id => id == null || id == ElementId.InvalidElementId ? "-" : (doc.GetElement(id)?.Name ?? id.Value.ToString());
+                        for (int r = 0; r < Math.Min(rows, body.NumberOfRows); r++)
+                            for (int c = 0; c < body.NumberOfColumns; c++)
+                            {
+                                TableCellStyle st = body.GetTableCellStyle(r, c);
+                                TableCellStyleOverrideOptions o = st.GetCellStyleOverrideOptions();
+                                sb.AppendLine("  r" + r + "c" + c + " «" + vs.GetCellText(SectionType.Body, r, c) + "» L " + ln(st.BorderLeftLineStyle) + " T " + ln(st.BorderTopLineStyle) + " R " + ln(st.BorderRightLineStyle) + " B " + ln(st.BorderBottomLineStyle)
+                                              + " ovr L" + o.BorderLeftLineStyle + " T" + o.BorderTopLineStyle + " R" + o.BorderRightLineStyle + " B" + o.BorderBottomLineStyle + " merged " + body.IsCellOverridden(r, c));
+                                try { TableMergedCell m = body.GetMergedCell(r, c); sb.AppendLine("     merge " + m.Top + "," + m.Left + " .. " + m.Bottom + "," + m.Right); } catch { }
+                            }
                         break;
                     }
                 case "schedvaries":
