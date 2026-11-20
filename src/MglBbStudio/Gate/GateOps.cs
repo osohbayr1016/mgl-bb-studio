@@ -1697,6 +1697,20 @@ namespace MglBb.Gate
                             if (sched != null)
                             {
                                 try { sched.Name = schedName; } catch { }
+                                // Гарчгийн нүд («Арматурын нэгдсэн түүвэр /Б-1/») — хуулсан загварын тэмдгийг энэ тэмдгээр.
+                                try
+                                {
+                                    TableSectionData hd = sched.GetTableData().GetSectionData(SectionType.Header);
+                                    for (int r = 0; r < hd.NumberOfRows; r++)
+                                        for (int c = 0; c < hd.NumberOfColumns; c++)
+                                        {
+                                            string tx = hd.GetCellText(r, c);
+                                            if (string.IsNullOrEmpty(tx)) continue;
+                                            string nt = System.Text.RegularExpressions.Regex.Replace(tx, @"/\s*Б-[\d-]+\s*/", "/" + mk + "/");
+                                            if (nt != tx) hd.SetCellText(r, c, nt);
+                                        }
+                                }
+                                catch { }
                                 ScheduleDefinition sd = sched.Definition;
                                 for (int i = 0; i < sd.GetFilterCount(); i++)
                                 {
@@ -1900,7 +1914,7 @@ namespace MglBb.Gate
                                     return new[] { ax0, ay0, ax1, ay1 };
                                 };
                                 var occ = new List<double[]>();
-                                foreach (Viewport o in vps.Where(v => v.SheetId == sh.Id && v.Id != vp.Id)) occ.Add(rectOf(o));
+                                foreach (Viewport o in vps.Where(v => v.IsValidObject && v.SheetId == sh.Id && v.Id != vp.Id)) occ.Add(rectOf(o));
                                 foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
                                 {
                                     if (si.IsTitleblockRevisionSchedule) continue;
@@ -1925,6 +1939,47 @@ namespace MglBb.Gate
                                         if (d < bd) { bd = d; best = r; }
                                     }
                                 string nm = doc.GetElement(vp.ViewId).Name;
+                                if (best == null && kv.ContainsKey("info"))
+                                {
+                                    // Багтахгүй бол тэмдгийн «ЕРӨНХИЙ МЭДЭЭЛЭЛ» хуудсанд (схем, түүврээс бусад нь хоосон) — алтан дүрэм SecTagBands-ыг хөндөхгүйгээр
+                                    // шинэ хуудас нэмэхгүйгээр багтаана (хэрэглэгч: «шахаж багтаа»).
+                                    string mkn = rx.Match(nm).Groups[1].Value;
+                                    ViewSheet info = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().FirstOrDefault(s => s.Name == "БАГАНА " + mkn + " ЕРӨНХИЙ МЭДЭЭЛЭЛ");
+                                    if (info != null && !kv.ContainsKey("dry"))
+                                    {
+                                        ElementId vid = vp.ViewId, vtype = vp.GetTypeId();
+                                        string det = vp.get_Parameter(BuiltInParameter.VIEWPORT_DETAIL_NUMBER)?.AsString();
+                                        doc.Delete(vp.Id);
+                                        BoundingBoxXYZ itb = new FilteredElementCollector(doc, info.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().Select(e => e.get_BoundingBox(info)).FirstOrDefault(b => b != null);
+                                        Viewport nvp = Viewport.Create(doc, info.Id, vid, new XYZ((itb.Min.X + itb.Max.X) / 2, (itb.Min.Y + itb.Max.Y) / 2, 0));
+                                        try { nvp.ChangeTypeId(vtype); } catch { }
+                                        try { if (!string.IsNullOrEmpty(det)) nvp.get_Parameter(BuiltInParameter.VIEWPORT_DETAIL_NUMBER)?.Set(det); } catch { }
+                                        doc.Regenerate();
+                                        // Мэдээллийн хуудасны сул зай: зүүнээс баруун, дээрээс доош (схем, түүврийн доор).
+                                        var occ2 = new List<double[]>();
+                                        foreach (Viewport o in new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().Where(v => v.SheetId == info.Id && v.Id != nvp.Id)) occ2.Add(rectOf(o));
+                                        foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc, info.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+                                        { if (si.IsTitleblockRevisionSchedule) continue; BoundingBoxXYZ b = si.get_BoundingBox(info); if (b != null) occ2.Add(new[] { b.Min.X, b.Min.Y, b.Max.X, b.Max.Y }); }
+                                        double[] m2 = rectOf(nvp);
+                                        double w2 = m2[2] - m2[0], h2 = m2[3] - m2[1];
+                                        double gx0 = itb.Min.X + 22 * mmf, gx1 = itb.Max.X - 7 * mmf, gy0 = itb.Min.Y + 52 * mmf, gy1 = itb.Max.Y - 7 * mmf;
+                                        double[] pick = null;
+                                        // Схем, түүврийн ДООР мөр мөрөөр (хуудасны дээд ирмэгт наалдахгүй).
+                                        double startY = occ2.Count > 0 ? Math.Min(gy1, occ2.Max(o => o[3])) - h2 : gy1 - h2;
+                                        double lowTop = occ2.Where(o => o[1] < gy1 - 150 * mmf).Select(o => o[1]).DefaultIfEmpty(double.NaN).Min();
+                                        if (!double.IsNaN(lowTop)) startY = Math.Min(startY, lowTop - gap - h2);
+                                        for (double y = startY; y >= gy0 && pick == null; y -= 5 * mmf)
+                                            for (double x = gx0; x + w2 <= gx1; x += 5 * mmf)
+                                            {
+                                                var r = new[] { x, y, x + w2, y + h2 };
+                                                if (!occ2.Any(o => hit(r, o))) { pick = r; break; }
+                                            }
+                                        if (pick != null) nvp.SetBoxCenter(nvp.GetBoxCenter() + new XYZ(pick[0] - m2[0], pick[1] - m2[1], 0));
+                                        sb.AppendLine("  «" + nm + "» " + sh.SheetNumber + " → " + info.SheetNumber + (pick == null ? " (⚠ сул зай алга)" : ""));
+                                        moved++;
+                                        continue;
+                                    }
+                                }
                                 if (best == null) { nofit++; sb.AppendLine("  «" + nm + "» " + sh.SheetNumber + ": сул зай алга"); continue; }
                                 XYZ shift = new XYZ(best[0] - me[0], best[1] - me[1], 0);
                                 if (!kv.ContainsKey("dry")) vp.SetBoxCenter(vp.GetBoxCenter() + shift);
