@@ -2634,6 +2634,33 @@ namespace MglBb.Gate
                             }
                         break;
                     }
+                case "tbflags":
+                    {
+                        // tbflags:[dry=1][;like=] — байгаа хуудсуудын булангийн хүснэгтийн ТБ / Тайлбар-ыг нэрээр нь (алтан дүрэм rebarRule.SheetTitleBlockFlags).
+                        bool dry = kv.ContainsKey("dry");
+                        string lk = kv.TryGetValue("like", out string l1) ? l1 : "";
+                        using (var t = new Transaction(doc, "MGL ББ: булангийн хүснэгтийн ТБ"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            var stat = new Dictionary<string, int>();
+                            int sheets = 0, changed = 0, skipped = 0, owned = 0;
+                            foreach (ViewSheet sh in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => !x.IsPlaceholder && (x.Name ?? "").IndexOf(lk, StringComparison.OrdinalIgnoreCase) >= 0).OrderBy(x => x.SheetNumber))
+                            {
+                                string tb = BbTitleBlockFlags.ForSheetName(sh.Name);
+                                if (tb == null) { skipped++; continue; }
+                                bool other = new FilteredElementCollector(doc, sh.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().Any(e => doc.IsWorkshared && WorksharingUtils.GetCheckoutStatus(doc, e.Id) == CheckoutStatus.OwnedByOtherUser);
+                                if (other) { owned++; if (owned <= 5) sb.AppendLine("  өөр хэрэглэгчийн эзэмшилд: " + sh.SheetNumber + " " + sh.Name); continue; }
+                                int c = BbTitleBlockApply.Apply(doc, sh, tb, dry);
+                                sheets++;
+                                if (c > 0) { changed++; stat[tb] = stat.TryGetValue(tb, out int k) ? k + 1 : 1; }
+                            }
+                            foreach (var kvp in stat) sb.AppendLine("  " + kvp.Key + ": " + kvp.Value + " хуудас");
+                            sb.AppendLine("sheets " + sheets + " changed " + changed + " skipped (other) " + skipped + " owned by others " + owned);
+                            sb.AppendLine(dry ? t.RollBack().ToString() : t.Commit().ToString());
+                        }
+                        break;
+                    }
                 case "schedvaries":
                     sb.Append(GateCols.SchedVaries(doc, kv));
                     break;

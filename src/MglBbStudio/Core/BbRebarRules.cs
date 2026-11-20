@@ -64,6 +64,12 @@
         /// </summary>
         public bool ColVariableDetail = true;
 
+        /// <summary>
+        /// Хуудасны булангийн хүснэгт: элементийн ТБ (Каркас / Суурийн / Хана / Хучилт) = ✓, бусад ТБ = ☐, «Тайлбар Хүснэгт» = ✓ (<see cref="BbTitleBlockFlags"/>;
+        /// хэрэглэгч 2026-11-20 GATEWAY C 4-3: «Энэ бол алтан дүрэм»).
+        /// </summary>
+        public bool SheetTitleBlockFlags = true;
+
         public static BbRebarRules Current = new BbRebarRules();
     }
 }

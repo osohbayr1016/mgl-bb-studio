@@ -131,6 +131,8 @@ namespace MglBb.RevitSide
                 {
                     if (tbId == null) { res.Notes.Add("Хуудасны хүрээ олдсонгүй — БГ-" + part[0].N + "… хуудас үүсээгүй."); break; }
                     sh = ViewSheet.Create(doc, tbId);
+                    doc.Regenerate();
+                    BbTitleBlockApply.Apply(doc, sh, BbTitleBlockFlags.Foundation);   // алтан дүрэм rebarRule.SheetTitleBlockFlags
                     // Дугаар: сүүлийн БГ хуудасны дараагийн чөлөөт («2-22» → «2-22.1») — дараагийн хуудсуудын дугаарыг хөндөхгүй.
                     string baseNo = (si > 0 && res.SheetIds.Count > 0 ? (doc.GetElement(new ElementId(res.SheetIds[res.SheetIds.Count - 1])) as ViewSheet)?.SheetNumber : null) ?? "2-0";
                     var taken = new HashSet<string>(new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => x.Id != sh.Id).Select(x => x.SheetNumber));

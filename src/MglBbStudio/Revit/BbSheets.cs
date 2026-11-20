@@ -466,6 +466,7 @@ namespace MglBb.RevitSide
             BbSheetSeries.ApplyParams(doc, s, prefix, kind == BbMemberKind.Column ? ss.ColumnSheetParams : kind == BbMemberKind.Wall ? ss.WallSheetParams : kind == BbMemberKind.Slab ? ss.SlabSheetParams : kind == BbMemberKind.Frame ? ss.FrameSheetParams : ss.BeamSheetParams);
             sheets.Add(s);
             doc.Regenerate();
+            BbTitleBlockApply.Apply(doc, s, kind);   // алтан дүрэм rebarRule.SheetTitleBlockFlags
             BoundingBoxXYZ bb = null;
             foreach (Element e in new FilteredElementCollector(doc, s.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType())
             {
