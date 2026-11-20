@@ -462,6 +462,34 @@ namespace MglBb.RevitSide
             return wMm > 0 && hMm > 0;
         }
 
+        /// <summary>
+        /// «replace» горимд устгасан хуудсын дугаарууд тэмдгээр (<see cref="Free"/>) — тэр тэмдгийн шинэ хуудас эдгээрийг (багаас нь) дахин авна.  Үгүй бол хоёр
+        /// тэмдгийг нэг дор дахин үүсгэхэд дугаар «хамгийн их + 1»-ээс үргэлжилж шилждэг байв (ЦХ-11 + ЦХ-10: 6-88… → 6-98…, 2026-11-20).
+        /// </summary>
+        private static readonly Dictionary<string, List<string>> _freed = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+
+        internal static void Free(string mark, IEnumerable<string> numbers)
+        {
+            if (string.IsNullOrEmpty(mark)) return;
+            _freed[mark] = numbers.Where(n => !string.IsNullOrEmpty(n)).Distinct().OrderBy(Tail).ThenBy(n => n, StringComparer.Ordinal).ToList();
+        }
+
+        private static int Tail(string n)
+        {
+            int i = n.Length;
+            while (i > 0 && char.IsDigit(n[i - 1])) i--;
+            return int.TryParse(n.Substring(i), out int v) ? v : int.MaxValue;
+        }
+
+        private static string TakeFreed(Document doc, string baseName, string prefix, ElementId self)
+        {
+            string mark = _freed.Keys.Where(k => BbNames.IndexOfMark(baseName ?? "", k) >= 0).OrderByDescending(k => k.Length).FirstOrDefault();
+            if (mark == null) return null;
+            var used = new HashSet<string>(new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => x.Id != self).Select(x => x.SheetNumber ?? ""), StringComparer.Ordinal);
+            // Жагсаалтаас хасахгүй: байрлуулалт хэд хэдэн удаа оролдогдож буцаагддаг (SubTransaction) — одоо эзлэгдээгүй хамгийн бага дугаарыг л авна.
+            return _freed[mark].FirstOrDefault(n => n.StartsWith(prefix ?? "", StringComparison.Ordinal) && !used.Contains(n));
+        }
+
         private static Page NewSheet(Document doc, FamilySymbol tb, string baseName, List<ViewSheet> sheets, BbSheetStandard ss, BbMemberKind kind)
         {
             ViewSheet s;
@@ -471,7 +499,7 @@ namespace MglBb.RevitSide
             try { s.Name = name; } catch { }
             // Компанийн цуврал (дамнуруу 5-, багана 4-) + Project Browser-ийн бүлэглэлт.
             string prefix = Prefix(ss, kind);
-            string num = BbSheetSeries.Next(doc, prefix, null, s.Id);
+            string num = TakeFreed(doc, baseName, prefix, s.Id) ?? BbSheetSeries.Next(doc, prefix, null, s.Id);
             if (num != null) { try { s.SheetNumber = num; } catch { } }
             BbSheetSeries.ApplyParams(doc, s, prefix, kind == BbMemberKind.Column ? ss.ColumnSheetParams : kind == BbMemberKind.Wall ? ss.WallSheetParams : kind == BbMemberKind.Slab ? ss.SlabSheetParams : kind == BbMemberKind.Frame ? ss.FrameSheetParams : ss.BeamSheetParams);
             sheets.Add(s);

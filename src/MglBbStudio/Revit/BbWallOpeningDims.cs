@@ -17,8 +17,8 @@ namespace MglBb.RevitSide
     /// </summary>
     internal static class BbWallOpeningDims
     {
-        /// <summary>Дээд давхар руу гарах уртын хэмжээс — бэлэн биш (буруу лавлагаа авдаг), унтраалттай.</summary>
-        internal static bool ProjectionDims = false;
+        /// <summary>Дээд давхар руу гарах уртын (муфтын шатлал / зөрүүлэг) хэмжээс: ханын дээд нүүр (эсвэл дээд ханын доод нүүр / хучилтын дээд нүүр) ↔ савааны орой; утга хүлээсэн гаралттай таарвал л үлдэнэ.</summary>
+        internal static bool ProjectionDims = true;
 
         public static int Place(Document doc, View view, IList<Element> hosts, bool elevation, DimensionType dt, List<string> notes)
         {
@@ -33,8 +33,7 @@ namespace MglBb.RevitSide
                 List<Edge> edges = elevation ? Edges(w, view) : new List<Edge>();
                 // Дээд давхар руу гарах урт (муфтын шатлал / зөрүүлэг): ханын дээд ирмэг ↔ босоо савааны орой — ялгаатай урт бүрд нэг хэмжээс
                 // («Хана ББ» жишээ зургийн залгаасын хэмжээс; хэрэглэгч 2026-11-20 «жишээ зурагт ойртох»).
-                // ⚠️ Унтраалттай (ProjectionDims = false): 2026-11-20 туршилтад ЦХ-11 дээр зөвхөн нэг, буруу утгатай (≈ 4900) хэмжээс гарсан — лавлагаа зөв болтол тавихгүй.
-                if (elevation && ProjectionDims) made += Projections(doc, view, w, edges, dt, off, done);
+                                if (elevation && ProjectionDims) made += Projections(doc, view, w, edges, dt, off, done);
                 List<double[]> opens;
                 XYZ a, u;
                 try { opens = BbWallRebarGen.Openings(w, out a, out u); } catch { continue; }
@@ -132,6 +131,8 @@ namespace MglBb.RevitSide
                                 XYZ perp = horiz ? up : rt;
                                 XYZ p = endPt + perp * off, q2 = endPt + (onEdge - e) + perp * off;
                                 if (p.DistanceTo(q2) < BbGeom.Ft(50)) continue;
+                                // Зоолтын урт биш (саваа давхрын орой хүртэл үргэлжилсэн, жишээ нь «3900») бол хэмжээс тавихгүй — дээш гарах уртыг тусдаа хэмжээс заана.
+                                if (p.DistanceTo(q2) > BbGeom.Ft(1600)) continue;
                                 // Савааны үзүүрийн тогтвортой лавлагаа (эхлэл 1003000 / төгсгөл 1004000); харагдацад зурагдсан ширхгийг (0 эсвэл 1) олно.
                                 bool ok = false;
                                 for (int pos = 0; pos < 2 && !ok; pos++)
@@ -140,7 +141,10 @@ namespace MglBb.RevitSide
                                     if (endRef == null) continue;
                                     var ra = new ReferenceArray();
                                     ra.Append(endRef); ra.Append(ed.Reference);
-                                    if (New(doc, view, Line.CreateBound(p, q2), ra, dt) != null) ok = true;
+                                    Dimension nd = New(doc, view, Line.CreateBound(p, q2), ra, dt);
+                                    // Утга нь үзүүрээс ирмэг хүртэлх бодит зайтай таарах ёстой — өөр ирмэгийн лавлагаа авсан бол (жишээ нь ≈ 4900) устгана.
+                                    if (nd != null && Math.Abs((nd.Value ?? 0) - p.DistanceTo(q2)) > BbGeom.Ft(15)) { try { doc.Delete(nd.Id); } catch { } nd = null; }
+                                    if (nd != null) ok = true;
                                 }
                                 if (ok) { made++; done.Add(key); } else stat[3]++;
                             }
@@ -155,7 +159,7 @@ namespace MglBb.RevitSide
             return made;
         }
 
-        private static int Projections(Document doc, View view, Wall w, List<Edge> edges, DimensionType dt, double off, HashSet<string> done)
+        private static int Projections(Document doc, View view, Wall w, List<Edge> edges, DimensionType dt, double off, HashSet<string> done, List<string> log = null)
         {
             int made = 0;
             try
@@ -164,10 +168,44 @@ namespace MglBb.RevitSide
                 BoundingBoxXYZ wb = w.get_BoundingBox(null);
                 if (wb == null) return 0;
                 double top = wb.Max.Z;
-                // Ханын оройн өндөр дэх хэвтээ ирмэг (аль нь ч байж болно — хэмжээс зөвхөн өндрийг авна).
-                Edge te = edges.FirstOrDefault(x => x.AsCurve() is Line l && Math.Abs(l.Direction.Z) < 0.01 && Math.Abs(l.GetEndPoint(0).Z - top) < BbGeom.Ft(5)
-                                                    && Math.Abs(l.Direction.DotProduct(view.ViewDirection)) < 0.1);
-                if (te?.Reference == null) return 0;
+                // Ханын дээд нүүр (дээш харсан хавтгай нүүр, оройн өндөрт) — баганын зангилааны хэмжээстэй ижил арга (BbColJointDims.Faces).
+                Reference topRef = null;
+                try
+                {
+                    foreach (GeometryObject go in w.get_Geometry(new Options { ComputeReferences = true, View = view }))
+                    {
+                        var sols = new List<Solid>();
+                        if (go is Solid s0 && s0.Volume > 1e-6) sols.Add(s0);
+                        else if (go is GeometryInstance gi) foreach (GeometryObject g2 in gi.GetInstanceGeometry()) if (g2 is Solid s1 && s1.Volume > 1e-6) sols.Add(s1);
+                        foreach (Solid so in sols) foreach (Face f in so.Faces)
+                            if (topRef == null && f is PlanarFace pf && pf.Reference != null && pf.FaceNormal.Z > 0.999 && Math.Abs(pf.Origin.Z - top) < BbGeom.Ft(5)) topRef = pf.Reference;
+                    }
+                }
+                catch { }
+                // Оройг дамнуруу эзэлсэн (ханын дээд нүүр алга): дээд давхрын ханын ДООД нүүр, эс бөгөөс тэр өндөр дэх хучилтын дээд нүүр.
+                if (topRef == null)
+                {
+                    var cands = new List<KeyValuePair<Element, bool>> { new KeyValuePair<Element, bool>(BbWallRebarGen.Above(doc, w), false) };
+                    foreach (Floor fl in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Floor)).Cast<Floor>()) cands.Add(new KeyValuePair<Element, bool>(fl, true));
+                    foreach (var cd in cands)
+                    {
+                        if (cd.Key == null || topRef != null) continue;
+                        try
+                        {
+                            foreach (GeometryObject go in cd.Key.get_Geometry(new Options { ComputeReferences = true, View = view }))
+                            {
+                                var sols = new List<Solid>();
+                                if (go is Solid s0 && s0.Volume > 1e-6) sols.Add(s0);
+                                else if (go is GeometryInstance gi) foreach (GeometryObject g2 in gi.GetInstanceGeometry()) if (g2 is Solid s1 && s1.Volume > 1e-6) sols.Add(s1);
+                                foreach (Solid so in sols) foreach (Face f in so.Faces)
+                                    if (topRef == null && f is PlanarFace pf && pf.Reference != null && (cd.Value ? pf.FaceNormal.Z > 0.999 : pf.FaceNormal.Z < -0.999) && Math.Abs(pf.Origin.Z - top) < BbGeom.Ft(5)) topRef = pf.Reference;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                log?.Add("wall " + w.Id.Value + " top face " + (topRef != null));
+                if (topRef == null) return 0;
                 XYZ rt = view.RightDirection;
                 foreach (Rebar rb in BbBeamRebarGen.RebarsOf(doc, w).Where(BbBeamRebarGen.IsOwn).OrderBy(r => r.Id.Value))
                 {
@@ -190,16 +228,35 @@ namespace MglBb.RevitSide
                             Reference r1 = Stable(doc, rb, pos, endIsTop ? "1004000" : "1003000");
                             if (r1 == null) continue;
                             var ra = new ReferenceArray();
-                            ra.Append(te.Reference); ra.Append(r1);
-                            if (New(doc, view, Line.CreateBound(p0, p1), ra, dt) != null) { ok = true; break; }
+                            ra.Append(topRef); ra.Append(r1);
+                            Dimension nd = New(doc, view, Line.CreateBound(p0, p1), ra, dt);
+                            // Утга хүлээсэн гаралттай таарах ёстой (өмнө нь өөр газрын лавлагаа авч ≈ 4900 гэж гардаг байв) — таарахгүй бол устгана.
+                            if (nd != null && Math.Abs((nd.Value ?? 0) - proj) > BbGeom.Ft(15)) { log?.Add("  rb " + rb.Id.Value + " pos " + pos + " value " + Math.Round((nd.Value ?? 0) * 304.8) + " ≠ " + Math.Round(proj * 304.8)); try { doc.Delete(nd.Id); } catch { } nd = null; }
+                            if (nd != null) { ok = true; break; }
                         }
+                        log?.Add("  rb " + rb.Id.Value + " proj " + Math.Round(proj * 304.8) + " → " + ok);
                         if (ok) { made++; done.Add(key); }
                     }
-                    catch { }
+                    catch (Exception ex) { log?.Add("  rb " + rb.Id.Value + " " + ex.Message.Split((char)10)[0]); }
                 }
             }
-            catch { }
+            catch (Exception ex) { log?.Add("wall " + w.Id.Value + " " + ex.Message.Split((char)10)[0]); }
             return made;
+        }
+
+        /// <summary>Оношлогоо (gate «wallproj»): харагдацын ханууд дээр дээш гарах уртын хэмжээсийг тавьж алхам бүрийг бичнэ.  ⚠️ Нээлттэй Transaction дотор.</summary>
+        internal static string ProjDebug(Document doc, View view)
+        {
+            var log = new List<string>();
+            int made = 0;
+            double off = BbGeom.Ft(4 * Math.Max(1, view.Scale));
+            var done = new HashSet<string>();
+            foreach (Wall w in new FilteredElementCollector(doc, view.Id).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>().Where(BbPlates.IsWallHost))
+            {
+                if (BbBeamRebarGen.RebarsOf(doc, w).Count() == 0) continue;
+                made += Projections(doc, view, w, new List<Edge>(), null, off, done, log);
+            }
+            return "made " + made + Environment.NewLine + string.Join(Environment.NewLine, log.Take(60));
         }
 
         private static Reference Stable(Document doc, Rebar rb, int pos, string code)

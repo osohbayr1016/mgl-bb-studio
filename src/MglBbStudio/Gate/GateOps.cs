@@ -3973,6 +3973,65 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "wallproj":
+                    {
+                        // wallproj:view=<харагдац>[;dry=1] — дээш гарах уртын хэмжээсийн оношлогоо (BbWallOpeningDims.ProjDebug).
+                        View pv = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => !x.IsTemplate && x.Name == kv["view"]);
+                        if (pv == null) { sb.AppendLine("view алга"); break; }
+                        using (var t = new Transaction(doc, "MGL ББ: дээш гарах уртын хэмжээс"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            sb.AppendLine(BbWallOpeningDims.ProjDebug(doc, pv));
+                            sb.AppendLine(kv.ContainsKey("dry") ? "" + t.RollBack() : "" + t.Commit());
+                        }
+                        break;
+                    }
+                case "colup":
+                    {
+                        // colup:mark=Б-1[;level=<түвшин>;text=2500 / 1250][;gen=1] — баганын «дээш гарах урт»-ын хэрэглэгчийн засвар (BbColumnRow.SpliceByLevel)
+                        // BbColumnRules.Prepare-ээр хэрхэн буухыг харуулна; gen=1: тэр давхрыг үүсгээд (буцаана) савааны оройг булан / завсраар хэвлэнэ.
+                        string cm = kv["mark"];
+                        var ccols = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralColumns).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>().Where(x => BbGeom.Mark(x) == cm).ToList();
+                        List<BbColumnGenItem> citems = BbColumnRebarGen.Collect(doc, ccols);
+                        var cbook2 = new BbRebarBook { Company = true };
+                        cbook2.ColOnePerMark = false; cbook2.ColSkipRepeats = false;
+                        if (kv.TryGetValue("level", out string clv) && kv.TryGetValue("text", out string ctx)) cbook2.Col(cm).SpliceByLevel[clv] = ctx;
+                        BbColumnRules.Plan cpl = BbColumnRules.Prepare(doc, citems, cbook2, true);
+                        foreach (string nn in cpl.Notes.Where(x => x.IndexOf("гарах", StringComparison.Ordinal) >= 0 || x.IndexOf("залгаас", StringComparison.Ordinal) >= 0).Take(8)) sb.AppendLine("note " + nn);
+                        Func<double[], string> A2 = v => v == null ? "—" : string.Join(" / ", v.Select(q => q.ToString("0")));
+                        foreach (BbColumnGenItem it in cpl.Generate.OrderBy(x => x.Z0))
+                            sb.AppendLine("  «" + it.Level + "» H " + it.Input.Height.ToString("0") + " start " + A2(it.Input.SpliceStart) + " end " + A2(it.Input.SpliceEnd));
+                        if (kv.ContainsKey("gen") && clv != null)
+                        {
+                            BbColumnGenItem git = cpl.Generate.FirstOrDefault(x => x.Level == clv);
+                            if (git == null) { sb.AppendLine("level алга: " + string.Join(", ", cpl.Generate.Select(x => x.Level).Take(30))); break; }
+                            using (var t = new Transaction(doc, "MGL ББ: colup"))
+                            {
+                                t.Start();
+                                MglBb.Flows.FlowCommon.Swallow(t);
+                                BbBeamRebarGen.Outcome co = BbColumnRebarGen.Generate(doc, git, BbColumnRebarGen.PresetFor(cbook2, git, null), false);
+                                doc.Regenerate();
+                                BoundingBoxXYZ cb = git.Column.get_BoundingBox(null);
+                                var tops = new List<string>();
+                                foreach (Autodesk.Revit.DB.Structure.Rebar r in BbBeamRebarGen.RebarsOf(doc, git.Column).Where(BbBeamRebarGen.IsOwn))
+                                {
+                                    IList<Curve> cs = r.GetTransformedCenterlineCurves(false, true, true, Autodesk.Revit.DB.Structure.MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                                    if (cs.Count == 0 || cs.Sum(x => Math.Abs(x.GetEndPoint(1).Z - x.GetEndPoint(0).Z)) < 3) continue;      // хомут биш
+                                    // Савааны хамгийн дээд цэг (тахир / хазайсан саваанд сүүлийн босоо хэсгийн орой).
+                                    XYZ tp = cs.SelectMany(x => new[] { x.GetEndPoint(0), x.GetEndPoint(1) }).OrderByDescending(q => q.Z).First();
+                                    XYZ bp = cs.SelectMany(x => new[] { x.GetEndPoint(0), x.GetEndPoint(1) }).OrderBy(q => q.Z).First();
+                                    // Булан эсэхийг савааны ДООД үзүүрээр (энэ баганын огтлол дотор) тодорхойлно.
+                                    tp = new XYZ(bp.X, bp.Y, tp.Z);
+                                    bool corner = (Math.Abs(tp.X - cb.Min.X) < 0.5 || Math.Abs(tp.X - cb.Max.X) < 0.5) && (Math.Abs(tp.Y - cb.Min.Y) < 0.5 || Math.Abs(tp.Y - cb.Max.Y) < 0.5);
+                                    tops.Add((corner ? "булан " : "завсар ") + Math.Round((tp.Z - cb.Max.Z) * 304.8 / 10) * 10 + " (" + r.Quantity + ")");
+                                }
+                                sb.AppendLine("created " + co.Created + " failed " + co.Failed + " tops: " + string.Join(", ", tops.GroupBy(x => x).OrderBy(g => g.Key).Select(g => g.Key + " ×" + g.Count())));
+                                t.RollBack();
+                            }
+                        }
+                        break;
+                    }
                 case "wallx":
                     sb.Append(GateWallX.Run(doc, kv));
                     break;

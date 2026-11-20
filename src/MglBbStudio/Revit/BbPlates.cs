@@ -368,15 +368,17 @@ namespace MglBb.RevitSide
             old.AddRange(views.Select(v => v.Id));
             int gone = 0;
             var fail = new List<string>();
+            var freed = new List<string>();
             foreach (ElementId id in old)
             {
                 Element e = doc.GetElement(id);
                 if (e == null || !e.IsValidObject) continue;
-                string nm = e.Name;
-                try { doc.Delete(id); gone++; }
+                string nm = e.Name, shNum = (e as ViewSheet)?.SheetNumber;
+                try { doc.Delete(id); gone++; if (shNum != null) freed.Add(shNum); }
                 catch (Exception ex) { fail.Add("«" + nm + "»: " + ex.Message.Split((char)10)[0]); }
             }
             doc.Regenerate();
+            BbSheets.Free(st.Mark, freed);      // шинэ хуудсууд эдгээр дугаарыг дахин авна
             return st.Mark + ": өмнө үүсгэсэн " + gone + " харагдац / хуудсыг устгав." + (fail.Count > 0 ? "  Устгаж чадаагүй: " + string.Join("; ", fail.Take(3)) : "");
         }
 
