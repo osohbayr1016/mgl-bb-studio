@@ -181,6 +181,8 @@ namespace MglBb.RevitSide
                 if (colCreated.Count > 0) rep.ElevSpans += BbColJointDims.Place(doc, view, hosts.Where(h => h.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns).ToList(), ui.DimTypeId, rep.Notes);
                 // Муфтын гинж хучилтын дээд нүүрээс (гаргалгааны өндөр, хэрэглэгч 2026-11-20).
                 if (colCreated.Count > 0) BbColJointDims.SpliceFromSlab(doc, view, hosts.Where(h => h.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns).ToList(), ui.DimTypeId, rep.Notes, id => !before.Contains(id.Value));
+                // Хэмжээсгүй муфтын эгнээ (суурийн гаргалгаа г.м.) — доод элементийн дээд нүүрнээс (хэрэглэгч 2026-11-20).
+                if (colCreated.Count > 0) rep.ElevSpans += BbColJointDims.SpliceMissing(doc, view, hosts.Where(h => h.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns).ToList(), ui.DimTypeId, rep.Notes);
                 BbElevStirrupDims.Restore(doc, view);
                 if (any)
                 {
