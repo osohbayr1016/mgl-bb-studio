@@ -115,7 +115,7 @@ namespace MglBb.Annotate
                         if (parts.Views) FixView(doc, v, smp, std, res);
                         if (parts.Annot)
                         {
-                            try { Generate.GenerateFlow.AnnotateOne(doc, v, std, res.Anno); res.Anno.Views++; }
+                            try { Generate.GenerateFlow.AnnotateOne(doc, v, std, res.Anno); }
                             catch (Exception ex) { res.Skipped.Add("«" + v.Name + "»: тэмдэглэгээ — " + ex.Message); }
                         }
                     }
@@ -204,6 +204,10 @@ namespace MglBb.Annotate
                     if (!(doc.GetElement(id) is Viewport vp) || !marks.TryGetValue(vp.ViewId.Value, out var km)) continue;
                     string mark = km.Value;
                     if (!doneMarks.Add(mark)) continue;
+                    // Энэ маркийн түүвэр аль нэг хуудсанд аль хэдийн байвал хөндөхгүй (давхар хуулбар үүсгэхгүй).
+                    bool hasPlaced = new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
+                        .Any(s => placedAnywhere.Contains(s.Id.Value) && BbSchedules.TokenIndex(s.Name ?? "", mark) >= 0);
+                    if (hasPlaced) continue;
                     BbMemberKind kind = km.Key == BbMemberKind.BeamAux ? BbMemberKind.Beam : km.Key;
                     BuiltInCategory cat = kind == BbMemberKind.Column ? BuiltInCategory.OST_StructuralColumns : kind == BbMemberKind.Wall ? BuiltInCategory.OST_Walls : BuiltInCategory.OST_StructuralFraming;
                     var all = new FilteredElementCollector(doc).OfCategory(cat).WhereElementIsNotElementType().Select(BbGeom.Mark).Where(m => m.Length > 0).Distinct().ToList();
