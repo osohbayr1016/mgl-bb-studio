@@ -1747,6 +1747,111 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "colblocka":
+                    {
+                        // colblocka:sheet=4-34|all=1[;dry=1] — хэрэглэгч 2026-11-20 «шахаж багтаа А блоктой адил»: шилжвэрийн огтлолтой блокийг А блокийн журмаар —
+                        // [дэлгээс] [огтлол | шилжвэрийн огтлол] дээр, тэдгээрийн доор 205 «Хэсгийн тодорхойлолт», хажууд нь блокийн ёроолд 201 материалын хүснэгт.
+                        double mmf = 1 / 304.8, gap = 4 * mmf;
+                        var rxT = new System.Text.RegularExpressions.Regex(@"^(Б-[\d-]+) S [А-Я]$");
+                        var rxR = new System.Text.RegularExpressions.Regex(@"/\s*([+-]?\d+[.,]\d+)\s*÷\s*([+-]?\d+[.,]\d+)\s*/");
+                        Func<string, double[]> rng = s => { var m = rxR.Match(s ?? ""); return m.Success ? new[] { double.Parse(m.Groups[1].Value.Replace(',', '.'), CultureInfo.InvariantCulture), double.Parse(m.Groups[2].Value.Replace(',', '.'), CultureInfo.InvariantCulture) } : null; };
+                        Func<Viewport, double[]> R = v =>
+                        {
+                            View vv = doc.GetElement(v.ViewId) as View;
+                            double ax0 = double.MaxValue, ay0 = double.MaxValue, ax1 = double.MinValue, ay1 = double.MinValue;
+                            try
+                            {
+                                Transform mp = Transform.Identity; var tws = vv.GetModelToProjectionTransforms(); if (tws != null && tws.Count > 0) mp = tws[0].GetModelToProjectionTransform();
+                                Transform ps = v.GetProjectionToSheetTransform();
+                                Action<XYZ> add = p => { XYZ q = ps.OfPoint(mp.OfPoint(p)); ax0 = Math.Min(ax0, q.X); ax1 = Math.Max(ax1, q.X); ay0 = Math.Min(ay0, q.Y); ay1 = Math.Max(ay1, q.Y); };
+                                BoundingBoxXYZ cb2 = vv.CropBox; Transform ct = cb2.Transform ?? Transform.Identity;
+                                foreach (double x in new[] { cb2.Min.X, cb2.Max.X }) foreach (double y in new[] { cb2.Min.Y, cb2.Max.Y }) add(ct.OfPoint(new XYZ(x, y, cb2.Max.Z)));
+                                foreach (Element e in new FilteredElementCollector(doc, vv.Id).OwnedByView(vv.Id).WhereElementIsNotElementType())
+                                {
+                                    if (!(e is Dimension || e is IndependentTag || e is MultiReferenceAnnotation || e is TextNote)) continue;
+                                    BoundingBoxXYZ b2; try { b2 = e.get_BoundingBox(vv); } catch { continue; }
+                                    if (b2 == null) continue; Transform bt = b2.Transform ?? Transform.Identity;
+                                    foreach (double x in new[] { b2.Min.X, b2.Max.X }) foreach (double y in new[] { b2.Min.Y, b2.Max.Y }) foreach (double z in new[] { b2.Min.Z, b2.Max.Z }) add(bt.OfPoint(new XYZ(x, y, z)));
+                                }
+                            }
+                            catch { }
+                            try { Outline l = v.GetLabelOutline(); if (l != null && !l.IsEmpty) { ax0 = Math.Min(ax0, l.MinimumPoint.X); ay0 = Math.Min(ay0, l.MinimumPoint.Y); ax1 = Math.Max(ax1, l.MaximumPoint.X); ay1 = Math.Max(ay1, l.MaximumPoint.Y); } } catch { }
+                            return new[] { ax0, ay0, ax1, ay1 };
+                        };
+                        Func<ScheduleSheetInstance, ViewSheet, double[]> RS = (si, sh) => { BoundingBoxXYZ b = si.get_BoundingBox(sh); return new[] { b.Min.X, b.Min.Y, b.Max.X, b.Max.Y }; };
+                        Action<Viewport, double, double> moveVpTL = (v, x, y) => { double[] r = R(v); v.SetBoxCenter(v.GetBoxCenter() + new XYZ(x - r[0], y - r[3], 0)); };
+                        string only = kv.TryGetValue("sheet", out string so0) ? so0 : null;
+                        var vpsAll = new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().ToList();
+                        var sheetIds = vpsAll.Where(v => doc.GetElement(v.ViewId) is ViewSection s && rxT.IsMatch(s.Name)).Select(v => v.SheetId).Distinct().ToList();
+                        int blocks = 0, over = 0;
+                        using (var t = new Transaction(doc, "MGL ББ: багана блок А шиг"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            foreach (ElementId sid in sheetIds)
+                            {
+                                var sh = doc.GetElement(sid) as ViewSheet;
+                                if (only != null && sh.SheetNumber != only) continue;
+                                BoundingBoxXYZ tb = new FilteredElementCollector(doc, sh.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().Select(e => e.get_BoundingBox(sh)).FirstOrDefault(b => b != null);
+                                double fx1 = tb.Max.X - 7 * mmf, fy0 = tb.Min.Y + 52 * mmf;
+                                var vps = vpsAll.Where(v => v.SheetId == sid).ToList();
+                                var scheds = new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Where(s => !s.IsTitleblockRevisionSchedule).ToList();
+                                var elevs = vps.Where(v => (doc.GetElement(v.ViewId)?.Name ?? "").StartsWith("БАГАНА ", StringComparison.Ordinal)).ToList();
+                                foreach (Viewport tvp in vps.Where(v => doc.GetElement(v.ViewId) is ViewSection s && rxT.IsMatch(s.Name)).ToList())
+                                {
+                                    var tv = (ViewSection)doc.GetElement(tvp.ViewId);
+                                    double tz = tv.CropBox.Transform.Origin.Z * 0.3048;
+                                    // Дэлгээс: мужид нь шилжвэрийн огтлолын (≈ түвшин + 0.2) өндөр орсон (дээд хязгаар нь ч болно).
+                                    Viewport evp = elevs.Where(v => { var r0 = rng(doc.GetElement(v.ViewId).Name); return r0 != null && tz > r0[0] && tz <= r0[1] + 0.5; })
+                                        .OrderBy(v => Math.Abs(rng(doc.GetElement(v.ViewId).Name)[1] - tz)).FirstOrDefault();
+                                    if (evp == null) { sb.AppendLine("  " + sh.SheetNumber + " «" + tv.Name + "»: дэлгээс олдсонгүй"); continue; }
+                                    double[] er = R(evp);
+                                    // Энгийн огтлол: дэлгээсийн баруун талд, ижил мөрөнд (босоо давхцалтай) хамгийн ойр огтлол.
+                                    Viewport svp = vps.Where(v => v.Id != tvp.Id && v.Id != evp.Id && doc.GetElement(v.ViewId) is ViewSection s && !rxT.IsMatch(s.Name) && !s.Name.StartsWith("БАГАНА ", StringComparison.Ordinal))
+                                        .Select(v => new { v, r = R(v) }).Where(x => x.r[0] >= er[2] - 5 * mmf && x.r[1] < er[3] && x.r[3] > er[1]).OrderBy(x => x.r[0] - er[2]).Select(x => x.v).FirstOrDefault();
+                                    if (svp == null) { sb.AppendLine("  " + sh.SheetNumber + " «" + tv.Name + "»: энгийн огтлол олдсонгүй"); continue; }
+                                    double[] sr = R(svp);
+                                    string erng = doc.GetElement(evp.ViewId).Name;
+                                    var er0 = rng(erng);
+                                    // Блокийн баруун хил: ижил мөрөнд дараагийн дэлгээс, эс бол хуудасны ирмэг.
+                                    double right = elevs.Where(v => v.Id != evp.Id).Select(R).Where(r => r[0] > er[2] && r[1] < er[3] && r[3] > er[1]).Select(r => r[0] - gap).DefaultIfEmpty(fx1).Min();
+                                    double bottom = Math.Max(fy0, er[1]);
+                                    // Блокийн хүснэгтүүд (нэрэнд эхлэлийн түвшин).
+                                    string a0 = er0 == null ? "" : er0[0].ToString("0.00", CultureInfo.InvariantCulture);
+                                    var bsch = scheds.Where(s => { var r0 = rng(doc.GetElement(s.ScheduleId)?.Name); return r0 != null && er0 != null && r0[0] >= er0[0] - 0.05 && r0[0] < er0[1] - 0.05; }).ToList();
+                                    var s205 = bsch.Where(s => (doc.GetElement(s.ScheduleId)?.Name ?? "").StartsWith("205")).ToList();
+                                    var s201 = bsch.Where(s => (doc.GetElement(s.ScheduleId)?.Name ?? "").StartsWith("201")).ToList();
+                                    // 1) Шилжвэрийн огтлол — энгийн огтлолын баруун талд, дээд ирмэг нэг шугамд.
+                                    double tw = R(tvp)[2] - R(tvp)[0];
+                                    if (!kv.ContainsKey("dry")) moveVpTL(tvp, sr[2] + gap, sr[3]);
+                                    double[] trr = kv.ContainsKey("dry") ? new[] { sr[2] + gap, sr[1], sr[2] + gap + tw, sr[3] } : R(tvp);
+                                    double rowBottom = Math.Min(sr[1], trr[1]);
+                                    // 2) 205 — огтлолуудын доор, зүүн ирмэг энгийн огтлолын зүүн ирмэгт; 3) 201 — 205-ын баруун талд, блокийн ёроолд.
+                                    double x = sr[0], top = rowBottom - gap;
+                                    foreach (var s in s205)
+                                    {
+                                        double[] r = RS(s, sh);
+                                        if (!kv.ContainsKey("dry")) ElementTransformUtils.MoveElement(doc, s.Id, new XYZ(x - r[0], top - r[3], 0));
+                                        x += (r[2] - r[0]) + gap;
+                                    }
+                                    double x201 = x;
+                                    foreach (var s in s201)
+                                    {
+                                        double[] r = RS(s, sh);
+                                        if (!kv.ContainsKey("dry")) ElementTransformUtils.MoveElement(doc, s.Id, new XYZ(x201 - r[0], bottom - r[1], 0));
+                                        x201 += (r[2] - r[0]) + gap;
+                                    }
+                                    blocks++;
+                                    bool bad = trr[2] > right || x201 - gap > right;
+                                    if (bad) over++;
+                                    sb.AppendLine("  " + sh.SheetNumber + " «" + erng + "» + «" + tv.Name + "»: 205×" + s205.Count + " 201×" + s201.Count + (bad ? " ⚠ блокоос халив (" + Math.Round((Math.Max(trr[2], x201 - gap) - right) * 304.8) + " мм)" : ""));
+                                }
+                            }
+                            if (kv.ContainsKey("dry")) t.RollBack(); else t.Commit();
+                        }
+                        sb.AppendLine("blocks " + blocks + " over " + over);
+                        break;
+                    }
                 case "colcrankplace":
                     {
                         // colcrankplace[:dry=1] — шилжвэрийн огтлолын («Б-n S <үсэг>») viewport бусадтай (харагдац, түүвэр, хүрээний доод хүснэгт) давхцвал src огтлолд
