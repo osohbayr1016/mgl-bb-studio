@@ -1722,7 +1722,12 @@ namespace MglBb.Gate
                             // Хуудас.
                             string num = kv.TryGetValue("sheet", out string sn0) ? sn0 : (sheet0 != null ? System.Text.RegularExpressions.Regex.Replace(sheet0.SheetNumber, @"\d+$", m => (int.Parse(m.Value) - 1).ToString()) : "4-0");
                             ViewSheet sh = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().FirstOrDefault(s => s.SheetNumber == num);
-                            if (sh != null && sh.Name != "БАГАНА " + mk + " ЕРӨНХИЙ МЭДЭЭЛЭЛ") { num = num + "а"; sh = null; }
+                            if (sh != null && sh.Name != "БАГАНА " + mk + " ЕРӨНХИЙ МЭДЭЭЛЭЛ")
+                            {
+                                num = num + "а";
+                                // Өмнө үүсгэсэн «4-Nа» (ижил нэртэй) байвал түүнийг солино — эс бөгөөс давхар хуудас үүсдэг байв.
+                                sh = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().FirstOrDefault(s => s.SheetNumber == num && s.Name == "БАГАНА " + mk + " ЕРӨНХИЙ МЭДЭЭЛЭЛ");
+                            }
                             if (sh != null) { try { doc.Delete(sh.Id); } catch { } }
                             ElementId tbType = sheet0 == null ? ElementId.InvalidElementId : new FilteredElementCollector(doc, sheet0.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().Select(e => e.GetTypeId()).FirstOrDefault() ?? ElementId.InvalidElementId;
                             sh = ViewSheet.Create(doc, tbType);
@@ -1864,6 +1869,121 @@ namespace MglBb.Gate
                             if (kv.ContainsKey("dry")) t.RollBack(); else t.Commit();
                         }
                         sb.AppendLine("blocks " + blocks + " over " + over);
+                        break;
+                    }
+                case "colinfodedupe":
+                    {
+                        // colinfodedupe — «БАГАНА Б-n ЕРӨНХИЙ МЭДЭЭЛЭЛ» давхардсан хуудас: схемтэйг үлдээж, бусдын viewport-ыг (шилжвэрийн огтлол) ижил байрлалд нь
+                        // зөөж, хуудсыг устгаад үлдсэнийг тэмдгийн эхний хуудасны өмнөх дугаар (4-0 / 4-5а) болгоно.
+                        int fixedN = 0;
+                        using (var t = new Transaction(doc, "MGL ББ: ерөнхий мэдээллийн давхар хуудас"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            var infos = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(s => (s.Name ?? "").EndsWith(" ЕРӨНХИЙ МЭДЭЭЛЭЛ") && s.Name.StartsWith("БАГАНА ")).ToList();
+                            foreach (var g in infos.GroupBy(s => s.Name))
+                            {
+                                var list = g.ToList();
+                                Func<ViewSheet, bool> hasPlan = s => s.GetAllViewports().Any(id => doc.GetElement(id) is Viewport vp && doc.GetElement(vp.ViewId) is ViewPlan);
+                                ViewSheet keep = list.FirstOrDefault(hasPlan) ?? list.First();
+                                foreach (ViewSheet other in list.Where(s => s.Id != keep.Id).ToList())
+                                {
+                                    foreach (ElementId vid in other.GetAllViewports().ToList())
+                                    {
+                                        if (!(doc.GetElement(vid) is Viewport vp)) continue;
+                                        ElementId viewId = vp.ViewId, typeId = vp.GetTypeId();
+                                        XYZ c = vp.GetBoxCenter();
+                                        string det = vp.get_Parameter(BuiltInParameter.VIEWPORT_DETAIL_NUMBER)?.AsString();
+                                        bool isPlan = doc.GetElement(viewId) is ViewPlan;
+                                        doc.Delete(vid);
+                                        if (isPlan) continue;
+                                        var nvp = Viewport.Create(doc, keep.Id, viewId, c);
+                                        try { nvp.ChangeTypeId(typeId); } catch { }
+                                        try { if (!string.IsNullOrEmpty(det)) nvp.get_Parameter(BuiltInParameter.VIEWPORT_DETAIL_NUMBER)?.Set(det); } catch { }
+                                    }
+                                    string oldNum = other.SheetNumber;
+                                    doc.Delete(other.Id);
+                                    if (oldNum.EndsWith("а") || oldNum == "4-0") { try { keep.SheetNumber = oldNum; } catch { } }
+                                    fixedN++;
+                                }
+                                sb.AppendLine("  «" + g.Key + "» → " + keep.SheetNumber + " (" + list.Count + " хуудаснаас)");
+                            }
+                            t.Commit();
+                        }
+                        sb.AppendLine("removed " + fixedN);
+                        break;
+                    }
+                case "col202rows":
+                    {
+                        // col202rows:mark=Б-1[;dry=1] — А блок шиг: блок бүрийн 201 материалын хүснэгт «Нийт:»-гүй, ДООР нь тухайн бүлгийн саарал 202 мөр
+                        // («БАГАНА Б-1 /…/ | тоо | кг | кг»).  Загвар = «202.ББ.РАМ.АРМАТУР НЭГДСЭН <mark> НИЙТ» (colinfo-ийн хуулсан А загвар).
+                        string mk = kv.TryGetValue("mark", out string mk0) ? mk0 : "Б-1";
+                        ViewSchedule tpl = new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().FirstOrDefault(v => v.Name == "202.ББ.РАМ.АРМАТУР НЭГДСЭН " + mk + " НИЙТ");
+                        if (tpl == null) { sb.AppendLine(mk + ": НИЙТ загвар алга (colinfo эхлээд)"); break; }
+                        var rxG = new System.Text.RegularExpressions.Regex(@"/.*/");
+                        int n = 0;
+                        using (var t = new Transaction(doc, "MGL ББ: 202 бүлгийн мөр " + mk))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().ToList())
+                            {
+                                if (!si.IsValidObject) continue;   // өмнөх 202 мөрийг энэ давталтад устгасан байж болно
+                                var vs = doc.GetElement(si.ScheduleId) as ViewSchedule;
+                                string nm = vs?.Name ?? "";
+                                if (!nm.StartsWith("201.ББ.РАМ.АРМАТУР " + mk + " ", StringComparison.Ordinal)) continue;
+                                var gm = rxG.Match(nm);
+                                if (!gm.Success) continue;
+                                // 201-ийн бүлэглэлийн шүүлтүүрийн утга (нэр биш — зай ялгаатай байж болно).
+                                string grp = null;
+                                ScheduleDefinition d1 = vs.Definition;
+                                for (int i = 0; i < d1.GetFilterCount(); i++) { var f = d1.GetFilter(i); if (d1.GetField(f.FieldId).GetName() == "Бүлэглэл" && f.IsStringValue) grp = f.GetStringValue(); }
+                                if (grp == null) continue;
+                                var sh = doc.GetElement(si.OwnerViewId) as ViewSheet;
+                                string rowName = "202.ББ.РАМ.АРМАТУР НЭГДСЭН " + mk + " " + gm.Value.Trim();
+                                if (kv.ContainsKey("dry")) { sb.AppendLine("  " + sh.SheetNumber + " «" + nm + "» → «" + rowName + "»"); n++; continue; }
+                                // 201: «Нийт:» мөргүй.
+                                if (d1.ShowGrandTotal) { d1.ShowGrandTotal = false; doc.Regenerate(); }   // хүснэгт богиноссоны дараах хүрээгээр байрлуулна
+                                ViewSchedule row = new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().FirstOrDefault(v => v.Name == rowName);
+                                if (row == null)
+                                {
+                                    row = doc.GetElement(tpl.Duplicate(ViewDuplicateOption.Duplicate)) as ViewSchedule;
+                                    row.Name = rowName;
+                                    ScheduleDefinition d2 = row.Definition;
+                                    d2.ShowGrandTotal = false; d2.ShowHeaders = false; d2.ShowTitle = false;
+                                    ScheduleField gf = Enumerable.Range(0, d2.GetFieldCount()).Select(i => d2.GetField(i)).FirstOrDefault(f => f.GetName() == "Бүлэглэл");
+                                    if (gf != null) d2.AddFilter(new ScheduleFilter(gf.FieldId, ScheduleFilterType.Equal, grp));
+                                }
+                                // Баганын өргөн 201-тэй давхцана (А блок): [поз] [нэр = тэмдэглэгээ…L] [тоо] [нэгж] [нийт].
+                                try
+                                {
+                                    Func<ScheduleDefinition, List<ScheduleField>> vis = dd => dd.GetFieldOrder().Select(id => dd.GetField(id)).Where(f => !f.IsHidden).ToList();
+                                    var f1 = vis(d1); var f2 = vis(row.Definition);
+                                    if (f1.Count >= 4 && f2.Count == 5)
+                                    {
+                                        int k = f1.Count;
+                                        f2[0].GridColumnWidth = f1[0].GridColumnWidth;
+                                        f2[1].GridColumnWidth = f1.Skip(1).Take(k - 4).Sum(f => f.GridColumnWidth);
+                                        f2[2].GridColumnWidth = f1[k - 3].GridColumnWidth;
+                                        f2[3].GridColumnWidth = f1[k - 2].GridColumnWidth;
+                                        f2[4].GridColumnWidth = f1[k - 1].GridColumnWidth;
+                                    }
+                                    else sb.AppendLine("  багана: 201 " + f1.Count + ", 202 " + f2.Count);
+                                }
+                                catch (Exception ex) { sb.AppendLine("  багана өргөн: " + ex.Message); }
+                                // Байрлал: 201-ийн доор, зүүн ирмэгээр.
+                                foreach (ScheduleSheetInstance old in new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Where(x => x.ScheduleId == row.Id).ToList()) doc.Delete(old.Id);
+                                doc.Regenerate();
+                                BoundingBoxXYZ b1 = si.get_BoundingBox(sh);
+                                var ni = ScheduleSheetInstance.Create(doc, sh.Id, row.Id, new XYZ(b1.Min.X, b1.Min.Y, 0));
+                                doc.Regenerate();
+                                BoundingBoxXYZ b2 = ni.get_BoundingBox(sh);
+                                if (b2 != null) ElementTransformUtils.MoveElement(doc, ni.Id, new XYZ(b1.Min.X - b2.Min.X, b1.Min.Y - b2.Max.Y, 0));
+                                n++;
+                            }
+                            if (kv.ContainsKey("dry")) t.RollBack(); else t.Commit();
+                        }
+                        sb.AppendLine(mk + ": 202 мөр " + n);
                         break;
                     }
                 case "colcrankplace":
