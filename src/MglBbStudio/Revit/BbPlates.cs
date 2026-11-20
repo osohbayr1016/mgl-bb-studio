@@ -770,8 +770,8 @@ namespace MglBb.RevitSide
                 HashSet<long> before = BbAnnoStore.Owned(doc, view);
                 guard.Before = before;
                 int made = 0;
-                if (hideForeign && (role == RoleRebar || role == RoleCutRebar)) HideForeignSlabBars(doc, view);
-                if (role == RoleSlabBottom || role == RoleSlabTop) HideOtherFloorBars(doc, view, hosts);
+                if (hideForeign && (role == RoleRebar || role == RoleCutRebar)) HideForeignSlabBars(doc, view, hosts, mark, rep.Notes);
+                if (role == RoleSlabBottom || role == RoleSlabTop) HideOtherFloorBars(doc, view, hosts, rep.Notes);
                 if (slab) HideLinks(doc, view);
                 if (role == RoleRebar || role == RoleSlabBottom || role == RoleSlabTop) made += MiddlePresentation(doc, view, hosts, neighbourMiddle);
                 if ((role == RoleSlabBottom || role == RoleSlabTop) && ps.SlabStaggerShownBars) { int st = StaggerLaps(doc, view, hosts); if (st > 0) rep.Notes.Add(mark + " «" + view.Name + "»: зөрүүлэгтэй " + st + " олонлогийн харуулах савааг зөрүүлэв (Select)."); }
@@ -842,32 +842,24 @@ namespace MglBb.RevitSide
         /// (ЦХ-1: 239 олонлогийн 207 нь ханын бус, хэмжсэн).  ЖИШЭЭ-1-ийн инженер тэдгээрийг «Select» (юу ч сонгоогүй) болгож нуусан
         /// (Middle 30 · Select 30) — энд ЭНЭ харагдацад нууна.
         /// </summary>
-        private static void HideForeignSlabBars(Document doc, View view)
+        private static void HideForeignSlabBars(Document doc, View view, IList<Element> hosts, string mark, List<string> notes)
         {
-            var hide = new List<ElementId>();
-            foreach (Rebar r in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Rebar)).Cast<Rebar>())
-            {
-                try
-                {
-                    Element h = doc.GetElement(r.GetHostId());
-                    if (!(h is Wall) && r.CanBeHidden(view)) hide.Add(r.Id);
-                }
-                catch { }
-            }
-            if (hide.Count > 0) { try { view.HideElements(hide); } catch { } }
+            // Хостоор биш Partition-аар (хэрэглэгч 2026-11-20): энэ ханын тэмдгийн «ЦУТГАМАЛ ХАНА <тэмдэг>» + ханандаа хостлогдсон, тэмдгийг агуулсан Partition үлдэнэ.
+            var walls = hosts.OfType<Wall>().ToList();
+            var std = walls.Select(w => BbGeom.Mark(w)).Where(m => m.Length > 0).Distinct().Select(BbWallRebarGen.Partition).ToList();
+            List<string> keep = BbPartitionHide.KeepFor(doc, view, walls.Select(w => w.Id.Value), std, mark);
+            BbPartitionHide.Apply(doc, view, keep, notes, mark);
         }
 
-        /// <summary>Тэмдэгтэй ганц хучилтын төлөвлөгөөнд энэ хавтангийнх биш арматурыг (зэргэлдээ хучилт, шат) нуух — crop-ын захад тасарч харагддаг.</summary>
-        private static void HideOtherFloorBars(Document doc, View view, IList<Element> hosts)
+        /// <summary>Тэмдэгтэй ганц хучилтын төлөвлөгөөнд энэ хавтангийнх биш (Partition-аар) арматурыг (зэргэлдээ хучилт, шат) нуух — crop-ын захад тасарч харагддаг.</summary>
+        private static void HideOtherFloorBars(Document doc, View view, IList<Element> hosts, List<string> notes)
         {
             if (hosts.Count != 1 || BbGeom.Mark(hosts[0]).Length == 0) return;
-            var hide = new List<ElementId>();
-            foreach (Rebar r in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Rebar)).Cast<Rebar>())
-            {
-                try { if (r.GetHostId() != hosts[0].Id && r.CanBeHidden(view)) hide.Add(r.Id); }
-                catch { }
-            }
-            if (hide.Count > 0) { try { view.HideElements(hide); doc.Regenerate(); } catch { } }
+            var std = hosts[0] is Floor f ? new[] { BbSlabRebarGen.Partition(f, false), BbSlabRebarGen.Partition(f, true) } : new string[0];
+            string mk = BbGeom.Mark(hosts[0]);
+            List<string> keep = BbPartitionHide.KeepFor(doc, view, new[] { hosts[0].Id.Value }, std, mk);
+            BbPartitionHide.Apply(doc, view, keep, notes, mk);
+            doc.Regenerate();
         }
 
         /// <summary>

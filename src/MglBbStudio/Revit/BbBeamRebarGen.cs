@@ -477,6 +477,13 @@ namespace MglBb.RevitSide
             return s != null && (s == Tag || s.StartsWith(Tag + " ", StringComparison.Ordinal));
         }
 
+        /// <summary>Гинжийн стандарт Partition (<see cref="Partition(BbBeamGenItem)"/>-тэй ижил) — дэлгээсэд үлдэх арматурыг танихад.</summary>
+        public static string PartitionOf(BbBeamChain chain)
+        {
+            string mark = string.IsNullOrEmpty(chain.Mark) ? (chain.Aux ? "ТДН-" : "ДН-") + chain.Members[0].Id.Value : chain.Mark;
+            return (chain.Aux ? "ТУСЛАХ ДАМНУРУУ " : "ДАМНУРУУ ") + mark;
+        }
+
         public static string Partition(BbBeamGenItem it)
         {
             // Маркгүй гинж (жишээ нь GATEWAY C BLOCK): компанийн template-ийн «Арматур - Дамнуруу'с бусад» filter partition-д «ДН-» / «ДДН-» … хүлээдэг —

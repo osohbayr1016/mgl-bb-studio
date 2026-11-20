@@ -72,11 +72,18 @@ namespace MglBb.RevitSide
                 // Энэ гишүүнд байх ёстой ч өөр элементэд хостлогдсон арматур дэлгээсэд нуугдана (ЖИШЭЭ-5 ТДН-4) — анхааруулна.
                 try
                 {
+                    // Дэлгээсэд Partition-аар үлдээнэ (BbPartitionHide) — хост биш, Partition нь энэ гишүүнийх биш арматур л харагдахгүй.
                     var mine = new HashSet<long>(chain.Members.Select(m => m.Id.Value));
-                    int wrong = BbRebarHost.Find(doc, chain.Members.Cast<Element>().ToList(), out int _, out int _).Count(f => mine.Contains(f.To.Id.Value));
+                    string std0 = BbBeamRebarGen.PartitionOf(chain);
+                    int wrong = BbRebarHost.Find(doc, chain.Members.Cast<Element>().ToList(), out int _, out int _).Count(f =>
+                    {
+                        if (!mine.Contains(f.To.Id.Value)) return false;
+                        string p = BbPartitionHide.PartitionOf(f.Bar);
+                        return p != std0 && (string.IsNullOrEmpty(chain.Mark) || BbNames.IndexOfMark(p, chain.Mark) < 0);
+                    });
                     if (wrong > 0)
-                        res.Issues.Add(Issue(mark, BbSeverity.Warning, wrong + " арматур энэ гишүүнд байрлаж байгаа ч өөр элементэд хостлогдсон тул дэлгээсэд харагдахгүй.",
-                            "«Арматур» самбарын «Хост засах»-аар засаад дэлгээсийг дахин үүсгэх.", "host"));
+                        res.Issues.Add(Issue(mark, BbSeverity.Warning, wrong + " арматур энэ гишүүнд байрлаж байгаа ч Partition нь энэ гишүүнийх биш тул дэлгээсэд харагдахгүй.",
+                            "Арматурын Partition-д гишүүний тэмдгийг («" + std0 + "») бичээд дэлгээсийг дахин үүсгэх.", "host"));
                 }
                 catch { }
 
@@ -120,7 +127,9 @@ namespace MglBb.RevitSide
                     ViewSection v = CreateDetail(doc, vft, o, R, U, V, -hw, hw, -hd - below, hd + above, depth, res, mark);
                     if (v == null) continue;
                     Configure(doc, v, template, ms.ElevScale, depth, BbGeom.UniqueViewName(doc, name), res, mark);
-                    int hidden = opt.HideForeignRebar ? HideForeignRebar(doc, v, chain.Members.Select(m => m.Id.Value)) : 0;
+                    int hidden = opt.HideForeignRebar
+                        ? BbPartitionHide.Apply(doc, v, BbPartitionHide.KeepFor(doc, v, chain.Members.Select(m => m.Id.Value), new[] { BbBeamRebarGen.PartitionOf(chain) }, chain.Mark), res.Notes, mark)
+                        : 0;
                     if (hidden > 0) res.Notes.Add("«" + v.Name + "»: энэ дамнуруунд хамааралгүй " + hidden + " арматурыг нуув.");
                     StirrupsFirstLast(doc, v, chain.Members);
                     res.Elevations.Add(v);
@@ -224,28 +233,6 @@ namespace MglBb.RevitSide
         private static bool Exists(Document doc, string name)
         {
             return new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Any(v => !v.IsTemplate && v.Name == name);
-        }
-
-        /// <summary>
-        /// Дэлгээсэд харагдах, хост нь <paramref name="hostIds"/>-д БАЙХГҮЙ арматурыг (хөндлөн дамнуруу, багана, хучилт, бүлгийн арматур) ЭНЭ
-        /// харагдацад нууна (ББ инженерийн шаардлага 2026-10-21).  Буцаах: нуусан тоо.
-        /// </summary>
-        internal static int HideForeignRebar(Document doc, View view, IEnumerable<long> hostIds)
-        {
-            var mine = new HashSet<long>(hostIds);
-            var hide = new List<ElementId>();
-            doc.Regenerate();
-            foreach (Element e in new FilteredElementCollector(doc, view.Id).WherePasses(new ElementMulticlassFilter(new List<Type> { typeof(Rebar), typeof(RebarInSystem) })))
-            {
-                try
-                {
-                    ElementId host = e is Rebar r ? r.GetHostId() : ((RebarInSystem)e).GetHostId();
-                    if (!mine.Contains(host.Value) && e.CanBeHidden(view)) hide.Add(e.Id);
-                }
-                catch { }
-            }
-            if (hide.Count == 0) return 0;
-            try { view.HideElements(hide); return hide.Count; } catch { return 0; }
         }
 
         /// <summary>
