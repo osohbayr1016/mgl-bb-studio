@@ -135,6 +135,35 @@ namespace MglBb.Core
             return ElevationSpots(cx0, cx1, cy0, cy1, horizontal, vertical, inset, mask, outside, minThick, mergeTol);
         }
 
+        /// <summary>
+        /// Ирмэг бүр дээр бэлэн хэсгүүдээс (геометрээр олсон: элементийн биет ирмэгийн ДОТОР ба ГАДНА зурваст хоёуланд байгаа хэсэг) break line:
+        /// зүүн/баруун — босоо (y хэсэг), дээд/доод — хэвтээ (x хэсэг).  Давхцсан / шүргэлцсэн хэсэг = нэг.
+        /// </summary>
+        public static List<BbBreakSpot> EdgeSpots(double cx0, double cx1, double cy0, double cy1, IEnumerable<BbYSpan> left, IEnumerable<BbYSpan> right,
+            IEnumerable<BbYSpan> top, IEnumerable<BbYSpan> bottom, double inset, double mask, double minThick, double mergeTol)
+        {
+            List<BbBreakSpot> res = Spots(cx0, cx1, left, right, inset, mask, minThick, mergeTol);
+            foreach (BbYSpan s in Merge(top, mergeTol))
+                if (s.Hi - s.Lo >= minThick) res.Add(new BbBreakSpot { Top = true, X = s.Mid, Y = cy1 - inset, Half = s.Half, Mask = mask });
+            foreach (BbYSpan s in Merge(bottom, mergeTol))
+                if (s.Hi - s.Lo >= minThick) res.Add(new BbBreakSpot { Bottom = true, X = s.Mid, Y = cy0 + inset, Half = s.Half, Mask = mask });
+            return res;
+        }
+
+        /// <summary>Хоёр хэсгийн жагсаалтын огтлолцол (ирмэгийн дотор ба гадна зурвасын аль алинд байгаа хэсэг).</summary>
+        public static List<BbYSpan> Intersect(IEnumerable<BbYSpan> a, IEnumerable<BbYSpan> b)
+        {
+            var res = new List<BbYSpan>();
+            List<BbYSpan> bl = (b ?? Enumerable.Empty<BbYSpan>()).ToList();
+            foreach (BbYSpan x in a ?? Enumerable.Empty<BbYSpan>())
+                foreach (BbYSpan y in bl)
+                {
+                    double lo = Math.Max(x.Lo, y.Lo), hi = Math.Min(x.Hi, y.Hi);
+                    if (hi > lo) res.Add(new BbYSpan(lo, hi));
+                }
+            return res;
+        }
+
         /// <summary>Харагдацын масштабд хамгийн ойр «Scale Factor»-той төрөл (лог зайгаар: 1:20 → 25, 1:50 → 50).  Хоосон бол −1.</summary>
         public static int NearestScale(IList<double> factors, double viewScale)
         {

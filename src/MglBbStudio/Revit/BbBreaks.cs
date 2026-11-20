@@ -205,15 +205,71 @@ namespace MglBb.RevitSide
             Transform inv = crop.Transform.Inverse;
             double sc = Math.Max(1, v.Scale);
             double inset = ms.BreakInsetPaperMm * sc * Mm, mask = ms.BreakMaskPaperMm * sc * Mm;
-            var horiz = new List<double[]>();
-            var vert = new List<double[]>();
+            // Хүрээний хайрцаг биш БОДИТ биетээр: ирмэгийн дотор (break line-ын байр) ба гадна нимгэн зурвастай огтлолцсон хэсэг.  Хазайсан / ирмэг хүртэл
+            // үргэлжлээгүй дамнуруугийн хайрцаг ирмэгийг дайрдаг тул хоосон зайд break line тавигдаж байв (GATEWAY C Б-1, ДН-1-7, 2026-11-20).
+            double x0 = crop.Min.X, x1 = crop.Max.X, y0 = crop.Min.Y, y1 = crop.Max.Y, z0 = crop.Min.Z, z1 = crop.Max.Z, w = 1 * Mm;
+            var left = new List<BbYSpan>();
+            var right = new List<BbYSpan>();
+            var top = new List<BbYSpan>();
+            var bottom = new List<BbYSpan>();
             foreach (var kb in GeneralBoxes(doc, crop))
-                (IsVertical(kb.Key) ? vert : horiz).Add(kb.Value);
-            spots = BbBreakPlan.GeneralSpots(crop.Min.X, crop.Max.X, crop.Min.Y, crop.Max.Y, horiz, vert, inset, mask, 1 * Mm, 20 * Mm, 2 * Mm);
+            {
+                List<Solid> sol = Solids(kb.Key).ToList();
+                if (sol.Count == 0) continue;
+                if (IsVertical(kb.Key))
+                {
+                    top.AddRange(BbBreakPlan.Intersect(Band(sol, crop.Transform, x0, x1, y1 - inset - w, y1 - inset + w, z0, z1, false), Band(sol, crop.Transform, x0, x1, y1 + w, y1 + 2 * w, z0, z1, false)));
+                    bottom.AddRange(BbBreakPlan.Intersect(Band(sol, crop.Transform, x0, x1, y0 + inset - w, y0 + inset + w, z0, z1, false), Band(sol, crop.Transform, x0, x1, y0 - 2 * w, y0 - w, z0, z1, false)));
+                }
+                else
+                {
+                    left.AddRange(BbBreakPlan.Intersect(Band(sol, crop.Transform, x0 + inset - w, x0 + inset + w, y0, y1, z0, z1, true), Band(sol, crop.Transform, x0 - 2 * w, x0 - w, y0, y1, z0, z1, true)));
+                    right.AddRange(BbBreakPlan.Intersect(Band(sol, crop.Transform, x1 - inset - w, x1 - inset + w, y0, y1, z0, z1, true), Band(sol, crop.Transform, x1 + w, x1 + 2 * w, y0, y1, z0, z1, true)));
+                }
+            }
+            spots = BbBreakPlan.EdgeSpots(x0, x1, y0, y1, left, right, top, bottom, inset, mask, 20 * Mm, 2 * Mm);
             // Family хэт богино (left/right ≈ 1 цаасан мм) break line-ыг Revit устгадаг (GATEWAY C Б-9: 1:50 дээр half 50 мм алга, 100 мм үлдсэн).
             double minHalf = MinHalfPaperMm * sc * Mm;
             foreach (BbBreakSpot s in spots) s.Half = Math.Max(s.Half, minHalf);
             return PlaceSpots(doc, v, sym, spots, inset, rep, mark);
+        }
+
+        /// <summary>
+        /// Биетүүдийг харагдацын координатын [xa..xb]×[ya..yb]×[za..zb] хайрцагтай огтлолцуулж, огтлолцлын хүрээг <paramref name="alongY"/> бол y-ээр,
+        /// үгүй бол x-ээр хэсэг болгоно (crop-оор хязгаарласан хайрцаг тул хэсэг crop дотор).
+        /// </summary>
+        private static List<BbYSpan> Band(List<Solid> solids, Transform t, double xa, double xb, double ya, double yb, double za, double zb, bool alongY)
+        {
+            var res = new List<BbYSpan>();
+            Solid box;
+            try
+            {
+                var loop = new CurveLoop();
+                XYZ p0 = t.OfPoint(new XYZ(xa, ya, za)), p1 = t.OfPoint(new XYZ(xb, ya, za)), p2 = t.OfPoint(new XYZ(xb, yb, za)), p3 = t.OfPoint(new XYZ(xa, yb, za));
+                loop.Append(Line.CreateBound(p0, p1)); loop.Append(Line.CreateBound(p1, p2)); loop.Append(Line.CreateBound(p2, p3)); loop.Append(Line.CreateBound(p3, p0));
+                box = GeometryCreationUtilities.CreateExtrusionGeometry(new List<CurveLoop> { loop }, t.BasisZ, Math.Max(zb - za, 1 * Mm));
+            }
+            catch { return res; }
+            Transform inv = t.Inverse;
+            foreach (Solid s in solids)
+            {
+                try
+                {
+                    Solid r = BooleanOperationsUtils.ExecuteBooleanOperation(s, box, BooleanOperationsType.Intersect);
+                    if (r == null || r.Volume < 1e-9) continue;
+                    double lo = double.MaxValue, hi = double.MinValue;
+                    foreach (Edge e in r.Edges)
+                        foreach (XYZ p in e.Tessellate())
+                        {
+                            XYZ q = inv.OfPoint(p);
+                            double v = alongY ? q.Y : q.X;
+                            lo = Math.Min(lo, v); hi = Math.Max(hi, v);
+                        }
+                    if (hi > lo) res.Add(new BbYSpan(lo, hi));
+                }
+                catch { }
+            }
+            return res;
         }
 
         /// <summary>Босоо бүтээц (багана, хана) — дээд/доод ирмэгт; бусад (дамнуруу, хучилт, суурь) — зүүн/баруун ирмэгт.</summary>
