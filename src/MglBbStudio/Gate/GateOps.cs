@@ -1747,6 +1747,66 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "colcrankplace":
+                    {
+                        // colcrankplace[:dry=1] — шилжвэрийн огтлолын («Б-n S <үсэг>») viewport бусадтай (харагдац, түүвэр, хүрээний доод хүснэгт) давхцвал src огтлолд
+                        // хамгийн ойр сул зайд зөөнө.
+                        var rx = new System.Text.RegularExpressions.Regex(@"^(Б-[\d-]+) S [А-Я]$");
+                        double mmf = 1 / 304.8;
+                        int moved = 0, ok = 0, nofit = 0;
+                        using (var t = new Transaction(doc, "MGL ББ: шилжвэрийн огтлолын байрлал"))
+                        {
+                            t.Start();
+                            var vps = new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().ToList();
+                            foreach (Viewport vp in vps.Where(v => doc.GetElement(v.ViewId) is ViewSection s && rx.IsMatch(s.Name)).ToList())
+                            {
+                                var sh = doc.GetElement(vp.SheetId) as ViewSheet;
+                                BoundingBoxXYZ tb = new FilteredElementCollector(doc, sh.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().Select(e => e.get_BoundingBox(sh)).FirstOrDefault(b => b != null);
+                                if (tb == null) continue;
+                                Func<Viewport, double[]> rectOf = v =>
+                                {
+                                    Outline b = v.GetBoxOutline();
+                                    double ax0 = b.MinimumPoint.X, ay0 = b.MinimumPoint.Y, ax1 = b.MaximumPoint.X, ay1 = b.MaximumPoint.Y;
+                                    try { Outline l = v.GetLabelOutline(); if (l != null && !l.IsEmpty) { ax0 = Math.Min(ax0, l.MinimumPoint.X); ay0 = Math.Min(ay0, l.MinimumPoint.Y); ax1 = Math.Max(ax1, l.MaximumPoint.X); ay1 = Math.Max(ay1, l.MaximumPoint.Y); } } catch { }
+                                    return new[] { ax0, ay0, ax1, ay1 };
+                                };
+                                var occ = new List<double[]>();
+                                foreach (Viewport o in vps.Where(v => v.SheetId == sh.Id && v.Id != vp.Id)) occ.Add(rectOf(o));
+                                foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+                                {
+                                    if (si.IsTitleblockRevisionSchedule) continue;
+                                    BoundingBoxXYZ b = si.get_BoundingBox(sh);
+                                    if (b != null) occ.Add(new[] { b.Min.X, b.Min.Y, b.Max.X, b.Max.Y });
+                                }
+                                // Хүрээ: зүүн 20, бусад 5 мм; доод тайлбар / булангийн хүснэгтийн зурвас 50 мм.
+                                double fx0 = tb.Min.X + 22 * mmf, fx1 = tb.Max.X - 7 * mmf, fy0 = tb.Min.Y + 52 * mmf, fy1 = tb.Max.Y - 7 * mmf;
+                                double[] me = rectOf(vp);
+                                double w = me[2] - me[0], h = me[3] - me[1], gap = 3 * mmf;
+                                Func<double[], double[], bool> hit = (a, b) => a[0] < b[2] + gap && b[0] < a[2] + gap && a[1] < b[3] + gap && b[1] < a[3] + gap;
+                                if (me[0] >= fx0 && me[2] <= fx1 && me[1] >= fy0 && me[3] <= fy1 && !occ.Any(o => hit(me, o))) { ok++; continue; }
+                                // src = ижил тэмдгийн огтлол (хуудсанд) — хамгийн ойр viewport.
+                                XYZ c0 = vp.GetBoxCenter();
+                                double[] best = null; double bd = double.MaxValue;
+                                for (double x = fx0; x + w <= fx1; x += 5 * mmf)
+                                    for (double y = fy0; y + h <= fy1; y += 5 * mmf)
+                                    {
+                                        var r = new[] { x, y, x + w, y + h };
+                                        if (occ.Any(o => hit(r, o))) continue;
+                                        double d = Math.Pow(x + w / 2 - c0.X, 2) + Math.Pow(y + h / 2 - c0.Y, 2);
+                                        if (d < bd) { bd = d; best = r; }
+                                    }
+                                string nm = doc.GetElement(vp.ViewId).Name;
+                                if (best == null) { nofit++; sb.AppendLine("  «" + nm + "» " + sh.SheetNumber + ": сул зай алга"); continue; }
+                                XYZ shift = new XYZ(best[0] - me[0], best[1] - me[1], 0);
+                                if (!kv.ContainsKey("dry")) vp.SetBoxCenter(vp.GetBoxCenter() + shift);
+                                moved++;
+                                sb.AppendLine("  «" + nm + "» " + sh.SheetNumber + ": зөөв (" + Math.Round(shift.X * 304.8) + ", " + Math.Round(shift.Y * 304.8) + " мм)");
+                            }
+                            if (kv.ContainsKey("dry")) t.RollBack(); else t.Commit();
+                        }
+                        sb.AppendLine("ok " + ok + " moved " + moved + " nofit " + nofit);
+                        break;
+                    }
                 case "colcrankdepth":
                     {
                         // colcrankdepth:depth=1000 — шилжвэрийн огтлолуудын («Б-n S <үсэг>») харах гүн.
