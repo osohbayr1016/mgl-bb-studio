@@ -28,6 +28,15 @@ namespace MglBb.RevitSide
             var done = new HashSet<string>();
             var errs = new List<string>();
             int[] stat = new int[6];      // нэр дэвшигч, П, шугамгүй, үзүүр олдоогүй, ирмэг олдоогүй
+            if (elevation && SpacingChains)
+            {
+                try
+                {
+                    int ch = Chains(doc, view, hosts, dt);
+                    if (ch > 0) { made += ch; notes?.Add("«" + view.Name + "»: торны алхмын гинж («алхам x тоо = нийт») " + ch + "."); }
+                }
+                catch (Exception ex) { notes?.Add("«" + view.Name + "»: алхмын гинж — " + ex.Message.Split('\n')[0]); }
+            }
             foreach (Wall w in hosts.OfType<Wall>())
             {
                 List<Edge> edges = elevation ? Edges(w, view) : new List<Edge>();
@@ -258,6 +267,129 @@ namespace MglBb.RevitSide
             }
             return "made " + made + Environment.NewLine + string.Join(Environment.NewLine, log.Take(60));
         }
+
+        /// <summary>Торны алхмын гинж («150x14=2100») — «Хана ББ» (Мандала) жишээ зургийн дагуу (хэрэглэгч 2026-11-20 «өгсөн загвартай адил болох хүртэл»).</summary>
+        internal static bool SpacingChains = true;
+        /// <summary>Гинжийн шугам ханын ирмэгээс, цаасан мм; дараагийн эгнээ хүртэл.</summary>
+        internal static double ChainTopPaperMm = 9, ChainLeftPaperMm = 18, ChainLanePaperMm = 6;
+
+        private sealed class Chain { public Rebar Rb; public bool Vert; public int I0, I1; public double Lo, Hi, Base; }
+
+        /// <summary>
+        /// Дэлгээсэд торны олонлог бүрд эхний ↔ сүүлийн савааны хоорондох нэг хэмжээс, бичвэр нь «алхам x завсрын тоо = нийт»: босоо саваа — харагдацын хамгийн
+        /// дээд ханын оройн дээр хэвтээ гинж; хэвтээ саваа — хана бүрийн зүүн талд босоо гинж.  Хоёр нүүрний ижил олонлогт нэг гинж; давхцвал дараагийн эгнээ.
+        /// </summary>
+        private static int Chains(Document doc, View view, IList<Element> hosts, DimensionType dt)
+        {
+            XYZ rt = view.RightDirection, up = view.UpDirection, o = view.Origin;
+            double sc = Math.Max(1, view.Scale);
+            var walls = hosts.OfType<Wall>().ToList();
+            double left = double.MaxValue, top = double.MinValue;
+            Wall topWall = null;
+            foreach (Wall w in walls)
+            {
+                BoundingBoxXYZ b = w.get_BoundingBox(null);
+                if (b == null) continue;
+                foreach (double x in new[] { b.Min.X, b.Max.X }) foreach (double y in new[] { b.Min.Y, b.Max.Y })
+                    left = Math.Min(left, (new XYZ(x, y, b.Min.Z) - o).DotProduct(rt));
+                double t = (new XYZ(b.Min.X, b.Min.Y, b.Max.Z) - o).DotProduct(up);
+                if (t > top) { top = t; topWall = w; }
+            }
+            if (topWall == null) return 0;
+            var seen = new HashSet<string>();
+            var list = new List<Chain>();
+            foreach (Wall w in walls)
+                foreach (Rebar rb in BbBeamRebarGen.RebarsOf(doc, w).Where(BbBeamRebarGen.IsOwn).OrderBy(r => r.Id.Value))
+                {
+                    try
+                    {
+                        if (rb.IsHidden(view)) continue;
+                        int np = rb.NumberOfBarPositions;
+                        if (np < 3) continue;
+                        int i0 = 0, i1 = np - 1;
+                        while (i0 < i1 && !rb.DoesBarExistAtPosition(i0)) i0++;
+                        while (i1 > i0 && !rb.DoesBarExistAtPosition(i1)) i1--;
+                        if (i1 - i0 < 2) continue;
+                        IList<Curve> c0 = rb.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, i0);
+                        IList<Curve> c1 = rb.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, i1);
+                        if (c0.Count != 1 || c1.Count != 1 || !(c0[0] is Line l0) || !(c1[0] is Line l1)) continue;
+                        bool vert = Math.Abs(l0.Direction.DotProduct(up)) > 0.99, horiz = Math.Abs(l0.Direction.DotProduct(rt)) > 0.99;
+                        if (!vert && !horiz) continue;
+                        if (vert && w.Id != topWall.Id) continue;
+                        XYZ ax = vert ? rt : up;
+                        double a0 = (l0.Evaluate(0.5, true) - o).DotProduct(ax), a1 = (l1.Evaluate(0.5, true) - o).DotProduct(ax);
+                        double lo = Math.Min(a0, a1), hi = Math.Max(a0, a1);
+                        if (hi - lo < BbGeom.Ft(250)) continue;
+                        string key = (vert ? "V" : "H") + "|" + Math.Round(lo * 304.8 / 30) + "|" + Math.Round(hi * 304.8 / 30);
+                        if (!seen.Add(key)) continue;
+                        list.Add(new Chain { Rb = rb, Vert = vert, I0 = i0, I1 = i1, Lo = lo, Hi = hi });
+                    }
+                    catch { }
+                }
+            // Олонлог бүрийн MRA-ийн хэмжээсийн лавлагаанууд.
+            var mraRefs = new Dictionary<ElementId, List<Reference>>();
+            foreach (MultiReferenceAnnotation mra in new FilteredElementCollector(doc, view.Id).OfClass(typeof(MultiReferenceAnnotation)).Cast<MultiReferenceAnnotation>())
+            {
+                try
+                {
+                    if (!(doc.GetElement(mra.DimensionId) is Dimension md)) continue;
+                    var rl = md.References.Cast<Reference>().ToList();
+                    if (rl.Count < 2) continue;
+                    ElementId rid = rl[0].ElementId;
+                    if (!mraRefs.ContainsKey(rid) || mraRefs[rid].Count < rl.Count) mraRefs[rid] = rl;
+                }
+                catch { }
+            }
+            int made = 0;
+            foreach (bool vert in new[] { true, false })
+            {
+                var lanes = new List<double>();
+                foreach (Chain c in list.Where(x => x.Vert == vert).OrderBy(x => x.Lo).ThenByDescending(x => x.Hi))
+                {
+                    int lane = lanes.FindIndex(e => c.Lo >= e + BbGeom.Ft(20));
+                    if (lane < 0) { lane = lanes.Count; lanes.Add(0); }
+                    if (lane > 2) continue;
+                    double at = vert ? top + BbGeom.Ft((ChainTopPaperMm + lane * ChainLanePaperMm) * sc) : left - BbGeom.Ft((ChainLeftPaperMm + lane * ChainLanePaperMm) * sc);
+                    XYZ p0 = vert ? o + rt * c.Lo + up * at : o + rt * at + up * c.Lo, p1 = vert ? o + rt * c.Hi + up * at : o + rt * at + up * c.Hi;
+                    // Лавлагаа: савааны хэрчим (шугам); болохгүй бол савааны эхлэл / төгсгөлийн цэг.
+                    Dimension d = null;
+                    // Лавлагаа: энэ олонлогийн MRA-ийн хэмжээсийн лавлагаанууд (хэмжээсийн шугам савааг хөндлөн огтолдог нь батлагдсан).  Савааны төгсгөлийн
+                    // тогтвортой лавлагаа («…:1003000») энд тохирохгүй — хэмжээсийн шугам савааны дагуу эргэж үүсдэг (хэмжилт 2026-11-20).
+                    // Дараалал тодорхойгүй тул хэд хэдэн хосоос утга нь эхний ↔ сүүлийн савааны зайтай таарахыг авна.
+                    double want = c.Hi - c.Lo;
+                    if (!mraRefs.TryGetValue(c.Rb.Id, out List<Reference> rs) || rs.Count < 2) { ChainStat[0]++; continue; }
+                    int m = rs.Count - 1;
+                    foreach (int[] pr in new[] { new[] { 0, m }, new[] { 0, 1 }, new[] { m - 1, m }, new[] { 1, m }, new[] { 0, m - 1 } })
+                    {
+                        if (pr[0] == pr[1] || pr[0] < 0 || pr[1] > m) continue;
+                        var ra = new ReferenceArray();
+                        ra.Append(rs[pr[0]]); ra.Append(rs[pr[1]]);
+                        d = New(doc, view, Line.CreateBound(p0, p1), ra, dt);
+                        if (d == null) { ChainStat[1]++; continue; }
+                        if (Math.Abs((d.Value ?? 0) - want) > BbGeom.Ft(20))
+                        {
+                            ChainStat[2]++;
+                            if (ChainDbg.Length < 600) ChainDbg += " [" + pr[0] + "," + pr[1] + "/" + m + " got " + Math.Round((d.Value ?? 0) * 304.8) + " want " + Math.Round(want * 304.8) + "]";
+                            try { doc.Delete(d.Id); } catch { }
+                            d = null; continue;
+                        }
+                        break;
+                    }
+                    if (d == null) continue;
+                    lanes[lane] = c.Hi;
+                    made++;
+                    int n = c.I1 - c.I0;
+                    double total = Math.Round(want * 304.8 / 5) * 5, step = total / n;
+                    if (Math.Abs(step - Math.Round(step)) < 0.05)
+                        try { d.ValueOverride = Math.Round(step).ToString("0") + "x" + n + "=" + total.ToString("0"); } catch { }
+                }
+            }
+            ChainStat[3] += list.Count;
+            return made;
+        }
+        /// <summary>Оношлогоо: лавлагаа олдоогүй, хэмжээс үүсээгүй, утга таараагүй, нэр дэвшигч.</summary>
+        internal static readonly int[] ChainStat = new int[4];
+        internal static string ChainDbg = "", ChainOk = "";
 
         private static Reference Stable(Document doc, Rebar rb, int pos, string code)
         {
