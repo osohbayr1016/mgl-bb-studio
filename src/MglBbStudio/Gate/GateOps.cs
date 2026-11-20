@@ -1594,12 +1594,14 @@ namespace MglBb.Gate
                             // Хэрэглэгч 2026-11-20: «А огтлол дээд давхрын түвшинээс дээш 100мм зайд» — махилтын дээрх хамгийн ойр түвшин + 100 мм.
                             Level lvUp = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>()
                                 .Where(l => l.Elevation >= zk - 100 / 304.8 && l.Elevation < zk + 3000 / 304.8).OrderBy(l => l.Elevation).FirstOrDefault();
-                            double zc = lvUp != null ? lvUp.Elevation + 100 / 304.8 : zk;
+                            // Хэрэглэгч: эхлээд +100, дараа нь «дахиад 100 мм дээшлүүл» → түвшин + 200 мм.
+                            double offMm = kv.TryGetValue("off", out string of0) ? double.Parse(of0, CultureInfo.InvariantCulture) : 200;
+                            double zc = lvUp != null ? lvUp.Elevation + offMm / 304.8 : zk;
                             ViewSection src = secs.Select(s => new { s, z = s.CropBox.Transform.Origin.Z }).Where(x => x.z < zc && x.z > zc - 6000 / 304.8).OrderByDescending(x => x.z).Select(x => x.s).FirstOrDefault();
                             if (src == null) { sb.AppendLine("  Z=" + Math.Round(zc * 304.8) + ": доор нь хуудсанд байрласан огтлол алга — алгасав"); continue; }
                             string L = letters[Math.Min(li++, letters.Length - 1)].ToString();
                             string sub = "src=" + src.Name + ";letter=" + L + ";z=" + Math.Round(zc * 304.8).ToString(CultureInfo.InvariantCulture) + (kv.ContainsKey("dry") ? ";dry=1" : "");
-                            sb.AppendLine("  " + L + "-" + L + " ← «" + src.Name + "» махилт Z=" + Math.Round(zk * 304.8) + " → огтлол Z=" + Math.Round(zc * 304.8) + (lvUp != null ? " («" + lvUp.Name + "» + 100)" : " (түвшин олдсонгүй)"));
+                            sb.AppendLine("  " + L + "-" + L + " ← «" + src.Name + "» махилт Z=" + Math.Round(zk * 304.8) + " → огтлол Z=" + Math.Round(zc * 304.8) + (lvUp != null ? " («" + lvUp.Name + "» + " + offMm + ")" : " (түвшин олдсонгүй)"));
                             sb.Append(Run(app, doc, "colcrank", sub, outDir));
                         }
                         break;
@@ -1678,7 +1680,15 @@ namespace MglBb.Gate
                             try { nv.ViewTemplateId = (tplv ?? src).Id == src.Id ? src.ViewTemplateId : tplv.Id; } catch (Exception ex) { sb.AppendLine("  template: " + ex.Message); }
                             sb.AppendLine("  template «" + (doc.GetElement(nv.ViewTemplateId)?.Name ?? "—") + "»");
                             try { if (nv.ViewTemplateId == ElementId.InvalidElementId) nv.Scale = src.Scale; } catch { }
-                            try { nv.get_Parameter(BuiltInParameter.VIEWER_BOUND_OFFSET_FAR)?.Set(src.get_Parameter(BuiltInParameter.VIEWER_BOUND_OFFSET_FAR)?.AsDouble() ?? 1); } catch { }
+                            // Харах гүн (хэрэглэгч: «харах урт нь 800мм») — depth=мм.
+                            double depthMm = kv.TryGetValue("depth", out string dp0) ? double.Parse(dp0, CultureInfo.InvariantCulture) : 800;
+                            try
+                            {
+                                Parameter far = nv.get_Parameter(BuiltInParameter.VIEWER_BOUND_OFFSET_FAR);
+                                if (far != null && !far.IsReadOnly) far.Set(depthMm / 304.8);
+                                sb.AppendLine("  харах гүн " + Math.Round((far?.AsDouble() ?? 0) * 304.8) + " мм" + (far == null || far.IsReadOnly ? " (template удирддаг — тохируулж чадсангүй)" : ""));
+                            }
+                            catch (Exception ex) { sb.AppendLine("  харах гүн: " + ex.Message); }
                             nv.CropBoxActive = true; nv.CropBoxVisible = src.CropBoxVisible;
                             try { nv.Name = BbGeom.UniqueViewName(doc, mark + " S " + letter); } catch { }
                             string title = src.get_Parameter(BuiltInParameter.VIEW_DESCRIPTION)?.AsString() ?? "";
