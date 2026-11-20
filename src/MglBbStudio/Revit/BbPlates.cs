@@ -187,6 +187,27 @@ namespace MglBb.RevitSide
                 BoundingBoxXYZ lb = low.get_BoundingBox(null);
                 double zCut = lb != null ? (lb.Min.Z + Math.Min(lb.Max.Z, lb.Min.Z + BbGeom.Ft(3000))) / 2 : midZ;
                 double cutLen = Math.Min(L, BbGeom.Ft(ps.WallCutLengthMm));
+                // Хэрэглэгч 2026-11-20 (заавар 8): огтлолд багана–ханын уулзвар, хаалга / цонх / нүхний хүчитгэл, босоо зөрүүлэг (муфт) харагдана.
+                // Доод ханын эхний нээлхий: хэвтээ огтлол түүний өндрөөр, түүнийг хамруулах урттай.
+                var opens = new List<double[]>();       // {s0, s1 (эгнээний тэнхлэгээр, фут), z0, z1}
+                foreach (Wall mw in st.Members)
+                {
+                    try
+                    {
+                        foreach (double[] oq in BbWallRebarGen.Openings(mw, out XYZ oa, out XYZ ou))
+                        {
+                            double sa = st.Station(oa + ou * oq[0]), sb = st.Station(oa + ou * oq[1]);
+                            opens.Add(new[] { Math.Min(sa, sb), Math.Max(sa, sb), oq[2], oq[3] });
+                        }
+                    }
+                    catch { }
+                }
+                double[] firstOpen = lb == null ? null : opens.Where(x => x[2] < lb.Max.Z - 0.5 && x[3] > lb.Min.Z + 0.5).OrderBy(x => x[0]).FirstOrDefault();
+                if (firstOpen != null)
+                {
+                    zCut = (Math.Max(firstOpen[2], lb.Min.Z) + Math.Min(firstOpen[3], lb.Max.Z)) / 2;
+                    cutLen = Math.Min(L, Math.Max(cutLen, firstOpen[1] - st.S0 + BbGeom.Ft(800)));
+                }
                 foreach (var spec in new[]
                 {
                     new { Vft = ps.WallFormViewType, Tpl = ps.WallFormTemplate, Scale = ps.WallCutFormScale, Role = RoleCutForm },
@@ -210,6 +231,39 @@ namespace MglBb.RevitSide
                     BbViews.Configure(doc, v, Template(doc, spec.Tpl, mark, res), spec.Scale, BbGeom.Ft(500), BbGeom.UniqueViewName(doc, name), res, mark);
                     res.Sections.Add(v);
                     roles[v.Id.Value] = spec.Role;
+                }
+                // 4) Босоо арматурын огтлол — давхар хоорондын залгаас (муфт / зөрүүлэг): нээлхийгүй газар, доод ханын оройн зангилаагаар.
+                // 5) Босоо арматурын огтлол — эхний нээлхийн голоор (дээд / доод хүчитгэл, П саваа).
+                if (lb != null && ps.WallJointSections)
+                {
+                    double zj = lb.Max.Z;
+                    double sSolid = double.NaN;
+                    foreach (double fr in new[] { 0.5, 0.35, 0.65, 0.25, 0.75, 0.15, 0.85 })
+                    {
+                        double sx = st.S0 + L * fr;
+                        if (opens.Any(x => sx > x[0] - 1 && sx < x[1] + 1 && x[3] > zj - BbGeom.Ft(1500) && x[2] < zj + BbGeom.Ft(2600))) continue;
+                        sSolid = sx; break;
+                    }
+                    var cuts = new List<double[]>();        // {s, zLo, zHi}
+                    if (!double.IsNaN(sSolid) && st.Top > zj + 1) cuts.Add(new[] { sSolid, Math.Max(st.Bottom, zj - BbGeom.Ft(1500)), Math.Min(st.Top, zj + BbGeom.Ft(2600)) });
+                    if (firstOpen != null) cuts.Add(new[] { (firstOpen[0] + firstOpen[1]) / 2, Math.Max(st.Bottom, firstOpen[2] - BbGeom.Ft(900)), Math.Min(st.Top, firstOpen[3] + BbGeom.Ft(1300)) });
+                    foreach (double[] ct in cuts)
+                    {
+                        n++;
+                        string name = ps.WallName(ps.WallSecName, mark, n) + opt.NameSuffix;
+                        if (Exists(doc, name) && opt.Existing == "skip") { res.Notes.Add("«" + name + "» аль хэдийн байгаа — алгасав."); continue; }
+                        ViewFamilyType vft = Vft(doc, ps.WallRebarViewType, mark, res);
+                        if (vft == null) continue;
+                        XYZ cV = st.Axis.Negate(), cU = XYZ.BasisZ, cR = cU.CrossProduct(cV).Normalize();
+                        XYZ co = st.Origin + st.Axis * ct[0] + st.Normal * ((st.N0 + st.N1) / 2);
+                        co = new XYZ(co.X, co.Y, (ct[1] + ct[2]) / 2);
+                        double side = (st.N1 - st.N0) / 2 + BbGeom.Ft(ps.WallCrossSideMm), hh2 = (ct[2] - ct[1]) / 2;
+                        ViewSection v = BbViews.CreateDetail(doc, vft, co, cR, cU, cV, -side, side, -hh2, hh2, BbGeom.Ft(250), res, mark);
+                        if (v == null) continue;
+                        BbViews.Configure(doc, v, Template(doc, ps.WallCutRebarTemplate, mark, res), ps.WallCutRebarScale, BbGeom.Ft(250), BbGeom.UniqueViewName(doc, name), res, mark);
+                        res.Sections.Add(v);
+                        roles[v.Id.Value] = RoleCutRebar;
+                    }
                 }
             }
             if (st.RebarCount == 0)

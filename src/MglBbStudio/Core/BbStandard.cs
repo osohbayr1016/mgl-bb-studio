@@ -489,6 +489,8 @@ namespace MglBb.Core
         public string WallFormName = "ЦУТГАМАЛ ХАНА {mark} ХЭВ";
         public string WallRebarName = "ЦУТГАМАЛ ХАНА {mark} АРМАТУРЧЛАЛ";
         public string WallSecName = "ЦУТГАМАЛ ХАНА {mark} ОГТЛОЛ {n}";
+        /// <summary>Босоо арматурын огтлолууд: давхар хоорондын залгаас (муфт / зөрүүлэг) ба нээлхийн хүчитгэл (хэрэглэгч 2026-11-20, заавар 8).</summary>
+        public bool WallJointSections = true;
         public int WallElevScaleLong = 100;
         public int WallElevScaleShort = 50;
         /// <summary>Дэлгээсийг богино масштабаар (1:50) зурах цаасны дээд урт; давбал 1:100 (ЦХ-7 7.9 м → 1:50, ЦХ-4 28.5 м → 1:100).</summary>

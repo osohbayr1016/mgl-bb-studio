@@ -85,6 +85,109 @@ namespace MglBb.RevitSide
                 .OrderBy(x => { BoundingBoxXYZ xb = x.get_BoundingBox(null); return up ? xb.Min.Z : -xb.Max.Z; }).FirstOrDefault();
         }
 
+        static XYZ MidOf(Wall w)
+        {
+            BoundingBoxXYZ b = w.get_BoundingBox(null);
+            Curve c = (w.Location as LocationCurve)?.Curve;
+            XYZ m = c != null ? c.Evaluate(0.5, true) : (b.Min + b.Max) / 2;
+            return new XYZ(m.X, m.Y, 0);
+        }
+        /// <summary>Шууд дээр / доор үргэлжлэх хана (тэмдэг хамаарахгүй); байхгүй бол null.</summary>
+        public static Wall Above(Document doc, Wall w) { BoundingBoxXYZ b = w.get_BoundingBox(null); return b == null ? null : Neighbour(doc, w, MidOf(w), b.Max.Z, true); }
+        public static Wall Below(Document doc, Wall w) { BoundingBoxXYZ b = w.get_BoundingBox(null); return b == null ? null : Neighbour(doc, w, MidOf(w), b.Min.Z, false); }
+        /// <summary>Босоо эгнээ (доороос дээш): <paramref name="seed"/>-ээс доош, дээш үргэлжлэх бүх хана.</summary>
+        public static List<Wall> Stack(Document doc, Wall seed)
+        {
+            var res = new List<Wall> { seed };
+            for (Wall x = Below(doc, seed); x != null && res.Count < 200 && !res.Any(r => r.Id == x.Id); x = Below(doc, x)) res.Insert(0, x);
+            for (Wall x = Above(doc, seed); x != null && res.Count < 200 && !res.Any(r => r.Id == x.Id); x = Above(doc, x)) res.Add(x);
+            return res;
+        }
+
+        /// <summary>
+        /// Нүүрний хүрээн дэх бетонгүй тэгш өнцөгтүүд {t0, t1, zA, zB} (мм, ханын локалд): 50 мм тутмын хэвтээ мөрийн бетонтой хэрчмүүдийн завсраар.
+        /// Шүүгээгүй (жижиг, оройд хүрсэн = дамнурууны зүсэлт — дуудагч шүүнэ).
+        /// </summary>
+        static List<double[]> OpeningRects(BbSlabInput p, double H)
+        {
+            var rects = new List<double[]>();
+            var active = new Dictionary<string, double[]>();
+            for (double z = 25; z <= H + 50; z += 50)
+            {
+                var gaps = new List<double[]>();
+                if (z < H)
+                {
+                    var ivs = BbSlabMeshPlan.Intervals(p, true, z, true).OrderBy(x => x[0]).ToList();
+                    for (int i = 0; i + 1 < ivs.Count; i++) if (ivs[i + 1][0] - ivs[i][1] >= 200) gaps.Add(new[] { ivs[i][1], ivs[i + 1][0] });
+                }
+                var seen = new HashSet<string>();
+                foreach (double[] g in gaps)
+                {
+                    string key = Math.Round(g[0] / 20) + "|" + Math.Round(g[1] / 20);
+                    seen.Add(key);
+                    if (active.TryGetValue(key, out double[] ar)) ar[3] = z + 25; else active[key] = new[] { g[0], g[1], z - 25, z + 25 };
+                }
+                foreach (string k in active.Keys.Where(k => !seen.Contains(k)).ToList()) { rects.Add(active[k]); active.Remove(k); }
+            }
+            return rects;
+        }
+
+        /// <summary>
+        /// Ханын нээлхийнүүд (хаалга, цонх, нүх) дэлхийн координатаар: {эхлэл цэгээс тэнхлэгийн дагуу t0, t1 (фут), доод Z, дээд Z (фут)}; <paramref name="a"/> = ханын
+        /// тэнхлэгийн эхлэл (Z = 0), <paramref name="u"/> = тэнхлэгийн чиглэл.  Огтлолын байрлалд (<see cref="BbPlates"/>).
+        /// </summary>
+        public static List<double[]> Openings(Wall w, out XYZ a, out XYZ u)
+        {
+            var res = new List<double[]>();
+            a = null; u = null;
+            Line lc = (w.Location as LocationCurve)?.Curve as Line;
+            BoundingBoxXYZ bb = w.get_BoundingBox(null);
+            if (lc == null || bb == null) return res;
+            a = new XYZ(lc.GetEndPoint(0).X, lc.GetEndPoint(0).Y, 0);
+            u = new XYZ(lc.GetEndPoint(1).X - a.X, lc.GetEndPoint(1).Y - a.Y, 0).Normalize();
+            XYZ n = new XYZ(-u.Y, u.X, 0);
+            double z0 = bb.Min.Z, H = Mm(bb.Max.Z - bb.Min.Z);
+            PlanarFace face = null;
+            try
+            {
+                foreach (GeometryObject go in w.get_Geometry(new Options()))
+                {
+                    var sols = new List<Solid>();
+                    if (go is Solid s0 && s0.Volume > 1e-6) sols.Add(s0);
+                    else if (go is GeometryInstance gi) foreach (GeometryObject g2 in gi.GetInstanceGeometry()) if (g2 is Solid s1 && s1.Volume > 1e-6) sols.Add(s1);
+                    foreach (Solid so in sols) foreach (Face fc in so.Faces)
+                        if (fc is PlanarFace pf && Math.Abs(pf.FaceNormal.DotProduct(n)) > 0.999 && (face == null || pf.Area > face.Area)) face = pf;
+                }
+            }
+            catch { }
+            if (face == null) return res;
+            var p = new BbSlabInput();
+            foreach (EdgeArray loop in face.EdgeLoops)
+            {
+                var pts = new List<double[]>();
+                foreach (Edge ed in loop)
+                {
+                    IList<XYZ> tess = ed.Tessellate();
+                    if (pts.Count > 0)
+                    {
+                        double[] last = pts[pts.Count - 1];
+                        XYZ f0 = tess[0], f1 = tess[tess.Count - 1];
+                        double d0 = Math.Abs(Mm((f0 - a).DotProduct(u)) - last[0]) + Math.Abs(Mm(f0.Z - z0) - last[1]), d1 = Math.Abs(Mm((f1 - a).DotProduct(u)) - last[0]) + Math.Abs(Mm(f1.Z - z0) - last[1]);
+                        if (d1 < d0) tess = tess.Reverse().ToList();
+                    }
+                    for (int i = 0; i + 1 < tess.Count; i++) pts.Add(new[] { Mm((tess[i] - a).DotProduct(u)), Mm(tess[i].Z - z0) });
+                }
+                if (pts.Count >= 3) p.Loops.Add(pts);
+            }
+            if (p.Loops.Count == 0) return res;
+            foreach (double[] rc in OpeningRects(p, H))
+            {
+                if (rc[1] - rc[0] < 200 || rc[3] - rc[2] < 200 || rc[3] > H - 150) continue;
+                res.Add(new[] { Ft(rc[0]), Ft(rc[1]), z0 + Ft(rc[2]), z0 + Ft(rc[3]) });
+            }
+            return res;
+        }
+
         /// <summary>«Бүлэглэл» баганатай адил (хэрэглэгч 2026-11-20): «ЦУТГАМАЛ ХАНА ЦХ-11 /-9.20 ÷ -4.50/» — хасах түвшинд илүү зай (түүвэр доороос дээш).</summary>
         public static string GroupName(Document doc, Wall w, string mark)
         {
@@ -436,25 +539,7 @@ namespace MglBb.RevitSide
             double rowPhase = plan.Sets.Where(x => x.AlongX).Select(x => x.Across0 % step).DefaultIfEmpty(0).First();
             double colPhase = vb.Select(x => x.T % step).DefaultIfEmpty(0).First();
             {
-                var rects = new List<double[]>();     // {t0, t1, zA, zB}
-                var active = new Dictionary<string, double[]>();
-                for (double z = 25; z <= H + 50; z += 50)
-                {
-                    var gaps = new List<double[]>();
-                    if (z < H)
-                    {
-                        var ivs = BbSlabMeshPlan.Intervals(p, true, z, true).OrderBy(x => x[0]).ToList();
-                        for (int i = 0; i + 1 < ivs.Count; i++) if (ivs[i + 1][0] - ivs[i][1] >= 200) gaps.Add(new[] { ivs[i][1], ivs[i + 1][0] });
-                    }
-                    var seen = new HashSet<string>();
-                    foreach (double[] g in gaps)
-                    {
-                        string key = Math.Round(g[0] / 20) + "|" + Math.Round(g[1] / 20);
-                        seen.Add(key);
-                        if (active.TryGetValue(key, out double[] ar)) ar[3] = z + 25; else active[key] = new[] { g[0], g[1], z - 25, z + 25 };
-                    }
-                    foreach (string k in active.Keys.Where(k => !seen.Contains(k)).ToList()) { rects.Add(active[k]); active.Remove(k); }
-                }
+                List<double[]> rects = OpeningRects(p, H);
                 int dn = Series.FirstOrDefault(x => x > d);
                 RebarBarType ot = dn > 0 ? bld.BarType(dn, "bent") : null;
                 foreach (double[] rc in rects)

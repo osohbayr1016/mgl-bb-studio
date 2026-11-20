@@ -2213,6 +2213,7 @@ namespace MglBb.Gate
                             case "dimline": res = MglBb.DimLines.DimLineFlow.Run(ud); break;
                             case "beamrebar": res = MglBb.BeamRebar.BeamRebarFlow.Run(ud); break;
                             case "colrebar": res = MglBb.BeamRebar.ColumnRebarFlow.Run(ud); break;
+                            case "wallrebar": MglBb.WallRebar.WallRebarFlow.ShotPath = kv.TryGetValue("shot", out string wsp) ? wsp : null; try { res = MglBb.WallRebar.WallRebarFlow.Run(ud); } finally { MglBb.WallRebar.WallRebarFlow.ShotPath = null; } break;
                             default: return "cmd=generate|annotate|issues|learn|settings|dimline|beamrebar|colrebar";
                         }
                         sb.AppendLine("result " + res + " selected " + sel.Count + " active «" + ud.ActiveView?.Name + "»");
