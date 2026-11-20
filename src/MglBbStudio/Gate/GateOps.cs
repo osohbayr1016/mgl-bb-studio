@@ -1555,6 +1555,10 @@ namespace MglBb.Gate
                                 int n = BbBreaks.General(doc, v, ms, rep, smp?.Mark ?? "", out List<BbBreakSpot> sp);
                                 Transform inv = v.CropBox.Transform.Inverse;
                                 BoundingBoxXYZ cb = v.CropBox;
+                                if (kv.ContainsKey("dump"))
+                                    foreach (var kb in BbBreaks.GeneralBoxes(doc, cb))
+                                        sb.AppendLine("    " + kb.Key.Category?.Name + " " + BbGeom.Mark(kb.Key) + " " + kb.Key.Name + " [" + kb.Key.Id.Value + "] x " + BbGeom.ToMm(kb.Value[0]).ToString("0") + ".." + BbGeom.ToMm(kb.Value[1]).ToString("0")
+                                            + " y " + BbGeom.ToMm(kb.Value[2]).ToString("0") + ".." + BbGeom.ToMm(kb.Value[3]).ToString("0"));
                                 sb.AppendLine("  crop x " + BbGeom.ToMm(cb.Min.X).ToString("0") + ".." + BbGeom.ToMm(cb.Max.X).ToString("0") + " y " + BbGeom.ToMm(cb.Min.Y).ToString("0") + ".." + BbGeom.ToMm(cb.Max.Y).ToString("0")
                                     + " · spots: " + string.Join("; ", sp.Select(s => (s.Top ? "T" : s.Bottom ? "B" : s.Right ? "R" : "L") + "(" + BbGeom.ToMm(s.X).ToString("0") + "," + BbGeom.ToMm(s.Y).ToString("0") + ") h" + BbGeom.ToMm(s.Half).ToString("0"))));
                                 if (kv.ContainsKey("img"))

@@ -205,15 +205,33 @@ namespace MglBb.RevitSide
             Transform inv = crop.Transform.Inverse;
             double sc = Math.Max(1, v.Scale);
             double inset = ms.BreakInsetPaperMm * sc * Mm, mask = ms.BreakMaskPaperMm * sc * Mm;
-            var boxes = new List<double[]>();
-            foreach (BuiltInCategory cat in GeneralCats)
-                foreach (Element e in InViewDepth(doc, crop, cat))
-                    if (Extent(e, inv, crop, out double[] b)) boxes.Add(b);
-            spots = BbBreakPlan.GeneralSpots(crop.Min.X, crop.Max.X, crop.Min.Y, crop.Max.Y, boxes, inset, mask, 1 * Mm, 20 * Mm, 2 * Mm);
+            var horiz = new List<double[]>();
+            var vert = new List<double[]>();
+            foreach (var kb in GeneralBoxes(doc, crop))
+                (IsVertical(kb.Key) ? vert : horiz).Add(kb.Value);
+            spots = BbBreakPlan.GeneralSpots(crop.Min.X, crop.Max.X, crop.Min.Y, crop.Max.Y, horiz, vert, inset, mask, 1 * Mm, 20 * Mm, 2 * Mm);
             // Family хэт богино (left/right ≈ 1 цаасан мм) break line-ыг Revit устгадаг (GATEWAY C Б-9: 1:50 дээр half 50 мм алга, 100 мм үлдсэн).
             double minHalf = MinHalfPaperMm * sc * Mm;
             foreach (BbBreakSpot s in spots) s.Half = Math.Max(s.Half, minHalf);
             return PlaceSpots(doc, v, sym, spots, inset, rep, mark);
+        }
+
+        /// <summary>Босоо бүтээц (багана, хана) — дээд/доод ирмэгт; бусад (дамнуруу, хучилт, суурь) — зүүн/баруун ирмэгт.</summary>
+        internal static bool IsVertical(Element e)
+        {
+            long c = e?.Category?.Id.Value ?? 0;
+            return c == (long)BuiltInCategory.OST_StructuralColumns || c == (long)BuiltInCategory.OST_Walls;
+        }
+
+        /// <summary>Ерөнхий break line-ын элементүүд ба тэдний харагдацын хүрээ [x0, x1, y0, y1] (gate оношлогоонд ч).</summary>
+        internal static List<KeyValuePair<Element, double[]>> GeneralBoxes(Document doc, BoundingBoxXYZ crop)
+        {
+            Transform inv = crop.Transform.Inverse;
+            var res = new List<KeyValuePair<Element, double[]>>();
+            foreach (BuiltInCategory cat in GeneralCats)
+                foreach (Element e in InViewDepth(doc, crop, cat))
+                    if (Extent(e, inv, crop, out double[] b)) res.Add(new KeyValuePair<Element, double[]>(e, b));
+            return res;
         }
 
         /// <summary>Харагдацын гүний мужтай (crop-ын Z) огтлолцох тэр ангиллын элементүүд (crop-оос хажуу тийш 1 фут илүү — ирмэгийг дайрсныг олох).</summary>

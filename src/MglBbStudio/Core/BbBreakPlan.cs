@@ -121,16 +121,18 @@ namespace MglBb.Core
         }
 
         /// <summary>
-        /// Ерөнхий огтлол / дэлгээс (багана, хана, хучилт, ангилалгүй харагдац; 2026-11-20): ангиллаас үл хамааран crop-ын зүүн/баруун ирмэгийг дайрсан
-        /// элемент бүрд босоо break line (харагдацын өндрийн хүрээгээр), дээд/доод ирмэгийг дайрсанд хэвтээ (өргөний хүрээгээр).  Ирмэг бүр дээр
-        /// давхцсан / шүргэлцсэн хүрээ (дамнуруу + хучилт) = нэг break line.
+        /// Ерөнхий огтлол / дэлгээс (багана, хана, хучилт, ангилалгүй харагдац; 2026-11-20): crop-ын зүүн/баруун ирмэгийг дайрсан ХЭВТЭЭ бүтээц
+        /// (<paramref name="horizontal"/>: дамнуруу, хучилт, суурь) бүрд босоо break line (өндрийн хүрээгээр), дээд/доод ирмэгийг дайрсан БОСОО бүтээцэд
+        /// (<paramref name="vertical"/>: багана, хана) хэвтээ (өргөний хүрээгээр).  Ирмэг бүр дээр давхцсан / шүргэлцсэн хүрээ (дамнуруу + хучилт) = нэг.
+        /// Хана хажуу ирмэгт ОРОХГҮЙ: дэлгээсийн ард байгаа хана зүүн/баруун ирмэгийг бүтэн өндрөөрөө дайрч, дамнуруу / хучилтын break line-ыг
+        /// нэг өндөр break line-д уусгадаг байв (GATEWAY C Б-1 /-9.20 ÷ -4.50/, ЦХ-1).
         /// </summary>
-        /// <param name="boxes">Элемент бүрийн [x0, x1, y0, y1] (харагдацын).</param>
-        public static List<BbBreakSpot> GeneralSpots(double cx0, double cx1, double cy0, double cy1, IEnumerable<double[]> boxes,
+        /// <param name="horizontal">Хэвтээ элемент бүрийн [x0, x1, y0, y1] (харагдацын).</param>
+        /// <param name="vertical">Босоо элемент бүрийн [x0, x1, y0, y1].</param>
+        public static List<BbBreakSpot> GeneralSpots(double cx0, double cx1, double cy0, double cy1, IEnumerable<double[]> horizontal, IEnumerable<double[]> vertical,
             double inset, double mask, double outside, double minThick, double mergeTol)
         {
-            List<double[]> all = (boxes ?? Enumerable.Empty<double[]>()).ToList();
-            return ElevationSpots(cx0, cx1, cy0, cy1, all, all, inset, mask, outside, minThick, mergeTol);
+            return ElevationSpots(cx0, cx1, cy0, cy1, horizontal, vertical, inset, mask, outside, minThick, mergeTol);
         }
 
         /// <summary>Харагдацын масштабд хамгийн ойр «Scale Factor»-той төрөл (лог зайгаар: 1:20 → 25, 1:50 → 50).  Хоосон бол −1.</summary>
