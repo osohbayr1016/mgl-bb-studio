@@ -44,8 +44,10 @@ namespace MglBb.HostFix
             List<BbHostFix> all = BbRebarHost.Find(doc, scope, out int checkedCount, out int unclear);
             if (all.Count == 0)
             {
-                TaskDialog.Show(Title, where + ": " + checkedCount + " арматур шалгав — бүгд зөв гишүүндээ харьяалагдаж байна." +
-                    (unclear > 0 ? Environment.NewLine + unclear + " арматур аль ч гишүүнд хагасаас илүү багтаагүй тул хөндсөнгүй." : ""));
+                // Хэрэглэгч 2026-11-20: юу ч буруу болоогүй бол дүнгийн цонх харуулахгүй — шийдэж чадаагүй арматур байвал л мэдэгдэнэ.
+                if (unclear > 0)
+                    TaskDialog.Show(Title, where + ": " + checkedCount + " арматур шалгав — хост буруу арматур олдсонгүй.  " +
+                        unclear + " арматур аль ч гишүүнд хагасаас илүү багтаагүй тул хөндсөнгүй.");
                 return Result.Succeeded;
             }
 
@@ -88,7 +90,8 @@ namespace MglBb.HostFix
 
             dlg.Section("Өөрчлөгдөх зураг: байхгүй");
             dlg.Note("Ажлын зургийн дэлгээс, огтлол арматурыг хостоор биш Partition-аар шүүдэг тул хост солигдсон ч ямар ч хуудас, дэлгээс, шошго, хэмжээс өөрчлөгдөхгүй.  " +
-                     "Засварын дараа аль нэг шошго, хэмжээс устсан эсвэл арматур байрлалаа өөрчилсөн бол бүгдийг автоматаар буцаана.", false);
+                     "Засварын дараа аль нэг шошго, хэмжээс устсан эсвэл арматур байрлалаа өөрчилсөн бол бүгдийг автоматаар буцаана.  " +
+                     "Амжилттай бол дүнгийн цонх гарахгүй.", false);
             Func<List<BbHostFix>> chosenOf = () =>
             {
                 var r = new List<BbHostFix>();
@@ -116,7 +119,6 @@ namespace MglBb.HostFix
                 var ids = chosen.Select(f => f.Bar.Id).ToList();
                 uidoc.Selection.SetElementIds(ids);
                 try { uidoc.ShowElements(ids); } catch { }
-                TaskDialog.Show(Title, ids.Count + " арматурыг сонгож харууллаа.  Шалгасны дараа сонголтоо хэвээр үлдээгээд «Хост засах»-ыг дахин дарвал зөвхөн эдгээрийг шалгана.");
                 return Result.Succeeded;
             }
 
@@ -154,10 +156,13 @@ namespace MglBb.HostFix
                     return Result.Failed;
                 }
             }
-            var lines = chosen.GroupBy(f => BbRebarHost.Plain(f.To)).Select(g => "→ " + g.Key + ": " + g.Count() + " арматур").ToList();
-            lines.AddRange(errors.Take(6).Select(e => "Алдаа " + e));
-            lines.Add("Буцаах бол Ctrl+Z.  Огтлолын шошгыг «Стандартаар тэмдэглэх»-ээр дахин тавьж болно.");
-            new TaskDialog(Title) { MainInstruction = done + " арматурын хостыг засав.", MainContent = string.Join(Environment.NewLine, lines.Take(16)) }.Show();
+            // Бүгд амжилттай бол дүнгийн цонх харуулахгүй (хэрэглэгч 2026-11-20); засаж чадаагүй арматур байвал л жагсаана.
+            if (errors.Count > 0)
+            {
+                var lines = new List<string> { done + " арматурын хостыг засав, " + errors.Count + " арматурыг засаж чадсангүй:" };
+                lines.AddRange(errors.Take(12).Select(e => "  " + e));
+                new TaskDialog(Title) { MainInstruction = errors.Count + " арматурын хостыг засаж чадсангүй.", MainContent = string.Join(Environment.NewLine, lines) }.Show();
+            }
             return Result.Succeeded;
         }
 
