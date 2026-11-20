@@ -2275,9 +2275,14 @@ namespace MglBb.Gate
                             {
                                 t.Start();
                                 MglBb.Flows.FlowCommon.Swallow(t);
-                                BbBeamRebarGen.Outcome wo = BbWallRebarGen.Generate(doc, ww, (int)WN("d", 16), WN("s", 200), (int)WN("tie", 8), WN("ta", 800), WN("tu", 400), kv.TryGetValue("group", out string wg) ? wg : null,
-                                    new BbWallRebarGen.Opts { DAbove = (int)WN("da", 0), DBelow = (int)WN("db", 0) });
+                                BbBeamRebarGen.Outcome wo = BbWallRebarGen.Generate(doc, ww, (int)WN("d", 16), WN("s", 200), (int)WN("tie", 8), WN("ta", BbWallRebarGen.TieStep), WN("tu", BbWallRebarGen.TieStep), kv.TryGetValue("group", out string wg) ? wg : null,
+                                    new BbWallRebarGen.Opts { DAbove = (int)WN("da", 0), DBelow = (int)WN("db", 0), StockCut = kv.ContainsKey("stock") });
+                                // Үүссэн савааны хэлбэрийн тойм (dry-д ч): Ø | хэлбэр → олонлог / саваа.
+                                string shapes = string.Join(", ", BbBeamRebarGen.RebarsOf(doc, ww).Where(BbBeamRebarGen.IsOwn)
+                                    .GroupBy(r => "Ø" + Math.Round(((doc.GetElement(r.GetTypeId()) as Autodesk.Revit.DB.Structure.RebarBarType)?.BarModelDiameter ?? 0) * 304.8) + " «" + doc.GetElement(r.GetShapeId())?.Name + "»")
+                                    .OrderBy(g => g.Key).Select(g => g.Key + " " + g.Count() + "/" + g.Sum(r => r.Quantity)));
                                 TransactionStatus st = kv.ContainsKey("dry") ? t.RollBack() : t.Commit();
+                                sb.AppendLine("   shapes " + shapes);
                                 sb.AppendLine("#" + ww.Id.Value + " «" + BbGeom.Mark(ww) + "»: " + st + " created " + wo.Created + " deleted " + wo.Deleted + " failed " + wo.Failed + " · " + sw.ElapsedMilliseconds + " ms");
                                 foreach (string nn in wo.Notes.Distinct().Take(20)) sb.AppendLine("   note " + nn);
                             }
