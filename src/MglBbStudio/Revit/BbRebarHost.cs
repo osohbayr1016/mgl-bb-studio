@@ -141,46 +141,30 @@ namespace MglBb.RevitSide
         }
 
         /// <summary>
-        /// Хостыг шилжүүлж, нэрээр танигдах дэлгээсүүдэд харагдацыг тааруулна: шинэ хостын дэлгээсэд нуусныг харуулж, хуучин хостын дэлгээсэд нууна
-        /// (<see cref="BbViews.HideForeignRebar"/>-тай ижил дүрэм).  Нээлттэй Transaction дотор.  Буцаах: шилжүүлсэн тоо.
+        /// Хостыг шилжүүлнэ.  ХАРАГДАЦАД ХҮРЭХГҮЙ (хэрэглэгч 2026-11-20): ажлын зургийн харагдац арматурыг Partition-аар нуудаг
+        /// (<see cref="BbPartitionHide"/>) тул хост солигдсон ч бусдын дэлгээс, огтлол өөрчлөгдөхгүй.  Өөр хэрэглэгчийн эзэмшилд байгаа арматурыг
+        /// алгасна.  Нээлттэй Transaction дотор.  <paramref name="shown"/> / <paramref name="hidden"/> = 0 (хуучин дуудагчид).  Буцаах: шилжүүлсэн тоо.
         /// </summary>
         public static int Apply(Document doc, IList<BbHostFix> fixes, BbStandard std, List<string> errors, out int shown, out int hidden)
         {
             shown = hidden = 0;
-            var done = new List<BbHostFix>();
+            int done = 0;
             foreach (BbHostFix f in fixes)
             {
                 try
                 {
+                    if (doc.IsWorkshared && WorksharingUtils.GetCheckoutStatus(doc, f.Bar.Id) == CheckoutStatus.OwnedByOtherUser)
+                    {
+                        errors.Add(f.Bar.Id.Value + ": өөр хэрэглэгчийн эзэмшилд — алгасав");
+                        continue;
+                    }
                     f.Bar.SetHostId(doc, f.To.Id);
-                    done.Add(f);
+                    done++;
                 }
                 catch (Exception ex) { errors.Add(f.Bar.Id.Value + ": " + ex.Message); }
             }
-            if (done.Count == 0) return 0;
-            doc.Regenerate();
-
-            List<string> patterns = BbMarkTidy.ElevPatterns(std);
-            foreach (ViewSection v in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>())
-            {
-                if (v.IsTemplate) continue;
-                string mark = BbMarkNames.MarkOf(v.Name, patterns);
-                if (mark == null) continue;
-                var show = new List<ElementId>();
-                var hide = new List<ElementId>();
-                foreach (BbHostFix f in done)
-                {
-                    try
-                    {
-                        if (BbGeom.Mark(f.To) == mark && f.Bar.IsHidden(v)) show.Add(f.Bar.Id);
-                        else if (f.From != null && BbGeom.Mark(f.From) == mark && BbGeom.Mark(f.To) != mark && !f.Bar.IsHidden(v) && f.Bar.CanBeHidden(v)) hide.Add(f.Bar.Id);
-                    }
-                    catch { }
-                }
-                try { if (show.Count > 0) { v.UnhideElements(show); shown += show.Count; } } catch { }
-                try { if (hide.Count > 0) { v.HideElements(hide); hidden += hide.Count; } } catch { }
-            }
-            return done.Count;
+            if (done > 0) doc.Regenerate();
+            return done;
         }
 
         public static string Describe(Element e)

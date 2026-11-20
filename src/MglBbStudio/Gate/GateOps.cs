@@ -2417,6 +2417,12 @@ namespace MglBb.Gate
                 case "colgen":
                     sb.Append(GateCols.ColGen(doc, kv));
                     break;
+                case "partconvert":
+                    sb.Append(GatePartition.PartConvert(doc, kv));
+                    break;
+                case "partview":
+                    sb.Append(GatePartition.PartView(doc, kv));
+                    break;
                 case "colties":
                     {
                         using (var t = new Transaction(doc, "MGL ББ: хомутын A/B"))

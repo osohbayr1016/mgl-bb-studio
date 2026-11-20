@@ -349,6 +349,17 @@ namespace MglBb.Commands
     }
 
     [Transaction(TransactionMode.Manual)]
+    public sealed class PartitionHideCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return PartitionHide.PartitionHideFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Арматурыг Partition-аар нуух", ex); }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
     public sealed class DeleteLogCommand : IExternalCommand
     {
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
