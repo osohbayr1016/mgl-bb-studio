@@ -2706,7 +2706,8 @@ namespace MglBb.Gate
                                 var mk = marks.Keys.Where(m => MglBb.Core.BbNames.IndexOfMark(vw.Name, m) >= 0).OrderByDescending(m => m.Length).FirstOrDefault();
                                 if (mk == null) continue;
                                 var cols = marks[mk].Where(e => e.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns).ToList();
-                                int c = BbColJointDims.SpliceFromSlab(doc, vw, cols, ElementId.InvalidElementId, notes, null, kv.ContainsKey("redo"));
+                                int c = kv.ContainsKey("dry") ? 0 : BbColJointDims.SpliceFromSlab(doc, vw, cols, ElementId.InvalidElementId, notes, null, kv.ContainsKey("redo"));
+                                c += BbColJointDims.SpliceMissing(doc, vw, cols, ElementId.InvalidElementId, notes, kv.ContainsKey("dry"));
                                 if (c > 0) sb.AppendLine("  «" + vw.Name + "» " + c);
                                 tot += c;
                             }

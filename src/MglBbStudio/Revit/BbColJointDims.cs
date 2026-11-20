@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Autodesk.Revit.DB;
@@ -150,6 +150,217 @@ namespace MglBb.RevitSide
                     made++;
                 }
                 catch (Exception ex) { notes?.Add(view.Name + ": муфтын гинж доод баганаас — " + ex.Message.Split((char)10)[0]); }
+            }
+            return made;
+        }
+
+        /// <summary>
+        /// Хэмжээсгүй муфт / залгаасын эгнээнд гинж (хэрэглэгч 2026-11-20 GATEWAY C Б-1 /-9.20 ÷ -4.50/: «Муфтлах хэмжээг … оруулах хэрэгтэй … арматур
+        /// болон баганаас бус detail болон өөр элементээс хэмжээг авсан байж болно … Гол муфтлах хэмжээс харагдаж байх нь чухал»).  Баганын босоо арматурын
+        /// ДООД үзүүр баганын доод нүүрээс дээш (муфт / залгаас) байгаа эгнээ бүрийг (≤ 5 мм) нэг арматураар (хамгийн бага Id — DimFirstBarNoDup) авч,
+        /// доорх элементийн (доод багана, суурь, хучилт, дам нуруу) ДЭЭД нүүрнээс — олдохгүй бол түвшнээс — нэг гинж тавина (ColSpliceFromSlabTop-ийн
+        /// «доод элементийн дээд ирмэгээс» зарчим).  Аль нэг хэмжээс энэ эгнээний үзүүрийг аль хэдийн заасан бол хөндөхгүй.  Нээлттэй Transaction дотор.
+        /// </summary>
+        public static int SpliceMissing(Document doc, View view, IList<Element> columns, ElementId dimTypeId, List<string> notes, bool dry = false)
+        {
+            if (!BbRebarRules.Current.ColSpliceFromSlabTop || columns == null || columns.Count == 0 || !(view is ViewSection)) return 0;
+            XYZ up = view.UpDirection, right = view.RightDirection, o = view.Origin;
+            Func<XYZ, double> U = p => (p - o).DotProduct(up);
+            Func<XYZ, double> R = p => (p - o).DotProduct(right);
+            double mm = 1 / 304.8;
+            // Зөвхөн энэ харагдацад харагдах баганууд (ижил тэмдэгтэй өөр байрлалын баганыг биш).
+            var inView = new HashSet<long>(new FilteredElementCollector(doc, view.Id).OfCategory(BuiltInCategory.OST_StructuralColumns).WhereElementIsNotElementType().ToElementIds().Select(x => x.Value));
+            columns = columns.Where(c => inView.Contains(c.Id.Value)).ToList();
+            if (columns.Count == 0) return 0;
+            var colIds = new HashSet<long>(columns.Select(c => c.Id.Value));
+            var hideFilters = new List<ElementFilter>();
+            try
+            {
+                foreach (ElementId fid in view.GetFilters())
+                    if (!view.GetFilterVisibility(fid) && doc.GetElement(fid) is ParameterFilterElement pf)
+                    {
+                        ElementFilter ef = pf.GetElementFilter();
+                        var cats = new HashSet<long>(pf.GetCategories().Select(c => c.Value));
+                        if (ef != null) hideFilters.Add(new LogicalAndFilter(new ElementMulticategoryFilter(pf.GetCategories()), ef));
+                        else hideFilters.Add(new ElementMulticategoryFilter(pf.GetCategories()));
+                    }
+            }
+            catch { }
+            // Харагдацын хүрээний босоо муж.
+            double cu0 = double.MinValue, cu1 = double.MaxValue;
+            try
+            {
+                BoundingBoxXYZ cb = view.CropBox;
+                if (view.CropBoxActive && cb != null)
+                {
+                    var us = new[] { cb.Min, cb.Max, new XYZ(cb.Min.X, cb.Max.Y, cb.Min.Z), new XYZ(cb.Max.X, cb.Min.Y, cb.Min.Z) }.Select(p => U(cb.Transform.OfPoint(p))).ToList();
+                    cu0 = us.Min(); cu1 = us.Max();
+                }
+            }
+            catch { }
+            // Баганын доод нүүр, баруун ирмэг.
+            var bottoms = new List<Ln>();
+            double colRight = double.MinValue;
+            foreach (Element c in columns)
+            {
+                bottoms.AddRange(Faces(c, view, U, up, down: true));
+                BoundingBoxXYZ bb = c.get_BoundingBox(null);
+                if (bb != null) foreach (XYZ p in new[] { bb.Min, bb.Max, new XYZ(bb.Min.X, bb.Max.Y, bb.Min.Z), new XYZ(bb.Max.X, bb.Min.Y, bb.Min.Z) }) colRight = Math.Max(colRight, R(p));
+            }
+            // Арматурын доод үзүүрийн таг (лавлагаа) → эгнээ.
+            var groups = new List<KeyValuePair<double, List<KeyValuePair<Rebar, Reference>>>>();
+            var capStable = new Dictionary<double, HashSet<string>>();
+            foreach (Rebar rb in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Rebar)).Cast<Rebar>().OrderBy(r => r.Id.Value))
+            {
+                try
+                {
+                    if (!colIds.Contains(rb.GetHostId().Value) || rb.IsHidden(view) || hideFilters.Any(f => { try { return f.PassesFilter(rb); } catch { return false; } })) continue;
+                    if (doc.GetElement(rb.GetShapeId()) is RebarShape sh && sh.RebarStyle == RebarStyle.StirrupTie) continue;
+                    IList<Curve> cs = rb.GetCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                    if (cs.Count == 0) continue;
+                    Curve main = cs.OrderByDescending(c => c.Length).First();
+                    XYZ dir = (main.GetEndPoint(1) - main.GetEndPoint(0)).Normalize();
+                    if (Math.Abs(dir.Z) < 0.99) continue;   // босоо биш
+                    double zb = cs.SelectMany(c => new[] { c.GetEndPoint(0), c.GetEndPoint(1) }).Min(p => p.Z);
+                    XYZ pb = main.GetEndPoint(0).Z < main.GetEndPoint(1).Z ? main.GetEndPoint(0) : main.GetEndPoint(1);
+                    double ub = U(new XYZ(pb.X, pb.Y, zb));
+                    if (ub < cu0 || ub > cu1) continue;
+                    // Баганын доод нүүрнээс дээш (≥ 30 мм) — муфт / залгаас; доод нүүрэн дээр бол гаргалгаа биш.
+                    if (!bottoms.Any(f => ub > f.U + 30 * mm && ub < f.U + 3500 * mm)) continue;
+                    double d = 25 * mm;
+                    try { d = rb.get_Parameter(BuiltInParameter.REBAR_BAR_DIAMETER)?.AsDouble() ?? d; } catch { }
+                    var caps = new List<Reference>();
+                    GeometryElement ge = rb.get_Geometry(new Options { ComputeReferences = true, View = view, IncludeNonVisibleObjects = true });
+                    Walk(ge, l =>
+                    {
+                        Reference rf = null;
+                        try { rf = l.Reference; } catch { }
+                        if (rf == null || l.Length < d * 0.5 || l.Length > d * 1.6) return;
+                        if (Math.Abs(l.Direction.DotProduct(up)) > 0.05) return;
+                        if (Math.Abs(U(l.Evaluate(0.5, true)) - ub) > 3 * mm) return;
+                        caps.Add(rf);
+                    });
+                    if (caps.Count == 0) continue;
+                    Reference pick = caps.FirstOrDefault(c => { try { return c.ConvertToStableRepresentation(doc).EndsWith(":1003000") || c.ConvertToStableRepresentation(doc).EndsWith(":1004000"); } catch { return false; } }) ?? caps[0];
+                    int gi = groups.FindIndex(g => Math.Abs(g.Key - ub) <= 5 * mm);
+                    if (gi < 0) { groups.Add(new KeyValuePair<double, List<KeyValuePair<Rebar, Reference>>>(ub, new List<KeyValuePair<Rebar, Reference>>())); gi = groups.Count - 1; capStable[ub] = new HashSet<string>(); }
+                    groups[gi].Value.Add(new KeyValuePair<Rebar, Reference>(rb, pick));
+                    foreach (Reference c in caps) { try { capStable[groups[gi].Key].Add(c.ConvertToStableRepresentation(doc)); } catch { } }
+                }
+                catch { }
+            }
+            if (groups.Count == 0) return 0;
+            // Аль хэдийн хэмжээстэй эгнээг хасах; одоо байгаа гинжийн шугамыг (баганын баруун талд) байрлалд ашиглана.
+            var dims0 = new FilteredElementCollector(doc, view.Id).OfClass(typeof(Dimension)).Cast<Dimension>().Where(x => x.Curve is Line ln && Math.Abs(ln.Direction.DotProduct(up)) > 0.9).ToList();
+            // Нуугдсан элемент (Partition-аар нуусан өөр арматур г.м.) заасан хэмжээсийг Revit өөрийг нь ч нуудаг — харагдахгүй тул «хэмжээстэй» гэж тоолохгүй.
+            Func<Dimension, bool> hiddenRef = x =>
+            {
+                foreach (Reference r in x.References)
+                {
+                    Element e = doc.GetElement(r.ElementId);
+                    if (e == null || e is Level) continue;
+                    try { if (e.IsHidden(view)) return true; } catch { }
+                    foreach (ElementFilter f in hideFilters) { try { if (f.PassesFilter(e)) return true; } catch { } }
+                }
+                return false;
+            };
+            var hiddenDims = dims0.Where(hiddenRef).ToList();
+            var dims = dims0.Where(x => !hiddenDims.Contains(x)).ToList();
+            var dimStable = new HashSet<string>();
+            double lineR = double.NaN;
+            foreach (Dimension x in dims)
+            {
+                bool rebarDim = false;
+                foreach (Reference r in x.References)
+                {
+                    try { dimStable.Add(r.ConvertToStableRepresentation(doc)); } catch { }
+                    if (doc.GetElement(r.ElementId) is Rebar xr && colIds.Contains(xr.GetHostId().Value)) rebarDim = true;
+                }
+                try
+                {
+                    double xr0 = R(((Line)x.Curve).Origin);
+                    if (rebarDim && xr0 > colRight && (double.IsNaN(lineR) || xr0 < lineR)) lineR = xr0;
+                }
+                catch { }
+            }
+            // Хэмжээсийн цэгүүдийн өндөр (баганын баруун талын босоо хэмжээсүүд) — эгнээний өндөрт цэг байвал хэмжээстэй гэж үзнэ (лавлагаа өөр арматурынх байж болно).
+            var dimU = new List<double>();
+            foreach (Dimension x in dims)
+            {
+                try
+                {
+                    if (R(((Line)x.Curve).Origin) < colRight) continue;
+                    if (x.NumberOfSegments > 1) foreach (DimensionSegment s in x.Segments) { double v = s.Value ?? 0; dimU.Add(U(s.Origin) - v / 2); dimU.Add(U(s.Origin) + v / 2); }
+                    else { double v = x.Value ?? 0; dimU.Add(U(x.Origin) - v / 2); dimU.Add(U(x.Origin) + v / 2); }
+                }
+                catch { }
+            }
+            var todo = groups.Where(g => !capStable[g.Key].Any(dimStable.Contains) && !dimU.Any(v => Math.Abs(v - g.Key) <= 5 * mm)).OrderBy(g => g.Key).ToList();
+            if (dry)
+                foreach (var g in groups.OrderBy(g => g.Key))
+                    notes?.Add(view.Name + ": эгнээ Z=" + Math.Round((g.Key + o.DotProduct(up) * 0 + (o.Z)) * 304.8) + " мм, арматур " + g.Value.Count + " (#" + g.Value[0].Key.Id.Value + " host #" + g.Value[0].Key.GetHostId().Value + ")"
+                        + (todo.Contains(g) ? " — хэмжээсгүй" : " — хэмжээстэй"));
+            if (todo.Count == 0) return 0;
+            if (double.IsNaN(lineR)) lineR = colRight + 15 * mm * Math.Max(1, view.Scale);
+            // Эгнээг доод элементээр бүлэглэнэ: доорх хамгийн ойр хэвтээ дээд нүүр (доод багана / суурь / хучилт / дам нуруу), байхгүй бол түвшин.
+            var below = new List<Ln>();
+            foreach (Element e in new FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType().WherePasses(new ElementMulticategoryFilter(new[]
+                         { BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_StructuralFoundation, BuiltInCategory.OST_Floors, BuiltInCategory.OST_StructuralFraming })))
+                below.AddRange(Faces(e, view, U, up, down: false));
+            var levels = new List<Ln>();
+            foreach (Level lv in new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>())
+            {
+                try { levels.Add(new Ln { Ref = lv.GetPlaneReference(), U = U(new XYZ(o.X, o.Y, lv.ProjectElevation)) }); } catch { }
+            }
+            DimensionType dt = dimTypeId != null && dimTypeId != ElementId.InvalidElementId ? doc.GetElement(dimTypeId) as DimensionType : null;
+            if (dt == null)
+                foreach (Dimension x in dims) { if (x.References.Cast<Reference>().Any(r => doc.GetElement(r.ElementId) is Rebar)) { dt = doc.GetElement(x.GetTypeId()) as DimensionType; break; } }
+            int made = 0;
+            var used = new HashSet<int>();
+            for (int i = 0; i < todo.Count; i++)
+            {
+                if (used.Contains(i)) continue;
+                double u0 = todo[i].Key;
+                Ln baseLn = below.Where(f => f.U < u0 - 5 * mm && f.U > u0 - 3500 * mm).OrderByDescending(f => f.U).FirstOrDefault()
+                            ?? levels.Where(f => f.U < u0 - 5 * mm && f.U > u0 - 3500 * mm).OrderByDescending(f => f.U).FirstOrDefault();
+                if (baseLn == null) { notes?.Add(view.Name + ": муфтын эгнээ " + Math.Round((u0) * 304.8) + " — доор лавлах элемент / түвшин олдсонгүй."); continue; }
+                // Нэг суурь дээрх дараалсан эгнээ (дээш, нөгөө суурь гарахаас өмнө) — нэг гинж.
+                var chain = new List<int> { i };
+                for (int j = i + 1; j < todo.Count; j++)
+                {
+                    bool otherBase = below.Any(f => f.U > u0 + 5 * mm && f.U < todo[j].Key - 5 * mm);
+                    if (otherBase || todo[j].Key - u0 > 3500 * mm) break;
+                    chain.Add(j);
+                }
+                var ra = new ReferenceArray();
+                ra.Append(baseLn.Ref);
+                foreach (int k in chain) { ra.Append(todo[k].Value[0].Value); used.Add(k); }
+                string what = string.Join(" | ", new[] { baseLn.U }.Concat(chain.Select(k => todo[k].Key)).Select((v, n) => n == 0 ? "" : Math.Round((v - (n == 1 ? baseLn.U : todo[chain[n - 2]].Key)) * 304.8).ToString()).Where(s => s.Length > 0));
+                if (dry) { notes?.Add(view.Name + ": шинэ муфтын гинж " + what + " (dry)"); made++; continue; }
+                try
+                {
+                    Line line = Line.CreateUnbound(o + right * lineR, up);
+                    Dimension nd = dt != null ? doc.Create.NewDimension(view, line, ra, dt) : doc.Create.NewDimension(view, line, ra);
+                    if (nd != null)
+                    {
+                        made++;
+                        notes?.Add(view.Name + ": шинэ муфтын гинж " + what);
+                        // Энэ эгнээний харагдахгүй (нуугдсан арматур заасан) хуучин гинжийг устгана.
+                        var gu = chain.Select(k => todo[k].Key).ToList();
+                        foreach (Dimension hd in hiddenDims.ToList())
+                        {
+                            try
+                            {
+                                var eu = new List<double>();
+                                if (hd.NumberOfSegments > 1) foreach (DimensionSegment s in hd.Segments) { double v = s.Value ?? 0; eu.Add(U(s.Origin) - v / 2); eu.Add(U(s.Origin) + v / 2); }
+                                else { double v = hd.Value ?? 0; eu.Add(U(hd.Origin) - v / 2); eu.Add(U(hd.Origin) + v / 2); }
+                                if (gu.Any(g => eu.Any(v => Math.Abs(v - g) <= 5 * mm))) { doc.Delete(hd.Id); hiddenDims.Remove(hd); notes?.Add(view.Name + ": харагдахгүй хуучин гинж #" + hd.Id.Value + " устгав"); }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch (Exception ex) { notes?.Add(view.Name + ": муфтын гинж — " + ex.Message.Split((char)10)[0]); }
             }
             return made;
         }
