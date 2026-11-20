@@ -56,6 +56,13 @@
         /// </summary>
         public bool PlateGroupOnButton = true;
 
+        /// <summary>
+        /// Баганын «205 … ХЭСГИЙН ТОДОРХОЙЛОЛТ»-д нэг позицын A…E утга хувьсах («varies» — давхар шилжих тахир арматур) бол хэлбэрийн зураг + «A=… B=…»-ийн
+        /// оронд Revit-ийн Bending Detail багана (хувьсах хэрчимд «мин … макс»); позиц, шошго хэвээр (хэрэглэгч 2026-11-20, GATEWAY C Б-1 4-3:
+        /// «2- арга дээр юм байна … алтан дүрэм болго»; тусдаа позиц өгөх нь шошгыг «varies» болгож хүснэгтийг уртасгаж байв).
+        /// </summary>
+        public bool ColVariableDetail = true;
+
         public static BbRebarRules Current = new BbRebarRules();
     }
 }

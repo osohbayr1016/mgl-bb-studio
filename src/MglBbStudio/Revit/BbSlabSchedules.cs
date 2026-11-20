@@ -190,7 +190,28 @@ namespace MglBb.RevitSide
         /// өөр компьютер): хэлбэрийн зураг ба «A=… B=…» нийлмэл баганыг нууж, Revit-ийн «Bending Detail» (нугалалтын зураг, хувьсах хэрчимд хамгийн бага …
         /// их) баганыг нэмнэ.  Bending Detail-ийн API-г тусгалаар (reflection) дуудна — байхгүй хувилбарт энгийн 403 хэвээр үлдэнэ.
         /// </summary>
-        static void MakeDetailVariable(Document doc, ViewSchedule vs, StringBuilder sb)
+        /// <summary>Түүврийн их биед «varies» / «variable» нүд байгаа эсэх (Bending Detail-д аль хэдийн шилжсэн бол false).</summary>
+        internal static bool HasVariesCells(ViewSchedule vs)
+        {
+            try
+            {
+                ScheduleFieldType? ct = CustomType();
+                ScheduleDefinition d = vs.Definition;
+                for (int i = 0; i < d.GetFieldCount(); i++)
+                    if (ct != null && d.GetField(i).FieldType == ct.Value && !d.GetField(i).IsHidden) return false;
+                TableSectionData body = vs.GetTableData().GetSectionData(SectionType.Body);
+                for (int r = 0; r < body.NumberOfRows; r++)
+                    for (int c = 0; c < body.NumberOfColumns; c++)
+                    {
+                        string t = vs.GetCellText(SectionType.Body, r, c) ?? "";
+                        if (t.IndexOf("varies", StringComparison.OrdinalIgnoreCase) >= 0 || t.IndexOf("variable", StringComparison.OrdinalIgnoreCase) >= 0) return true;
+                    }
+            }
+            catch { }
+            return false;
+        }
+
+        internal static void MakeDetailVariable(Document doc, ViewSchedule vs, StringBuilder sb)
         {
             try
             {

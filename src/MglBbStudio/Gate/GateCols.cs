@@ -662,7 +662,18 @@ namespace MglBb.Gate
                 if (only != 0)
                     sb.AppendLine("id " + r.Id.Value + " shape " + doc.GetElement(r.GetShapeId())?.Name + " A " + A + " B " + B + " seg1 " + F(l1) + " seg2 " + F(l2) + " d1 " + d1 + " d2 " + d2 + " n " + r.Quantity + " grp " + r.GroupId.Value);
                 if (!fix || !(a < b - 1)) continue;
+                TieSides(r, out List<double> bx, out List<double> by, out List<XYZ> _);
                 string res = FlipTie(doc, r, a, b, d1, l1, d2, l2, org, only != 0 ? sb : null);
+                // Эргүүлэлт тэнхлэгийн (дэгээ, нугалаагүй) төвөөр тааруулдаг тул бодит геометр 5 мм зөрдөг (GATEWAY C 2026-11-20) — бодит талуудаар буцаана.
+                if (res == null && bx.Count >= 2 && by.Count >= 2)
+                {
+                    TieSides(r, out List<double> ax, out List<double> ay, out List<XYZ> _);
+                    if (ax.Count >= 2 && ay.Count >= 2)
+                    {
+                        var dv = new XYZ((bx.Min() + bx.Max()) / 2 - (ax.Min() + ax.Max()) / 2, (by.Min() + by.Max()) / 2 - (ay.Min() + ay.Max()) / 2, 0);
+                        if (dv.GetLength() > 0.5 / 304.8) res = ShiftTie(doc, r, dv);
+                    }
+                }
                 if (res == null) fixedN++;
                 else { failedN++; if (failedN < 8) sb.AppendLine("  ! " + r.Id.Value + " " + res); }
                 if (only != 0) sb.AppendLine("  after A " + ParamStr(r, "A") + " B " + ParamStr(r, "B") + " " + (res ?? "ok"));
@@ -843,6 +854,82 @@ namespace MglBb.Gate
                 }
             }
             return last;
+        }
+
+        /// <summary>
+        /// colsplitpos:[mark=Б-1][;fix=1] — баганын тэмдэг бүрт нэг позицод A…E (10 мм-ээр бөөрөнхийлсөн) өөр арматур байвал (хэсгийн тодорхойлолтод
+        /// «varies» — тахир 26, нугалсан 11 …) хувилбар бүрт тусдаа позиц өгнө: эх позицийн дараа дараалан, дараагийн позицууд ахина (хэрэглэгч
+        /// 2026-11-20: «дугаарлалтыг тусд нь өгөе, өмнө түүвэрээр явая»).  «Арматур поз» ба Schedule Mark-д бичнэ; өөрчлөгдөөгүйг хөндөхгүй.
+        /// </summary>
+        public static string ColSplitPos(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            bool fix = kv.ContainsKey("fix");
+            string only = kv.TryGetValue("mark", out string mk) ? mk : null;
+            // pos=9|10 — зөвхөн эдгээр позицыг салгана (бусдыг хэвээр, дараагийнх нь ахина).
+            var onlyPos = new HashSet<int>((kv.TryGetValue("pos", out string ps) ? ps : "").Split('|').Where(x => int.TryParse(x, out int _)).Select(int.Parse));
+            int marks = 0, split = 0, set = 0, failed = 0;
+            var byMark = new Dictionary<string, List<Rebar>>(StringComparer.Ordinal);
+            foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
+            {
+                Element h = doc.GetElement(r.GetHostId());
+                if (h?.Category == null || h.Category.Id.Value != (long)BuiltInCategory.OST_StructuralColumns) continue;
+                string m = BbGeom.Mark(h);
+                if (m.Length == 0 || (only != null && m != only)) continue;
+                if (!byMark.TryGetValue(m, out List<Rebar> l)) byMark[m] = l = new List<Rebar>();
+                l.Add(r);
+            }
+            foreach (var kvm in byMark.OrderBy(x => x.Key, StringComparer.Ordinal))
+            {
+                var items = new List<Tuple<Rebar, int, string, double>>();
+                foreach (Rebar r in kvm.Value)
+                {
+                    Parameter pp = r.LookupParameter(BbRebarPos.Param);
+                    if (pp == null) continue;
+                    string pv = pp.StorageType == StorageType.String ? (pp.AsString() ?? "") : pp.StorageType == StorageType.Integer ? pp.AsInteger().ToString() : Math.Round(pp.AsDouble()).ToString("0");
+                    if (!int.TryParse(pv.Trim(), out int pos)) continue;
+                    var sig = new StringBuilder(r.GetTypeId().Value + "|" + r.GetShapeId().Value);
+                    foreach (string n in new[] { "A", "B", "C", "D", "E", "F" })
+                    {
+                        Parameter p = r.LookupParameter(n);
+                        if (p == null || p.StorageType != StorageType.Double || !p.HasValue) continue;
+                        sig.Append("|" + n + Math.Round(p.AsDouble() * 304.8 / 10.0, MidpointRounding.AwayFromZero));
+                    }
+                    double len = 0;
+                    try { len = r.get_Parameter(BuiltInParameter.REBAR_MAX_LENGTH)?.AsDouble() ?? 0; } catch { }
+                    items.Add(Tuple.Create(r, pos, sig.ToString(), len));
+                }
+                if (items.Count == 0) continue;
+                marks++;
+                int next = items.Min(x => x.Item2), extra = 0;
+                var want = new Dictionary<long, int>();
+                foreach (var gp in items.GroupBy(x => x.Item2).OrderBy(g => g.Key))
+                {
+                    var subs = gp.GroupBy(x => onlyPos.Count > 0 && !onlyPos.Contains(gp.Key) ? "" : x.Item3, StringComparer.Ordinal).OrderByDescending(g => g.Max(x => x.Item4)).ThenBy(g => g.Key, StringComparer.Ordinal).ToList();
+                    if (subs.Count > 1) { extra += subs.Count - 1; sb.AppendLine("  " + kvm.Key + " поз " + gp.Key + " → " + subs.Count + " позиц (" + string.Join(", ", subs.Select(g => g.Count())) + " олонлог)"); }
+                    foreach (var sg in subs) { foreach (var it in sg) want[it.Item1.Id.Value] = next; next++; }
+                }
+                if (extra == 0) continue;
+                split += extra;
+                if (!fix) continue;
+                foreach (var it in items)
+                {
+                    int n = want[it.Item1.Id.Value];
+                    if (n == it.Item2) continue;
+                    foreach (Parameter p in new[] { it.Item1.LookupParameter(BbRebarPos.Param), it.Item1.get_Parameter(BuiltInParameter.REBAR_ELEM_SCHEDULE_MARK) })
+                    {
+                        if (p == null || p.IsReadOnly) continue;
+                        try
+                        {
+                            if (p.StorageType == StorageType.String) p.Set(n.ToString()); else if (p.StorageType == StorageType.Integer) p.Set(n); else p.Set((double)n);
+                            set++;
+                        }
+                        catch (Exception ex) { failed++; if (failed < 6) sb.AppendLine("  ! " + it.Item1.Id.Value + " " + ex.Message.Split((char)10)[0]); }
+                    }
+                }
+            }
+            sb.AppendLine("column marks " + marks + " new positions " + split + " params set " + set + " failed " + failed);
+            return sb.ToString();
         }
 
         /// <summary>schedvaries:like=… — нэрэнд like агуулсан түүврийн их биеийн нүднүүдээс «varies»/«Varies» мөрийг тоолно.</summary>

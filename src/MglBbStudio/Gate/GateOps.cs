@@ -2480,6 +2480,36 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "colschedvar":
+                    {
+                        // colschedvar:name=<түүврийн бүтэн нэр>|like=<нэрийн хэсэг> — баганын «205 … ХЭСГИЙН ТОДОРХОЙЛОЛТ»-ыг Bending Detail (хувьсах хэрчимд мин … макс) болгоно.
+                        using (var t = new Transaction(doc, "MGL ББ: баганын хэсгийн тодорхойлолт variable"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            string nm = kv.TryGetValue("name", out string n1) ? n1 : null, lk = kv.TryGetValue("like", out string l1) ? l1 : null;
+                            foreach (ViewSchedule vs in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
+                                         .Where(v => !v.IsTemplate && (nm != null ? v.Name == nm : lk != null && v.Name.IndexOf(lk, StringComparison.Ordinal) >= 0)).ToList())
+                            {
+                                if (kv.ContainsKey("auto") && !BbSlabSchedules.HasVariesCells(vs)) continue;   // auto=1: «varies»-тай нь л
+                                BbSlabSchedules.MakeDetailVariable(doc, vs, sb);
+                                sb.AppendLine("  «" + vs.Name + "»");
+                            }
+                            sb.AppendLine(t.Commit().ToString());
+                        }
+                        break;
+                    }
+                case "colsplitpos":
+                    {
+                        using (var t = new Transaction(doc, "MGL ББ: баганын позицыг A…E-ээр салгах"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            sb.Append(GateCols.ColSplitPos(doc, kv));
+                            sb.AppendLine(kv.ContainsKey("fix") ? t.Commit().ToString() : t.RollBack().ToString());
+                        }
+                        break;
+                    }
                 case "schedvaries":
                     sb.Append(GateCols.SchedVaries(doc, kv));
                     break;
