@@ -95,8 +95,10 @@ namespace MglBb.Core
             var right = new List<BbYSpan>();
             foreach (double[] b in beams ?? Enumerable.Empty<double[]>())
             {
-                var ys = new BbYSpan(Math.Max(b[2], cy0), Math.Min(b[3], cy1));
-                if (ys.Hi <= ys.Lo) continue;
+                // BbYSpan нь Lo/Hi-г сольдог — crop-оос бүхэлдээ гадуурх (дээр / доор) элементийг ӨМНӨ нь шүүнэ (crop-ын гадна break line тавигдаж байв).
+                double ylo = Math.Max(b[2], cy0), yhi = Math.Min(b[3], cy1);
+                if (yhi <= ylo) continue;
+                var ys = new BbYSpan(ylo, yhi);
                 if (b[0] < cx0 - outside && b[1] > cx0 + inset) left.Add(ys);
                 if (b[1] > cx1 + outside && b[0] < cx1 - inset) right.Add(ys);
             }
@@ -105,8 +107,9 @@ namespace MglBb.Core
             var bottom = new List<BbYSpan>();
             foreach (double[] c in columns ?? Enumerable.Empty<double[]>())
             {
-                var xs = new BbYSpan(Math.Max(c[0], cx0), Math.Min(c[1], cx1));
-                if (xs.Hi <= xs.Lo) continue;
+                double xlo = Math.Max(c[0], cx0), xhi = Math.Min(c[1], cx1);
+                if (xhi <= xlo) continue;
+                var xs = new BbYSpan(xlo, xhi);
                 if (c[3] > cy1 + outside && c[2] < cy1 - inset) top.Add(xs);
                 if (c[2] < cy0 - outside && c[3] > cy0 + inset) bottom.Add(xs);
             }
@@ -115,6 +118,19 @@ namespace MglBb.Core
             foreach (BbYSpan s in Merge(bottom, mergeTol))
                 if (s.Hi - s.Lo >= minThick) res.Add(new BbBreakSpot { Bottom = true, X = s.Mid, Y = cy0 + inset, Half = s.Half, Mask = mask });
             return res;
+        }
+
+        /// <summary>
+        /// Ерөнхий огтлол / дэлгээс (багана, хана, хучилт, ангилалгүй харагдац; 2026-11-20): ангиллаас үл хамааран crop-ын зүүн/баруун ирмэгийг дайрсан
+        /// элемент бүрд босоо break line (харагдацын өндрийн хүрээгээр), дээд/доод ирмэгийг дайрсанд хэвтээ (өргөний хүрээгээр).  Ирмэг бүр дээр
+        /// давхцсан / шүргэлцсэн хүрээ (дамнуруу + хучилт) = нэг break line.
+        /// </summary>
+        /// <param name="boxes">Элемент бүрийн [x0, x1, y0, y1] (харагдацын).</param>
+        public static List<BbBreakSpot> GeneralSpots(double cx0, double cx1, double cy0, double cy1, IEnumerable<double[]> boxes,
+            double inset, double mask, double outside, double minThick, double mergeTol)
+        {
+            List<double[]> all = (boxes ?? Enumerable.Empty<double[]>()).ToList();
+            return ElevationSpots(cx0, cx1, cy0, cy1, all, all, inset, mask, outside, minThick, mergeTol);
         }
 
         /// <summary>Харагдацын масштабд хамгийн ойр «Scale Factor»-той төрөл (лог зайгаар: 1:20 → 25, 1:50 → 50).  Хоосон бол −1.</summary>
