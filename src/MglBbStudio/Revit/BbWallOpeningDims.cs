@@ -17,6 +17,9 @@ namespace MglBb.RevitSide
     /// </summary>
     internal static class BbWallOpeningDims
     {
+        /// <summary>Дээд давхар руу гарах уртын хэмжээс — бэлэн биш (буруу лавлагаа авдаг), унтраалттай.</summary>
+        internal static bool ProjectionDims = false;
+
         public static int Place(Document doc, View view, IList<Element> hosts, bool elevation, DimensionType dt, List<string> notes)
         {
             int made = 0;
@@ -27,11 +30,15 @@ namespace MglBb.RevitSide
             int[] stat = new int[6];      // нэр дэвшигч, П, шугамгүй, үзүүр олдоогүй, ирмэг олдоогүй
             foreach (Wall w in hosts.OfType<Wall>())
             {
+                List<Edge> edges = elevation ? Edges(w, view) : new List<Edge>();
+                // Дээд давхар руу гарах урт (муфтын шатлал / зөрүүлэг): ханын дээд ирмэг ↔ босоо савааны орой — ялгаатай урт бүрд нэг хэмжээс
+                // («Хана ББ» жишээ зургийн залгаасын хэмжээс; хэрэглэгч 2026-11-20 «жишээ зурагт ойртох»).
+                // ⚠️ Унтраалттай (ProjectionDims = false): 2026-11-20 туршилтад ЦХ-11 дээр зөвхөн нэг, буруу утгатай (≈ 4900) хэмжээс гарсан — лавлагаа зөв болтол тавихгүй.
+                if (elevation && ProjectionDims) made += Projections(doc, view, w, edges, dt, off, done);
                 List<double[]> opens;
                 XYZ a, u;
                 try { opens = BbWallRebarGen.Openings(w, out a, out u); } catch { continue; }
                 if (opens.Count == 0 || a == null) continue;
-                List<Edge> edges = elevation ? Edges(w, view) : new List<Edge>();
                 foreach (Rebar rb in BbBeamRebarGen.RebarsOf(doc, w).Where(BbBeamRebarGen.IsOwn))
                 {
                     string step = "start";
@@ -145,6 +152,53 @@ namespace MglBb.RevitSide
             if (errs.Count > 0)
                 notes?.Add(view.Name + ": нээлхийн хэмжээс " + made + " (нэр дэвшигч " + stat[0] + ", П " + stat[1] + ", шугамгүй " + stat[2] + ", үзүүргүй " + stat[3] + ", ирмэггүй " + stat[4] + ")"
                     + (errs.Count > 0 ? " — " + string.Join("; ", errs.GroupBy(x => x).Select(g => g.Key + " ×" + g.Count()).Take(4)) : ""));
+            return made;
+        }
+
+        private static int Projections(Document doc, View view, Wall w, List<Edge> edges, DimensionType dt, double off, HashSet<string> done)
+        {
+            int made = 0;
+            try
+            {
+                if (BbWallRebarGen.Above(doc, w) == null) return 0;
+                BoundingBoxXYZ wb = w.get_BoundingBox(null);
+                if (wb == null) return 0;
+                double top = wb.Max.Z;
+                // Ханын оройн өндөр дэх хэвтээ ирмэг (аль нь ч байж болно — хэмжээс зөвхөн өндрийг авна).
+                Edge te = edges.FirstOrDefault(x => x.AsCurve() is Line l && Math.Abs(l.Direction.Z) < 0.01 && Math.Abs(l.GetEndPoint(0).Z - top) < BbGeom.Ft(5)
+                                                    && Math.Abs(l.Direction.DotProduct(view.ViewDirection)) < 0.1);
+                if (te?.Reference == null) return 0;
+                XYZ rt = view.RightDirection;
+                foreach (Rebar rb in BbBeamRebarGen.RebarsOf(doc, w).Where(BbBeamRebarGen.IsOwn).OrderBy(r => r.Id.Value))
+                {
+                    try
+                    {
+                        if (rb.IsHidden(view) || rb.Quantity < 5) continue;
+                        IList<Curve> cs = rb.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                        if (cs.Count != 1 || !(cs[0] is Line c) || Math.Abs(c.Direction.Z) < 0.99) continue;
+                        bool endIsTop = c.GetEndPoint(1).Z > c.GetEndPoint(0).Z;
+                        XYZ tp = endIsTop ? c.GetEndPoint(1) : c.GetEndPoint(0);
+                        double proj = tp.Z - top;
+                        if (proj < BbGeom.Ft(300)) continue;
+                        string key = "P|" + w.Id.Value + "|" + Math.Round(proj * 304.8 / 10);
+                        if (done.Contains(key)) continue;
+                        XYZ p0 = new XYZ(tp.X, tp.Y, top) + rt * off, p1 = tp + rt * off;
+                        bool ok = false;
+                        int np = Math.Max(1, rb.NumberOfBarPositions);
+                        foreach (int pos in new[] { np / 2, 0, np - 1 }.Distinct())
+                        {
+                            Reference r1 = Stable(doc, rb, pos, endIsTop ? "1004000" : "1003000");
+                            if (r1 == null) continue;
+                            var ra = new ReferenceArray();
+                            ra.Append(te.Reference); ra.Append(r1);
+                            if (New(doc, view, Line.CreateBound(p0, p1), ra, dt) != null) { ok = true; break; }
+                        }
+                        if (ok) { made++; done.Add(key); }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
             return made;
         }
 

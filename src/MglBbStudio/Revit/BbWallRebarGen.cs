@@ -400,7 +400,9 @@ namespace MglBb.RevitSide
             bool coupler = d >= CouplerMinD;
 
             var bld = new BbRebarBuilder(doc, o, part) { Group = string.IsNullOrEmpty(group) ? GroupName(doc, w, mark) : group };
-            RebarBarType bt = bld.BarType(d, "bent"), btH = dH == d ? bt : bld.BarType(dH, "bent"), tt = tieD > 0 ? bld.BarType(tieD, "tie") : null;
+            // Гангийн анги: ханын тор ба нээлхийн хүчитгэл — ажлын арматурын анги (A500C; «Хана ББ» жишээ зураг бүгд A500C, зоолтын урт ч A500-аар тооцогддог).
+            // Өмнө нь «bent» үүргээр сонгож Ø18 / Ø16 нь A400, Ø20 нь A500C болж холилдож байв (2026-11-20).  П саваа (нугалсан) «bent» хэвээр.
+            RebarBarType bt = bld.BarType(d, "main"), btH = dH == d ? bt : bld.BarType(dH, "main"), tt = tieD > 0 ? bld.BarType(tieD, "tie") : null;
             if (btH == null) { o.Failed++; o.Notes.Add("Хана «" + name + "»: Ø" + dH + " арматурын төрөл төсөлд алга."); return o; }
             if (bt == null) { o.Failed++; o.Notes.Add("Хана «" + name + "»: Ø" + d + " арматурын төрөл төсөлд алга."); return o; }
             double lap = Math.Round(50.0 * d / 50) * 50;
@@ -745,7 +747,7 @@ namespace MglBb.RevitSide
                 };
                 // Хүчитгэлийн голч: босоо хос — босоо торноос, хэвтээ хос — хэвтээ торноос нэг шат том.
                 int dn = Series.FirstOrDefault(x => x > d), dnH = Series.FirstOrDefault(x => x > dH);
-                RebarBarType ot = dn > 0 ? bld.BarType(dn, "bent") : null, otH = dnH == dn ? ot : dnH > 0 ? bld.BarType(dnH, "bent") : null;
+                RebarBarType ot = dn > 0 ? bld.BarType(dn, "main") : null, otH = dnH == dn ? ot : dnH > 0 ? bld.BarType(dnH, "main") : null;
                 foreach (double[] rc in rects)
                 {
                     double ow = rc[1] - rc[0], oh = rc[3] - rc[2];
@@ -768,7 +770,15 @@ namespace MglBb.RevitSide
                             if (r != null) { bld.Layout(r, 2, 50); openBars += 2; }
                         }
                         // Дээд / доод хэвтээ хос (ирмэгээс 50 ба 100).
-                        double ht0 = Math.Max(tMin + EndCover, rc[0] - laH), ht1 = Math.Min(tMax - EndCover, rc[1] + laH);
+                        // Ханын төгсгөлд багана нийлсэн бол хүчитгэл багана руу үргэлжилж зоогдоно (B2 давхрын хаалганы зүүн талд зоолт 310 мм л багтаж байв, 2026-11-20).
+                        double endLo = tMin + EndCover, endHi = tMax - EndCover;
+                        foreach (double[] col in cols)
+                        {
+                            if (col[3] < rc[2] || col[2] > rc[3] + 400) continue;
+                            if (Math.Abs(col[1] - tMin) <= 60) endLo = Math.Min(endLo, col[0] + EndCover);
+                            if (Math.Abs(col[0] - tMax) <= 60) endHi = Math.Max(endHi, col[1] - EndCover);
+                        }
+                        double ht0 = Math.Max(endLo, rc[0] - laH), ht1 = Math.Min(endHi, rc[1] + laH);
                         if (rc[3] + second < H - EndCover)
                         {
                             double ha = Math.Max(ht0, SideLimit(rc, rc[3] + 50, rc[3] + second, true)), hb = Math.Min(ht1, SideLimit(rc, rc[3] + 50, rc[3] + second, false));
