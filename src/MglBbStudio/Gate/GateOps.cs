@@ -1556,6 +1556,166 @@ namespace MglBb.Gate
                         sb.AppendLine("ties " + nt + " dims " + nd + (dry ? " (dry)" : ""));
                         break;
                     }
+                case "colcrankall":
+                    {
+                        // colcrankall:mark=Б-1[;dry=1] — тэмдгийн бүх шилжвэр (махилтын бүлэг бүр) дээр огтлол А-А, Б-Б, … (src = доорх хамгийн ойр, хуудсанд байрласан огтлол).
+                        string mk = kv.TryGetValue("mark", out string mk0) ? mk0 : "";
+                        var rx = new System.Text.RegularExpressions.Regex("^" + System.Text.RegularExpressions.Regex.Escape(mk) + @" S \d+");
+                        var placed = new HashSet<long>(new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().Select(x => x.ViewId.Value));
+                        var secs = new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>()
+                            .Where(x => !x.IsTemplate && rx.IsMatch(x.Name) && placed.Contains(x.Id.Value)).ToList();
+                        if (secs.Count == 0) { sb.AppendLine(mk + ": огтлол алга"); break; }
+                        // Махилтын налуу хэсгүүд (тэмдгийн бүх багана, эхний огтлолын байрлал).
+                        var cols0 = new FilteredElementCollector(doc, secs[0].Id).OfCategory(BuiltInCategory.OST_StructuralColumns).WhereElementIsNotElementType().ToList();
+                        XYZ p0 = cols0.Select(c => (c.Location as LocationPoint)?.Point).FirstOrDefault(p => p != null);
+                        if (p0 == null) { sb.AppendLine(mk + ": багана олдсонгүй"); break; }
+                        var ids = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralColumns).WhereElementIsNotElementType()
+                            .Where(c => BbGeom.Mark(c) == mk && c.get_BoundingBox(null) is BoundingBoxXYZ b && p0.X > b.Min.X && p0.X < b.Max.X && p0.Y > b.Min.Y && p0.Y < b.Max.Y).Select(c => c.Id.Value).ToHashSet();
+                        var zs = new List<double>();
+                        foreach (var rb in new FilteredElementCollector(doc).OfClass(typeof(Autodesk.Revit.DB.Structure.Rebar)).Cast<Autodesk.Revit.DB.Structure.Rebar>().Where(r => ids.Contains(r.GetHostId().Value)))
+                        {
+                            IList<Curve> cs;
+                            try { cs = rb.GetCenterlineCurves(false, true, true, Autodesk.Revit.DB.Structure.MultiplanarOption.IncludeOnlyPlanarCurves, 0); } catch { continue; }
+                            foreach (Curve c in cs.OfType<Line>())
+                            {
+                                XYZ dv = c.GetEndPoint(1) - c.GetEndPoint(0);
+                                if (Math.Abs(dv.Z) / c.Length > 0.2 && Math.Sqrt(dv.X * dv.X + dv.Y * dv.Y) > 20 / 304.8 && c.Length > 0.2) zs.Add((c.GetEndPoint(0).Z + c.GetEndPoint(1).Z) / 2);
+                            }
+                        }
+                        zs.Sort();
+                        var clusters = new List<List<double>>();
+                        foreach (double z in zs) { if (clusters.Count == 0 || z - clusters[clusters.Count - 1].Last() > 300 / 304.8) clusters.Add(new List<double>()); clusters[clusters.Count - 1].Add(z); }
+                        sb.AppendLine(mk + ": шилжвэр " + clusters.Count + " (" + string.Join(", ", clusters.Select(c => Math.Round(c[c.Count / 2] * 304.8))) + " мм)");
+                        string letters = "АБВГДЕЖЗИКЛМНОП";
+                        int li = 0;
+                        foreach (var cl in clusters)
+                        {
+                            double zk = cl[cl.Count / 2];
+                            // Хэрэглэгч 2026-11-20: «А огтлол дээд давхрын түвшинээс дээш 100мм зайд» — махилтын дээрх хамгийн ойр түвшин + 100 мм.
+                            Level lvUp = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>()
+                                .Where(l => l.Elevation >= zk - 100 / 304.8 && l.Elevation < zk + 3000 / 304.8).OrderBy(l => l.Elevation).FirstOrDefault();
+                            // Хэрэглэгч: эхлээд +100, дараа нь «дахиад 100 мм дээшлүүл» → түвшин + 200 мм.
+                            double offMm = kv.TryGetValue("off", out string of0) ? double.Parse(of0, CultureInfo.InvariantCulture) : 200;
+                            double zc = lvUp != null ? lvUp.Elevation + offMm / 304.8 : zk;
+                            ViewSection src = secs.Select(s => new { s, z = s.CropBox.Transform.Origin.Z }).Where(x => x.z < zc && x.z > zc - 6000 / 304.8).OrderByDescending(x => x.z).Select(x => x.s).FirstOrDefault();
+                            if (src == null) { sb.AppendLine("  Z=" + Math.Round(zc * 304.8) + ": доор нь хуудсанд байрласан огтлол алга — алгасав"); continue; }
+                            string L = letters[Math.Min(li++, letters.Length - 1)].ToString();
+                            string sub = "src=" + src.Name + ";letter=" + L + ";z=" + Math.Round(zc * 304.8).ToString(CultureInfo.InvariantCulture) + (kv.ContainsKey("dry") ? ";dry=1" : "");
+                            sb.AppendLine("  " + L + "-" + L + " ← «" + src.Name + "» махилт Z=" + Math.Round(zk * 304.8) + " → огтлол Z=" + Math.Round(zc * 304.8) + (lvUp != null ? " («" + lvUp.Name + "» + " + offMm + ")" : " (түвшин олдсонгүй)"));
+                            sb.Append(Run(app, doc, "colcrank", sub, outDir));
+                        }
+                        break;
+                    }
+                case "colcrank":
+                    {
+                        // colcrank:src=<огтлолын нэр>;letter=А[;sheet=4-1][;dry=1] — хэрэглэгч 2026-11-20 «шилжсэнийг огтлол үүсгээд үз»: А блокийн «ОГТЛОЛ А-А» шиг
+                        // баганын шилжвэрт (махийсан арматурын налуу хэсгийн дунд өндөрт) src огтлолын хуулбар огтлол, стандартаар тэмдэглэж хуудсанд байрлуулна.
+                        string sn = kv.TryGetValue("src", out string s0) ? s0 : "";
+                        string letter = kv.TryGetValue("letter", out string l0) ? l0 : "А";
+                        ViewSection src = new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>().FirstOrDefault(x => !x.IsTemplate && x.Name == sn);
+                        if (src == null) { sb.AppendLine("src not found"); break; }
+                        BoundingBoxXYZ cb = src.CropBox;
+                        XYZ o0 = cb.Transform.Origin;
+                        var cols = new FilteredElementCollector(doc, src.Id).OfCategory(BuiltInCategory.OST_StructuralColumns).WhereElementIsNotElementType().ToList();
+                        string mark = cols.Select(BbGeom.Mark).FirstOrDefault(m => m.Length > 0) ?? "";
+                        // Тэмдгийн бүх багана (энэ байрлалд, XY ойр) — махийсан арматурын налуу хэсгүүд.
+                        XYZ cc0 = cols.Select(c => (c.Location as LocationPoint)?.Point).FirstOrDefault(p => p != null) ?? o0;
+                        var same = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralColumns).WhereElementIsNotElementType()
+                            .Where(c => BbGeom.Mark(c) == mark && c.get_BoundingBox(null) is BoundingBoxXYZ b && cc0.X > b.Min.X && cc0.X < b.Max.X && cc0.Y > b.Min.Y && cc0.Y < b.Max.Y).Select(c => c.Id.Value).ToHashSet();
+                        sb.AppendLine("cols in view " + cols.Count + ", same-position " + mark + " " + same.Count);
+                        var mids = new List<double>();
+                        foreach (var rb in new FilteredElementCollector(doc).OfClass(typeof(Autodesk.Revit.DB.Structure.Rebar)).Cast<Autodesk.Revit.DB.Structure.Rebar>().Where(r => same.Contains(r.GetHostId().Value)))
+                        {
+                            IList<Curve> cs;
+                            try { cs = rb.GetCenterlineCurves(false, true, true, Autodesk.Revit.DB.Structure.MultiplanarOption.IncludeOnlyPlanarCurves, 0); } catch { continue; }
+                            foreach (Curve c in cs.OfType<Line>())
+                            {
+                                XYZ dv = c.GetEndPoint(1) - c.GetEndPoint(0);
+                                double dz = Math.Abs(dv.Z) / c.Length, dh = Math.Sqrt(dv.X * dv.X + dv.Y * dv.Y);
+                                // Махилт: 800 мм уртад ≈ 50 мм шилжилт (GATEWAY C Б-1) — налуу нь бага, хэвтээ шилжилтээр танина.
+                                if (dz > 0.2 && dh > 20 / 304.8 && c.Length > 0.2) mids.Add((c.GetEndPoint(0).Z + c.GetEndPoint(1).Z) / 2);
+                            }
+                        }
+                        if (mids.Count == 0) { sb.AppendLine("махийсан арматур олдсонгүй (" + mark + ")"); break; }
+                        // src огтлолоос дээш хамгийн ойр шилжвэр (≤ 5 м), түүний орчмын (±300 мм) дундаж.
+                        var up0 = mids.Where(m => m > o0.Z && m < o0.Z + 5000 / 304.8).OrderBy(m => m).ToList();
+                        if (up0.Count == 0) up0 = mids.OrderBy(m => Math.Abs(m - o0.Z)).Take(1).ToList();
+                        var near = mids.Where(m => Math.Abs(m - up0[0]) < 300 / 304.8).OrderBy(m => m).ToList();
+                        double zc = near[near.Count / 2];
+                        if (kv.TryGetValue("z", out string zs0)) zc = double.Parse(zs0, CultureInfo.InvariantCulture) / 304.8;
+                        sb.AppendLine(mark + ": махийсан хэсэг " + mids.Count + ", огтлолын өндөр Z=" + Math.Round(zc * 304.8) + " мм (src Z=" + Math.Round(o0.Z * 304.8) + ")");
+                        if (kv.ContainsKey("dry")) break;
+                        ViewSection nv;
+                        using (var t = new Transaction(doc, "MGL ББ: шилжвэрийн огтлол " + letter + "-" + letter))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            // Өмнө үүсгэснийг солино (redo).
+                            foreach (ViewSection old in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>().Where(x => !x.IsTemplate && x.Name == mark + " S " + letter).ToList())
+                                try { doc.Delete(old.Id); } catch { }
+                            // src-ийг хувилж (чиглэл, crop, гүн яг ижил) махилтын өндөр рүү зөөнө — CreateDetail дээрээс харсан огтлолыг эргүүлж / толилдог.
+                            nv = doc.GetElement(src.Duplicate(ViewDuplicateOption.Duplicate)) as ViewSection;
+                            doc.Regenerate();
+                            // Огтлолыг зөөх = түүний тэмдгийн (Viewer) элементийг зөөх; харагдацын Id-г зөөхөд юу ч болохгүй.
+                            string nvName = nv.Name;
+                            Element viewer = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Viewers).WhereElementIsNotElementType()
+                                .FirstOrDefault(x => x.Name == nvName);
+                            if (viewer != null) ElementTransformUtils.MoveElement(doc, viewer.Id, new XYZ(0, 0, zc - o0.Z));
+                            doc.Regenerate();
+                            sb.AppendLine("  viewer " + (viewer?.Id.Value.ToString() ?? "АЛГА") + " → origin Z " + Math.Round(nv.CropBox.Transform.Origin.Z * 304.8));
+                            // Шилжвэрийн огтлолын template (А блок: «… Багана+Огтлол шилжилт») — төсөлд алга бол нээлттэй өөр файлаас хуулна.
+                            string tplName = kv.TryGetValue("tpl", out string tp0) ? tp0 : "Огтлол ББ - Рамын арматурчлал + Багана+Огтлол шилжилт";
+                            View tplv = BbGeom.FindTemplate(doc, tplName);
+                            if (tplv == null)
+                                foreach (Document od in app.Application.Documents)
+                                {
+                                    if (od.Equals(doc) || od.IsFamilyDocument) continue;
+                                    View ot = BbGeom.FindTemplate(od, tplName);
+                                    if (ot == null) continue;
+                                    var copied = ElementTransformUtils.CopyElements(od, new List<ElementId> { ot.Id }, doc, Transform.Identity, new CopyPasteOptions());
+                                    tplv = copied.Select(id => doc.GetElement(id) as View).FirstOrDefault(x => x != null && x.IsTemplate);
+                                    sb.AppendLine("  template «" + tplName + "» хуулав ← «" + od.Title + "»");
+                                    break;
+                                }
+                            try { nv.ViewTemplateId = (tplv ?? src).Id == src.Id ? src.ViewTemplateId : tplv.Id; } catch (Exception ex) { sb.AppendLine("  template: " + ex.Message); }
+                            sb.AppendLine("  template «" + (doc.GetElement(nv.ViewTemplateId)?.Name ?? "—") + "»");
+                            try { if (nv.ViewTemplateId == ElementId.InvalidElementId) nv.Scale = src.Scale; } catch { }
+                            // Харах гүн (хэрэглэгч: «харах урт нь 800мм») — depth=мм.
+                            double depthMm = kv.TryGetValue("depth", out string dp0) ? double.Parse(dp0, CultureInfo.InvariantCulture) : 800;
+                            try
+                            {
+                                Parameter far = nv.get_Parameter(BuiltInParameter.VIEWER_BOUND_OFFSET_FAR);
+                                if (far != null && !far.IsReadOnly) far.Set(depthMm / 304.8);
+                                sb.AppendLine("  харах гүн " + Math.Round((far?.AsDouble() ?? 0) * 304.8) + " мм" + (far == null || far.IsReadOnly ? " (template удирддаг — тохируулж чадсангүй)" : ""));
+                            }
+                            catch (Exception ex) { sb.AppendLine("  харах гүн: " + ex.Message); }
+                            nv.CropBoxActive = true; nv.CropBoxVisible = src.CropBoxVisible;
+                            try { nv.Name = BbGeom.UniqueViewName(doc, mark + " S " + letter); } catch { }
+                            string title = src.get_Parameter(BuiltInParameter.VIEW_DESCRIPTION)?.AsString() ?? "";
+                            if (title.Length > 0) nv.get_Parameter(BuiltInParameter.VIEW_DESCRIPTION)?.Set(System.Text.RegularExpressions.Regex.Replace(title, @"\d+", letter));
+                            sb.AppendLine("  src title «" + title + "» → view «" + nv.Name + "» right " + nv.RightDirection);
+                            // Хуудсанд: src viewport-ийн баруун талд.
+                            Viewport svp = new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().FirstOrDefault(x => x.ViewId == src.Id);
+                            if (svp != null)
+                            {
+                                Outline ol = svp.GetBoxOutline();
+                                double w = ol.MaximumPoint.X - ol.MinimumPoint.X;
+                                XYZ at = svp.GetBoxCenter() + new XYZ(w * 1.25, 0, 0);
+                                Viewport nvp = Viewport.Create(doc, svp.SheetId, nv.Id, at);
+                                try { nvp.ChangeTypeId(svp.GetTypeId()); } catch { }
+                                try { nvp.get_Parameter(BuiltInParameter.VIEWPORT_DETAIL_NUMBER)?.Set(letter); } catch { }
+                                sb.AppendLine("  sheet " + (doc.GetElement(svp.SheetId) as ViewSheet)?.SheetNumber);
+                            }
+                            t.Commit();
+                        }
+                        // Стандартаар тэмдэглэх (хэмжээс, шошго).
+                        var rep = new MglBb.RevitSide.BbAnnoReport();
+                        BbStandard std = MglBb.Infra.BbStore.LoadForProject(doc, out string _, out string _);
+                        MglBb.Generate.GenerateFlow.AnnotateOne(doc, nv, std, rep);
+                        sb.AppendLine("  anno dims " + rep.SecDims + " tags " + rep.SecTags + " view id " + nv.Id.Value);
+                        foreach (string n in rep.Notes.Take(6)) sb.AppendLine("  note " + n);
+                        break;
+                    }
                 case "rebargrp":
                     {
                         // rebargrp:part=…;name=… — Partition-д part агуулсан арматурын параметрийн утгын тархалт (Бүлэглэлээр).
