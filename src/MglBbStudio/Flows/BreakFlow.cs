@@ -92,9 +92,8 @@ namespace MglBb.Breaks
             }
             var lines = new List<string> { "Дамнуруу " + beamSecs.Count(x => isBeam(x.Value)) + ", бусад огтлол / дэлгээс " + beamSecs.Count(x => !isBeam(x.Value)) + ", break line " + rep.Breaks, "Стандарт: " + src, "" };
             lines.AddRange(rep.Notes.Take(8));
-            // Хэрэглэгч 2026-11-20: алдаа гараагүй бол дүнгийн цонх харуулахгүй.  Анхааруулга (Revit устгасан, crop идэвхгүй) эсвэл нэг ч тавигдаагүй бол харуулна.
-            bool warn = rep.Issues.Count > 0 || rep.Breaks == 0 || rep.Notes.Any(x => x.IndexOf("устгасан", StringComparison.OrdinalIgnoreCase) >= 0 || x.IndexOf("crop идэвхгүй", StringComparison.OrdinalIgnoreCase) >= 0);
-            if (warn) FlowCommon.Summary(uidoc, "Break line", rep.Breaks + " break line тавилаа.", lines, rep.Issues);
+            // Алдаа, анхааруулга гараагүй бол FlowCommon.Summary цонх харуулахгүй (хэрэглэгч 2026-11-20); 0 тавигдвал «0 break line …» → харуулна.
+            FlowCommon.Summary(uidoc, "Break line", rep.Breaks + " break line тавилаа.", lines, rep.Issues);
             return Result.Succeeded;
         }
 

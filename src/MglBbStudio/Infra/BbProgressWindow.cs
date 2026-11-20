@@ -117,6 +117,13 @@ namespace MglBb.Infra
         /// <summary>Дараагийн цонх (ажлын зураг) гарахад урдаас нь зайлуулна — жагсаалт хадгалагдана.</summary>
         public void Minimize() { try { if (IsOpen) _w.WindowState = WindowState.Minimized; } catch { } }
 
+        /// <summary>Асуудалгүй дууссан үед цонхыг шууд хаана (хэрэглэгч 2026-11-20: «алдаа гараагүй бол … харуулах хэрэггүй»).</summary>
+        public void CloseQuiet()
+        {
+            _done = true;
+            try { if (IsOpen) _w.Close(); } catch { }
+        }
+
         public void Complete(string instruction, IEnumerable<string> lines, bool canOpenFirst, bool hasExcel)
         {
             _done = true;

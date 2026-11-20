@@ -77,6 +77,7 @@ namespace MglBb.PartitionHide
                     return Result.Failed;
                 }
             }
+            if (skipped == 0) return Result.Succeeded;   // асуудалгүй — дүнгийн цонх харуулахгүй (хэрэглэгч 2026-11-20)
             new TaskDialog(Title)
             {
                 MainInstruction = done + " харагдацыг Partition-аар нуудаг болгов" + (skipped > 0 ? ", " + skipped + " алгасав." : "."),

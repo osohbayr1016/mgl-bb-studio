@@ -125,7 +125,11 @@ namespace MglBb.Generate
             if (_excel != null) lines.Add((open > 0 ? "Шийдэх асуудал " + open + " — " : "") + "«Асуудал – Шийдэл»: " + _excel + (err != null ? " (" + err + ")" : ""));
             else if (err != null) lines.Add("Excel бичигдсэнгүй: " + err);
 
-            if (_win.IsOpen) _win.Complete(instruction, lines, _firstId != ElementId.InvalidElementId, _excel != null);
+            // Асуудалгүй, бүрэн дууссан бол цонхыг хаана (хэрэглэгч 2026-11-20); асуудал, алдаа, зогсоосон бол дүнг харуулна.
+            bool clean = reason == null && done >= n && _failed == 0 && open == 0 && !FlowCommon.HasWarning(lines);
+            if (_win.IsOpen && clean) _win.CloseQuiet();
+            else if (_win.IsOpen) _win.Complete(instruction, lines, _firstId != ElementId.InvalidElementId, _excel != null);
+            else if (clean) { }
             else
             {
                 // Хэрэглэгч цонхыг хаасан (зогсоох хүсэлт) — дүгнэлтийг товч харуулна.

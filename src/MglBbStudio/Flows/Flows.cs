@@ -16,8 +16,27 @@ namespace MglBb.Flows
     /// <summary>Урсгалуудын нийтлэг хэсэг: дүгнэлтийн цонх, Excel, анхааруулга залгих.</summary>
     internal static class FlowCommon
     {
+        /// <summary>Мөрөнд анхааруулга байгаа эсэх (Revit устгасан, crop идэвхгүй, чадсангүй, олдсонгүй, алдаа, «!» …).</summary>
+        public static bool HasWarning(IEnumerable<string> lines)
+        {
+            foreach (string l in lines ?? Enumerable.Empty<string>())
+            {
+                string x = (l ?? "").Trim();
+                if (x.StartsWith("!", StringComparison.Ordinal) || x.StartsWith("⚠", StringComparison.Ordinal)) return true;
+                foreach (string w in new[] { "устгасан", "crop идэвхгүй", "чадсангүй", "олдсонгүй", "алдаа", "бичигдсэнгүй", "бүтэлгүй" })
+                    if (x.IndexOf(w, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Дүнгийн цонх — хэрэглэгч 2026-11-20 («алдаа гараагүй бол энэ бичгийг харуулах хэрэггүй», «Бүгдэд адил»): шийдэх асуудал (Info-оос бусад),
+        /// анхааруулгатай мөр эсвэл «0 …» (юу ч хийгдээгүй) үед л харуулна.
+        /// </summary>
         public static void Summary(UIDocument uidoc, string title, string instruction, IEnumerable<string> lines, IList<BbIssue> issues)
         {
+            int open0 = issues == null ? 0 : issues.Count(i => i.Severity != BbSeverity.Info);
+            if (open0 == 0 && !HasWarning(lines) && !HasWarning(new[] { instruction }) && !(instruction ?? "").TrimStart().StartsWith("0 ", StringComparison.Ordinal)) return;
             Document doc = uidoc.Document;
             string path = BbStore.WriteIssues(doc, issues, out string err);
             var td = new TaskDialog("MGL ББ — " + title)
