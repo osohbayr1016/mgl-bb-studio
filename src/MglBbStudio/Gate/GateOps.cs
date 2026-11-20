@@ -2254,7 +2254,7 @@ namespace MglBb.Gate
                     }
                 case "wallrebar":
                     {
-                        // wallrebar:mark=ЦХ-1[;ids=1|2][;d=16;s=200;tie=8;ta=800;tu=400][;da=дээд ханын Ø;db=доод ханын Ø][;dry=1] — ханын хоёр нүүрний тор + C хомут (BbWallRebarGen, A блокийн ЦХ-1 хэв маяг).
+                        // wallrebar:mark=ЦХ-1[;ids=1|2][;d=16;s=200;tie=8;ta=800;tu=400][;dh=хэвтээ Ø;sh=хэвтээ алхам (d, s = босоо)][;da=дээд ханын Ø;db=доод ханын Ø][;stock=1][;dry=1] — ханын хоёр нүүрний тор + C хомут (BbWallRebarGen, A блокийн ЦХ-1 хэв маяг).
                         Func<string, double, double> WN = (k, dflt) => kv.TryGetValue(k, out string v) ? double.Parse(v, System.Globalization.CultureInfo.InvariantCulture) : dflt;
                         var ws = new List<Wall>();
                         if (kv.TryGetValue("ids", out string wid)) ws.AddRange(wid.Split('|').Select(x => doc.GetElement(new ElementId(long.Parse(x.Trim()))) as Wall).Where(x => x != null));
@@ -2277,7 +2277,7 @@ namespace MglBb.Gate
                                 t.Start();
                                 MglBb.Flows.FlowCommon.Swallow(t);
                                 BbBeamRebarGen.Outcome wo = BbWallRebarGen.Generate(doc, ww, (int)WN("d", 16), WN("s", 200), (int)WN("tie", 8), WN("ta", BbWallRebarGen.TieStep), WN("tu", BbWallRebarGen.TieStep), kv.TryGetValue("group", out string wg) ? wg : null,
-                                    new BbWallRebarGen.Opts { DAbove = (int)WN("da", 0), DBelow = (int)WN("db", 0), StockCut = kv.ContainsKey("stock") });
+                                    new BbWallRebarGen.Opts { DAbove = (int)WN("da", 0), DBelow = (int)WN("db", 0), StockCut = kv.ContainsKey("stock"), DH = (int)WN("dh", 0), StepH = WN("sh", 0) });
                                 // Үүссэн савааны хэлбэрийн тойм (dry-д ч): Ø | хэлбэр → олонлог / саваа.
                                 string shapes = string.Join(", ", BbBeamRebarGen.RebarsOf(doc, ww).Where(BbBeamRebarGen.IsOwn)
                                     .GroupBy(r => "Ø" + Math.Round(((doc.GetElement(r.GetTypeId()) as Autodesk.Revit.DB.Structure.RebarBarType)?.BarModelDiameter ?? 0) * 304.8) + " «" + doc.GetElement(r.GetShapeId())?.Name + "»")

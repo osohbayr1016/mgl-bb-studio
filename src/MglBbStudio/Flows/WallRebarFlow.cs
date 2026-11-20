@@ -33,17 +33,24 @@ namespace MglBb.WallRebar
         {
             public Wall Wall;
             public CheckBox Pick;
-            public TextBox D, S;
+            public TextBox D, S, DH, SH;      // босоо Ø / алхам, хэвтээ Ø / алхам
         }
 
-        /// <summary>Одоо байгаа өөрийн босоо / хэвтээ торны Ø ба алхам (хамгийн олон саваатай голч); байхгүй бол 0.</summary>
-        static void Existing(Document doc, Wall w, out int d, out double step)
+        /// <summary>Одоо байгаа өөрийн торны Ø ба алхам чиглэлээр (<paramref name="vertical"/>: босоо / хэвтээ саваа; хамгийн олон саваатай голч); байхгүй бол 0.</summary>
+        static void Existing(Document doc, Wall w, bool vertical, out int d, out double step)
         {
             d = 0; step = 0;
             try
             {
-                var g = BbBeamRebarGen.RebarsOf(doc, w).Where(r => BbBeamRebarGen.IsOwn(r) && doc.GetElement(r.GetShapeId()) is RebarShape sh && sh.RebarStyle == RebarStyle.Standard
-                                                                   && r.LayoutRule != RebarLayoutRule.Single && r.Quantity >= 5)
+                var g = BbBeamRebarGen.RebarsOf(doc, w).Where(r =>
+                    {
+                        if (!BbBeamRebarGen.IsOwn(r) || !(doc.GetElement(r.GetShapeId()) is RebarShape sh) || sh.RebarStyle != RebarStyle.Standard || r.LayoutRule == RebarLayoutRule.Single || r.Quantity < 5) return false;
+                        IList<Curve> cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                        Curve c = cs.OrderByDescending(x => x.Length).FirstOrDefault();
+                        if (c == null) return false;
+                        bool vert = Math.Abs(c.GetEndPoint(1).Z - c.GetEndPoint(0).Z) > 0.7 * c.Length;
+                        return vert == vertical;
+                    })
                     .GroupBy(r => (int)Math.Round(BbGeom.ToMm((doc.GetElement(r.GetTypeId()) as RebarBarType)?.BarModelDiameter ?? 0)))
                     .OrderByDescending(x => x.Sum(r => r.Quantity)).FirstOrDefault();
                 if (g == null) return;
@@ -70,7 +77,7 @@ namespace MglBb.WallRebar
             foreach (var g in marked.GroupBy(x => BbGeom.Mark(x)).OrderBy(x => x.Key, StringComparer.Ordinal))
                 seeds.Add(new KeyValuePair<string, Wall>(g.Key, g.OrderBy(x => x.get_BoundingBox(null)?.Min.Z ?? 0).First()));
 
-            var w = new Window { Title = Title, Width = 720, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterScreen, ResizeMode = ResizeMode.NoResize };
+            var w = new Window { Title = Title, Width = 820, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterScreen, ResizeMode = ResizeMode.NoResize };
             var body = new StackPanel { Margin = new Thickness(14) };
             var combo = new ComboBox { Margin = new Thickness(0, 2, 0, 2), MinWidth = 260, HorizontalAlignment = HorizontalAlignment.Left };
             foreach (var s in seeds) combo.Items.Add(s.Key);
@@ -79,19 +86,23 @@ namespace MglBb.WallRebar
             // Хурдан бөглөлт: тэмдэглэсэн давхруудад Ø, алхам.
             var quick = new StackPanel { Orientation = Orientation.Horizontal };
             Func<string, UIElement> ql = t => new TextBlock { Text = t, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
-            var qD = new TextBox { Width = 50, Text = "16", Padding = new Thickness(3, 2, 3, 2), Margin = new Thickness(0, 0, 12, 0) };
-            var qS = new TextBox { Width = 60, Text = "200", Padding = new Thickness(3, 2, 3, 2), Margin = new Thickness(0, 0, 12, 0) };
+            var qD = new TextBox { Width = 40, Text = "16", Padding = new Thickness(3, 2, 3, 2), Margin = new Thickness(0, 0, 6, 0) };
+            var qS = new TextBox { Width = 48, Text = "200", Padding = new Thickness(3, 2, 3, 2), Margin = new Thickness(0, 0, 12, 0) };
+            var qDH = new TextBox { Width = 40, Text = "16", Padding = new Thickness(3, 2, 3, 2), Margin = new Thickness(0, 0, 6, 0) };
+            var qSH = new TextBox { Width = 48, Text = "200", Padding = new Thickness(3, 2, 3, 2), Margin = new Thickness(0, 0, 12, 0) };
             var qApply = new Button { Content = "Тэмдэглэсэн давхарт тавих", Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(0, 0, 8, 0) };
             var qAll = new Button { Content = "Бүгдийг тэмдэглэх / болих", Padding = new Thickness(10, 3, 10, 3) };
-            quick.Children.Add(ql("Ø, мм")); quick.Children.Add(qD); quick.Children.Add(ql("алхам, мм")); quick.Children.Add(qS); quick.Children.Add(qApply); quick.Children.Add(qAll);
+            quick.Children.Add(ql("Босоо Ø")); quick.Children.Add(qD); quick.Children.Add(ql("а")); quick.Children.Add(qS);
+            quick.Children.Add(ql("Хэвтээ Ø")); quick.Children.Add(qDH); quick.Children.Add(ql("а")); quick.Children.Add(qSH);
+            quick.Children.Add(qApply); quick.Children.Add(qAll);
 
             var table = new StackPanel();
             var rows = new List<Row>();
             var tablePanel = new StackPanel();
             tablePanel.Children.Add(quick);
             var head = new Grid { Margin = new Thickness(0, 10, 0, 2) };
-            double[] widths = { 30, 210, 110, 70, 80, 80 };
-            string[] heads = { "", "Давхар (түвшин, м)", "Тэмдэг", "Зузаан", "Ø, мм", "Алхам, мм" };
+            double[] widths = { 30, 215, 90, 70, 75, 95, 75, 95 };
+            string[] heads = { "", "Давхар (түвшин, м)", "Тэмдэг", "Зузаан", "Босоо Ø", "Босоо алхам", "Хэвтээ Ø", "Хэвтээ алхам" };
             for (int i = 0; i < widths.Length; i++)
             {
                 head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(widths[i]) });
@@ -100,7 +111,7 @@ namespace MglBb.WallRebar
             }
             tablePanel.Children.Add(head);
             tablePanel.Children.Add(new ScrollViewer { Content = table, MaxHeight = 330, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-            body.Children.Add(BbTheme.Card("Давхар бүрийн арматур (босоо, хэвтээ тор — хоёр нүүрт)", tablePanel));
+            body.Children.Add(BbTheme.Card("Давхар бүрийн арматур — босоо ба хэвтээ торыг тус тусад нь (хоёр нүүрт ижил)", tablePanel));
 
             Action fill = () =>
             {
@@ -111,7 +122,10 @@ namespace MglBb.WallRebar
                 foreach (Wall x in Enumerable.Reverse(stack))
                 {
                     BoundingBoxXYZ b = x.get_BoundingBox(null);
-                    Existing(doc, x, out int ed, out double es);
+                    Existing(doc, x, true, out int ed, out double es);
+                    Existing(doc, x, false, out int edh, out double esh);
+                    if (edh == 0) { edh = ed; esh = es; }
+                    if (ed == 0) { ed = edh; es = esh; }
                     bool manual = BbBeamRebarGen.RebarsOf(doc, x).Any(r => !BbBeamRebarGen.IsOwn(r));
                     var g = new Grid { Margin = new Thickness(0, 1, 0, 1) };
                     for (int i = 0; i < widths.Length; i++) g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(widths[i]) });
@@ -121,6 +135,8 @@ namespace MglBb.WallRebar
                         Pick = new CheckBox { IsChecked = true, VerticalAlignment = VerticalAlignment.Center },
                         D = new TextBox { Text = (ed > 0 ? ed : 16).ToString(), Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(3, 1, 3, 1) },
                         S = new TextBox { Text = (es > 0 ? es : 200).ToString(CultureInfo.InvariantCulture), Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(3, 1, 3, 1) },
+                        DH = new TextBox { Text = (edh > 0 ? edh : 16).ToString(), Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(3, 1, 3, 1) },
+                        SH = new TextBox { Text = (esh > 0 ? esh : 200).ToString(CultureInfo.InvariantCulture), Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(3, 1, 3, 1) },
                     };
                     string lvl = ((doc.GetElement(x.LevelId) as Level)?.Name ?? "") + "   /" + BbNames.LevelText(b.Min.Z * 304.8) + " ÷ " + BbNames.LevelText(b.Max.Z * 304.8) + "/";
                     var els = new UIElement[]
@@ -129,7 +145,7 @@ namespace MglBb.WallRebar
                         new TextBlock { Text = lvl, VerticalAlignment = VerticalAlignment.Center },
                         new TextBlock { Text = BbGeom.Mark(x) + (manual ? "  (гар арматуртай)" : ""), VerticalAlignment = VerticalAlignment.Center, Foreground = manual ? BbTheme.Muted : null },
                         new TextBlock { Text = Math.Round(BbGeom.ToMm(x.Width)) + " мм", VerticalAlignment = VerticalAlignment.Center },
-                        row.D, row.S,
+                        row.D, row.S, row.DH, row.SH,
                     };
                     for (int i = 0; i < els.Length; i++) { Grid.SetColumn(els[i], i); g.Children.Add(els[i]); }
                     table.Children.Add(g);
@@ -138,7 +154,7 @@ namespace MglBb.WallRebar
             };
             combo.SelectionChanged += (s, e) => fill();
             combo.SelectedIndex = 0;
-            qApply.Click += (s, e) => { foreach (Row r in rows.Where(x => x.Pick.IsChecked == true)) { r.D.Text = qD.Text.Trim(); r.S.Text = qS.Text.Trim(); } };
+            qApply.Click += (s, e) => { foreach (Row r in rows.Where(x => x.Pick.IsChecked == true)) { r.D.Text = qD.Text.Trim(); r.S.Text = qS.Text.Trim(); r.DH.Text = qDH.Text.Trim(); r.SH.Text = qSH.Text.Trim(); } };
             qAll.Click += (s, e) => { bool any = rows.Any(x => x.Pick.IsChecked != true); foreach (Row r in rows) r.Pick.IsChecked = any; };
 
             var opts = new StackPanel();
@@ -155,7 +171,7 @@ namespace MglBb.WallRebar
             opts.Children.Add(stock);
             opts.Children.Add(new TextBlock
             {
-                Text = "Дүрэм: Ø18 ба дээш — муфтээр (гаргалгааны шатлалаар), Ø16 ба доош — зөрүүлгээр, доод давхрын оройгоос 0 зайтай.  Хэвтээ саваа баганад шулуун "
+                Text = "Дүрэм: босоо Ø18 ба дээш — муфтээр (гаргалгааны шатлалаар), Ø16 ба доош — зөрүүлгээр, доод давхрын оройгоос 0 зайтай.  Хэвтээ саваа баганад шулуун "
                      + "(урт хүрэхгүй бол матаж), хөндлөн хананд матаж зоогдоно.  Нээлхийд нэг шат том голчийн 2 саваа (50 мм алхамтай) ба П саваа.  Зөвхөн хучилттай нийлсэн "
                      + "орой / ёроолд саваа хучилт руу матагдана.  Тэмдэглээгүй давхрыг хөндөхгүй; гараар тавьсан арматурыг хөндөхгүй.",
                 TextWrapping = TextWrapping.Wrap, Foreground = BbTheme.Muted, Margin = new Thickness(0, 8, 0, 0),
@@ -171,7 +187,7 @@ namespace MglBb.WallRebar
             w.Content = BbTheme.Frame(w, "Ханын арматур", "Цутгамал ханын хоёр нүүрний тор — давхар бүрд диаметр, алхмаар", body);
             try { new System.Windows.Interop.WindowInteropHelper(w).Owner = uidoc.Application.MainWindowHandle; } catch { }
 
-            var jobs = new List<Tuple<Wall, int, double>>();
+            var jobs = new List<Tuple<Wall, int, double, int, double>>();
             int tieD = BbWallRebarGen.TieD;
             double tieS = BbWallRebarGen.TieStep;
             bool go = false, stockCut = false;
@@ -181,9 +197,10 @@ namespace MglBb.WallRebar
                 foreach (Row r in rows.Where(x => x.Pick.IsChecked == true))
                 {
                     if (!int.TryParse(r.D.Text.Trim(), out int d) || !double.TryParse(r.S.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double st)
-                        || d < 8 || d > 40 || st < 50 || st > 600)
-                    { MessageBox.Show(w, "Диаметр 8…40 мм, алхам 50…600 мм байна.", Title); return; }
-                    jobs.Add(Tuple.Create(r.Wall, d, st));
+                        || !int.TryParse(r.DH.Text.Trim(), out int dh) || !double.TryParse(r.SH.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double sth)
+                        || d < 8 || d > 40 || st < 50 || st > 600 || dh < 8 || dh > 40 || sth < 50 || sth > 600)
+                    { MessageBox.Show(w, "Диаметр 8…40 мм, алхам 50…600 мм байна (босоо, хэвтээ хоёуланд).", Title); return; }
+                    jobs.Add(Tuple.Create(r.Wall, d, st, dh, sth));
                 }
                 if (jobs.Count == 0) { MessageBox.Show(w, "Дор хаяж нэг давхар тэмдэглэнэ үү.", Title); return; }
                 if (!int.TryParse(tD.Text.Trim(), out tieD) || !double.TryParse(tS.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out tieS) || tieD < 0 || tieD > 16 || (tieD > 0 && (tieS < 100 || tieS > 1000)))
@@ -219,7 +236,7 @@ namespace MglBb.WallRebar
             {
                 if (x == null) return 0;
                 if (dOf.TryGetValue(x.Id.Value, out int v)) return v;
-                Existing(doc, x, out int ed, out double _);
+                Existing(doc, x, true, out int ed, out double _);
                 return ed;
             };
             var notes = new List<string>();
@@ -230,7 +247,7 @@ namespace MglBb.WallRebar
                 Wall x = j.Item1;
                 int d = j.Item2;
                 double st = j.Item3;
-                var o = new BbWallRebarGen.Opts { DAbove = DiaOf(BbWallRebarGen.Above(doc, x)), DBelow = DiaOf(BbWallRebarGen.Below(doc, x)), StockCut = stockCut };
+                var o = new BbWallRebarGen.Opts { DAbove = DiaOf(BbWallRebarGen.Above(doc, x)), DBelow = DiaOf(BbWallRebarGen.Below(doc, x)), StockCut = stockCut, DH = j.Item4, StepH = j.Item5 };
                 string tag = (BbGeom.Mark(x).Length > 0 ? BbGeom.Mark(x) : "#" + x.Id.Value) + " " + ((doc.GetElement(x.LevelId) as Level)?.Name ?? "");
                 lines.Add(TaskDrawFlow.Step(doc, "MGL ББ: ханын арматур " + tag, tag, dd => BbWallRebarGen.Generate(dd, x, d, st, tieD, tieS, tieS, null, o), ref made, ref failed, ref kept, notes));
             }
