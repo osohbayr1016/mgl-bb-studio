@@ -1763,10 +1763,34 @@ namespace MglBb.Gate
                                 var sh = doc.GetElement(vp.SheetId) as ViewSheet;
                                 BoundingBoxXYZ tb = new FilteredElementCollector(doc, sh.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().Select(e => e.get_BoundingBox(sh)).FirstOrDefault(b => b != null);
                                 if (tb == null) continue;
+                                // Бодит агуулга: crop + харагдацын тэмдэглэгээ (хэмжээс, шошго, MRA, бичвэр) + түвшин/тэнхлэгийн толгой + гарчиг —
+                                // viewport-ын хүрээ (annotation crop) хэт том тул сул зай олдохгүй байв (хэрэглэгч: «шахаж багтаа»).
                                 Func<Viewport, double[]> rectOf = v =>
                                 {
-                                    Outline b = v.GetBoxOutline();
-                                    double ax0 = b.MinimumPoint.X, ay0 = b.MinimumPoint.Y, ax1 = b.MaximumPoint.X, ay1 = b.MaximumPoint.Y;
+                                    View vv = doc.GetElement(v.ViewId) as View;
+                                    double ax0 = double.MaxValue, ay0 = double.MaxValue, ax1 = double.MinValue, ay1 = double.MinValue;
+                                    try
+                                    {
+                                        Transform mp = Transform.Identity;
+                                        var tws = vv.GetModelToProjectionTransforms();
+                                        if (tws != null && tws.Count > 0) mp = tws[0].GetModelToProjectionTransform();
+                                        Transform ps = v.GetProjectionToSheetTransform();
+                                        Action<XYZ> add = p => { XYZ q = ps.OfPoint(mp.OfPoint(p)); ax0 = Math.Min(ax0, q.X); ax1 = Math.Max(ax1, q.X); ay0 = Math.Min(ay0, q.Y); ay1 = Math.Max(ay1, q.Y); };
+                                        BoundingBoxXYZ cb2 = vv.CropBox; Transform ct = cb2.Transform ?? Transform.Identity;
+                                        foreach (double x in new[] { cb2.Min.X, cb2.Max.X }) foreach (double y in new[] { cb2.Min.Y, cb2.Max.Y }) add(ct.OfPoint(new XYZ(x, y, cb2.Max.Z)));
+                                        foreach (Element e in new FilteredElementCollector(doc, vv.Id).OwnedByView(vv.Id).WhereElementIsNotElementType())
+                                        {
+                                            if (!(e is Dimension || e is IndependentTag || e is MultiReferenceAnnotation || e is TextNote)) continue;
+                                            BoundingBoxXYZ b2; try { b2 = e.get_BoundingBox(vv); } catch { continue; }
+                                            if (b2 == null) continue;
+                                            Transform bt = b2.Transform ?? Transform.Identity;
+                                            foreach (double x in new[] { b2.Min.X, b2.Max.X }) foreach (double y in new[] { b2.Min.Y, b2.Max.Y }) foreach (double z in new[] { b2.Min.Z, b2.Max.Z }) add(bt.OfPoint(new XYZ(x, y, z)));
+                                        }
+                                        // Тэнхлэг / түвшний шугамыг тооцохгүй — огтлолын урт тэнхлэгийн шугам хүрээг хуудас дамжуулан томруулдаг.
+                                        if (kv.ContainsKey("datums")) MglBb.RevitSide.BbDatums.AddExtents(doc, vv, add);
+                                    }
+                                    catch { }
+                                    if (ax0 > ax1) { Outline b = v.GetBoxOutline(); ax0 = b.MinimumPoint.X; ay0 = b.MinimumPoint.Y; ax1 = b.MaximumPoint.X; ay1 = b.MaximumPoint.Y; }
                                     try { Outline l = v.GetLabelOutline(); if (l != null && !l.IsEmpty) { ax0 = Math.Min(ax0, l.MinimumPoint.X); ay0 = Math.Min(ay0, l.MinimumPoint.Y); ax1 = Math.Max(ax1, l.MaximumPoint.X); ay1 = Math.Max(ay1, l.MaximumPoint.Y); } } catch { }
                                     return new[] { ax0, ay0, ax1, ay1 };
                                 };
