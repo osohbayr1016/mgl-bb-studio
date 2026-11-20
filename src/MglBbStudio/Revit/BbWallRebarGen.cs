@@ -58,6 +58,12 @@ namespace MglBb.RevitSide
             /// зөрүүлгийн урт <see cref="LapUpMm"/>.  0 = автомат (гаргалгаа / доод ханаас уншсан; зөрүүлэг <see cref="LapUp"/>).
             /// </summary>
             public double ProjA, ProjB, LapUpMm;
+            /// <summary>
+            /// «Нүүр 1»-ийн гадагш чиглэл (хэвтээ нэгж вектор) — хэрэглэгч 2026-11-20: «дэлгэцийн харж байгаа тал нүүр 1», өөрөөр хэлбэл ажлын зургийн
+            /// дэлгээсэд харагдаж буй нүүр (<see cref="ViewerDir"/>).  Өгсөн бол <see cref="ProjA"/> = нүүр 1, <see cref="ProjB"/> = нүүр 2 (ар тал); null бол
+            /// ProjA = ханын локал n0 нүүр.
+            /// </summary>
+            public XYZ Face1Dir;
             /// <summary>Босоо савааг тайралтаар (үйлдвэрийн 12 м-ийн бүхэл хуваагдал) тооцох — хэрэглэгч 2026-11-20 «тайралтаар тооцох боломжтой байх».</summary>
             public bool StockCut;
         }
@@ -204,8 +210,43 @@ namespace MglBb.RevitSide
         /// Цонхонд санал болгох муфтын шатлал {n0 нүүр, n1 нүүр}, мм: энэ ханын босоо эгнээний хамгийн доод ханын доорх суурийн гаргалгаанаас (Ø ≥ 18,
         /// хананд ≥ <see cref="ProjMin"/> орсон; нүүр бүрийн зонхилох урт); олдохгүй бол анхдагч 2000 / 1000.  <paramref name="detected"/> = гаргалгаанаас уншсан эсэх.
         /// </summary>
-        public static double[] DetectProj(Document doc, Wall seed, out bool detected)
+        public static double[] DetectProj(Document doc, Wall seed, XYZ face1Dir, out bool detected)
         {
+            double[] loc = DetectProjLocal(doc, seed, out detected, out XYZ nLoc);
+            // {n0, n1} → {нүүр 1 (дэлгээсэд харагдах), нүүр 2}.
+            bool swap = face1Dir != null && nLoc != null && face1Dir.DotProduct(nLoc) > 0;
+            return swap ? new[] { loc[1], loc[0] } : loc;
+        }
+
+        /// <summary>
+        /// «Нүүр 1»-ийн гадагш чиглэл = ажлын зургийн дэлгээсэд харагдаж буй нүүр: энэ ханын (тэмдгийн) арматурчлалын дэлгээс байвал түүний харах чиглэл
+        /// (ViewDirection харагч руу заана); байхгүй бол зураг үүсгэгчийн анхдагч тал (<see cref="BbPlates.WallStack"/>-ийн N0 нүүр = −Normal).
+        /// </summary>
+        public static XYZ ViewerDir(Document doc, Wall seed)
+        {
+            try
+            {
+                Line lc = (seed.Location as LocationCurve)?.Curve as Line;
+                if (lc == null) return null;
+                XYZ u = new XYZ(lc.Direction.X, lc.Direction.Y, 0).Normalize(), n = new XYZ(-u.Y, u.X, 0);
+                string mark = BbGeom.Mark(seed);
+                if (mark.Length > 0)
+                    foreach (ViewSection v in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>())
+                    {
+                        if (v.IsTemplate || (v.Name ?? "").IndexOf("АРМАТУРЧЛАЛ", StringComparison.Ordinal) < 0 || (v.Name ?? "").IndexOf("ХАНА", StringComparison.Ordinal) < 0) continue;
+                        if (BbNames.IndexOfMark(v.Name, mark) < 0) continue;
+                        XYZ vd = new XYZ(v.ViewDirection.X, v.ViewDirection.Y, 0);
+                        if (vd.GetLength() < 0.9 || Math.Abs(vd.Normalize().DotProduct(n)) < 0.9) continue;
+                        return vd.Normalize();
+                    }
+                return BbPlates.WallStack(doc, seed).Normal?.Negate();
+            }
+            catch { return null; }
+        }
+
+        static double[] DetectProjLocal(Document doc, Wall seed, out bool detected, out XYZ nLoc)
+        {
+            nLoc = null;
             double[] res = { 2000, 1000 };
             detected = false;
             try
@@ -216,6 +257,7 @@ namespace MglBb.RevitSide
                 if (lc == null || bb == null) return res;
                 XYZ a = new XYZ(lc.GetEndPoint(0).X, lc.GetEndPoint(0).Y, 0);
                 XYZ u = new XYZ(lc.GetEndPoint(1).X - a.X, lc.GetEndPoint(1).Y - a.Y, 0).Normalize(), n = new XYZ(-u.Y, u.X, 0);
+                nLoc = n;
                 if (!NRange(w, a, n, out double n0, out double n1)) return res;
                 double len = Mm(lc.Length), sm0 = Mm(n0), sm1 = Mm(n1), sMid = (sm0 + sm1) / 2, H = Mm(bb.Max.Z - bb.Min.Z);
                 var tops = new List<KeyValuePair<bool, double>>();
@@ -431,8 +473,10 @@ namespace MglBb.RevitSide
                 var g = projs.Where(x => x.Far == far && x.D >= CouplerMinD).GroupBy(x => Math.Round(x.Top / 50) * 50).OrderByDescending(x => x.Count()).FirstOrDefault();
                 if (g != null) projLen[far ? 1 : 0] = g.Key;
             }
-            if (opts.ProjA > 0) projLen[0] = opts.ProjA;
-            if (opts.ProjB > 0) projLen[1] = opts.ProjB;
+            // Нүүр 1 (дэлгээсэд харагдах тал) аль локал нүүр вэ: гадагш чиглэл нь +n-тэй нэг зүгт бол n1 нүүр (индекс 1).
+            int face1 = opts.Face1Dir != null && opts.Face1Dir.DotProduct(n) > 0 ? 1 : 0;
+            if (opts.ProjA > 0) projLen[face1] = opts.ProjA;
+            if (opts.ProjB > 0) projLen[1 - face1] = opts.ProjB;
 
             // Төлөвлөгч: X = ханын дагуу (t), Y = өндөр (z).  «Доод үе» = n0 нүүр, «дээд үе» = n1 нүүр; X чигийн саваа = хэвтээ.
             BbSlabRebar plan = BbSlabMeshPlan.Plan(p, new List<BbSlabSupport>(), lap);

@@ -32,6 +32,15 @@ namespace MglBb.Gate
                 sb.AppendLine("WALL " + w.Id.Value + " «" + (doc.GetElement(w.LevelId) as Level)?.Name + "» z " + F(b.Min.Z) + ".." + F(b.Max.Z) + " t " + F(w.Width)
                     + (l != null ? " loc " + P(l.GetEndPoint(0)) + "→" + P(l.GetEndPoint(1)) : "") + " type «" + w.WallType?.Name + "»");
             }
+            if (kv.ContainsKey("face"))
+            {
+                // wallx:mark=…;face=1 — «нүүр 1» (дэлгээсэд харагдах тал)-ын чиглэл ба муфтын гарах уртын санал {нүүр 1, нүүр 2}.
+                XYZ f1 = BbWallRebarGen.ViewerDir(doc, walls[0]);
+                double[] pj = BbWallRebarGen.DetectProj(doc, walls[0], f1, out bool det);
+                sb.AppendLine("face1 dir " + (f1 == null ? "null" : f1.X.ToString("0.00") + "," + f1.Y.ToString("0.00")) + " · local n " + n.X.ToString("0.00") + "," + n.Y.ToString("0.00")
+                    + " → face1 = local " + (f1 != null && f1.DotProduct(n) > 0 ? "n1" : "n0") + " · proj face1 / face2 = " + pj[0].ToString("0") + " / " + pj[1].ToString("0") + (det ? " (гаргалгаанаас)" : " (анхдагч)"));
+                return sb.ToString();
+            }
             if (kv.ContainsKey("around"))
             {
                 // Ижил шугам дээрх бусад хана (тэмдэг хамаарахгүй), ойрын багана, суурь, тэдгээрийн доторх / ойрын гаргалгаа.

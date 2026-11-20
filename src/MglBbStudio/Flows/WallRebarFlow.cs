@@ -117,7 +117,7 @@ namespace MglBb.WallRebar
             var qAll = new Button { Content = "Бүгдийг тэмдэглэх / болих", Padding = new Thickness(10, 3, 10, 3) };
             quick.Children.Add(ql("Босоо Ø")); quick.Children.Add(qD); quick.Children.Add(ql("а")); quick.Children.Add(qS);
             quick.Children.Add(ql("Хэвтээ Ø")); quick.Children.Add(qDH); quick.Children.Add(ql("а")); quick.Children.Add(qSH);
-            var qP = new TextBox { Width = 95, Text = "", Padding = new Thickness(3, 2, 3, 2), Margin = new Thickness(0, 0, 12, 0), ToolTip = "Муфт: «2000 / 1000» (нүүр 1 / нүүр 2); зөрүүлэг: «1000».  Хоосон бол гарах уртыг хөндөхгүй." };
+            var qP = new TextBox { Width = 95, Text = "", Padding = new Thickness(3, 2, 3, 2), Margin = new Thickness(0, 0, 12, 0), ToolTip = "Муфт: «2000 / 1000» (нүүр 1 = дэлгээсэд харагдах тал / нүүр 2 = ар тал); зөрүүлэг: «1000».  Хоосон бол гарах уртыг хөндөхгүй." };
             quick.Children.Add(ql("Дээш гарах")); quick.Children.Add(qP);
             quick.Children.Add(qApply); quick.Children.Add(qAll);
 
@@ -140,14 +140,16 @@ namespace MglBb.WallRebar
             var projHint = new TextBlock { Foreground = BbTheme.Muted, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
             tablePanel.Children.Add(projHint);
 
+            XYZ face1 = null;      // нүүр 1-ийн гадагш чиглэл (дэлгээсэд харагдах тал)
             Action fill = () =>
             {
                 table.Children.Clear(); rows.Clear();
                 if (combo.SelectedIndex < 0) return;
                 List<Wall> stack = BbWallRebarGen.Stack(doc, seeds[combo.SelectedIndex].Value);
                 // Дээш гарах уртын санал: муфтын шатлал суурийн гаргалгаанаас (эгнээнд нэг), зөрүүлэг одоогийн анхдагч.
-                double[] pj = BbWallRebarGen.DetectProj(doc, seeds[combo.SelectedIndex].Value, out bool det);
-                projHint.Text = "«Дээш гарах» — тухайн давхрын босоо саваа дээд давхар руу гарах урт (давхар бүрд өөр байж болно).  Муфт (босоо Ø18 ба дээш): «нүүр 1 / нүүр 2»; зөрүүлэг (Ø16 ба доош): нэг тоо.  "
+                face1 = BbWallRebarGen.ViewerDir(doc, seeds[combo.SelectedIndex].Value);
+                double[] pj = BbWallRebarGen.DetectProj(doc, seeds[combo.SelectedIndex].Value, face1, out bool det);
+                projHint.Text = "«Дээш гарах» — тухайн давхрын босоо саваа дээд давхар руу гарах урт (давхар бүрд өөр байж болно).  Муфт (босоо Ø18 ба дээш): «нүүр 1 / нүүр 2» — нүүр 1 = ажлын зургийн дэлгээсэд харагдаж буй тал, нүүр 2 = ар тал; зөрүүлэг (Ø16 ба доош): нэг тоо.  "
                     + (det ? "Муфтын саналыг суурийн гаргалгаанаас уншлаа: " : "Гаргалгаа олдсонгүй — анхдагч санал: ") + pj[0].ToString("0") + " / " + pj[1].ToString("0") + ".";
                 // Дээд давхар дээр, доод давхар доор (зурагтай ижил).
                 foreach (Wall x in Enumerable.Reverse(stack))
@@ -300,7 +302,7 @@ namespace MglBb.WallRebar
                 Wall x = j.Wall;
                 int d = j.D;
                 double st = j.Step;
-                var o = new BbWallRebarGen.Opts { DAbove = DiaOf(BbWallRebarGen.Above(doc, x)), DBelow = DiaOf(BbWallRebarGen.Below(doc, x)), StockCut = stockCut, DH = j.DH, StepH = j.StepH, ProjA = j.ProjA, ProjB = j.ProjB, LapUpMm = j.Lap };
+                var o = new BbWallRebarGen.Opts { DAbove = DiaOf(BbWallRebarGen.Above(doc, x)), DBelow = DiaOf(BbWallRebarGen.Below(doc, x)), StockCut = stockCut, DH = j.DH, StepH = j.StepH, ProjA = j.ProjA, ProjB = j.ProjB, LapUpMm = j.Lap, Face1Dir = face1 };
                 string tag = (BbGeom.Mark(x).Length > 0 ? BbGeom.Mark(x) : "#" + x.Id.Value) + " " + ((doc.GetElement(x.LevelId) as Level)?.Name ?? "");
                 lines.Add(TaskDrawFlow.Step(doc, "MGL ББ: ханын арматур " + tag, tag, dd => BbWallRebarGen.Generate(dd, x, d, st, tieD, tieS, tieS, null, o), ref made, ref failed, ref kept, notes));
             }
