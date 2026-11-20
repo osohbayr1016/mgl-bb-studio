@@ -188,6 +188,33 @@ namespace MglBb.BeamRebar
             }
         }
         public string Bars { get { return Row.Bars; } set { Row.Bars = value ?? ""; } }
+        /// <summary>Сурсан / нормын «дээш гарах урт»: муфт — «1-р бүлэг / 2-р бүлэг» (дээд давхрын шалнаас), давхцал — урт; дээд давхаргүй бол хоосон.</summary>
+        string SpliceDefault
+        {
+            get
+            {
+                if (Item.AboveItem == null || Item.Skip != null) return "";
+                BbColumnPreset p = Book.ColumnPreset(Row, Item.Input.B, Item.Input.H, null, Item.Level);
+                if (p.Couplers)
+                {
+                    double z = BbColumnPresets.StaggerZ(Item.Input.AboveHeight > 0 ? Item.Input.AboveHeight : Item.Input.Height, p.StaggerByH);
+                    return z.ToString("0") + " / " + (2 * z).ToString("0");
+                }
+                double codeLap = BbRebarCode.Lap(p.D, p.Steel, p.Concrete);
+                return (p.Lap > 0 ? Math.Max(p.Lap, p.EnforceCode ? codeLap : 0) : codeLap).ToString("0");
+            }
+        }
+        /// <summary>«Дээш гарах» багана: хэрэглэгчийн засвар байвал тэр, үгүй бол сурсан / нормын утга (санал).  Хоослох эсвэл саналтай ижил бичвэл засвар арилна.</summary>
+        public string Splice
+        {
+            get { return Row.SpliceByLevel.TryGetValue(Item.Level ?? "", out string v) && !string.IsNullOrWhiteSpace(v) ? v : SpliceDefault; }
+            set
+            {
+                string t = (value ?? "").Trim(), key = Item.Level ?? "";
+                if (t.Length == 0 || t == SpliceDefault || !BbColumnRow.ParseSplice(t, out double _, out double _) || Item.AboveItem == null) Row.SpliceByLevel.Remove(key);
+                else Row.SpliceByLevel[key] = t;
+            }
+        }
         /// <summary>«Тооцооны даалгавар»-аас энэ давхарт (мөрийн «Ажлын арматур» хоосон үед хэрэглэгдэнэ).</summary>
         public string Task { get { return Row.ByLevel.TryGetValue(Item.Level ?? "", out string v) ? (string.IsNullOrWhiteSpace(Row.Bars) ? v : v + " (марк давуу)") : ""; } }
         public string Layout { get { return LayoutNames.Label(LayoutNames.Column, Row.TieLayout); } set { Row.TieLayout = LayoutNames.Key(LayoutNames.Column, value); } }
@@ -325,6 +352,7 @@ namespace MglBb.BeamRebar
             Col("Анхдагч", "Default", true, 80);
             Col("Cover", "Cover", true, 55);
             Col("Ажлын арматур", "Bars", false, 110);
+            Col("Дээш гарах, мм", "Splice", false, 105);
             Col("Даалгавар", "Task", true, 120);
             _grid.Columns.Add(new DataGridComboBoxColumn
             {

@@ -163,6 +163,25 @@ namespace MglBb.WallRebar
             var tS = new TextBox { Width = 60, Text = BbWallRebarGen.TieStep.ToString(CultureInfo.InvariantCulture), Padding = new Thickness(3, 2, 3, 2) };
             tieRow.Children.Add(ql("C хомут Ø, мм")); tieRow.Children.Add(tD); tieRow.Children.Add(ql("алхам (дагуу ба өндрөөр), мм")); tieRow.Children.Add(tS);
             opts.Children.Add(tieRow);
+            // Дээш гарах урт — эхлээд сурсан (гаргалгаанаас уншсан) / одоогийн анхдагч утгыг санал болгоно; хэрэглэгч засна.
+            var projRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+            var pA = new TextBox { Width = 55, Padding = new Thickness(3, 2, 3, 2), Margin = new Thickness(0, 0, 6, 0) };
+            var pB = new TextBox { Width = 55, Padding = new Thickness(3, 2, 3, 2), Margin = new Thickness(0, 0, 14, 0) };
+            var pL = new TextBox { Width = 55, Padding = new Thickness(3, 2, 3, 2), Text = BbWallRebarGen.LapUp.ToString(CultureInfo.InvariantCulture) };
+            projRow.Children.Add(ql("Дээш гарах урт, мм — муфт (Ø18 ба дээш): нэг нүүрт")); projRow.Children.Add(pA); projRow.Children.Add(ql("нөгөө нүүрт")); projRow.Children.Add(pB);
+            projRow.Children.Add(ql("зөрүүлэг (Ø16 ба доош)")); projRow.Children.Add(pL);
+            opts.Children.Add(projRow);
+            var projHint = new TextBlock { Foreground = BbTheme.Muted, Margin = new Thickness(0, 2, 0, 0) };
+            opts.Children.Add(projHint);
+            Action fillProj = () =>
+            {
+                if (combo.SelectedIndex < 0) return;
+                double[] pj = BbWallRebarGen.DetectProj(doc, seeds[combo.SelectedIndex].Value, out bool det);
+                pA.Text = pj[0].ToString("0"); pB.Text = pj[1].ToString("0");
+                projHint.Text = det ? "Муфтын гарах уртыг суурийн гаргалгаанаас уншлаа (шатлал хэвээр үргэлжилнэ)." : "Гаргалгаа олдсонгүй — анхдагч шатлал 2000 / 1000.";
+            };
+            combo.SelectionChanged += (s2, e2) => fillProj();
+            fillProj();
             var stock = new CheckBox
             {
                 Content = new TextBlock { Text = "Босоо савааг тайралтаар тооцох — уртыг 12 м-ийн бүхэл хуваагдал (6, 4, 3 м …) болгож залгаасыг ≤ 300 мм доошлуулна", TextWrapping = TextWrapping.Wrap },
@@ -191,6 +210,7 @@ namespace MglBb.WallRebar
             int tieD = BbWallRebarGen.TieD;
             double tieS = BbWallRebarGen.TieStep;
             bool go = false, stockCut = false;
+            double projA = 0, projB = 0, lapUp = 0;
             ok.Click += (s, e) =>
             {
                 jobs.Clear();
@@ -205,6 +225,9 @@ namespace MglBb.WallRebar
                 if (jobs.Count == 0) { MessageBox.Show(w, "Дор хаяж нэг давхар тэмдэглэнэ үү.", Title); return; }
                 if (!int.TryParse(tD.Text.Trim(), out tieD) || !double.TryParse(tS.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out tieS) || tieD < 0 || tieD > 16 || (tieD > 0 && (tieS < 100 || tieS > 1000)))
                 { MessageBox.Show(w, "C хомут: Ø 6…16 мм (0 = хомутгүй), алхам 100…1000 мм байна.", Title); return; }
+                if (!double.TryParse(pA.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out projA) || !double.TryParse(pB.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out projB)
+                    || !double.TryParse(pL.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out lapUp) || projA < 500 || projA > 4000 || projB < 500 || projB > 4000 || lapUp < 300 || lapUp > 3000)
+                { MessageBox.Show(w, "Дээш гарах урт: муфт 500…4000 мм, зөрүүлэг 300…3000 мм байна.", Title); return; }
                 stockCut = stock.IsChecked == true;
                 go = true;
                 w.Close();
@@ -247,7 +270,7 @@ namespace MglBb.WallRebar
                 Wall x = j.Item1;
                 int d = j.Item2;
                 double st = j.Item3;
-                var o = new BbWallRebarGen.Opts { DAbove = DiaOf(BbWallRebarGen.Above(doc, x)), DBelow = DiaOf(BbWallRebarGen.Below(doc, x)), StockCut = stockCut, DH = j.Item4, StepH = j.Item5 };
+                var o = new BbWallRebarGen.Opts { DAbove = DiaOf(BbWallRebarGen.Above(doc, x)), DBelow = DiaOf(BbWallRebarGen.Below(doc, x)), StockCut = stockCut, DH = j.Item4, StepH = j.Item5, ProjA = projA, ProjB = projB, LapUpMm = lapUp };
                 string tag = (BbGeom.Mark(x).Length > 0 ? BbGeom.Mark(x) : "#" + x.Id.Value) + " " + ((doc.GetElement(x.LevelId) as Level)?.Name ?? "");
                 lines.Add(TaskDrawFlow.Step(doc, "MGL ББ: ханын арматур " + tag, tag, dd => BbWallRebarGen.Generate(dd, x, d, st, tieD, tieS, tieS, null, o), ref made, ref failed, ref kept, notes));
             }

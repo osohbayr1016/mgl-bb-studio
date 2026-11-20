@@ -219,8 +219,11 @@ namespace MglBb.RevitSide
 
         static BbColumnPreset Preset0(BbRebarBook book, BbColumnGenItem it, List<string> errors)
         {
-            BbColumnPreset p = book.ColumnPreset(book.Col(it.Mark), it.Input.B, it.Input.H, errors, it.Level);
+            BbColumnRow row = book.Col(it.Mark);
+            BbColumnPreset p = book.ColumnPreset(row, it.Input.B, it.Input.H, errors, it.Level);
             if (book.UseHostCover && it.Cover > 0) p.Cover = it.Cover;
+            // Давхцлын горим: хэрэглэгчийн «дээш гарах урт» = давхцлын урт (норм зөрчихгүй — EnforceCode үед нормынхоос багагүй).
+            if (!p.Couplers && row.TrySplice(it.Level, out double lapUser, out double _)) p.Lap = lapUser;
             return p;
         }
 

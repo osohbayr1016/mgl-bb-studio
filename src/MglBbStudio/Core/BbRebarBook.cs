@@ -371,6 +371,28 @@ namespace MglBb.Core
         /// <summary>Хомутын хэлбэр (<see cref="BbColumnTieLayout"/>-ийн нэр, хоосон = анхдагч).</summary>
         public string TieLayout = "";
         public double S, SDense;
+        /// <summary>
+        /// Дээш (дээд давхар руу) гарах урт давхар бүрээр (түвшний нэр → «1250 / 2500» = муфтын 1, 2-р бүлэг; эсвэл «900» = давхцлын урт) — хэрэглэгчийн засвар
+        /// (2026-11-20: «дээшээ гарах уртыг хэрэглэгч тохируулах боломжтой болго … баганыг ч гэсэн»).  Хоосон = сурсан / нормын утга.
+        /// </summary>
+        public Dictionary<string, string> SpliceByLevel = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        /// <summary>«1250 / 2500», «1250» (2-р бүлэг = 2×) → мм; засвар байхгүй / буруу бол false.</summary>
+        public bool TrySplice(string level, out double a, out double b)
+        {
+            a = b = 0;
+            if (!SpliceByLevel.TryGetValue(level ?? "", out string t) || string.IsNullOrWhiteSpace(t)) return false;
+            return ParseSplice(t, out a, out b);
+        }
+
+        public static bool ParseSplice(string text, out double a, out double b)
+        {
+            a = b = 0;
+            string[] p = (text ?? "").Split(new[] { '/', ';', '|' }, StringSplitOptions.RemoveEmptyEntries);
+            if (p.Length == 0 || !double.TryParse(p[0].Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out a) || a <= 0) return false;
+            if (p.Length < 2 || !double.TryParse(p[1].Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out b) || b <= a) b = 2 * a;
+            return true;
+        }
 
         public Dictionary<string, object> ToJson()
         {
@@ -378,6 +400,7 @@ namespace MglBb.Core
             {
                 { "mark", Mark }, { "on", Enabled }, { "bars", Bars }, { "td", TieD }, { "s", S }, { "sd", SDense }, { "layout", TieLayout },
                 { "lv", ByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
+                { "sp", SpliceByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
             };
         }
 
@@ -390,6 +413,8 @@ namespace MglBb.Core
             };
             Dictionary<string, object> lv = BbJson.Obj(o, "lv");
             if (lv != null) foreach (var kv in lv) if (kv.Value is string v && v.Length > 0) r.ByLevel[kv.Key] = v;
+            Dictionary<string, object> sp = BbJson.Obj(o, "sp");
+            if (sp != null) foreach (var kv in sp) if (kv.Value is string v2 && v2.Length > 0) r.SpliceByLevel[kv.Key] = v2;
             return r;
         }
 

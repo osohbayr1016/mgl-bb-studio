@@ -110,6 +110,17 @@ namespace MglBb.RevitSide
                 }
                 if (changed > 0) plan.Notes.Add(s[0].Mark + ": " + changed + " давхарт залгаасын өндрийг савааны урт 12 м-ийн хуваагдал болохоор тохируулав.");
             }
+            // Хэрэглэгчийн «дээш гарах урт» (муфтын бүлгүүдийн өндөр дээд давхрын шалнаас) — сурсан / нормын / тайралтын утгаас давуу; дээд давхрын эхлэл дагана.
+            foreach (List<BbColumnGenItem> s in stacks)
+                foreach (BbColumnGenItem x in s.Where(q => q.Skip == null && q.AboveItem != null))
+                {
+                    BbColumnRow rw = book.Cols.FirstOrDefault(q => q.Mark == x.Mark);
+                    if (rw == null || !rw.TrySplice(x.Level, out double sa, out double sb)) continue;
+                    if (!BbColumnRebarGen.PresetFor(book, x, null).Couplers) continue;      // давхцлын горимд preset.Lap-аар (PresetFor)
+                    x.Input.SpliceEnd = new[] { sa, sb };
+                    if (x.AboveItem.Skip == null) x.AboveItem.Input.SpliceStart = new[] { sa, sb };
+                    plan.Notes.Add(x.Mark + " " + x.Level + ": дээш гарах урт хэрэглэгчийн утгаар " + sa.ToString("0") + " / " + sb.ToString("0") + ".");
+                }
 
             plan.Generate = items.Where(x => keep.Contains(x.Column.Id.Value)).ToList();
             plan.RemoveRebar = plan.RemoveRebar.Distinct().ToList();
