@@ -115,11 +115,12 @@ namespace MglBb.RevitSide
                 foreach (BbColumnGenItem x in s.Where(q => q.Skip == null && q.AboveItem != null))
                 {
                     BbColumnRow rw = book.Cols.FirstOrDefault(q => q.Mark == x.Mark);
-                    if (rw == null || !rw.TrySplice(x.Level, out double sa, out double sb)) continue;
+                    bool ch = BbRebarRules.Current.ColCornerSpliceHigh;
+                    if (rw == null || !rw.TrySplice(x.Level, ch, out double sa, out double sb)) continue;
                     if (!BbColumnRebarGen.PresetFor(book, x, null).Couplers) continue;      // давхцлын горимд preset.Lap-аар (PresetFor)
                     x.Input.SpliceEnd = new[] { sa, sb };
                     if (x.AboveItem.Skip == null) x.AboveItem.Input.SpliceStart = new[] { sa, sb };
-                    plan.Notes.Add(x.Mark + " " + x.Level + ": дээш гарах урт хэрэглэгчийн утгаар " + sa.ToString("0") + " / " + sb.ToString("0") + ".");
+                    plan.Notes.Add(x.Mark + " " + x.Level + ": дээш гарах урт хэрэглэгчийн утгаар — булангийн " + (ch ? sb : sa).ToString("0") + ", завсрын " + (ch ? sa : sb).ToString("0") + " мм.");
                 }
 
             plan.Generate = items.Where(x => keep.Contains(x.Column.Id.Value)).ToList();

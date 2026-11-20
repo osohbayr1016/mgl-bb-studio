@@ -188,7 +188,11 @@ namespace MglBb.BeamRebar
             }
         }
         public string Bars { get { return Row.Bars; } set { Row.Bars = value ?? ""; } }
-        /// <summary>Сурсан / нормын «дээш гарах урт»: муфт — «1-р бүлэг / 2-р бүлэг» (дээд давхрын шалнаас), давхцал — урт; дээд давхаргүй бол хоосон.</summary>
+        /// <summary>Энэ мөр муфтын горимтой эсэх (үгүй бол давхцал).</summary>
+        bool Couplers { get { return Book.ColumnPreset(Row, Item.Input.B, Item.Input.H, null, Item.Level).Couplers; } }
+        /// <summary>
+        /// Сурсан / нормын «дээш гарах урт» дээд давхрын шалнаас: муфт — «булангийн / завсрын» савааных, давхцал — урт; дээд давхаргүй бол хоосон.
+        /// </summary>
         string SpliceDefault
         {
             get
@@ -198,21 +202,34 @@ namespace MglBb.BeamRebar
                 if (p.Couplers)
                 {
                     double z = BbColumnPresets.StaggerZ(Item.Input.AboveHeight > 0 ? Item.Input.AboveHeight : Item.Input.Height, p.StaggerByH);
-                    return z.ToString("0") + " / " + (2 * z).ToString("0");
+                    return BbColumnRow.SpliceText(z, 2 * z, BbRebarRules.Current.ColCornerSpliceHigh);
                 }
                 double codeLap = BbRebarCode.Lap(p.D, p.Steel, p.Concrete);
                 return (p.Lap > 0 ? Math.Max(p.Lap, p.EnforceCode ? codeLap : 0) : codeLap).ToString("0");
             }
         }
-        /// <summary>«Дээш гарах» багана: хэрэглэгчийн засвар байвал тэр, үгүй бол сурсан / нормын утга (санал).  Хоослох эсвэл саналтай ижил бичвэл засвар арилна.</summary>
+        /// <summary>
+        /// «Дээш гарах» багана: муфт — «булангийн / завсрын» савааны гарах урт, давхцал — давхцлын урт.  Хэрэглэгчийн засвар байвал тэр, үгүй бол сурсан / нормын утга
+        /// (санал).  Хоослох, саналтай ижил бичих эсвэл буруу (хоёр уртын зөрүү &lt; 400) бичвэл засвар арилна.
+        /// </summary>
         public string Splice
         {
             get { return Row.SpliceByLevel.TryGetValue(Item.Level ?? "", out string v) && !string.IsNullOrWhiteSpace(v) ? v : SpliceDefault; }
             set
             {
                 string t = (value ?? "").Trim(), key = Item.Level ?? "";
-                if (t.Length == 0 || t == SpliceDefault || !BbColumnRow.ParseSplice(t, out double _, out double _) || Item.AboveItem == null) Row.SpliceByLevel.Remove(key);
-                else Row.SpliceByLevel[key] = t;
+                bool ok = t.Length > 0 && Item.AboveItem != null && t != SpliceDefault;
+                if (ok)
+                {
+                    if (Couplers)
+                    {
+                        ok = BbColumnRow.ParseSplice(t, BbRebarRules.Current.ColCornerSpliceHigh, out double c, out double i);
+                        if (ok) t = c.ToString("0") + " / " + i.ToString("0");      // нэг тоо бичсэн бол хоёр утга болгож харуулна
+                        ok = ok && t != SpliceDefault;
+                    }
+                    else { ok = double.TryParse(t.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double lap) && lap > 0; }
+                }
+                if (ok) Row.SpliceByLevel[key] = t; else Row.SpliceByLevel.Remove(key);
             }
         }
         /// <summary>«Тооцооны даалгавар»-аас энэ давхарт (мөрийн «Ажлын арматур» хоосон үед хэрэглэгдэнэ).</summary>
@@ -352,7 +369,8 @@ namespace MglBb.BeamRebar
             Col("Анхдагч", "Default", true, 80);
             Col("Cover", "Cover", true, 55);
             Col("Ажлын арматур", "Bars", false, 110);
-            Col("Дээш гарах, мм", "Splice", false, 105);
+            // Муфт: «булангийн / завсрын» савааны гарах урт дээд давхрын шалнаас; давхцал: давхцлын урт.
+            Col("Дээш гарах: булан / завсар", "Splice", false, 170);
             Col("Даалгавар", "Task", true, 120);
             _grid.Columns.Add(new DataGridComboBoxColumn
             {

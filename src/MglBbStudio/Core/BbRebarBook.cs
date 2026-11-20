@@ -372,26 +372,64 @@ namespace MglBb.Core
         public string TieLayout = "";
         public double S, SDense;
         /// <summary>
-        /// Дээш (дээд давхар руу) гарах урт давхар бүрээр (түвшний нэр → «1250 / 2500» = муфтын 1, 2-р бүлэг; эсвэл «900» = давхцлын урт) — хэрэглэгчийн засвар
-        /// (2026-11-20: «дээшээ гарах уртыг хэрэглэгч тохируулах боломжтой болго … баганыг ч гэсэн»).  Хоосон = сурсан / нормын утга.
+        /// Дээш (дээд давхар руу) гарах урт давхар бүрээр — хэрэглэгчийн засвар (2026-11-20: «дээшээ гарах уртыг хэрэглэгч тохируулах боломжтой болго … баганыг ч
+        /// гэсэн», «урт 1 нь баганын захын … урт 2 нь дотор талын урт … логикийн хувьд зөв байхаар»).  Түвшний нэр → бичвэр:
+        /// муфтын горимд «БУЛАНГИЙН / ЗАВСРЫН» савааны гарах урт дээд давхрын шалнаас (жишээ нь «2500 / 1250»); давхцлын горимд нэг тоо = давхцлын урт.
+        /// Хоосон = сурсан / нормын утга.
         /// </summary>
         public Dictionary<string, string> SpliceByLevel = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        /// <summary>«1250 / 2500», «1250» (2-р бүлэг = 2×) → мм; засвар байхгүй / буруу бол false.</summary>
-        public bool TrySplice(string level, out double a, out double b)
+        /// <summary>Хоёр бүлгийн гарах уртын хамгийн бага зөрүү, мм (<see cref="BbColumnStock.MinGroupGap"/>) — нэг огтлолд бүх саваа залгагдахгүй.</summary>
+        public const double SpliceMinGap = 400;
+
+        /// <summary>
+        /// «булангийн / завсрын» бичвэр → мм.  Хоёр тоо: эхнийх нь БУЛАНГИЙН, хоёр дахь нь ЗАВСРЫН савааных (аль нь ч өндөр байж болно, зөрүү ≥
+        /// <see cref="SpliceMinGap"/>).  Нэг тоо v: намхан бүлэг = v, өндөр бүлэг = 2v — булангийн саваа аль бүлэгт байгаагаар (<paramref name="cornerHigh"/>,
+        /// алтан дүрэм rebarRule.ColCornerSpliceHigh) хуваарилна.  Буруу / зөрүү бага бол false.
+        /// </summary>
+        public static bool ParseSplice(string text, bool cornerHigh, out double corner, out double inner)
         {
-            a = b = 0;
-            if (!SpliceByLevel.TryGetValue(level ?? "", out string t) || string.IsNullOrWhiteSpace(t)) return false;
-            return ParseSplice(t, out a, out b);
+            corner = inner = 0;
+            string[] p = (text ?? "").Split(new[] { '/', ';', '|' }, StringSplitOptions.RemoveEmptyEntries);
+            double a, b;
+            if (p.Length == 0 || !Num(p[0], out a) || a <= 0) return false;
+            if (p.Length < 2) { corner = cornerHigh ? 2 * a : a; inner = cornerHigh ? a : 2 * a; return true; }
+            if (!Num(p[1], out b) || b <= 0 || Math.Abs(a - b) < SpliceMinGap - 1e-6) return false;
+            corner = a; inner = b;
+            return true;
         }
 
-        public static bool ParseSplice(string text, out double a, out double b)
+        static bool Num(string t, out double v)
         {
-            a = b = 0;
-            string[] p = (text ?? "").Split(new[] { '/', ';', '|' }, StringSplitOptions.RemoveEmptyEntries);
-            if (p.Length == 0 || !double.TryParse(p[0].Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out a) || a <= 0) return false;
-            if (p.Length < 2 || !double.TryParse(p[1].Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out b) || b <= a) b = 2 * a;
+            return double.TryParse((t ?? "").Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v);
+        }
+
+        /// <summary>Булангийн / завсрын урт → залгаасын бүлгээр {бүлэг 0, бүлэг 1}: <paramref name="cornerHigh"/> үед булангийн саваа бүлэг 1-д (<see cref="BbColumnRebarPlan.RingGroups"/>).</summary>
+        public static double[] ToGroups(double corner, double inner, bool cornerHigh) { return cornerHigh ? new[] { inner, corner } : new[] { corner, inner }; }
+
+        /// <summary>Бүлгээр {бүлэг 0, бүлэг 1} → «булангийн / завсрын» бичвэр.</summary>
+        public static string SpliceText(double g0, double g1, bool cornerHigh)
+        {
+            return (cornerHigh ? g1 : g0).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " / " + (cornerHigh ? g0 : g1).ToString("0", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>Энэ давхрын муфтын засвар бүлгээр {бүлэг 0, бүлэг 1}; байхгүй / буруу бол false.</summary>
+        public bool TrySplice(string level, bool cornerHigh, out double g0, out double g1)
+        {
+            g0 = g1 = 0;
+            if (!SpliceByLevel.TryGetValue(level ?? "", out string t) || !ParseSplice(t, cornerHigh, out double c, out double i)) return false;
+            double[] g = ToGroups(c, i, cornerHigh);
+            g0 = g[0]; g1 = g[1];
             return true;
+        }
+
+        /// <summary>Энэ давхрын давхцлын уртын засвар (бичвэрийн эхний тоо); байхгүй бол false.</summary>
+        public bool TryLap(string level, out double lap)
+        {
+            lap = 0;
+            if (!SpliceByLevel.TryGetValue(level ?? "", out string t)) return false;
+            string[] p = (t ?? "").Split(new[] { '/', ';', '|' }, StringSplitOptions.RemoveEmptyEntries);
+            return p.Length > 0 && Num(p[0], out lap) && lap > 0;
         }
 
         public Dictionary<string, object> ToJson()

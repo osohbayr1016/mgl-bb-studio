@@ -223,7 +223,7 @@ namespace MglBb.RevitSide
             BbColumnPreset p = book.ColumnPreset(row, it.Input.B, it.Input.H, errors, it.Level);
             if (book.UseHostCover && it.Cover > 0) p.Cover = it.Cover;
             // Давхцлын горим: хэрэглэгчийн «дээш гарах урт» = давхцлын урт (норм зөрчихгүй — EnforceCode үед нормынхоос багагүй).
-            if (!p.Couplers && row.TrySplice(it.Level, out double lapUser, out double _)) p.Lap = lapUser;
+            if (!p.Couplers && row.TryLap(it.Level, out double lapUser)) p.Lap = lapUser;
             return p;
         }
 
