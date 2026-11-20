@@ -345,6 +345,21 @@ namespace MglBb.BeamRebar
             task.Click += (s, e) => LoadTask();
             DockPanel.SetDock(task, Dock.Left);
             bar.Children.Add(task);
+            // «Дээш гарах»-ыг сонгосон (Ctrl / Shift-ээр олон) мөрүүдэд нэг дор — аль давхруудад үйлчлэхийг хэрэглэгч сонгоно (2026-11-20).
+            var spBox = new System.Windows.Controls.TextBox { Width = 110, Margin = new Thickness(14, 0, 6, 0), Padding = new Thickness(3, 2, 3, 2), VerticalContentAlignment = VerticalAlignment.Center,
+                ToolTip = "Муфт: «булангийн / завсрын» савааны гарах урт дээд давхрын шалнаас (жишээ нь 2500 / 1250); давхцал: давхцлын урт.  Хоосон = сурсан / нормын утга руу буцаана." };
+            var spBtn = new Button { Content = "«Дээш гарах»-ыг сонгосон мөрөнд", Padding = new Thickness(10, 4, 10, 4),
+                ToolTip = "Хүснэгтэд сонгосон мөр (давхар) бүрд зүүн талын утгыг тавина.  Олон мөрийг Ctrl / Shift-ээр сонгоно." };
+            spBtn.Click += (s, e) =>
+            {
+                foreach (ColumnRebarRowVm vm in _grid.SelectedItems.OfType<ColumnRebarRowVm>().ToList()) vm.Splice = spBox.Text;
+                _grid.Items.Refresh();
+                Preview();
+            };
+            DockPanel.SetDock(spBox, Dock.Left);
+            bar.Children.Add(spBox);
+            DockPanel.SetDock(spBtn, Dock.Left);
+            bar.Children.Add(spBtn);
             var album = new Button { Content = "Албом", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 0, 0, 0),
                 ToolTip = "Г1.000-1Г албомын баганын дүрэм (хомут, завсрын арматур, холбоос, суурь …)." };
             album.Click += (s, e) => MglBb.Album.AlbumWindow.Show(new System.Windows.Interop.WindowInteropHelper(this).Handle, "багана хомут давхцал");
