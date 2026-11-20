@@ -1020,7 +1020,7 @@ namespace MglBb.Annotate
         /// Дахин тэмдэглэхэд плагины өмнөх тэмдэглэгээ солигддог.  Түүнийг өөр хүн тавьсан / зассан харагдацыг анхдагчаар алгасна — солибол тэр хүний ажил
         /// устаж, Synchronize-оор загвараас алга болно.  false = хэрэглэгч болив, эсвэл тэмдэглэх харагдац үлдсэнгүй.
         /// </summary>
-        private static bool SpareForeign(Document doc, List<View> views, BbAnnoReport rep)
+        internal static bool SpareForeign(Document doc, List<View> views, BbAnnoReport rep)
         {
             var foreign = new List<KeyValuePair<View, List<string>>>();
             foreach (View v in views)

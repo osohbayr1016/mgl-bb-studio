@@ -60,6 +60,7 @@ namespace MglBb.Ai
                 case "bb_starter_negative_schedules": return StarterNegative(doc, a);
                 case "bb_dev_run": return DevRun(a);
                 case "bb_frame_sections_fix": return FrameSectionsFix(doc, a);
+                case "bb_drawings_fix": return DrawingsFix(doc, a);
                 default: return BbAiHttp.Error("Үл мэдэгдэх хэрэгсэл «" + name + "».");
             }
         }
@@ -319,6 +320,61 @@ namespace MglBb.Ai
 
         /// <summary>Тэмдэгтэй хучилтад доод / дээд үеийн тэгш тор (Ø, алхам).  Хучилт бүр тусдаа гүйлгээ.</summary>
         /// <summary>Рамын байгуулалтын хуудсуудын жижиг огтлолуудыг загвар өөрчлөгдсөний дараа засна (дутуу хэмжээс, тасархай шугам, түвшний заалт).</summary>
+        /// <summary>
+        /// «Ажлын зураг засах» — plug-in-ий товчтой ИЖИЛ код (<see cref="Annotate.BbDrawingFix"/>): хамгийн сүүлд баталсан утга (алтан загвар + алтан дүрэм
+        /// + төслийн option), зөвхөн заасан хуудас (sheets = дугаар) / харагдац (views = нэр эсвэл "#id"), parts = views / annot / schedules / sheets.
+        /// Арматур, гишүүн өөрчлөгдөх байсан бол бүгдийг буцаана.  Бусдын тэмдэглэгээтэй харагдацыг touch_others=true-гүйгээр алгасна.
+        /// </summary>
+        private static string DrawingsFix(Document doc, Dictionary<string, object> a)
+        {
+            var picked = new List<Element>();
+            var missing = new List<object>();
+            List<string> sheetNums = List(a, "sheets"), viewNames = List(a, "views");
+            if (sheetNums.Count + viewNames.Count == 0) return BbAiHttp.Error("sheets (жишээ нь [\"5-11\"]) эсвэл views (нэр эсвэл \"#id\") заана уу.");
+            var allSheets = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().ToList();
+            foreach (string n in sheetNums)
+            {
+                ViewSheet s = allSheets.FirstOrDefault(x => string.Equals(x.SheetNumber, n, StringComparison.Ordinal));
+                if (s != null) picked.Add(s); else missing.Add("хуудас " + n);
+            }
+            List<View> allViews = viewNames.Count == 0 ? new List<View>() : new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(v => !v.IsTemplate).ToList();
+            foreach (string n in viewNames)
+            {
+                View v = n.StartsWith("#") && long.TryParse(n.Substring(1), out long id) ? doc.GetElement(new ElementId(id)) as View
+                    : allViews.FirstOrDefault(x => string.Equals(x.Name, n, StringComparison.Ordinal));
+                if (v != null) picked.Add(v); else missing.Add("харагдац " + n);
+            }
+            var sheets = new List<ViewSheet>();
+            List<View> views = Annotate.BbDrawingFix.Targets(doc, picked, sheets);
+            if (views.Count + sheets.Count == 0) return BbAiHttp.Error("Заасан хуудас / харагдац олдсонгүй: " + string.Join(", ", missing));
+            if (views.Count > 80) return BbAiHttp.Error(views.Count + " харагдац — нэг удаад 80 хүртэл (хэсэгчлэн дуудна уу).");
+            Annotate.BbFixParts parts = Annotate.BbFixParts.Parse(List(a, "parts"));
+            var skippedForeign = new List<object>();
+            if (parts.Annot && !Bool(a, "touch_others", false))
+                foreach (View v in views.ToList())
+                {
+                    List<string> who = BbAnnoStore.ForeignHands(doc, v);
+                    if (who.Count == 0) continue;
+                    views.Remove(v);
+                    skippedForeign.Add("«" + v.Name + "»: " + string.Join(", ", who) + "-ийн тэмдэглэгээтэй — алгасав");
+                }
+            BbStandard std = Annotate.BbDrawingFix.Approved(doc, out string src);
+            bool dry = Bool(a, "dry_run", false);
+            Annotate.BbFixResult r = Annotate.BbDrawingFix.Run(doc, views, sheets, parts, std, src, dry);
+            return Ok(new Dictionary<string, object>
+            {
+                { "source", r.Source }, { "parts", parts.Describe() }, { "dry_run", dry }, { "rolled_back", r.RolledBack }, { "model_guard", r.ModelGuard },
+                { "sheets", sheets.Select(s => (object)(s.SheetNumber + " " + s.Name)).ToList() }, { "views", r.Views },
+                { "views_changed", r.ViewsChanged }, { "templates_set", r.TemplatesSet }, { "scales_set", r.ScalesSet },
+                { "annotated_views", r.Anno.Views }, { "sec_dims", r.Anno.SecDims }, { "sec_tags", r.Anno.SecTags }, { "elev_tags", r.Anno.ElevTags }, { "elev_mras", r.Anno.ElevMras },
+                { "schedules_placed", r.SchedulesPlaced }, { "sheets_changed", r.SheetsFlagged },
+                { "changes", r.Changes.Take(60).Select(x => (object)x).ToList() }, { "skipped", r.Skipped.Take(60).Select(x => (object)x).ToList() },
+                { "skipped_others_work", skippedForeign }, { "not_found", missing },
+                { "issues", r.Anno.Issues.Take(30).Select(i => (object)((i.View ?? i.Member ?? "") + ": " + i.Problem)).ToList() },
+                { "undo", "Нэг алхам «MGL ББ: ажлын зураг засах» — Ctrl+Z." },
+            });
+        }
+
         private static string FrameSectionsFix(Document doc, Dictionary<string, object> a)
         {
             bool dry = Bool(a, "dry_run", false);
