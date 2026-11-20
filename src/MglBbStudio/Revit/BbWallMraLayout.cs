@@ -93,5 +93,87 @@ namespace MglBb.RevitSide
             if (moved > 0) doc.Regenerate();
             return moved;
         }
+
+        /// <summary>
+        /// Жижиг олонлогийн (нээлхийн хүчитгэлийн хос — хэвтээ ч, босоо ч) шошго өөр шошготой давхцвал MRA-г савааны дагуу хамгийн ойрын
+        /// чөлөөтэй байрлал руу зөөнө — ЦХ-10 6-93: нээлхийн дээрх «1 Ø18x50» нь босоо торны мөрийн «4 Ø16x200»-тай давхцаж байв (2026-11-20).
+        /// ⚠️ Нээлттэй Transaction ДОТОР, шошго цэгцэлсний (BbSlabTagTidy) ДАРАА.  Зөөсөн тоо.
+        /// </summary>
+        public static int Declutter(Document doc, View view, IEnumerable<ElementId> mraIds)
+        {
+            XYZ rt = view.RightDirection, up = view.UpDirection, o = view.Origin;
+            double sc = Math.Max(1, view.Scale);
+            Func<Element, double[]> Box = e =>
+            {
+                BoundingBoxXYZ bb = e?.get_BoundingBox(view);
+                if (bb == null) return null;
+                double u0 = double.MaxValue, u1 = double.MinValue, v0 = double.MaxValue, v1 = double.MinValue;
+                foreach (double x in new[] { bb.Min.X, bb.Max.X }) foreach (double y in new[] { bb.Min.Y, bb.Max.Y }) foreach (double z in new[] { bb.Min.Z, bb.Max.Z })
+                {
+                    XYZ p = new XYZ(x, y, z);
+                    if (bb.Transform != null) p = bb.Transform.OfPoint(p);
+                    double u = (p - o).DotProduct(rt), v = (p - o).DotProduct(up);
+                    u0 = Math.Min(u0, u); u1 = Math.Max(u1, u); v0 = Math.Min(v0, v); v1 = Math.Max(v1, v);
+                }
+                return new[] { u0, u1, v0, v1 };
+            };
+            var boxes = new Dictionary<ElementId, double[]>();
+            var small = new List<Tuple<ElementId, double, double, double, bool>>();     // id, савааны дагуух муж, хэмжээсийн шугамын байрлал, саваа хэвтээ эсэх
+            foreach (ElementId id in mraIds.ToList())
+            {
+                try
+                {
+                    if (!(doc.GetElement(id) is MultiReferenceAnnotation m)) continue;
+                    double[] bx = Box(doc.GetElement(m.TagId));
+                    if (bx == null) continue;
+                    boxes[id] = bx;
+                    var d = doc.GetElement(m.DimensionId) as Dimension;
+                    if (d == null || !(d.Curve is Line dl)) continue;
+                    // Хэмжээсийн шугам босоо = хэвтээ саваа (хэвтээ чигт зөөнө); хэвтээ = босоо саваа (босоо чигт зөөнө).
+                    bool barH = Math.Abs(dl.Direction.DotProduct(up)) > 0.9;
+                    if (!barH && Math.Abs(dl.Direction.DotProduct(rt)) < 0.9) continue;
+                    Rebar rb = d.References.Cast<Reference>().Select(r => doc.GetElement(r.ElementId)).OfType<Rebar>().FirstOrDefault();
+                    if (rb == null || rb.Quantity > SmallSet) continue;
+                    double[] rbx = Box(rb);
+                    if (rbx == null) continue;
+                    small.Add(Tuple.Create(id, barH ? rbx[0] : rbx[2], barH ? rbx[1] : rbx[3], (d.Origin - o).DotProduct(barH ? rt : up), barH));
+                }
+                catch { }
+            }
+            Func<double[], double[], bool> Hit = (a, b) => a[0] < b[1] && b[0] < a[1] && a[2] < b[3] && b[2] < a[3];
+            double stepU = BbGeom.Ft(4 * sc), margin = BbGeom.Ft(3 * sc);
+            int moved = 0;
+            foreach (var it in small)
+            {
+                double[] bx = boxes[it.Item1];
+                Func<double, bool> Free = sh =>
+                {
+                    var b2 = it.Item5 ? new[] { bx[0] + sh, bx[1] + sh, bx[2], bx[3] } : new[] { bx[0], bx[1], bx[2] + sh, bx[3] + sh };
+                    return !boxes.Any(k => k.Key != it.Item1 && Hit(b2, k.Value));
+                };
+                if (Free(0)) continue;
+                double best = 0;
+                for (int k = 1; k <= 30 && best == 0; k++)
+                    foreach (double sh in new[] { k * stepU, -k * stepU })
+                    {
+                        double at = it.Item4 + sh;
+                        if (at < it.Item2 + margin || at > it.Item3 - margin || !Free(sh)) continue;
+                        best = sh; break;
+                    }
+                if (best == 0) continue;
+                using (var st = new SubTransaction(doc))
+                {
+                    st.Start();
+                    try
+                    {
+                        ElementTransformUtils.MoveElement(doc, it.Item1, (it.Item5 ? rt : up) * best); st.Commit(); moved++;
+                        boxes[it.Item1] = it.Item5 ? new[] { bx[0] + best, bx[1] + best, bx[2], bx[3] } : new[] { bx[0], bx[1], bx[2] + best, bx[3] + best };
+                    }
+                    catch { st.RollBack(); }
+                }
+            }
+            if (moved > 0) doc.Regenerate();
+            return moved;
+        }
     }
 }

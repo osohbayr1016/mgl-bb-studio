@@ -888,6 +888,12 @@ namespace MglBb.RevitSide
                     {
                         int tidy = BbSlabTagTidy.Apply(doc, view, allMras, ps, out int clash);
                         if (tidy > 0) rep.Notes.Add(mark + " «" + view.Name + "»: MRA шошго " + tidy + " цэгцлэв" + (clash > 0 ? " (" + clash + " нь бүрэн чөлөөтэй байр олдоогүй)" : "") + ".");
+                        // Ханын дэлгээс: шошго цэгцэлсний дараа ч давхцсан жижиг олонлогийн (нээлхийн хүчитгэлийн хос) MRA-г савааны дагуу чөлөөтэй байр руу.
+                        if (!slab && role == RoleRebar)
+                        {
+                            int dc = BbWallMraLayout.Declutter(doc, view, allMras);
+                            if (dc > 0) rep.Notes.Add(mark + " «" + view.Name + "»: давхцсан шошготой жижиг олонлогийн MRA " + dc + " зөөв.");
+                        }
                     }
                     catch (Exception ex) { rep.Notes.Add(mark + " «" + view.Name + "»: шошго цэгцлэх — " + ex.Message.Split('\n')[0]); }
                 }
