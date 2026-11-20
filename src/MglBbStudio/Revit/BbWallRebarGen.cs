@@ -551,7 +551,7 @@ namespace MglBb.RevitSide
                 {
                     double c = s.Across0 + g * s.Step, b0 = s.Varying ? s.Start(g) : s.A0, b1 = s.Varying ? s.End(g) : s.A1;
                     int cnt = s.Varying ? 1 : s.Count;
-                    if (b1 - b0 < 300) continue;
+                    if (!horiz && b1 - b0 < 300) continue;
                     if (!horiz)
                     {
                         for (int k = 0; k < cnt; k++) vb.Add(new VBar { T = c + k * s.Step, S = sN, B0 = b0, B1 = b1, Far = far });
@@ -590,6 +590,9 @@ namespace MglBb.RevitSide
                         if (!e0 && b0 <= tMin + EndCover + 80 && b0 >= cw[0] - 10 && b0 <= cw[1] + 80) { e0 = true; b0 = cw[0] + EndCover + 20 + (far ? dH + 15 : 0); leg0 = dirLeg * legH; wallAnch++; }
                         if (!e1 && b1 >= tMax - EndCover - 80 && b1 <= cw[1] + 10 && b1 >= cw[0] - 80) { e1 = true; b1 = cw[1] - EndCover - 20 - (far ? dH + 15 : 0); leg1 = dirLeg * legH; wallAnch++; }
                     }
+                    // Богино хэрчмийг зоолт нэмсний дараа шалгана: хаалга ба баганын хоорондох нарийн хэсгийн саваа баганад зоогдоод хангалттай урт болдог
+                    // (өмнө нь зоолтоос өмнө хаягдаж тэр хэсэгт хэвтээ саваагүй үлддэг байв, 2026-11-20).
+                    if (b1 - b0 < 300) continue;
                     var hp = new List<XYZ>();
                     if (leg0 != 0) hp.Add(P(b0, sN + leg0, c));
                     hp.Add(P(b0, sN, c)); hp.Add(P(b1, sN, c));

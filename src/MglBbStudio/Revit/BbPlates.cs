@@ -840,7 +840,9 @@ namespace MglBb.RevitSide
                         RfSetMraReport r = RfSetMraService.Render(ctx, ui, dimType);
                         // Хана (хэрэглэгч 2026-11-20 «MRA-г хучилтын ажлын зурагтай ижил цэгцтэй»): хоёр нүүрний давхцсан олонлогт нэг MRA, уртын дунд, шошго цэгцэлнэ.
                         bool wallTidy = !slab && role == RoleRebar && BbRebarRules.Current.WallMraTidy;
-                        if (wallTidy && r.Made > 0) { int dd = BbWallMraDedupe.Run(doc, view, r.Created); if (dd > 0) { r.Made -= dd; rep.Notes.Add(mark + " «" + view.Name + "»: хоёр нүүрний давхцсан MRA " + dd + " хасав."); } }
+                        // Ханын огтлол (хэвтээ / босоо): хоёр нүүрний ижил олонлогт нэг шошго (хэрэглэгч 2026-11-20 «хийж цэгцэл»).
+                        bool wallSec = !slab && (role == RoleCutRebar || role == RoleCrossRebar) && BbRebarRules.Current.WallMraTidy;
+                        if ((wallTidy || wallSec) && r.Made > 0) { int dd = BbWallMraDedupe.Run(doc, view, r.Created, wallSec); if (dd > 0) { r.Made -= dd; rep.Notes.Add(mark + " «" + view.Name + "»: хоёр нүүрний давхцсан MRA " + dd + " хасав."); } }
                         int mid = r.Made > 0 && slab ? BbPlateMraMid.Apply(doc, view, r.Created, ps) : 0;
                         // Хана: хэвтээ торны MRA баруун талд нэг баганаар, босоо торных давхрын оройн доор нэг мөрөөр («Хана ББ» жишээ зураг).
                         if (wallTidy && r.Made > 0)
@@ -868,7 +870,17 @@ namespace MglBb.RevitSide
                         rep.Notes.Add(mark + " «" + view.Name + "»: " + ex.Message.Split('\n')[0]);
                     }
                 }
-                if (((frame && ps.FrameSlabMraTidy) || (!slab && role == RoleRebar && BbRebarRules.Current.WallMraTidy)) && rebar && allMras.Count > 0)
+                // Нээлхийн хүчитгэлийн зоолтын урт (дэлгээс), П савааны хөлийн урт (огтлол).
+                if (!slab && rebar && BbRebarRules.Current.WallMraTidy && (role == RoleRebar || role == RoleCutRebar || role == RoleCrossRebar))
+                {
+                    try
+                    {
+                        int od = BbWallOpeningDims.Place(doc, view, hosts, role == RoleRebar, dimType, rep.Notes);
+                        if (od > 0) { made += od; rep.Notes.Add(mark + " «" + view.Name + "»: нээлхийн арматурын хэмжээс " + od + "."); }
+                    }
+                    catch (Exception ex) { rep.Notes.Add(mark + " «" + view.Name + "»: нээлхийн хэмжээс — " + ex.Message.Split('\n')[0]); }
+                }
+                if (((frame && ps.FrameSlabMraTidy) || (!slab && (role == RoleRebar || role == RoleCutRebar || role == RoleCrossRebar) && BbRebarRules.Current.WallMraTidy)) && rebar && allMras.Count > 0)
                 {
                     try
                     {

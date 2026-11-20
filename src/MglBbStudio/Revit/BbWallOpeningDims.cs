@@ -1,0 +1,210 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
+using MglBb.Core;
+
+namespace MglBb.RevitSide
+{
+    /// <summary>
+    /// Ханын нээлхийн арматурын хэмжээс (хэрэглэгч 2026-11-20: «нүхний арматурчлалыг харуулсан огтлол … хийж цэгцэл»):
+    /// <list type="bullet">
+    /// <item>ДЭЛГЭЭС: нээлхийн хүчитгэлийн хос саваа (2 ширхэг, 50 мм алхамтай) нээлхийн ирмэгээс цааш гарсан зоолтын урт — нээлхийн ирмэг ↔ савааны үзүүр;</item>
+    /// <item>ОГТЛОЛ: П саваа (нээлхийн ирмэгийг битүүлсэн) хөлийн урт — хөлийн хоёр үзүүрийн хооронд.</item>
+    /// </list>
+    /// Нээлхий, тал, чиглэл бүрд нэг хэмжээс (хоёр нүүр, хос савааг давтахгүй).  ⚠️ Нээлттэй Transaction ДОТОР.  Тавьсан тоо.
+    /// </summary>
+    internal static class BbWallOpeningDims
+    {
+        public static int Place(Document doc, View view, IList<Element> hosts, bool elevation, DimensionType dt, List<string> notes)
+        {
+            int made = 0;
+            XYZ rt = view.RightDirection, up = view.UpDirection, vd = view.ViewDirection;
+            double sc = Math.Max(1, view.Scale), off = BbGeom.Ft(4 * sc), near = BbGeom.Ft(150), minExt = BbGeom.Ft(250);
+            var done = new HashSet<string>();
+            var errs = new List<string>();
+            int[] stat = new int[6];      // нэр дэвшигч, П, шугамгүй, үзүүр олдоогүй, ирмэг олдоогүй
+            foreach (Wall w in hosts.OfType<Wall>())
+            {
+                List<double[]> opens;
+                XYZ a, u;
+                try { opens = BbWallRebarGen.Openings(w, out a, out u); } catch { continue; }
+                if (opens.Count == 0 || a == null) continue;
+                List<Edge> edges = elevation ? Edges(w, view) : new List<Edge>();
+                foreach (Rebar rb in BbBeamRebarGen.RebarsOf(doc, w).Where(BbBeamRebarGen.IsOwn))
+                {
+                    string step = "start";
+                    try
+                    {
+                        if (rb.IsHidden(view)) continue;
+                        step = "curves";
+                        IList<Curve> cs = rb.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                        if (cs.Count == 0 || cs.Any(c => !(c is Line))) continue;
+                        bool pair = cs.Count == 1 && rb.Quantity == 2 && rb.LayoutRule != RebarLayoutRule.Single && rb.MaxSpacing < BbGeom.Ft(60);
+                        bool uBar = cs.Count == 3;
+                        if (!(pair && elevation) && !(uBar && !elevation)) continue;
+                        step = "work";
+                        stat[0]++; if (uBar) stat[1]++;
+                        if (uBar)
+                        {
+                            // Харагдацын хавтгайд хэвтэх хөл (эхний хэрчим): үзүүр (савааны эхлэл) ↔ П-ийн ар тал (дунд хэрчим).
+                            Line leg = (Line)cs[0], back = (Line)cs[1];
+                            if (Math.Abs(leg.Direction.DotProduct(vd)) > 0.05 || leg.Length < BbGeom.Ft(300)) { stat[2]++; continue; }
+                            XYZ m = (leg.GetEndPoint(0) + leg.GetEndPoint(1)) / 2;
+                            string key = "U|" + Math.Round(m.DotProduct(rt) * 304.8 / 300) + "|" + Math.Round(m.DotProduct(up) * 304.8 / 300) + "|" + (Math.Abs(leg.Direction.DotProduct(up)) > 0.7 ? "V" : "H");
+                            if (done.Contains(key)) continue;
+                            XYZ perp = vd.CrossProduct(leg.Direction).Normalize();
+                            // Хөлөөс гадагш: П-ийн нөгөө хөлөөс холдох тал руу.
+                            if ((back.GetEndPoint(1) - back.GetEndPoint(0)).DotProduct(perp) > 0) perp = perp.Negate();
+                            Line dl = Line.CreateBound(leg.GetEndPoint(0) + perp * off * 2, leg.GetEndPoint(1) + perp * off * 2);
+                            step = "u-dim";
+                            bool ok = false;
+                            for (int pos = 0; pos < Math.Min(3, Math.Max(1, rb.NumberOfBarPositions)) && !ok; pos++)
+                                foreach (string backCode in new[] { "1100001", "1051001", "1100002" })
+                                {
+                                    Reference r0 = Stable(doc, rb, pos, "1003000"), r1 = Stable(doc, rb, pos, backCode);
+                                    if (r0 == null || r1 == null) continue;
+                                    var ra = new ReferenceArray();
+                                    ra.Append(r0); ra.Append(r1);
+                                    if (New(doc, view, dl, ra, dt) != null) { ok = true; break; }
+                                }
+                            if (ok) { made++; done.Add(key); } else stat[3]++;
+                            continue;
+                        }
+                        // Хүчитгэлийн хос: аль нээлхийн аль ирмэгийн дагуу вэ, үзүүр нь ирмэгээс цааш хэр гарсан бэ.
+                        Line c0 = (Line)cs[0];
+                        bool horiz = Math.Abs(c0.Direction.Z) < 0.1;
+                        foreach (int ei in new[] { 0, 1 })
+                        {
+                            XYZ e = c0.GetEndPoint(ei);
+                            double t = (new XYZ(e.X, e.Y, 0) - a).DotProduct(u), z = e.Z;
+                            foreach (double[] o in opens)
+                            {
+                                double edgeAt;
+                                XYZ onEdge;
+                                string key;
+                                if (horiz)
+                                {
+                                    // Нээлхийн дээд / доод ирмэгийн дэргэдэх хэвтээ хос; үзүүр хажуугийн ирмэгээс цааш.
+                                    if (!(Math.Abs(z - o[3]) < near || Math.Abs(z - o[2]) < near)) continue;
+                                    if (t < o[0] - minExt) edgeAt = o[0]; else if (t > o[1] + minExt) edgeAt = o[1]; else continue;
+                                    onEdge = e + new XYZ(u.X, u.Y, 0) * (edgeAt - t);
+                                    key = "H|" + Math.Round(edgeAt * 304.8 / 50) + "|" + Math.Round((Math.Abs(z - o[3]) < near ? o[3] : o[2]) * 304.8 / 50) + "|" + (t < edgeAt);
+                                }
+                                else
+                                {
+                                    if (!(Math.Abs(t - o[0]) < near || Math.Abs(t - o[1]) < near)) continue;
+                                    if (z > o[3] + minExt) edgeAt = o[3]; else if (z < o[2] - minExt) edgeAt = o[2]; else continue;
+                                    onEdge = new XYZ(e.X, e.Y, edgeAt);
+                                    key = "V|" + Math.Round(edgeAt * 304.8 / 50) + "|" + Math.Round((Math.Abs(t - o[0]) < near ? o[0] : o[1]) * 304.8 / 50) + "|" + (z < edgeAt);
+                                }
+                                if (done.Contains(key)) continue;
+                                // Харагдацад зурагдсан савааны (хосын аль нэг) тэр үзүүрийн лавлагаа.
+                                step = "endref";
+                                XYZ endPt = e;
+                                step = "edge";
+                                // Нээлхийн ирмэг: ханын биеийн тэр байрлал дахь ирмэгийн шугам (хэвтээ хост босоо ирмэг, босоо хост хэвтээ ирмэг).
+                                Edge ed = edges.FirstOrDefault(x =>
+                                {
+                                    Line l = x.AsCurve() as Line;
+                                    if (l == null) return false;
+                                    XYZ p0 = l.GetEndPoint(0), p1 = l.GetEndPoint(1);
+                                    if (horiz)
+                                    {
+                                        if (Math.Abs(l.Direction.Z) < 0.99) return false;
+                                        double et = (new XYZ(p0.X, p0.Y, 0) - a).DotProduct(u);
+                                        return Math.Abs(et - edgeAt) < BbGeom.Ft(30) && Math.Min(p0.Z, p1.Z) < o[3] + 0.1 && Math.Max(p0.Z, p1.Z) > o[2] - 0.1;
+                                    }
+                                    if (Math.Abs(l.Direction.Z) > 0.01) return false;
+                                    double t0 = (new XYZ(p0.X, p0.Y, 0) - a).DotProduct(u), t1 = (new XYZ(p1.X, p1.Y, 0) - a).DotProduct(u);
+                                    return Math.Abs(p0.Z - edgeAt) < BbGeom.Ft(30) && Math.Min(t0, t1) < o[1] + 0.1 && Math.Max(t0, t1) > o[0] - 0.1;
+                                });
+                                if (ed?.Reference == null) { stat[4]++; continue; }
+                                step = "dim";
+                                XYZ perp = horiz ? up : rt;
+                                XYZ p = endPt + perp * off, q2 = endPt + (onEdge - e) + perp * off;
+                                if (p.DistanceTo(q2) < BbGeom.Ft(50)) continue;
+                                // Савааны үзүүрийн тогтвортой лавлагаа (эхлэл 1003000 / төгсгөл 1004000); харагдацад зурагдсан ширхгийг (0 эсвэл 1) олно.
+                                bool ok = false;
+                                for (int pos = 0; pos < 2 && !ok; pos++)
+                                {
+                                    Reference endRef = Stable(doc, rb, pos, ei == 0 ? "1003000" : "1004000");
+                                    if (endRef == null) continue;
+                                    var ra = new ReferenceArray();
+                                    ra.Append(endRef); ra.Append(ed.Reference);
+                                    if (New(doc, view, Line.CreateBound(p, q2), ra, dt) != null) ok = true;
+                                }
+                                if (ok) { made++; done.Add(key); } else stat[3]++;
+                            }
+                        }
+                    }
+                    catch (Exception ex) { errs.Add(step + ": " + ex.Message.Split((char)10)[0]); }
+                }
+            }
+            if (errs.Count > 0)
+                notes?.Add(view.Name + ": нээлхийн хэмжээс " + made + " (нэр дэвшигч " + stat[0] + ", П " + stat[1] + ", шугамгүй " + stat[2] + ", үзүүргүй " + stat[3] + ", ирмэггүй " + stat[4] + ")"
+                    + (errs.Count > 0 ? " — " + string.Join("; ", errs.GroupBy(x => x).Select(g => g.Key + " ×" + g.Count()).Take(4)) : ""));
+            return made;
+        }
+
+        private static Reference Stable(Document doc, Rebar rb, int pos, string code)
+        {
+            try { return Reference.ParseFromStableRepresentation(doc, rb.UniqueId + ":" + (2000000 + pos) + ":" + code); }
+            catch { return null; }
+        }
+
+        private static Dimension New(Document doc, View view, Line l, ReferenceArray ra, DimensionType dt)
+        {
+            using (var st = new SubTransaction(doc))
+            {
+                st.Start();
+                try
+                {
+                    Dimension d = dt != null ? doc.Create.NewDimension(view, l, ra, dt) : doc.Create.NewDimension(view, l, ra);
+                    if (d == null || (d.Value ?? 0) < BbGeom.Ft(20)) { st.RollBack(); return null; }
+                    st.Commit();
+                    return d;
+                }
+                catch { st.RollBack(); return null; }
+            }
+        }
+
+        /// <summary>Арматурын харагдацад зурагдсан шулуун хэрчмүүд (лавлагаатай).</summary>
+        private static List<Line> Lines(Rebar rb, View view)
+        {
+            var res = new List<Line>();
+            GeometryElement ge;
+            try { ge = rb.get_Geometry(new Options { ComputeReferences = true, View = view }); } catch { return res; }
+            Walk(ge, res);
+            return res;
+        }
+
+        private static void Walk(GeometryElement ge, List<Line> res)
+        {
+            if (ge == null) return;
+            foreach (GeometryObject g in ge)
+            {
+                if (g is Line l && l.Reference != null && l.Length > BbGeom.Ft(100)) res.Add(l);
+                else if (g is GeometryInstance gi) Walk(gi.GetInstanceGeometry(), res);
+            }
+        }
+
+        private static List<Edge> Edges(Wall w, View view)
+        {
+            var res = new List<Edge>();
+            try
+            {
+                foreach (GeometryObject go in w.get_Geometry(new Options { ComputeReferences = true, View = view }))
+                {
+                    var sols = new List<Solid>();
+                    if (go is Solid s0 && s0.Volume > 1e-6) sols.Add(s0);
+                    else if (go is GeometryInstance gi) foreach (GeometryObject g2 in gi.GetInstanceGeometry()) if (g2 is Solid s1 && s1.Volume > 1e-6) sols.Add(s1);
+                    foreach (Solid so in sols) foreach (Edge e in so.Edges) if (e.Reference != null) res.Add(e);
+                }
+            }
+            catch { }
+            return res;
+        }
+    }
+}

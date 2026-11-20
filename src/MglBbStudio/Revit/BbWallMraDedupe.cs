@@ -16,7 +16,9 @@ namespace MglBb.RevitSide
     {
         private sealed class It { public ElementId Id; public string Key; public double A0, A1, Depth; }
 
-        public static int Run(Document doc, View view, List<ElementId> mraIds)
+        /// <param name="anyDepth">Огтлолд: хоёр нүүрний саваа харагдацад өөр газар (зүүн / баруун) харагддаг тул савааны дагуух давхцлыг шалгахгүй — ижил
+        /// позиц, голч, тархалтын мужтай бол нэг шошго.</param>
+        public static int Run(Document doc, View view, List<ElementId> mraIds, bool anyDepth = false)
         {
             XYZ vd = view.ViewDirection, o = view.Origin;
             var items = new List<It>();
@@ -60,7 +62,7 @@ namespace MglBb.RevitSide
                 var kept = new List<It>();
                 foreach (It it in g.OrderByDescending(x => x.Depth))
                 {
-                    bool dup = kept.Any(k => Math.Min(k.A1, it.A1) - Math.Max(k.A0, it.A0) > 0.5 * Math.Min(k.A1 - k.A0, it.A1 - it.A0));
+                    bool dup = kept.Any(k => anyDepth || Math.Min(k.A1, it.A1) - Math.Max(k.A0, it.A0) > 0.5 * Math.Min(k.A1 - k.A0, it.A1 - it.A0));
                     if (!dup) { kept.Add(it); continue; }
                     try { doc.Delete(it.Id); mraIds.Remove(it.Id); del++; } catch { }
                 }
