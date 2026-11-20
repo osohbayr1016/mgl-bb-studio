@@ -160,6 +160,62 @@ namespace MglBb.RevitSide
             return PlaceSpots(doc, v, sym, spots, inset, rep, mark);
         }
 
+        /// <summary>Ерөнхий break line-ын хамгийн бага left/right (цаасан мм).</summary>
+        private const double MinHalfPaperMm = 2.0;
+
+        private static readonly BuiltInCategory[] GeneralCats =
+        {
+            BuiltInCategory.OST_StructuralFraming, BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_Walls,
+            BuiltInCategory.OST_Floors, BuiltInCategory.OST_StructuralFoundation,
+        };
+
+        /// <summary>
+        /// Нээлттэй Transaction-гүй үед: ДУРЫН огтлол / дэлгээс (багана, хана, хучилт, ангилалгүй) — crop-ын ирмэгийг дайрсан бүтээцийн элемент
+        /// (дамнуруу, багана, хана, хучилт, суурь) бүрд break line (<see cref="BbBreakPlan.GeneralSpots"/>).  Дамнурууны харагдацынхтай ижил family,
+        /// ирмэгээс зай, бүртгэл; стандартын асаах / унтраах тохиргоог үл харгалзана (хэрэглэгч товчийг өөрөө дарсан).  Crop идэвхгүй бол 0.
+        /// </summary>
+        public static int General(Document doc, ViewSection v, BbMemberStandard ms, BbAnnoReport rep, string mark)
+        {
+            return General(doc, v, ms, rep, mark, out List<BbBreakSpot> _);
+        }
+
+        public static int General(Document doc, ViewSection v, BbMemberStandard ms, BbAnnoReport rep, string mark, out List<BbBreakSpot> spots)
+        {
+            spots = new List<BbBreakSpot>();
+            if (doc == null || v == null || ms == null) return 0;
+            if (!v.CropBoxActive)
+            {
+                rep?.Notes.Add(v.Name + ": crop идэвхгүй — break line тавих ирмэг алга.");
+                return 0;
+            }
+            List<FamilySymbol> syms = Symbols(doc, ms.BreakFamily);
+            if (syms.Count == 0)
+            {
+                rep?.Issues.Add(new BbIssue
+                {
+                    Tool = "Тэмдэглэх", Severity = BbSeverity.Warning, Member = mark ?? "", View = v.Name, ViewId = v.Id.Value,
+                    Problem = "Break line-ын family «" + ms.BreakFamily + "» энэ төсөлд алга — break line тавьсангүй.",
+                    Proposal = "Family-г компанийн template-ээс ачаалах (Detail Items).",
+                    Key = "break|family|" + ms.BreakFamily,
+                });
+                return 0;
+            }
+            FamilySymbol sym = syms[Math.Max(0, BbBreakPlan.NearestScale(syms.Select(ScaleFactor).ToList(), v.Scale))];
+            BoundingBoxXYZ crop = v.CropBox;
+            Transform inv = crop.Transform.Inverse;
+            double sc = Math.Max(1, v.Scale);
+            double inset = ms.BreakInsetPaperMm * sc * Mm, mask = ms.BreakMaskPaperMm * sc * Mm;
+            var boxes = new List<double[]>();
+            foreach (BuiltInCategory cat in GeneralCats)
+                foreach (Element e in InViewDepth(doc, crop, cat))
+                    if (Extent(e, inv, crop, out double[] b)) boxes.Add(b);
+            spots = BbBreakPlan.GeneralSpots(crop.Min.X, crop.Max.X, crop.Min.Y, crop.Max.Y, boxes, inset, mask, 1 * Mm, 20 * Mm, 2 * Mm);
+            // Family хэт богино (left/right ≈ 1 цаасан мм) break line-ыг Revit устгадаг (GATEWAY C Б-9: 1:50 дээр half 50 мм алга, 100 мм үлдсэн).
+            double minHalf = MinHalfPaperMm * sc * Mm;
+            foreach (BbBreakSpot s in spots) s.Half = Math.Max(s.Half, minHalf);
+            return PlaceSpots(doc, v, sym, spots, inset, rep, mark);
+        }
+
         /// <summary>Харагдацын гүний мужтай (crop-ын Z) огтлолцох тэр ангиллын элементүүд (crop-оос хажуу тийш 1 фут илүү — ирмэгийг дайрсныг олох).</summary>
         private static IEnumerable<Element> InViewDepth(Document doc, BoundingBoxXYZ crop, BuiltInCategory cat)
         {
@@ -197,6 +253,7 @@ namespace MglBb.RevitSide
             BoundingBoxXYZ crop = v.CropBox;
             Transform t = crop.Transform, inv = t.Inverse;
             int placed = 0, kept = 0;
+            var placedIds = new List<ElementId>();
             using (var tr = new Transaction(doc, "MGL ББ: break line " + (mark ?? "")))
             {
                 tr.Start();
@@ -229,6 +286,7 @@ namespace MglBb.RevitSide
                         var ent = new Entity(Get(true));
                         ent.Set("ViewUid", v.UniqueId ?? "");
                         fi.SetEntity(ent);
+                        placedIds.Add(fi.Id);
                         placed++;
                     }
                     catch (Exception ex)
@@ -243,6 +301,13 @@ namespace MglBb.RevitSide
                     }
                 }
                 tr.Commit();
+            }
+            // Revit алдааг шийдэхдээ устгасан (family-д хэт богино г.м.) — тоолохгүй, мэдэгдэнэ.
+            int lost = placedIds.Count(id => doc.GetElement(id) == null);
+            if (lost > 0)
+            {
+                placed -= lost;
+                rep?.Notes.Add(v.Name + ": " + lost + " break line-ыг Revit устгасан (хэт богино) — гараар тавина уу.");
             }
             if (rep != null) rep.Breaks += placed;
             if (kept > 0) rep?.Notes.Add(v.Name + ": гараар тавьсан break line " + kept + " хөндөөгүй.");

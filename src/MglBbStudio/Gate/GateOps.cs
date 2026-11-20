@@ -1534,6 +1534,55 @@ namespace MglBb.Gate
                                 sb.AppendLine("  in-view viewer " + e.Id.Value + " «" + e.Name + "»");
                         break;
                     }
+                case "breakany":
+                    {
+                        // Ерөнхий break line (BbBreaks.General): views=«нэр|нэр» эсвэл find=<нэрний хэсэг>;max=N — TransactionGroup дотор тавиад тоолж, keep=1 биш бол БУЦААНА.
+                        BbStandard std = MglBb.Infra.BbStore.LoadForProject(doc, out string _, out string _);
+                        List<ViewSection> all = new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>().Where(x => !x.IsTemplate).ToList();
+                        var names = (kv.TryGetValue("views", out string avs) ? avs : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+                        List<ViewSection> pick = names.Count > 0 ? all.Where(x => names.Contains(x.Name)).ToList()
+                            : all.Where(x => kv.TryGetValue("find", out string fnd) && x.Name.IndexOf(fnd, StringComparison.CurrentCultureIgnoreCase) >= 0)
+                                 .Take(kv.TryGetValue("max", out string mx) ? int.Parse(mx) : 5).ToList();
+                        using (var tg = new TransactionGroup(doc, "gate breakany"))
+                        {
+                            tg.Start();
+                            foreach (ViewSection v in pick)
+                            {
+                                BbViewSample smp = null;
+                                try { smp = BbLearner.Classify(doc, v); } catch { }
+                                var rep = new BbAnnoReport();
+                                BbMemberStandard ms = smp != null ? std.For(smp.Kind) : std.Beam;
+                                int n = BbBreaks.General(doc, v, ms, rep, smp?.Mark ?? "", out List<BbBreakSpot> sp);
+                                Transform inv = v.CropBox.Transform.Inverse;
+                                BoundingBoxXYZ cb = v.CropBox;
+                                sb.AppendLine("  crop x " + BbGeom.ToMm(cb.Min.X).ToString("0") + ".." + BbGeom.ToMm(cb.Max.X).ToString("0") + " y " + BbGeom.ToMm(cb.Min.Y).ToString("0") + ".." + BbGeom.ToMm(cb.Max.Y).ToString("0")
+                                    + " · spots: " + string.Join("; ", sp.Select(s => (s.Top ? "T" : s.Bottom ? "B" : s.Right ? "R" : "L") + "(" + BbGeom.ToMm(s.X).ToString("0") + "," + BbGeom.ToMm(s.Y).ToString("0") + ") h" + BbGeom.ToMm(s.Half).ToString("0"))));
+                                if (kv.ContainsKey("img"))
+                                {
+                                    try
+                                    {
+                                        var io = new ImageExportOptions { ExportRange = ExportRange.SetOfViews, FilePath = System.IO.Path.Combine(outDir, "brk_" + v.Id.Value), ZoomType = ZoomFitType.FitToPage, PixelSize = 1600, HLRandWFViewsFileType = ImageFileType.PNG, ShadowViewsFileType = ImageFileType.PNG, ImageResolution = ImageResolution.DPI_150 };
+                                        io.SetViewsAndSheets(new List<ElementId> { v.Id });
+                                        doc.ExportImage(io);
+                                        sb.AppendLine("  img " + io.FilePath);
+                                    }
+                                    catch (Exception ex) { sb.AppendLine("  img err " + ex.Message); }
+                                }
+                                var desc = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_DetailComponents).WherePasses(new ElementOwnerViewFilter(v.Id))
+                                    .OfType<FamilyInstance>().Where(BbBreaks.IsBreakFamily).Select(fi =>
+                                    {
+                                        XYZ q = inv.OfPoint(((LocationPoint)fi.Location).Point);
+                                        Parameter l = fi.LookupParameter("left");
+                                        return "(" + BbGeom.ToMm(q.X).ToString("0") + "," + BbGeom.ToMm(q.Y).ToString("0") + ") half " + (l == null ? "-" : BbGeom.ToMm(l.AsDouble()).ToString("0"));
+                                    }).ToList();
+                                sb.AppendLine("== «" + v.Name + "» " + (smp == null ? "ангилалгүй" : smp.Kind + (smp.IsSection ? " огтлол" : " дэлгээс")) + " 1:" + v.Scale + " crop " + v.CropBoxActive
+                                    + " · тавьсан " + n + " · харагдацад " + desc.Count + ": " + string.Join("; ", desc.Take(8))
+                                    + (rep.Notes.Count > 0 ? " · " + string.Join(" | ", rep.Notes) : "") + (rep.Issues.Count > 0 ? " · асуудал: " + string.Join(" | ", rep.Issues.Select(i => i.Problem)) : ""));
+                            }
+                            if (kv.ContainsKey("keep")) tg.Assimilate(); else tg.RollBack();
+                        }
+                        break;
+                    }
                 case "breaks":
                     {
                         // views=«нэр|нэр»: инженерийн break line-ыг (ХУУЛБАР дээр) тэмдэглээд устгаж, хэрэгслээр дахин тавиад харьцуулна.  2 дахь удаа = давхардал.
