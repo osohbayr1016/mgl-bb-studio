@@ -2463,6 +2463,23 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "tiedump":
+                    sb.Append(GateCols.TieDump(doc, kv));
+                    break;
+                case "tielines":
+                    sb.Append(GateCols.TieLines(doc, kv));
+                    break;
+                case "tiealign":
+                    {
+                        using (var t = new Transaction(doc, "MGL ББ: дотор хомутыг гадна хомуттай тэнцүүлэх"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            sb.Append(GateCols.TieAlign(doc, kv));
+                            sb.AppendLine(kv.ContainsKey("fix") ? t.Commit().ToString() : t.RollBack().ToString());
+                        }
+                        break;
+                    }
                 case "schedvaries":
                     sb.Append(GateCols.SchedVaries(doc, kv));
                     break;

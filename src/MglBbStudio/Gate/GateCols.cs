@@ -672,6 +672,179 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>
+        /// tiedump:mark=Б-1[;by=нэр] — тэмдгийн баганын битүү хомут бүр: Id, A/B, тэнхлэгийн хайрцаг (мм, X/Y), эхний савааны Z, тоо, алхам,
+        /// гадна хомуттай (тэр баганын хамгийн том битүү хомут) харьцуулсан зай, хэн сүүлд өөрчилсөн.
+        /// </summary>
+        public static string TieDump(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string mark = kv.TryGetValue("mark", out string mk) ? mk : "";
+            var rows = new List<Tuple<long, string>>();
+            foreach (var g in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>()
+                         .Select(r => new { r, h = doc.GetElement(r.GetHostId()) })
+                         .Where(x => x.h?.Category != null && x.h.Category.Id.Value == (long)BuiltInCategory.OST_StructuralColumns && BbGeom.Mark(x.h) == mark)
+                         .GroupBy(x => x.h.Id.Value))
+            {
+                var ties = new List<Tuple<Rebar, double, double, double, double, double>>();
+                foreach (var x in g)
+                {
+                    if (!TieBox(x.r, out XYZ d1, out double l1, out XYZ d2, out double l2, out XYZ org)) continue;
+                    IList<Curve> cs = x.r.GetCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                    var pts = cs.OfType<Line>().Where(l => l.Length > 0.05).SelectMany(l => new[] { l.GetEndPoint(0), l.GetEndPoint(1) }).ToList();
+                    ties.Add(Tuple.Create(x.r, pts.Min(q => q.X), pts.Max(q => q.X), pts.Min(q => q.Y), pts.Max(q => q.Y), pts.Average(q => q.Z)));
+                }
+                if (ties.Count == 0) continue;
+                var outer = ties.OrderByDescending(t => (t.Item3 - t.Item2) * (t.Item5 - t.Item4)).First();
+                sb.AppendLine("column " + g.Key + " level " + doc.GetElement(doc.GetElement(new ElementId(g.Key)).LevelId)?.Name + " outer " + outer.Item1.Id.Value
+                              + " box " + F(outer.Item2) + ".." + F(outer.Item3) + " x " + F(outer.Item4) + ".." + F(outer.Item5));
+                foreach (var t in ties.OrderBy(t => t.Item6).ThenBy(t => t.Item2))
+                {
+                    string who = "";
+                    try { who = WorksharingUtils.GetWorksharingTooltipInfo(doc, t.Item1.Id).LastChangedBy; } catch { }
+                    double sp = 0;
+                    try { sp = t.Item1.MaxSpacing; } catch { }
+                    sb.AppendLine("  " + t.Item1.Id.Value + " A " + ParamStr(t.Item1, "A") + " B " + ParamStr(t.Item1, "B") + " pos " + ParamStr(t.Item1, BbRebarPos.Param)
+                                  + " dx " + F(t.Item2 - outer.Item2) + "/" + F(outer.Item3 - t.Item3) + " dy " + F(t.Item4 - outer.Item4) + "/" + F(outer.Item5 - t.Item5)
+                                  + " z " + F(t.Item6) + " n " + t.Item1.Quantity + " s " + F(sp) + " by " + who);
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>tielines:ids=a|b — хомутын тэнхлэгийн муруй бүр (мм), эхлэл → төгсгөл, нормаль, ScaleToBox биш бодит геометр.</summary>
+        public static string TieLines(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            foreach (string s in (kv.TryGetValue("ids", out string v) ? v : "").Split('|').Where(x => x.Length > 0))
+            {
+                if (!(doc.GetElement(new ElementId(long.Parse(s))) is Rebar r)) continue;
+                double d = (doc.GetElement(r.GetTypeId()) as RebarBarType)?.BarModelDiameter ?? 0;
+                sb.AppendLine(s + " A " + ParamStr(r, "A") + " B " + ParamStr(r, "B") + " d " + F(d) + " normal " + r.GetShapeDrivenAccessor().Normal);
+                foreach (Curve c in r.GetCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, 0))
+                {
+                    XYZ p0 = c.GetEndPoint(0), p1 = c.GetEndPoint(1);
+                    sb.AppendLine("   " + (c is Line ? "L" : "A") + " " + F(p0.X) + "," + F(p0.Y) + " -> " + F(p1.X) + "," + F(p1.Y) + " z " + F(p0.Z) + "/" + F(p1.Z) + " len " + F(c.Length));
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>Хомутын бодит тэнхлэгийн шулуун хэсгүүд (≥ 80 мм): X-тэй параллелийн Y байрлал, Y-тэй параллелийн X байрлал; бүх муруйн үзүүр.</summary>
+        private static void TieSides(Rebar r, out List<double> xs, out List<double> ys, out List<XYZ> pts)
+        {
+            xs = new List<double>(); ys = new List<double>(); pts = new List<XYZ>();
+            foreach (Curve c in r.GetCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, 0))
+            {
+                pts.Add(c.GetEndPoint(0)); pts.Add(c.GetEndPoint(1));
+                if (!(c is Line l) || l.Length < 80 / 304.8) continue;
+                XYZ d = l.Direction;
+                if (Math.Abs(d.Y) < 0.01) ys.Add(l.GetEndPoint(0).Y);
+                else if (Math.Abs(d.X) < 0.01) xs.Add(l.GetEndPoint(0).X);
+            }
+        }
+
+        /// <summary>
+        /// tiealign:[mark=…][;fix=1] — баганын дотор битүү хомутын урт талын төгсгөлийг (бодит тэнхлэгээр) гадна хомутын хажуу талтай тэнцүүлнэ
+        /// (хэрэглэгч 2026-11-20: Б-1-д 3 хомутыг 5 мм шилжүүлж «үндсэн хомутын ирмэгтэй тэнцүүлсэн» — A/B эргүүлэлт дэгээ, нугалаагүй төвөөр
+        /// тааруулсан тул 5 мм зөрсөн).  Зөрүү 0.5–15 мм бөгөөд урт нь гадна хомутын тэр чиглэлийн урттай ижил (±2 мм) үед л.  Хэлбэр, хэмжээ,
+        /// дэгээний байрлал хэвээр — ScaleToBox-ын 8 хувилбараас муруй бүр яг dv-ээр шилжсэнийг сонгоно.
+        /// </summary>
+        public static string TieAlign(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            bool fix = kv.ContainsKey("fix");
+            string mark = kv.TryGetValue("mark", out string mk) ? mk : null;
+            double tol = 2 / 304.8, min = 0.5 / 304.8, max = 15 / 304.8;
+            int cols = 0, need = 0, done = 0, failed = 0;
+            var stat = new Dictionary<string, int>();
+            foreach (var g in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>()
+                         .Select(r => new { r, h = doc.GetElement(r.GetHostId()) })
+                         .Where(x => x.h?.Category != null && x.h.Category.Id.Value == (long)BuiltInCategory.OST_StructuralColumns && (mark == null || BbGeom.Mark(x.h) == mark))
+                         .GroupBy(x => x.h.Id.Value).ToList())
+            {
+                var ties = new List<Tuple<Rebar, List<double>, List<double>>>();
+                foreach (var x in g)
+                {
+                    if (!TieBox(x.r, out XYZ _, out double _, out XYZ _, out double _, out XYZ _)) continue;
+                    TieSides(x.r, out List<double> xs, out List<double> ys, out List<XYZ> _);
+                    if (xs.Count >= 2 && ys.Count >= 2) ties.Add(Tuple.Create(x.r, xs, ys));
+                }
+                if (ties.Count < 2) continue;
+                cols++;
+                var outer = ties.OrderByDescending(t => (t.Item2.Max() - t.Item2.Min()) * (t.Item3.Max() - t.Item3.Min())).First();
+                double ox0 = outer.Item2.Min(), ox1 = outer.Item2.Max(), oy0 = outer.Item3.Min(), oy1 = outer.Item3.Max();
+                string mk2 = BbGeom.Mark(doc.GetElement(new ElementId(g.Key)));
+                foreach (var t in ties)
+                {
+                    if (t == outer) continue;
+                    double dx = 0, dy = 0;
+                    double ix0 = t.Item2.Min(), ix1 = t.Item2.Max(), iy0 = t.Item3.Min(), iy1 = t.Item3.Max();
+                    if (Math.Abs((ix1 - ix0) - (ox1 - ox0)) < tol) dx = (ox0 + ox1) / 2 - (ix0 + ix1) / 2;
+                    if (Math.Abs((iy1 - iy0) - (oy1 - oy0)) < tol) dy = (oy0 + oy1) / 2 - (iy0 + iy1) / 2;
+                    double len = Math.Sqrt(dx * dx + dy * dy);
+                    if (len < min || len > max) continue;
+                    need++;
+                    string key = mk2 + " " + F(len);
+                    stat[key] = stat.TryGetValue(key, out int c) ? c + 1 : 1;
+                    if (!fix) continue;
+                    string res = ShiftTie(doc, t.Item1, new XYZ(dx, dy, 0));
+                    if (res == null) done++;
+                    else { failed++; if (failed < 8) sb.AppendLine("  ! " + t.Item1.Id.Value + " " + res); }
+                }
+            }
+            sb.AppendLine("columns " + cols + " inner ties off the outer tie " + need + " moved " + done + " failed " + failed);
+            foreach (var kvp in stat.OrderBy(x => x.Key, StringComparer.Ordinal)) sb.AppendLine("  " + kvp.Key + " мм : " + kvp.Value);
+            return sb.ToString();
+        }
+
+        /// <summary>Битүү хомутыг <paramref name="dv"/>-ээр шилжүүлнэ (MoveElement хязгаарлалтаас болж үл тоогддог) — ScaleToBox-ын 8 хувилбараас муруй бүр яг dv-ээр шилжсэнийг.</summary>
+        private static string ShiftTie(Document doc, Rebar r, XYZ dv)
+        {
+            if (!TieBox(r, out XYZ d1, out double l1, out XYZ d2, out double l2, out XYZ org)) return "хайрцаг олдсонгүй";
+            TieSides(r, out List<double> _, out List<double> _, out List<XYZ> before);
+            XYZ n0 = r.GetShapeDrivenAccessor().Normal;
+            double a = double.TryParse(ParamStr(r, "A"), NumberStyles.Any, CultureInfo.InvariantCulture, out double av) ? av / 304.8 : 0;
+            double b = double.TryParse(ParamStr(r, "B"), NumberStyles.Any, CultureInfo.InvariantCulture, out double bv) ? bv / 304.8 : 0;
+            XYZ c0 = org + d1 * (l1 / 2) + d2 * (l2 / 2);
+            XYZ ld = l1 >= l2 ? d1 : d2, sd = l1 >= l2 ? d2 : d1;
+            double lp = Math.Max(a, b), sp = Math.Min(a, b);
+            var vs = new List<XYZ[]>();
+            foreach (int k in new[] { 1, -1 }) foreach (int m in new[] { 1, -1 })
+                {
+                    vs.Add(new[] { ld * (k * lp), sd * (m * sp) });
+                    vs.Add(new[] { sd * (m * sp), ld * (k * lp) });
+                }
+            string last = "хувилбар олдсонгүй";
+            foreach (XYZ[] v in vs)
+            {
+                using (var st = new SubTransaction(doc))
+                {
+                    st.Start();
+                    try
+                    {
+                        // Хуучин байранд тавихад геометр яг хэвээр бол энэ хувилбар зөв; дараа нь dv-ээр.
+                        r.GetShapeDrivenAccessor().ScaleToBox(c0 - (v[0] + v[1]) / 2, v[0], v[1]);
+                        doc.Regenerate();
+                        TieSides(r, out List<double> _, out List<double> _, out List<XYZ> same);
+                        if (same.Count != before.Count) { st.RollBack(); continue; }
+                        // ScaleToBox өөрөө e-ээр шилжүүлдэг (дэгээ / нугалааны тооцоо) — геометр нь before-ийн цэвэр шилжилт бол тэр хувилбар.
+                        XYZ e = same.Zip(before, (p, q) => p - q).Aggregate(XYZ.Zero, (acc2, w) => acc2 + w) / same.Count;
+                        if (same.Zip(before, (p, q) => (p - q - e).GetLength()).Max() > 0.5 / 304.8 || e.GetLength() > 50 / 304.8) { st.RollBack(); continue; }
+                        r.GetShapeDrivenAccessor().ScaleToBox(c0 - (v[0] + v[1]) / 2 + dv - e, v[0], v[1]);
+                        doc.Regenerate();
+                        TieSides(r, out List<double> _, out List<double> _, out List<XYZ> after);
+                        bool okN = r.GetShapeDrivenAccessor().Normal.DotProduct(n0) > 0.999;
+                        if (!okN || after.Count != before.Count || after.Zip(before, (p, q) => (p - q - dv).GetLength()).Max() > 0.5 / 304.8) { st.RollBack(); last = "шилжилт таарсангүй"; continue; }
+                        st.Commit();
+                        return null;
+                    }
+                    catch (Exception ex) { if (st.HasStarted() && !st.HasEnded()) st.RollBack(); last = ex.Message; }
+                }
+            }
+            return last;
+        }
+
         /// <summary>schedvaries:like=… — нэрэнд like агуулсан түүврийн их биеийн нүднүүдээс «varies»/«Varies» мөрийг тоолно.</summary>
         public static string SchedVaries(Document doc, Dictionary<string, string> kv)
         {
