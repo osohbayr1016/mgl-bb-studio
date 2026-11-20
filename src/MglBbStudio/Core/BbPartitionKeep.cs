@@ -35,6 +35,14 @@ namespace MglBb.Core
             return res;
         }
 
+        /// <summary>
+        /// Гаргалгааны арматур (Partition-д «ГАРГАЛГАА»: БГ, ЦХГ, ЛЦХГ …).  Ханын арматурчлалд харагдана (хэрэглэгч 2026-11-20: «Харуулна»).
+        /// </summary>
+        public static bool IsStarter(string partition)
+        {
+            return !string.IsNullOrEmpty(partition) && partition.IndexOf("ГАРГАЛГАА", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         /// <summary>Partition <paramref name="partition"/>-тай арматур харагдах уу.</summary>
         public static bool Shows(string partition, ICollection<string> keep)
         {

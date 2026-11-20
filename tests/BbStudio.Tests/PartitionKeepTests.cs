@@ -26,6 +26,15 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void StarterPartitionsRecognised()
+        {
+            Assert.True(BbPartitionKeep.IsStarter("ЦУТГАМАЛ ХАНЫН ГАРГАЛГАА ЦХГ-1"), "wall starter");
+            Assert.True(BbPartitionKeep.IsStarter("БАГАНЫН ГАРГАЛГАА БГ-5 АРМАТУРЧЛАЛ"), "column starter");
+            Assert.True(!BbPartitionKeep.IsStarter("ЦУТГАМАЛ ХАНА ЦХ-8"), "other wall");
+            Assert.True(!BbPartitionKeep.IsStarter(""), "empty");
+        }
+
+        [Test]
         public static void FilterNameIsValidAndStable()
         {
             string a = BbPartitionKeep.FilterName(new[] { "ХУЧИЛТ 4.40 ДЭЭД ҮЕ", "ХУЧИЛТ 4.40 ДООД ҮЕ" });

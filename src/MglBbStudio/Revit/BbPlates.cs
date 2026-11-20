@@ -844,10 +844,11 @@ namespace MglBb.RevitSide
         /// </summary>
         private static void HideForeignSlabBars(Document doc, View view, IList<Element> hosts, string mark, List<string> notes)
         {
-            // Хостоор биш Partition-аар (хэрэглэгч 2026-11-20): энэ ханын тэмдгийн «ЦУТГАМАЛ ХАНА <тэмдэг>» + ханандаа хостлогдсон, тэмдгийг агуулсан Partition үлдэнэ.
+            // Хостоор биш Partition-аар (хэрэглэгч 2026-11-20): энэ ханын тэмдгийн «ЦУТГАМАЛ ХАНА <тэмдэг>» + ханандаа хостлогдсон, тэмдгийг агуулсан Partition
+            // + харагдацад байгаа гаргалгааны арматур (Partition-д «ГАРГАЛГАА» — хэрэглэгч 2026-11-20 «Харуулна») үлдэнэ.
             var walls = hosts.OfType<Wall>().ToList();
             var std = walls.Select(w => BbGeom.Mark(w)).Where(m => m.Length > 0).Distinct().Select(BbWallRebarGen.Partition).ToList();
-            List<string> keep = BbPartitionHide.KeepFor(doc, view, walls.Select(w => w.Id.Value), std, mark);
+            List<string> keep = BbPartitionHide.KeepFor(doc, view, walls.Select(w => w.Id.Value), std, mark, starters: true);
             BbPartitionHide.Apply(doc, view, keep, notes, mark);
         }
 

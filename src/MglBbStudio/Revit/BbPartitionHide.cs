@@ -31,20 +31,25 @@ namespace MglBb.RevitSide
         /// Үлдэх Partition: <paramref name="standard"/> (генераторын нэр) + харагдацад байгаа, <paramref name="hostIds"/>-д хостлогдсон, нэрэндээ
         /// <paramref name="mark"/>-ийг агуулсан Partition (инженерийн гар арматур).  Хост зөвхөн НЭР ОЛОХОД — нуух шийдвэр Partition-аар.
         /// </summary>
-        public static List<string> KeepFor(Document doc, View view, IEnumerable<long> hostIds, IEnumerable<string> standard, string mark)
+        public static List<string> KeepFor(Document doc, View view, IEnumerable<long> hostIds, IEnumerable<string> standard, string mark, bool starters = false)
         {
             var hosts = new HashSet<long>(hostIds ?? new long[0]);
             var found = new List<string>();
+            var start = new List<string>();
             foreach (Element e in BarsIn(doc, view))
             {
                 try
                 {
+                    string p = PartitionOf(e);
+                    if (starters && BbPartitionKeep.IsStarter(p) && !start.Contains(p)) start.Add(p);
                     ElementId h = e is Rebar r ? r.GetHostId() : ((RebarInSystem)e).GetHostId();
-                    if (hosts.Contains(h.Value)) found.Add(PartitionOf(e));
+                    if (hosts.Contains(h.Value)) found.Add(p);
                 }
                 catch { }
             }
-            return BbPartitionKeep.Keep(standard, found, mark);
+            List<string> keep = BbPartitionKeep.Keep(standard, found, mark);
+            foreach (string p in start) if (!keep.Contains(p)) keep.Add(p);
+            return keep;
         }
 
         /// <summary>Харагдацад <paramref name="keep"/>-ээс бусад Partition-тай арматурыг нууна.  Буцаах: нуусан тоо (filter бол харагдацад байсан тоо).</summary>
@@ -117,6 +122,20 @@ namespace MglBb.RevitSide
             foreach (string m in found)
                 foreach (string p in BbPartitionKeep.Keep(new string[0], own, m))
                     if (!keep.Contains(p)) keep.Add(p);
+            // Ханын арматурчлал: гаргалгааны арматур (БГ, ЦХГ …) харагдана — харагдацад байгаа эсвэл хуучин дүрмээр нуугдсан.
+            if (found.Any(m => marks[m].Any(e => e is Wall)))
+            {
+                var inView = new HashSet<long>(BarsIn(doc, view).Select(e => e.Id.Value));
+                foreach (Rebar r in allBars)
+                {
+                    try
+                    {
+                        string p = PartitionOf(r);
+                        if (BbPartitionKeep.IsStarter(p) && !keep.Contains(p) && (inView.Contains(r.Id.Value) || r.IsHidden(view))) keep.Add(p);
+                    }
+                    catch { }
+                }
+            }
             var keepSet = new HashSet<string>(keep, StringComparer.Ordinal);
 
             var unhide = new List<ElementId>();
