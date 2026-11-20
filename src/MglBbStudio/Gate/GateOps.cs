@@ -2510,6 +2510,63 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "colschedfmt":
+                    {
+                        // colschedfmt:list=1 — шугаман хэмжээсийн төрлүүд (бичвэрийн өндөр); colschedfmt:name=|like=;w=<мм>;dim=<төрөл>;off=<мм> — Bending Detail багана.
+                        if (kv.ContainsKey("props"))
+                        {
+                            Type pt = typeof(Autodesk.Revit.DB.Structure.Rebar).Assembly.GetType("Autodesk.Revit.DB.Structure.BendingDetailCustomFieldProperties");
+                            foreach (System.Reflection.PropertyInfo pi in pt.GetProperties())
+                                sb.AppendLine("  " + pi.Name + " : " + pi.PropertyType.Name + (pi.PropertyType.IsEnum ? " [" + string.Join(", ", Enum.GetNames(pi.PropertyType)) + "]" : ""));
+                            break;
+                        }
+                        if (kv.ContainsKey("list"))
+                        {
+                            foreach (DimensionType dt in new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>().Where(x => x.StyleType == DimensionStyleType.Linear).OrderBy(x => x.Name))
+                            {
+                                double th = 0;
+                                try { th = dt.get_Parameter(BuiltInParameter.TEXT_SIZE)?.AsDouble() * 304.8 ?? 0; } catch { }
+                                sb.AppendLine("  «" + dt.Name + "» text " + th.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture));
+                            }
+                            break;
+                        }
+                        using (var t = new Transaction(doc, "MGL ББ: Bending Detail багана"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            string nm = kv.TryGetValue("name", out string n1) ? n1 : null, lk = kv.TryGetValue("like", out string l1) ? l1 : null;
+                            double w = kv.TryGetValue("w", out string ws) ? double.Parse(ws, System.Globalization.CultureInfo.InvariantCulture) : 0;
+                            double off = kv.TryGetValue("off", out string os) ? double.Parse(os, System.Globalization.CultureInfo.InvariantCulture) : -1;
+                            string dim = kv.TryGetValue("dim", out string dn) ? dn : null;
+                            foreach (ViewSchedule vs in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
+                                         .Where(v => !v.IsTemplate && (nm != null ? v.Name == nm : lk != null && v.Name.IndexOf(lk, StringComparison.Ordinal) >= 0)).ToList())
+                                sb.AppendLine("  «" + vs.Name + "» " + BbSlabSchedules.FormatDetail(doc, vs, w, dim, off));
+                            sb.AppendLine(t.Commit().ToString());
+                        }
+                        break;
+                    }
+                case "colschedtext":
+                    {
+                        // colschedtext:name=|like=[;all=1] — баганын 205 түүвэрт «A=мин…макс» бичвэр (varies эсвэл Bending Detail-тэйд; all=1 бүгдэд).
+                        using (var t = new Transaction(doc, "MGL ББ: хэсгийн тодорхойлолт мин…макс бичвэр"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            string nm = kv.TryGetValue("name", out string n1) ? n1 : null, lk = kv.TryGetValue("like", out string l1) ? l1 : null;
+                            var tn = new List<string>();
+                            int cnt = 0;
+                            foreach (ViewSchedule vs in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>()
+                                         .Where(v => !v.IsTemplate && (nm != null ? v.Name == nm : lk != null && v.Name.IndexOf(lk, StringComparison.Ordinal) >= 0)).ToList())
+                            {
+                                if (!kv.ContainsKey("all") && !BbSlabSchedules.HasBendingField(vs) && !BbSlabSchedules.HasVariesCells(vs)) continue;
+                                sb.AppendLine("  «" + vs.Name + "» " + BbColShapeText.Apply(doc, vs, tn));
+                                cnt++;
+                            }
+                            foreach (string x in tn.Distinct()) sb.AppendLine("  " + x);
+                            sb.AppendLine("schedules " + cnt + " " + t.Commit());
+                        }
+                        break;
+                    }
                 case "schedvaries":
                     sb.Append(GateCols.SchedVaries(doc, kv));
                     break;

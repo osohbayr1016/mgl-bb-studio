@@ -357,10 +357,10 @@ namespace MglBb.RevitSide
                 foreach (ViewSchedule vs in res.Where(v => v.Definition.CategoryId.Value == (long)BuiltInCategory.OST_Rebar && (v.Name ?? "").IndexOf("ХЭСГИЙН", StringComparison.OrdinalIgnoreCase) < 0))
                     BbSlabSchedules.SortByPosition(doc, vs, new System.Text.StringBuilder());
             if (res.Count > 0) doc.Regenerate();
-            // Алтан дүрэм rebarRule.ColVariableDetail: баганын хэсгийн тодорхойлолтод «varies» бол Bending Detail («мин … макс»).
+            // Алтан дүрэм rebarRule.ColVariableDetail: баганын хэсгийн тодорхойлолтод «varies» бол хэлбэрийн зураг + «A=800…1800 …» бичвэр.
             if (BbRebarRules.Current.ColVariableDetail && Parts().Any(p => p.StartsWith("БАГАНА", StringComparison.Ordinal)))
                 foreach (ViewSchedule vs in res.Where(v => (v.Name ?? "").IndexOf("ХЭСГИЙН", StringComparison.OrdinalIgnoreCase) >= 0).ToList())
-                    if (BbSlabSchedules.HasVariesCells(vs)) { var vsb = new System.Text.StringBuilder(); BbSlabSchedules.MakeDetailVariable(doc, vs, vsb); notes?.Add("«" + vs.Name + "»: хувьсах A…E — Bending Detail (мин … макс)" + vsb.ToString().TrimEnd()); }
+                    if (BbSlabSchedules.HasVariesCells(vs) || BbSlabSchedules.HasBendingField(vs)) notes?.Add("«" + vs.Name + "»: хувьсах A…F — мин…макс бичвэр (" + BbColShapeText.Apply(doc, vs, notes) + ")");
             foreach (ViewSchedule vs in res)
             {
                 // Хоосон эсэх — түүврийг ДАХИН ТООЦООЛУУЛАХГҮЙГЭЭР: Partition-ий шүүлтүүр гишүүний арматурын бодит Partition-д байгаа эсэх.

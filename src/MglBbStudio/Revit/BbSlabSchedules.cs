@@ -190,6 +190,20 @@ namespace MglBb.RevitSide
         /// өөр компьютер): хэлбэрийн зураг ба «A=… B=…» нийлмэл баганыг нууж, Revit-ийн «Bending Detail» (нугалалтын зураг, хувьсах хэрчимд хамгийн бага …
         /// их) баганыг нэмнэ.  Bending Detail-ийн API-г тусгалаар (reflection) дуудна — байхгүй хувилбарт энгийн 403 хэвээр үлдэнэ.
         /// </summary>
+        /// <summary>Түүвэрт харагдах Bending Detail багана байгаа эсэх.</summary>
+        internal static bool HasBendingField(ViewSchedule vs)
+        {
+            try
+            {
+                ScheduleFieldType? ct = CustomType();
+                ScheduleDefinition d = vs.Definition;
+                for (int i = 0; i < d.GetFieldCount(); i++)
+                    if (ct != null && d.GetField(i).FieldType == ct.Value && !d.GetField(i).IsHidden) return true;
+            }
+            catch { }
+            return false;
+        }
+
         /// <summary>Түүврийн их биед «varies» / «variable» нүд байгаа эсэх (Bending Detail-д аль хэдийн шилжсэн бол false).</summary>
         internal static bool HasVariesCells(ViewSchedule vs)
         {
@@ -209,6 +223,41 @@ namespace MglBb.RevitSide
             }
             catch { }
             return false;
+        }
+
+        /// <summary>
+        /// Bending Detail баганын өргөн (<paramref name="widthMm"/> &gt; 0), хэрчмийн хэмжээсийн төрөл (<paramref name="dimType"/>), хэмжээсийн зай
+        /// (<paramref name="offsetMm"/> ≥ 0) — байгаа түүвэрт.  Тайлбар мөр буцаана.
+        /// </summary>
+        internal static string FormatDetail(Document doc, ViewSchedule vs, double widthMm, string dimType, double offsetMm)
+        {
+            ScheduleFieldType? ct = CustomType();
+            ScheduleDefinition d = vs.Definition;
+            ScheduleField nf = null;
+            for (int i = 0; i < d.GetFieldCount(); i++)
+                if (ct != null && d.GetField(i).FieldType == ct.Value && !d.GetField(i).IsHidden) nf = d.GetField(i);
+            if (nf == null) return "Bending Detail багана алга";
+            var res = new List<string>();
+            if (widthMm > 0) { try { nf.GridColumnWidth = widthMm / 304.8; nf.SheetColumnWidth = widthMm / 304.8; res.Add("w " + widthMm); } catch (Exception ex) { res.Add("w ! " + ex.Message); } }
+            if (dimType != null || offsetMm >= 0)
+            {
+                try
+                {
+                    object cd = nf.GetType().GetMethod("GetCustomFieldData").Invoke(nf, null);
+                    object cp = cd.GetType().GetMethod("GetCustomFieldProperties").Invoke(cd, null);
+                    Type pt = cp.GetType();
+                    if (dimType != null)
+                    {
+                        DimensionType dt = new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>().FirstOrDefault(x => x.Name == dimType);
+                        if (dt != null) { pt.GetProperty("SegmentLengthDimensionTypeId")?.SetValue(cp, dt.Id, null); res.Add("dim «" + dimType + "»"); }
+                        else res.Add("dim «" + dimType + "» алга");
+                    }
+                    if (offsetMm >= 0) { pt.GetProperty("SegmentLengthDimensionsOffset")?.SetValue(cp, offsetMm / 304.8, null); res.Add("off " + offsetMm); }
+                    cd.GetType().GetMethod("SetCustomFieldProperties").Invoke(cd, new[] { cp });
+                }
+                catch (Exception ex) { res.Add("props ! " + (ex.InnerException ?? ex).Message.Split((char)10)[0]); }
+            }
+            return string.Join(", ", res);
         }
 
         internal static void MakeDetailVariable(Document doc, ViewSchedule vs, StringBuilder sb)
