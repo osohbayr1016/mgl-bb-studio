@@ -317,6 +317,8 @@ namespace MglBb.RevitSide
         private static double LevelShown(Document doc, FamilyInstance m, BuiltInParameter bip, double fallback)
         {
             try { if (doc.GetElement(m.get_Parameter(bip)?.AsElementId() ?? ElementId.InvalidElementId) is Level l) return l.Elevation; } catch { }
+            Level nl = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().OrderBy(l => Math.Abs(l.ProjectElevation - fallback)).FirstOrDefault();
+            if (nl != null && Math.Abs(nl.ProjectElevation - fallback) < BbGeom.Ft(500)) return nl.Elevation;   // түвшин холбогдоогүй — хамгийн ойр түвшин
             return fallback;
         }
 

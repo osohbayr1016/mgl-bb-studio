@@ -230,6 +230,9 @@ namespace MglBb.RevitSide
         {
             // Түвшний ХАРАГДАХ утга (тэмдэг, инженерийн бичвэр «8.00»); ProjectElevation нь суурь цэгийн зөрүүтэй байж болно (B блок: 8.18).
             try { if (doc.GetElement(m.get_Parameter(bip)?.AsElementId() ?? ElementId.InvalidElementId) is Level l) return l.Elevation; } catch { }
+            // Түвшин холбогдоогүй (дээд түвшингүй багана г.м.): өндөрт хамгийн ойр түвшний харагдах утга — дотоод өндрийг шууд бичвэл «75.58» гэж гарч байв.
+            Level nl = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().OrderBy(l => Math.Abs(l.ProjectElevation - fallback)).FirstOrDefault();
+            if (nl != null && Math.Abs(nl.ProjectElevation - fallback) < BbGeom.Ft(500)) return nl.Elevation;
             return fallback;
         }
 
