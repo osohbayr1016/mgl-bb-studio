@@ -55,6 +55,8 @@ namespace MglBb.SlabRebar
             /// <summary>Нээлхийн хүчитгэл (B блок: Ø16, тал бүрд 3 ш, а=50, 700 гаргана, доод ба дээд үе) — хэрэглэгч 2026-11-22 «AI суралц».</summary>
             public bool Openings = false;
             public int OpenD = 16;
+            /// <summary>Эмээл (B блок: Ø8, 600 × 600) — хэрэглэгч 2026-11-22 «AI суралц».</summary>
+            public bool Chairs = false;
 
             static string PathOf() { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MGL", "BbStudio", "slab-rebar.txt"); }
 
@@ -68,6 +70,7 @@ namespace MglBb.SlabRebar
                     c.TopD = int.Parse(p[2]); c.TopStep = double.Parse(p[3], CultureInfo.InvariantCulture);
                     c.System = p[4] == SystemBraced ? SystemBraced : p[4] == SystemCast ? SystemCast : SystemFrame; c.Drawings = p[5] == "1";
                     if (p.Length > 7) { c.Openings = p[6] == "1"; c.OpenD = int.Parse(p[7]); }
+                    if (p.Length > 8) c.Chairs = p[8] == "1";
                 }
                 catch { }
                 return c;
@@ -78,7 +81,7 @@ namespace MglBb.SlabRebar
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(PathOf()));
-                    File.WriteAllText(PathOf(), string.Join("|", BottomD, BottomStep.ToString(CultureInfo.InvariantCulture), TopD, TopStep.ToString(CultureInfo.InvariantCulture), System, Drawings ? "1" : "0", Openings ? "1" : "0", OpenD));
+                    File.WriteAllText(PathOf(), string.Join("|", BottomD, BottomStep.ToString(CultureInfo.InvariantCulture), TopD, TopStep.ToString(CultureInfo.InvariantCulture), System, Drawings ? "1" : "0", Openings ? "1" : "0", OpenD, Chairs ? "1" : "0"));
                 }
                 catch { }
             }
@@ -147,6 +150,8 @@ namespace MglBb.SlabRebar
             openRow.Children.Add(open); openRow.Children.Add(openD);
             body.Children.Add(draw);
             body.Children.Add(openRow);
+            var chair = new CheckBox { Content = "Эмээл: дээд торыг тулах урвуу «П» Ø8, 600 × 600 тороор (хана, нүхнээс 150 зайдуу)", IsChecked = ch.Chairs, Margin = new Thickness(2, 0, 0, 10) };
+            body.Children.Add(chair);
 
             var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             var ok = new Button { Content = "Үүсгэх", IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
@@ -169,6 +174,7 @@ namespace MglBb.SlabRebar
                 ch.System = rBraced.IsChecked == true ? SystemBraced : rCast.IsChecked == true ? SystemCast : SystemFrame;
                 ch.Drawings = draw.IsChecked == true;
                 ch.Openings = open.IsChecked == true;
+                ch.Chairs = chair.IsChecked == true;
                 if (ch.Openings && (!int.TryParse(openD.Text.Trim(), out ch.OpenD) || ch.OpenD < 8 || ch.OpenD > 32)) { MessageBox.Show(w, "Нээлхийн хүчитгэлийн Ø 8…32 мм байна.", Title); return; }
                 go = true;
                 w.Close();
@@ -207,6 +213,9 @@ namespace MglBb.SlabRebar
                 if (ch.Openings)
                     lines.Add(TaskDrawFlow.Step(doc, "MGL ББ: нээлхийн хүчитгэл " + BbSlabRebarGen.Name(f), BbSlabRebarGen.Name(f) + " хүчитгэл",
                         d => BbSlabOpeningGen.Generate(d, x, new BbSlabOpeningPreset { D = ch.OpenD }, ch.BottomD), ref made, ref failed, ref kept, notes));
+                if (ch.Chairs)
+                    lines.Add(TaskDrawFlow.Step(doc, "MGL ББ: эмээл " + BbSlabRebarGen.Name(f), BbSlabRebarGen.Name(f) + " эмээл",
+                        d => BbSlabChairGen.Generate(d, x, 8, 600, ch.BottomD, ch.TopD), ref made, ref failed, ref kept, notes));
             }
             int sheets = 0;
             if (ch.Drawings)

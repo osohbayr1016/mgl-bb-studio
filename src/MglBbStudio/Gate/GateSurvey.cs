@@ -359,6 +359,27 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>slabchair:marks=A|B[;d=8;s=600;bd=12;td=12] — хучилтын эмээл (<see cref="MglBb.RevitSide.BbSlabChairGen"/>).</summary>
+        public static string SlabChair(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            Func<string, double, double> N = (k, d) => kv.TryGetValue(k, out string v) ? double.Parse(v, CultureInfo.InvariantCulture) : d;
+            foreach (string mark in (kv.TryGetValue("marks", out string ms) ? ms : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0))
+            {
+                Floor f = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>().FirstOrDefault(x => Mark(x) == mark);
+                if (f == null) { sb.AppendLine(mark + ": хучилт олдсонгүй"); continue; }
+                using (var t = new Transaction(doc, "MGL ББ: эмээл " + mark))
+                {
+                    t.Start();
+                    MglBb.Flows.FlowCommon.Swallow(t);
+                    var o = MglBb.RevitSide.BbSlabChairGen.Generate(doc, f, (int)N("d", 8), N("s", 600), (int)N("bd", 12), (int)N("td", 12));
+                    sb.AppendLine(mark + ": " + t.Commit() + " created " + o.Created + " kept " + o.Kept + " deleted " + o.Deleted + " failed " + o.Failed);
+                    foreach (string n in o.Notes.Distinct().Take(10)) sb.AppendLine("   note " + n);
+                }
+            }
+            return sb.ToString();
+        }
+
         private static string Trunc(string s) { return s; }
         private static string Tail(string s) { int i = (s ?? "").IndexOf('-'); return i >= 0 ? s.Substring(i + 1) : s; }
         private static double Num(string s)
