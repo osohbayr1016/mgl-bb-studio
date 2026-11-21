@@ -357,7 +357,7 @@ namespace MglBb.Core
                 }
                 if (changed) continue;
                 // 2) Жижиг олонлогууд (нэг мөрийн бүлгийн хэсгүүд хамтдаа).
-                foreach (BbSlabBarSet t in all.Where(x => x.Count <= TinyCount && plain(x)).OrderBy(x => x.Count))
+                foreach (BbSlabBarSet t in all.Where(x => !p.KeepTiny && x.Count <= TinyCount && plain(x)).OrderBy(x => x.Count))
                 {
                     double tl = t.A1 - t.A0;
                     // Зэрэгцээ үндсэн тулгуурын өргөн дотор бүхлээрээ, уртынхаа 70%-иас дээш давхацсан.

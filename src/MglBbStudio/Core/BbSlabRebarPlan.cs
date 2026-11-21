@@ -11,6 +11,11 @@ namespace MglBb.Core
         public List<List<double[]>> Loops = new List<List<double[]>>();
         /// <summary>Алтан дүрэм «rebarRule.SlabNoSingleOnBeam»: тэнхлэгийн дамнуруун дээр хэвтэх ганц саваа тавихгүй.</summary>
         public bool NoSingleOnBeam = true;
+        /// <summary>
+        /// ≤ 3 саваатай жижиг олонлогийг хажуугийн олонлогоор орлуулахгүй (хана): хананд хаалганы дээрх 3 мөр бүтэн урттай саваа байх ёстой — орлуулбал
+        /// хаалганы хоёр талын богино саваа дээш үргэлжилж, хаалганы дээр хэвтээ саваагүй үлддэг байв (ЦХ-10, 5-р давхраас дээш, 2026-11-21).
+        /// </summary>
+        public bool KeepTiny;
         public double Thickness = 160;
         /// <summary>Гадна давхаргын чигийг гаднаас заах (эргүүлсэн бүсийн тор үндсэн тортой ижил давхаргатай байхын тулд); null = хүрээний харьцаагаар.</summary>
         public bool? OuterAlongX;

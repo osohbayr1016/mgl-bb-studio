@@ -357,7 +357,7 @@ namespace MglBb.RevitSide
             if (face == null || n1 <= n0) { o.Failed++; o.Notes.Add("Хана «" + name + "» #" + w.Id.Value + ": геометр уншигдсангүй."); return o; }
             double T = Mm(n1 - n0), H = Mm(z1 - z0), sm0 = Mm(n0), sm1 = Mm(n1);
 
-            var p = new BbSlabInput { Thickness = Math.Round(T, 1), BottomD = d, BottomStep = step, TopD = d, TopStep = step, NoSingleOnBeam = false };
+            var p = new BbSlabInput { Thickness = Math.Round(T, 1), BottomD = d, BottomStep = step, TopD = d, TopStep = step, NoSingleOnBeam = false, KeepTiny = true };
             p.CoverTop = p.CoverBottom = Cover; p.CoverSide = EndCover;
             p.LapD = BbRebarRules.Current.SlabLapD; p.StockMm = BbRebarRules.Current.SlabStockMm;
             foreach (EdgeArray loop in face.EdgeLoops)
@@ -539,7 +539,7 @@ namespace MglBb.RevitSide
             BbSlabRebar planH = plan;
             if (dH != d || Math.Abs(stepH - step) > 0.5)
             {
-                var pH = new BbSlabInput { Thickness = p.Thickness, BottomD = dH, BottomStep = stepH, TopD = dH, TopStep = stepH, NoSingleOnBeam = false, Loops = p.Loops };
+                var pH = new BbSlabInput { Thickness = p.Thickness, BottomD = dH, BottomStep = stepH, TopD = dH, TopStep = stepH, NoSingleOnBeam = false, KeepTiny = true, Loops = p.Loops };
                 pH.CoverTop = pH.CoverBottom = Cover; pH.CoverSide = EndCover; pH.LapD = p.LapD; pH.StockMm = p.StockMm;
                 planH = BbSlabMeshPlan.Plan(pH, new List<BbSlabSupport>(), Math.Round(50.0 * dH / 50) * 50);
             }
