@@ -3429,6 +3429,9 @@ namespace MglBb.Gate
                 case "learndump":
                     sb.Append(GateLearn.LearnDump(doc, kv));
                     break;
+                case "aisurvey":
+                    sb.Append(GateSurvey.Run(doc, kv, outDir));
+                    break;
                 case "colsheettidy":
                     sb.Append(GateLearn.ColSheetTidy(doc, kv));
                     break;

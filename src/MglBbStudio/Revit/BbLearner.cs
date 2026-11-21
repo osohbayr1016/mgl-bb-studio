@@ -288,6 +288,9 @@ namespace MglBb.RevitSide
                 {
                     if (++n > 300) break;
                     string mark = BbGeom.Mark(fi);
+                    // Шатыг дамнурууны (Structural Framing) family-аар үүсгэдэг (хэрэглэгч 2026-11-21: «Шатыг дамнуруу Family гээр их үүсгэдэг») —
+                    // суралцахад шатны марш дамнуруу БИШ: B блокт «ШАТНЫ МАРШ ШМ-n АРМАТУРЧЛАЛ» дэлгээсүүд үндсэн дамнурууны стандартыг бохирдуулж байсан.
+                    if (learning && cat == BuiltInCategory.OST_StructuralFraming && (BbGeom.IsStairModel(fi) || BbGeom.IsStairMark(mark))) continue;
                     bool named = mark.Length > 0 && BbNames.IndexOfMark(name, mark) >= 0;
                     bool isSection;
                     BbMemberKind kind;
@@ -833,6 +836,13 @@ namespace MglBb.RevitSide
 
         private static readonly System.Text.RegularExpressions.Regex WallView =
             new System.Text.RegularExpressions.Regex(@"^(?<pre>.*?ХАНА\s+)(?<mark>\S+)\s+(?<kind>ХЭВ|АРМАТУРЧЛАЛ)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        // B блок (бүрэн цутгамал, 2026-11-21): «ЦХ-7 АРМАТУРЧЛАЛ», «ЦХ-7 АРМАТУРЧЛАЛ Copy 1» — «ХАНА» угтваргүй, давхрын хэсэг бүр хуулбар.  Тэмдэг нь бодит ханых байх ёстой.
+        private static readonly System.Text.RegularExpressions.Regex WallViewBare =
+            new System.Text.RegularExpressions.Regex(@"^(?<pre>)(?<mark>\S+)\s+(?<kind>ХЭВ|АРМАТУРЧЛАЛ)(?:\s+Copy\s+\d+)?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        // B блок: «ХУЧИЛТЫН ДООД ҮЕИЙН АРМАТУРЧЛАЛ /+4.10 ТҮВШИН/», «… /+14.60-+24.50 ТҮВШИН/», «… /+4.10 ТҮВШИН/ ХҮЧИТГЭЛ» — түвшин нэрийн ард налуу зураасанд.
+        private static readonly System.Text.RegularExpressions.Regex SlabViewSlash =
+            new System.Text.RegularExpressions.Regex(@"^(?<pre>(?:.*\s)?ХУЧИЛТЫН (?<kind>ХЭВНИЙ БАЙГУУЛАЛТ|ДООД ҮЕИЙН АРМАТУРЧЛАЛ|ДЭЭД ҮЕИЙН АРМАТУРЧЛАЛ)\s*/)\s*(?<lvl>[-+]?\d+[.,]\d+(?:\s*-\s*[-+]?\d+[.,]\d+)?)(?<tail>[^/]*/)(?<str>\s*ХҮЧИТГЭЛ)?$",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant);
         private static readonly System.Text.RegularExpressions.Regex SlabView =
             new System.Text.RegularExpressions.Regex(@"^(?<lvl>[-+]?\d+[.,]\d+)\s+(?<rest>ТҮВШНИЙ ХУЧИЛТЫН .*?(?<kind>ХЭВНИЙ БАЙГУУЛАЛТ|ДООД ҮЕИЙН АРМАТУРЧЛАЛ|ДЭЭД ҮЕИЙН АРМАТУРЧЛАЛ))$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
         // ЖИШЭЭ-2 3-1: «БАГАНА, ДАМНУРУУНЫ БАЙГУУЛАЛТ /-5.02/» (нэгтгэсэн «/8.93 ÷ 12.93/» нь таарахгүй — давхар бүр тусдаа).
@@ -863,7 +873,30 @@ namespace MglBb.RevitSide
                 string name = v.Name ?? "";
                 string prefix, field;
                 var wm = WallView.Match(name);
+                if (!wm.Success) { var wb = WallViewBare.Match(name); if (wb.Success && wallMarks.Contains(wb.Groups["mark"].Value)) wm = wb; }
                 var sm = wm.Success ? System.Text.RegularExpressions.Match.Empty : SlabView.Match(name);
+                var ss = wm.Success || sm.Success ? System.Text.RegularExpressions.Match.Empty : SlabViewSlash.Match(name);
+                if (ss.Success && v is ViewPlan)
+                {
+                    // Хүчитгэлийн (нээлхийн) байгуулалт — тусдаа төрөл: зөвхөн тайланд, хучилтын доод үеийн стандартад оруулахгүй.
+                    bool strength = ss.Groups["str"].Success;
+                    string kind2 = ss.Groups["kind"].Value;
+                    string pre2 = strength ? "Strength" : kind2.StartsWith("ХЭВ", StringComparison.Ordinal) ? "Form" : kind2.StartsWith("ДООД", StringComparison.Ordinal) ? "Bottom" : "Top";
+                    s.Str("plate.Slab" + pre2 + "Name", ss.Groups["pre"].Value + "{level}" + ss.Groups["tail"].Value + (strength ? ss.Groups["str"].Value : ""));
+                    if (!strength) s.Num("plate.SlabScale", v.Scale);
+                    string f2 = "plate.Slab" + pre2;
+                    try { s.Str(f2 + "ViewType", doc.GetElement(v.GetTypeId())?.Name); } catch { }
+                    try { ElementId t2 = v.ViewTemplateId; if (t2 != null && t2 != ElementId.InvalidElementId) s.Str(f2 + "Template", doc.GetElement(t2)?.Name); } catch { }
+                    slabs++;
+                    if (!strength && mraByView.TryGetValue(v.Id.Value, out var mras2))
+                        foreach (MultiReferenceAnnotation m in mras2)
+                        {
+                            try { s.Str("plate.SlabMraType", doc.GetElement(m.GetTypeId())?.Name); } catch { }
+                            try { s.Str("plate.SlabMraDimType", (doc.GetElement(m.DimensionId) as Dimension)?.DimensionType?.Name); } catch { }
+                            LearnMraElbow(doc, v, m, s);
+                        }
+                    continue;
+                }
                 var fm = wm.Success || sm.Success ? System.Text.RegularExpressions.Match.Empty : FrameView.Match(name);
                 if (fm.Success && v is ViewPlan && name.IndexOf("ХУЧИЛТ", StringComparison.OrdinalIgnoreCase) < 0)
                 {
@@ -877,6 +910,7 @@ namespace MglBb.RevitSide
                     prefix = form ? "Form" : "Rebar";
                     s.Str("plate.Wall" + prefix + "Name", wm.Groups["pre"].Value + "{mark} " + wm.Groups["kind"].Value);
                     field = "plate.Wall" + prefix;
+                    s.Num("plate.Wall" + prefix + "Scale", v.Scale);   // тайланд (B блок: дэлгээс 1:75)
                     walls++;
                 }
                 else if (sm.Success && v is ViewPlan)

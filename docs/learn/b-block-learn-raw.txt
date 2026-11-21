@@ -1,0 +1,212 @@
+learned fields 145 views 1209 classified 243 in 32066 ms
+  Column.elev 223
+  Column.sec 299
+  BeamAux.elev 17
+  BeamAux.sec 64
+  Beam.elev 1
+  Beam.sec 1
+  Wall.elev 34
+  Slab.plan 44
+  Frame.plan 0
+  note хугацаа: ангилах 481 мс, харагдац 30823 мс, хуудас 164 мс, хана/хучилт 583 мс
+  beam.BarTagType n=4 mode=Srb-Арматурын_тэмдэглэгээ,_MNSISO3766-2013_BIMon : (Арматурын дугаар) Тоо хэмжээ⌀Диаметр-Алхам (Srb-Арматурын_тэмдэглэгээ,_MNSISO3766-2013_BIMon : (Арматурын дугаар) Тоо хэмжээ⌀Диаметр-Алхам×2, Srb-Арматурын_тэмдэглэгээ_жижиг_MNSISO3766-2013_BIMon : Жижиг_(Арматурын дугаар) Тоо хэмжээ⌀Диаметр-Алхам×2)
+  beam.BreakFamily n=1 mode=DET-Symbol_Break_Line (DET-Symbol_Break_Line×1)
+  beam.BreakInsetPaperMm n=1 med=2.5 p25=2.5 p75=2.5
+  beam.DimType n=7 mode=Арматур хэмжээ - 2.0 / Алхам Opaque (Арматур хэмжээ - 2.0 / Алхам Opaque×4, Арматур хэмжээ - 2.5 / Алхам×2, Арматур хэмжээ - 2.5 / Алхам Нийт урт×1)
+  beam.ElevCropAboveMm n=1 med=378.6 p25=378.6 p75=378.6
+  beam.ElevCropAlongMm n=2 med=374.6 p25=337.9 p75=411.4
+  beam.ElevCropBelowMm n=1 med=317.0 p25=317.0 p75=317.0
+  beam.ElevEndSymBottom n=1 mode=false (false×1)
+  beam.ElevEndSymTop n=1 mode=false (false×1)
+  beam.ElevEndSymbols n=1 mode=false (false×1)
+  beam.ElevFarBeyondMm n=1 med=9.7 p25=9.7 p75=9.7
+  beam.ElevLeaderHeadPaperMm n=2 med=15.7 p25=13.3 p75=18.1
+  beam.ElevLeaderSide n=2 mode=left (left×2)
+  beam.ElevMaxPartPaperMm n=1 med=42.0 p25=42.0 p75=42.0
+  beam.ElevNamePattern n=1 mode=ШАТНЫ ТУСЛАХ ДАМНУРУУ {mark} (ШАТНЫ ТУСЛАХ ДАМНУРУУ {mark}×1)
+  beam.ElevPlaneInsideMm n=1 med=5.1 p25=5.1 p75=5.1
+  beam.ElevScale n=1 med=50.0 p25=50.0 p75=50.0
+  beam.ElevStirrupGaps n=1 mode=false (false×1)
+  beam.ElevTemplate n=1 mode=Огтлол ББ - Рамын арматурчлал + Туслах Дамнуруу (Огтлол ББ - Рамын арматурчлал + Туслах Дамнуруу×1)
+  beam.ElevTopChain n=1 mode=false (false×1)
+  beam.ElevViewType n=1 mode=5.3 Рамын арматурчлал +Туслах Дамнуруу (5.3 Рамын арматурчлал +Туслах Дамнуруу×1)
+  beam.MraType n=1 mode=Хэмжээ Алхам х Алхамын тоо=Нийт урт_Tag (Хэмжээ Алхам х Алхамын тоо=Нийт урт_Tag×1)
+  beam.SecAllSides n=1 mode=false (false×1)
+  beam.SecBarChain n=2 mode=false (false×2)
+  beam.SecBottomTagDxPaperMm n=1 med=3.4 p25=3.4 p75=3.4
+  beam.SecBottomTagDyFromBarPaperMm n=1 med=3.3 p25=3.3 p75=3.3
+  beam.SecBottomTagElbowPaperMm n=3 med=1.4 p25=1.4 p75=1.4
+  beam.SecBottomTagElbowRef n=3 mode=axis (axis×3)
+  beam.SecBottomTagSide n=1 mode=right (right×1)
+  beam.SecCropAboveMm n=1 med=74.4 p25=74.4 p75=74.4
+  beam.SecCropBelowMm n=1 med=75.5 p25=75.5 p75=75.5
+  beam.SecCropSideMm n=2 med=125.6 p25=118.8 p75=132.4
+  beam.SecDimOffsetPaperMm n=2 med=5.8 p25=5.4 p75=6.3
+  beam.SecFarMm n=1 med=143.5 p25=143.5 p75=143.5
+  beam.SecLeaderLandingPaperMm n=6 med=9.6 p25=9.6 p75=9.6
+  beam.SecLeaderRunPaperMm n=6 med=4.2 p25=2.1 p75=6.2
+  beam.SecRightSide n=1 mode=false (false×1)
+  beam.SecRoleTagPitchPaperMm n=1 med=5.8 p25=5.8 p75=5.8
+  beam.SecScale n=1 med=20.0 p25=20.0 p75=20.0
+  beam.SecStepPaperMm n=2 med=5.0 p25=4.9 p75=5.1
+  beam.SecStirrupTagDxPaperMm n=1 med=4.1 p25=4.1 p75=4.1
+  beam.SecStirrupTagDyFromBarPaperMm n=1 med=1.3 p25=1.3 p75=1.3
+  beam.SecStirrupTagElbowPaperMm n=1 med=1.8 p25=1.8 p75=1.8
+  beam.SecStirrupTagElbowRef n=1 mode=end (end×1)
+  beam.SecStirrupTagSide n=1 mode=right (right×1)
+  beam.SecSupportOffsetMm n=1 med=408.6 p25=408.6 p75=408.6
+  beam.SecSupportRatio n=1 med=0.3 p25=0.3 p75=0.3
+  beam.SecTagOutPaperMm n=3 med=3.4 p25=3.4 p75=3.8
+  beam.SecTemplate n=1 mode=Огтлол ББ - Рамын арматурчлал + Туслах Дамнуруу ОГТЛОЛ (Огтлол ББ - Рамын арматурчлал + Туслах Дамнуруу ОГТЛОЛ×1)
+  beam.SecTopTagDxPaperMm n=1 med=3.4 p25=3.4 p75=3.4
+  beam.SecTopTagDyFromBarPaperMm n=1 med=4.5 p25=4.5 p75=4.5
+  beam.SecTopTagElbowPaperMm n=3 med=1.4 p25=1.4 p75=1.4
+  beam.SecTopTagElbowRef n=3 mode=axis (axis×3)
+  beam.SecTopTagSide n=1 mode=right (right×1)
+  beam.SecViewType n=1 mode=5.3.1  Рамын арматурчлал + Туслах Дамнуруу ОГТЛОЛ (5.3.1  Рамын арматурчлал + Туслах Дамнуруу ОГТЛОЛ×1)
+  beam.StirrupDimOffsetPaperMm n=1 med=23.1 p25=23.1 p75=23.1
+  beam.StirrupTagType n=1 mode=Srb-Арматурын_тэмдэглэгээ_жижиг_MNSISO3766-2013_BIMon : Жижиг_(Арматурын дугаар) Тоо хэмжээ⌀Диаметр-Алхам (Srb-Арматурын_тэмдэглэгээ_жижиг_MNSISO3766-2013_BIMon : Жижиг_(Арматурын дугаар) Тоо хэмжээ⌀Диаметр-Алхам×1)
+  beam.TagOffsetPaperMm n=2 med=3.8 p25=3.4 p75=4.2
+  beamAux.BarTagType n=386 mode=Srb-Арматурын_тэмдэглэгээ,_MNSISO3766-2013_BIMon : (Арматурын дугаар) Тоо хэмжээ⌀Диаметр-Алхам (Srb-Арматурын_тэмдэглэгээ,_MNSISO3766-2013_BIMon : (Арматурын дугаар) Тоо хэмжээ⌀Диаметр-Алхам×386)
+  beamAux.BreakFamily n=89 mode=DET-Symbol_Break_Line (DET-Symbol_Break_Line×89)
+  beamAux.BreakInsetPaperMm n=89 med=2.0 p25=1.9 p75=2.4
+  beamAux.DimPitchPaperMm n=59 med=7.0 p25=5.6 p75=8.5
+  beamAux.DimType n=817 mode=Арматур хэмжээ - 2.5 / Алхам (Арматур хэмжээ - 2.5 / Алхам×641, Арматур хэмжээ - 2.5 / Тоо×176)
+  beamAux.ElevCropAboveMm n=17 med=225.2 p25=147.8 p75=300.8
+  beamAux.ElevCropAlongMm n=28 med=348.5 p25=257.4 p75=444.7
+  beamAux.ElevCropBelowMm n=17 med=286.2 p25=176.2 p75=371.9
+  beamAux.ElevDimFirstPaperMm n=16 med=7.0 p25=5.6 p75=9.0
+  beamAux.ElevEndSymBottom n=97 mode=true (true×86, false×11)
+  beamAux.ElevEndSymSide n=6 mode=true (true×4, false×2)
+  beamAux.ElevEndSymTop n=96 mode=false (false×89, true×7)
+  beamAux.ElevEndSymbolType n=15 mode=MGL_Armaturin togsgol 45 : 15mm (MGL_Armaturin togsgol 45 : 15mm×15)
+  beamAux.ElevEndSymbols n=17 mode=true (true×15, false×2)
+  beamAux.ElevFarBeyondMm n=17 med=56.0 p25=-17.5 p75=186.0
+  beamAux.ElevGapGrid n=2 mode=false (false×2)
+  beamAux.ElevGridChainToSupport n=13 mode=false (false×13)
+  beamAux.ElevLapsTopOnly n=16 mode=true (true×14, false×2)
+  beamAux.ElevLeaderHeadPaperMm n=210 med=4.7 p25=4.0 p75=5.3
+  beamAux.ElevLeaderRunPaperMm n=25 med=3.4 p25=1.3 p75=4.7
+  beamAux.ElevLeaderSide n=210 mode=right (right×210)
+  beamAux.ElevMaxPartPaperMm n=17 med=324.3 p25=265.4 p75=497.3
+  beamAux.ElevNamePattern n=11 mode=ТУСЛАХ ДАМНУРУУ {mark} АРМАТУРЧЛАЛ (ТУСЛАХ ДАМНУРУУ {mark} АРМАТУРЧЛАЛ×11)
+  beamAux.ElevPartSuffix n=6 mode= DEF-{n} ( DEF-{n}×6)
+  beamAux.ElevPlaneInsideMm n=17 med=4.0 p25=2.5 p75=7.1
+  beamAux.ElevScale n=17 med=50.0 p25=50.0 p75=50.0
+  beamAux.ElevSideTags n=2 mode=false (false×2)
+  beamAux.ElevSpanTotal n=13 mode=false (false×13)
+  beamAux.ElevStirrupGaps n=17 mode=true (true×17)
+  beamAux.ElevTemplate n=17 mode=Огтлол ББ - Рамын арматурчлал + Туслах Дамнуруу (Огтлол ББ - Рамын арматурчлал + Туслах Дамнуруу×17)
+  beamAux.ElevTopChain n=17 mode=true (true×16, false×1)
+  beamAux.ElevViewType n=17 mode=5.3 Рамын арматурчлал +Туслах Дамнуруу (5.3 Рамын арматурчлал +Туслах Дамнуруу×17)
+  beamAux.MraType n=176 mode=(Поз) ⌀Диаметр ((Поз) ⌀Диаметр×176)
+  beamAux.SecAllSides n=64 mode=false (false×64)
+  beamAux.SecBarChain n=128 mode=false (true×64, false×64)
+  beamAux.SecBottomTagDxPaperMm n=63 med=11.6 p25=4.6 p75=12.8
+  beamAux.SecBottomTagDyFromBarPaperMm n=63 med=-3.2 p25=-3.5 p75=-3.0
+  beamAux.SecBottomTagElbowPaperMm n=126 med=0.7 p25=-0.1 p75=1.2
+  beamAux.SecBottomTagElbowRef n=126 mode=axis (axis×126)
+  beamAux.SecBottomTagSide n=63 mode=left (left×45, right×18)
+  beamAux.SecCropAboveMm n=64 med=62.1 p25=32.7 p75=75.4
+  beamAux.SecCropBelowMm n=64 med=37.3 p25=30.0 p75=61.9
+  beamAux.SecCropSideMm n=128 med=81.1 p25=62.6 p75=100.6
+  beamAux.SecDimOffsetPaperMm n=128 med=8.3 p25=7.9 p75=9.6
+  beamAux.SecFarMm n=64 med=191.0 p25=159.0 p75=216.4
+  beamAux.SecLeaderLandingPaperMm n=384 med=16.1 p25=8.6 p75=17.7
+  beamAux.SecLeaderRunPaperMm n=383 med=3.0 p25=2.3 p75=3.8
+  beamAux.SecNamePattern n=64 mode={mark} S {n} ({mark} S {n}×64)
+  beamAux.SecRightSide n=64 mode=true (true×46, false×18)
+  beamAux.SecRoleTagPitchPaperMm n=63 med=6.3 p25=5.6 p75=7.0
+  beamAux.SecScale n=64 med=20.0 p25=20.0 p75=20.0
+  beamAux.SecSideTagDxPaperMm n=65 med=11.2 p25=4.4 p75=12.7
+  beamAux.SecSideTagDyFromBarPaperMm n=65 med=2.4 p25=2.1 p75=2.7
+  beamAux.SecSideTagElbowPaperMm n=132 med=0.3 p25=-0.2 p75=0.7
+  beamAux.SecSideTagElbowRef n=132 mode=axis (axis×132)
+  beamAux.SecSideTagSide n=65 mode=left (left×45, right×20)
+  beamAux.SecStepPaperMm n=115 med=6.0 p25=5.4 p75=7.0
+  beamAux.SecStirrupTagDxPaperMm n=60 med=16.0 p25=4.9 p75=18.2
+  beamAux.SecStirrupTagDyFromBarPaperMm n=60 med=-1.6 p25=-1.8 p75=-1.2
+  beamAux.SecStirrupTagElbowPaperMm n=97 med=1.1 p25=-1.4 p75=1.9
+  beamAux.SecStirrupTagElbowRef n=97 mode=end (end×97)
+  beamAux.SecStirrupTagSide n=60 mode=left (left×40, right×20)
+  beamAux.SecSupportOffsetMm n=49 med=970.9 p25=784.4 p75=1204.1
+  beamAux.SecSupportRatio n=49 med=0.2 p25=0.1 p75=0.2
+  beamAux.SecTagOutPaperMm n=251 med=11.7 p25=4.7 p75=13.8
+  beamAux.SecTemplate n=60 mode=Огтлол ББ - Рамын арматурчлал + Туслах Дамнуруу ОГТЛОЛ (Огтлол ББ - Рамын арматурчлал + Туслах Дамнуруу ОГТЛОЛ×60)
+  beamAux.SecTopTagDxPaperMm n=63 med=11.3 p25=5.1 p75=13.2
+  beamAux.SecTopTagDyFromBarPaperMm n=63 med=5.0 p25=4.2 p75=6.3
+  beamAux.SecTopTagElbowPaperMm n=126 med=0.8 p25=0.3 p75=1.0
+  beamAux.SecTopTagElbowRef n=126 mode=axis (axis×126)
+  beamAux.SecTopTagSide n=63 mode=left (left×45, right×18)
+  beamAux.SecViewType n=64 mode=5.3.1  Рамын арматурчлал + Туслах Дамнуруу ОГТЛОЛ (5.3.1  Рамын арматурчлал + Туслах Дамнуруу ОГТЛОЛ×64)
+  beamAux.StirrupDimOffsetPaperMm n=176 med=21.9 p25=19.3 p75=22.6
+  beamAux.StirrupTagType n=60 mode=Srb-Арматурын_тэмдэглэгээ,_MNSISO3766-2013_BIMon : (Арматурын дугаар) Тоо хэмжээ⌀Диаметр-Алхам (Srb-Арматурын_тэмдэглэгээ,_MNSISO3766-2013_BIMon : (Арматурын дугаар) Тоо хэмжээ⌀Диаметр-Алхам×60)
+  beamAux.TagOffsetPaperMm n=195 med=4.0 p25=3.8 p75=4.8
+  column.BarTagType n=1465 mode=Srb-Арматурын_тэмдэглэгээ,_MNSISO3766-2013_BIMon : (Арматурын дугаар) Тоо хэмжээ⌀Диаметр-Алхам (Srb-Арматурын_тэмдэглэгээ,_MNSISO3766-2013_BIMon : (Арматурын дугаар) Тоо хэмжээ⌀Диаметр-Алхам×1041, Srb-Арматурын_тэмдэглэгээ,_MNSISO3766-2013_BIMon : (Арматурын дугаар) ⌀Диаметр-Алхам×413, Srb-Арматурын_тэмдэглэгээ,_MNSISO3766-2013_BIMon : (Арматурын дугаар) Тоо хэмжээ⌀Диаметр×5)
+  column.DimPitchPaperMm n=54 med=7.0 p25=6.0 p75=7.3
+  column.DimType n=1407 mode=Арматур хэмжээ - 2.5 / Алхам (Арматур хэмжээ - 2.5 / Алхам×710, Арматур хэмжээ - 1.8 / Алхам×392, Арматур хэмжээ - 2.5 / Алхам Нийт урт×282)
+  column.ElevCropAboveMm n=40 med=296.3 p25=179.7 p75=363.4
+  column.ElevCropBelowMm n=40 med=282.5 p25=244.9 p75=337.7
+  column.ElevDimFirstPaperMm n=40 med=11.1 p25=10.0 p75=15.7
+  column.ElevFarBeyondMm n=40 med=154.0 p25=83.0 p75=381.1
+  column.ElevMaxPartPaperMm n=40 med=112.4 p25=100.3 p75=130.5
+  column.ElevNamePattern n=40 mode=ДАЛД БАГАНА {mark} АРМАТУРЧЛАЛ / 67.40 ÷ 70.70/ (ДАЛД БАГАНА {mark} АРМАТУРЧЛАЛ / 67.40 ÷ 70.70/×10, ДАЛД БАГАНА {mark} АРМАТУРЧЛАЛ / -4.30 ÷ -0.10/×9, ДАЛД БАГАНА {mark} АРМАТУРЧЛАЛ / 4.10 ÷ 8.00/×6)
+  column.ElevPlaneInsideMm n=40 med=-112.4 p25=-172.4 p75=-112.4
+  column.ElevScale n=40 med=50.0 p25=50.0 p75=50.0
+  column.ElevTemplate n=40 mode=Огтлол ББ - Рамын арматурчлал + Багана (Огтлол ББ - Рамын арматурчлал + Багана×36, Огтлол ББ - Суурь баганын арматурчлал×4)
+  column.ElevViewType n=40 mode=4.2. Рамын арматурчлал + Багана (4.2. Рамын арматурчлал + Багана×36, 2.2 Суурийн арматурчлал огтлол / БГ/×4)
+  column.MraType n=285 mode=Хэмжээ Алхам х Алхамын тоо=Нийт урт (Хэмжээ Алхам х Алхамын тоо=Нийт урт×282, (Поз) ⌀Диаметр 2×3)
+  column.SecAllSides n=120 mode=false (false×112, true×8)
+  column.SecBarChain n=196 mode=true (true×191, false×5)
+  column.SecCropAboveMm n=120 med=31.0 p25=25.4 p75=45.2
+  column.SecCropBelowMm n=120 med=29.4 p25=19.8 p75=46.4
+  column.SecCropSideMm n=240 med=42.9 p25=28.0 p75=55.0
+  column.SecDimOffsetPaperMm n=196 med=7.7 p25=6.1 p75=10.2
+  column.SecFarMm n=120 med=297.4 p25=223.3 p75=626.2
+  column.SecLeaderLandingPaperMm n=2287 med=28.4 p25=16.6 p75=38.0
+  column.SecLeaderRunPaperMm n=1604 med=1.7 p25=1.3 p75=2.4
+  column.SecNamePattern n=91 mode={mark} S {n} ({mark} S {n}×91)
+  column.SecRightSide n=96 mode=true (true×75, false×21)
+  column.SecScale n=120 med=20.0 p25=20.0 p75=20.0
+  column.SecStepPaperMm n=175 med=7.0 p25=5.1 p75=7.0
+  column.SecTagOutPaperMm n=1017 med=11.7 p25=5.5 p75=14.6
+  column.SecTemplate n=116 mode=Огтлол ББ - Рамын арматурчлал + Багана ОГТЛОЛ (Огтлол ББ - Рамын арматурчлал + Багана ОГТЛОЛ×90, Огтлол ББ - Рамын арматурчлал + Багана+Огтлол шилжилт×16, Огтлол ББ - Суурь багана огтлол арматурчлал×8)
+  column.SecViewType n=120 mode=4.2.1 Рамын арматурчлал + Багана + ОГТЛОЛ (4.2.1 Рамын арматурчлал + Багана + ОГТЛОЛ×110, 2.2 Суурийн арматурчлал огтлол / БГ/×8, 2.2.1 Суурийн арматурчлал огтлол / Хана гаргалгаа/×2)
+  column.StirrupDimOffsetPaperMm n=285 med=11.6 p25=11.0 p75=12.4
+  column.StirrupTagType n=327 mode=Srb-Арматурын_тэмдэглэгээ,_MNSISO3766-2013_BIMon : (Арматурын дугаар) Тоо хэмжээ⌀Диаметр-Алхам (Srb-Арматурын_тэмдэглэгээ,_MNSISO3766-2013_BIMon : (Арматурын дугаар) Тоо хэмжээ⌀Диаметр-Алхам×208, Srb-Арматурын_тэмдэглэгээ,_MNSISO3766-2013_BIMon : (Арматурын дугаар) ⌀Диаметр-Алхам×71, Bending Detail : Bending Detail 3×30)
+  column.TagOffsetPaperMm n=746 med=4.4 p25=4.1 p75=4.7
+  plate.MraElbowLeftPaperMm n=1021 med=4.0 p25=3.5 p75=4.7
+  plate.MraElbowRightPaperMm n=179 med=0.0 p25=0.0 p75=0.0
+  plate.SlabBottomName n=11 mode=ХУЧИЛТЫН ДООД ҮЕИЙН АРМАТУРЧЛАЛ /{level} ТҮВШИН/ (ХУЧИЛТЫН ДООД ҮЕИЙН АРМАТУРЧЛАЛ /{level} ТҮВШИН/×10, ЛИФТНИЙ ХУЧИЛТЫН ДООД ҮЕИЙН АРМАТУРЧЛАЛ /{level} ТҮВШИН/×1)
+  plate.SlabBottomTemplate n=11 mode=Байгуулалт-ББ Хучилтын арматурчлалт + Доод үе (Байгуулалт-ББ Хучилтын арматурчлалт + Доод үе×11)
+  plate.SlabBottomViewType n=11 mode=7.2 Хучилтын Арматурчлалт + Доод үе (7.2 Хучилтын Арматурчлалт + Доод үе×11)
+  plate.SlabFormName n=11 mode=ХУЧИЛТЫН ХЭВНИЙ БАЙГУУЛАЛТ /{level}/ (ХУЧИЛТЫН ХЭВНИЙ БАЙГУУЛАЛТ /{level}/×5, ХУЧИЛТЫН ХЭВНИЙ БАЙГУУЛАЛТ /{level} ТҮВШИН/×4, ХУЧИЛТЫН ХЭВНИЙ БАЙГУУЛАЛТ /{level} /×1)
+  plate.SlabFormTemplate n=11 mode=Байгуулалт-ББ Хучилтын Хэв хашмал (Байгуулалт-ББ Хучилтын Хэв хашмал×11)
+  plate.SlabFormViewType n=11 mode=7.1 Хучилтын байгуулалт (7.1 Хучилтын байгуулалт×11)
+  plate.SlabMraDimType n=1044 mode=Шулуун 1.8 / Ташуу зураас MRT (Шулуун 1.8 / Ташуу зураас MRT×641, Шулуун 2 - Ташуу зураас×306, Арматур хэмжээ - 2.5 / Алхам Нийт урт×97)
+  plate.SlabMraType n=1044 mode=(Поз)Тоо/ш-⌀Диаметр-Алхам олон тоо жижг ((Поз)Тоо/ш-⌀Диаметр-Алхам олон тоо жижг×641, (Поз)Тоо/ш-⌀Диаметр-Алхам жижиг×306, Хэмжээ Алхам х Алхамын тоо=Нийт урт×97)
+  plate.SlabScale n=33 med=100.0 p25=100.0 p75=100.0
+  plate.SlabStrengthName n=11 mode=ХУЧИЛТЫН ДООД ҮЕИЙН АРМАТУРЧЛАЛ /{level} ТҮВШИН/ ХҮЧИТГЭЛ (ХУЧИЛТЫН ДООД ҮЕИЙН АРМАТУРЧЛАЛ /{level} ТҮВШИН/ ХҮЧИТГЭЛ×11)
+  plate.SlabStrengthTemplate n=11 mode=Байгуулалт-ББ Хучилтын арматурчлалт + ХҮЧИТГЭЛ (Байгуулалт-ББ Хучилтын арматурчлалт + ХҮЧИТГЭЛ×11)
+  plate.SlabStrengthViewType n=11 mode=7.2 Хучилтын Арматурчлалт + Доод үе (7.2 Хучилтын Арматурчлалт + Доод үе×11)
+  plate.SlabTopName n=11 mode=ХУЧИЛТЫН ДЭЭД ҮЕИЙН АРМАТУРЧЛАЛ /{level} ТҮВШИН/ (ХУЧИЛТЫН ДЭЭД ҮЕИЙН АРМАТУРЧЛАЛ /{level} ТҮВШИН/×9, 10-21-Р ДАВХРЫН ХУЧИЛТЫН ДЭЭД ҮЕИЙН АРМАТУРЧЛАЛ /{level}/×1, ЛИФТНИЙ ХУЧИЛТЫН ДЭЭД ҮЕИЙН АРМАТУРЧЛАЛ /{level} ТҮВШИН/×1)
+  plate.SlabTopTemplate n=11 mode=Байгуулалт-ББ Хучилтын арматурчлалт + Дээд үе (Байгуулалт-ББ Хучилтын арматурчлалт + Дээд үе×11)
+  plate.SlabTopViewType n=11 mode=7.3 Хучилтын Арматурчлалт + Дээд үе (7.3 Хучилтын Арматурчлалт + Дээд үе×11)
+  plate.WallMraDimType n=1750 mode=Шулуун 2 - Ташуу зураас (Шулуун 2 - Ташуу зураас×1232, Шулуун 1.8 / Ташуу зураас MRT×311, Арматур хэмжээ - 2.5 / Алхам×187)
+  plate.WallMraType n=1750 mode=(Поз)Тоо/ш-⌀Диаметр-Алхам жижиг ((Поз)Тоо/ш-⌀Диаметр-Алхам жижиг×1232, (Поз)Тоо/ш-⌀Диаметр-Алхам олон тоо жижг×311, (Поз) ⌀Диаметр 2×187)
+  plate.WallRebarName n=34 mode={mark} АРМАТУРЧЛАЛ ({mark} АРМАТУРЧЛАЛ×31, ЦУТГАМАЛ ХАНА {mark} АРМАТУРЧЛАЛ×2, УРСДАГ ШАТНЫ ЦУТГАМАЛ ХАНА {mark} АРМАТУРЧЛАЛ×1)
+  plate.WallRebarScale n=34 med=75.0 p25=75.0 p75=75.0
+  plate.WallRebarTemplate n=34 mode=Огтлол ББ - Диафрагм ханын арматурчлал (Огтлол ББ - Диафрагм ханын арматурчлал×31, Огтлол ББ - Диафрагм ханын арматурчлал+ Огтлол×3)
+  plate.WallRebarViewType n=34 mode=7.7 Диафрагм ханын арматурчлал (7.7 Диафрагм ханын арматурчлал×33, 3.2 Рамын Огтлол×1)
+  sheet.BeamSheetParams n=6 mode=* Classification=Ажлын зураг|* Sub-Discipline=Барилга бүтээц|* Type Designator=5 - ДАМНУРУУ (* Classification=Ажлын зураг|* Sub-Discipline=Барилга бүтээц|* Type Designator=5 - ДАМНУРУУ×6)
+  sheet.BeamSheetPrefix n=6 mode=5- (5-×6)
+  sheet.ColumnSheetParams n=25 mode=* Classification=Ажлын зураг|* Sub-Discipline=Барилга бүтээц|* Type Designator=4 - БАГАНА (* Classification=Ажлын зураг|* Sub-Discipline=Барилга бүтээц|* Type Designator=4 - БАГАНА×21, * Classification=Ажлын зураг|* Sub-Discipline=Барилга бүтээц|* Type Designator=2 - СУУРЬ, ГАДНА ДОВЖОО×4)
+  sheet.ColumnSheetPrefix n=25 mode=4- (4-×21, 2-×4)
+  sheet.ElevPartViewportType n=29 mode=Гарчиг - Доогуур зураас хуваагдсан (Гарчиг - Доогуур зураас хуваагдсан×21, Гарчиг - Доогуур зураас×5, "Хоосон"×3)
+  sheet.ElevViewportType n=14 mode=Гарчиг - Доогуур зураас (Гарчиг - Доогуур зураас×11, Гарчиг - Доогуур зураас хуваагдсан×3)
+  sheet.SchedFromBottom n=31 mode=true (true×28, false×3)
+  sheet.SchedGapMm n=9 med=14.3 p25=7.9 p75=22.7
+  sheet.SchedRightMm n=31 med=2.9 p25=2.9 p75=2.9
+  sheet.SchedTopMm n=31 med=38.9 p25=36.8 p75=38.9
+  sheet.SecViewportType n=118 mode=Гарчиг - Огтлол (Гарчиг - Огтлол×118)
+  sheet.TitleBlock n=31 mode=Булангын_хүснэгт_2021 a : E@C A2 (Булангын_хүснэгт_2021 a : E@C A2×31)

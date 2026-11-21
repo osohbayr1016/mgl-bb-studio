@@ -199,6 +199,13 @@ namespace MglBb.RevitSide
             return n.IndexOf("шат", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("stair", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
+        /// <summary>Шатны маршийн тэмдэг: «ШМ-1», «ШМ-1.3», «Ш-1» (B блок, ЭТЕРНАЛ).  «ШТДН» (шатны туслах дамнуруу) бол дамнуруу хэвээр.</summary>
+        public static bool IsStairMark(string mark)
+        {
+            string m = (mark ?? "").Trim().ToUpperInvariant();
+            return m.StartsWith("ШМ", StringComparison.Ordinal) || m.StartsWith("Ш-", StringComparison.Ordinal);
+        }
+
         /// <summary>Тэмдэг «Т»-ээр эхэлсэн (ТДН, ТДДН) = туслах дамнуруу (ЖИШЭЭ-1: ТДН 109 дэлгээс бүгд «Туслах» төрлөөр).</summary>
         public static bool IsAuxMark(string mark)
         {
