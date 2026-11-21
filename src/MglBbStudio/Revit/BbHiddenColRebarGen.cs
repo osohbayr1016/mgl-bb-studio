@@ -143,12 +143,63 @@ namespace MglBb.RevitSide
 
         public static string Partition(BbHiddenColItem it) { return PartitionHead + it.Mark; }
 
+        /// <summary>Далд баганын тэмдгүүд (тухайн баримтад) — ажлын зургийн нэр, хуудас, түүвэрт «ДАЛД БАГАНА» болгоход.  Нэг удаа тооцоод хадгална.</summary>
+        static readonly Dictionary<string, HashSet<string>> hiddenMarks = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+
+        public static bool IsHiddenMark(Document doc, string mark)
+        {
+            if (doc == null || string.IsNullOrEmpty(mark)) return false;
+            string key = doc.PathName + "|" + doc.Title;
+            if (!hiddenMarks.TryGetValue(key, out HashSet<string> set))
+            {
+                set = new HashSet<string>(StringComparer.Ordinal);
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (FamilyInstance f in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralColumns).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>())
+                {
+                    string m = BbGeom.Mark(f);
+                    if (m.Length == 0 || !seen.Add(m + "|" + f.Symbol?.Id.Value)) continue;   // төрөл бүрээс нэг
+                    if (!set.Contains(m) && Analyze(doc, f) != null) set.Add(m);
+                }
+                hiddenMarks[key] = set;
+            }
+            return set.Contains(mark);
+        }
+
+        /// <summary>Шинэ далд багана нэмэгдсэн / хэлбэр өөрчлөгдсөн бол дахин тооцуулна.</summary>
+        public static void ResetHiddenMarks() { hiddenMarks.Clear(); }
+
+        /// <summary>«БАГАНА …» → «ДАЛД БАГАНА …» (аль хэдийн «ДАЛД» бол хэвээр).</summary>
+        public static string HiddenName(string name)
+        {
+            if (string.IsNullOrEmpty(name) || name.StartsWith("ДАЛД ", StringComparison.Ordinal)) return name;
+            return name.StartsWith("БАГАНА ", StringComparison.Ordinal) ? "ДАЛД " + name : name;
+        }
+
         /// <summary>«Бүлэглэл»: «ДАЛД БАГАНА ДБ-6 /-0.10 ÷ 4.10/» (ёроол / оройн төслийн түвшин, м).</summary>
         public static string GroupName(Document doc, BbHiddenColItem it)
         {
             double off = 0;
             try { off = (doc.GetElement(it.Column.LevelId) as Level) is Level l ? l.ProjectElevation - l.Elevation : 0; } catch { }
             return Partition(it) + " /" + BbNames.LevelText(Mm(it.ZBase + off)) + " ÷ " + BbNames.LevelText(Mm(it.ZTop + off)) + "/";
+        }
+
+        /// <summary>
+        /// Өндрөөр диаметр солих (B блок: +27.80-аас дээш Ø18 + Ø16): ёроол нь <paramref name="upFromM"/> түвшнээс (м, төслийн; NaN = солихгүй) дээш
+        /// багана дээд диаметрээр; түүний доорх давхрын саваа дээд (жижиг) диаметрийн зөрүүлгийн уртаар гарна.  Түвшин ба баганын ёроол хучилтын
+        /// зузаанаар зөрдөг тул 500 мм-ийн хүлцэлтэй.
+        /// </summary>
+        public static BbHiddenColPreset PresetFor(BbHiddenColPreset low, double upFromM, int upCornerD, int upMidD, BbHiddenColItem it)
+        {
+            var q = new BbHiddenColPreset
+            {
+                CornerD = low.CornerD, MidD = low.MidD, TieD = low.TieD, PinD = low.PinD, Cover = low.Cover, MaxSpacing = low.MaxSpacing, DenseStep = low.DenseStep, NormalStep = low.NormalStep,
+                PinStep = low.PinStep, FirstTie = low.FirstTie, Stagger = low.Stagger, CrankLen = low.CrankLen, TopCover = low.TopCover, LapCorner = low.LapCorner, LapMid = low.LapMid,
+            };
+            if (double.IsNaN(upFromM) || upCornerD <= 0 || upMidD <= 0) return q;
+            double lim = upFromM * 1000 - 500;
+            if (Mm(it.ZBase) >= lim) { q.CornerD = upCornerD; q.MidD = upMidD; }
+            else if (Mm(it.ZTop) >= lim) { q.LapCornerD = upCornerD; q.LapMidD = upMidD; }
+            return q;
         }
 
         static BbSteel SteelOf(RebarBarType t)
@@ -194,11 +245,12 @@ namespace MglBb.RevitSide
                 {
                     CornerD = p.CornerD, MidD = p.MidD, TieD = p.TieD, PinD = p.PinD, Cover = p.Cover, MaxSpacing = p.MaxSpacing, DenseStep = p.DenseStep, NormalStep = p.NormalStep,
                     PinStep = p.PinStep, FirstTie = p.FirstTie, Stagger = p.Stagger, CrankLen = p.CrankLen, TopCover = p.TopCover, LapCorner = p.LapCorner, LapMid = p.LapMid,
+                    LapCornerD = p.LapCornerD, LapMidD = p.LapMidD,
                 };
                 try
                 {
-                    if (ct != null) q.LapCorner = BbRebarCode.Lap(p.CornerD, SteelOf(ct), concrete);
-                    if (mt != null) q.LapMid = BbRebarCode.Lap(p.MidD, SteelOf(mt), concrete);
+                    if (ct != null) q.LapCorner = BbRebarCode.Lap(p.LapCornerD > 0 ? Math.Min(p.LapCornerD, p.CornerD) : p.CornerD, SteelOf(ct), concrete);
+                    if (mt != null) q.LapMid = BbRebarCode.Lap(p.LapMidD > 0 ? Math.Min(p.LapMidD, p.MidD) : p.MidD, SteelOf(mt), concrete);
                 }
                 catch (Exception ex) { o.Notes.Add("Зөрүүлгийн урт (албом): " + ex.Message + " — анхны утгаар."); }
                 BbHiddenColRebar plan = BbHiddenColPlan.Plan(it.Input, q);

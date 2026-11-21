@@ -34,6 +34,9 @@ namespace MglBb.HiddenCol
             public double MaxSpacing = 220;
             public string Concrete = "B30";
             public bool OneStack = true, ReplaceManual = false;
+            /// <summary>Диаметр солих түвшин, м («» = солихгүй) ба түүнээс дээшх диаметр (B блок: 27.80 → Ø18 + Ø16).</summary>
+            public string UpFrom = "";
+            public int UpCornerD = 18, UpMidD = 16;
 
             static string PathOf() { return Path.Combine(Paths.Root, "hidden-col-rebar.txt"); }
 
@@ -45,6 +48,7 @@ namespace MglBb.HiddenCol
                     string[] p = File.ReadAllText(PathOf()).Split('|');
                     c.CornerD = int.Parse(p[0]); c.MidD = int.Parse(p[1]); c.TieD = int.Parse(p[2]); c.PinD = int.Parse(p[3]);
                     c.MaxSpacing = double.Parse(p[4], CultureInfo.InvariantCulture); c.Concrete = p[5]; c.OneStack = p[6] == "1";
+                    if (p.Length > 9) { c.UpFrom = p[7]; c.UpCornerD = int.Parse(p[8]); c.UpMidD = int.Parse(p[9]); }
                 }
                 catch { }
                 return c;
@@ -52,7 +56,7 @@ namespace MglBb.HiddenCol
 
             public void Save()
             {
-                try { File.WriteAllText(PathOf(), string.Join("|", CornerD, MidD, TieD, PinD, MaxSpacing.ToString(CultureInfo.InvariantCulture), Concrete, OneStack ? "1" : "0")); } catch { }
+                try { File.WriteAllText(PathOf(), string.Join("|", CornerD, MidD, TieD, PinD, MaxSpacing.ToString(CultureInfo.InvariantCulture), Concrete, OneStack ? "1" : "0", UpFrom, UpCornerD, UpMidD)); } catch { }
             }
         }
 
@@ -99,7 +103,7 @@ namespace MglBb.HiddenCol
 
             var g2 = new Grid();
             for (int i = 0; i < 4; i++) g2.ColumnDefinitions.Add(new ColumnDefinition { Width = i % 2 == 0 ? new GridLength(215) : new GridLength(88) });
-            for (int i = 0; i < 3; i++) g2.RowDefinitions.Add(new RowDefinition());
+            for (int i = 0; i < 5; i++) g2.RowDefinitions.Add(new RowDefinition());
             Action<int, int, string> lab = (r, c, s) => { var tb = new TextBlock { Text = s, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 3, 6, 3) }; Grid.SetRow(tb, r); Grid.SetColumn(tb, c); g2.Children.Add(tb); };
             Func<int, int, string, TextBox> box = (r, c, s) => { var tb = new TextBox { Text = s, Margin = new Thickness(0, 3, 12, 3), Padding = new Thickness(3, 2, 3, 2) }; Grid.SetRow(tb, r); Grid.SetColumn(tb, c); g2.Children.Add(tb); return tb; };
             lab(0, 0, "Булангийн саваа Ø, мм"); TextBox tC = box(0, 1, ch.CornerD.ToString());
@@ -108,6 +112,9 @@ namespace MglBb.HiddenCol
             lab(1, 2, "C хомут Ø, мм (алхам 400)"); TextBox tP = box(1, 3, ch.PinD.ToString());
             lab(2, 0, "Савааны хамгийн их зай, мм"); TextBox tS = box(2, 1, ch.MaxSpacing.ToString(CultureInfo.InvariantCulture));
             lab(2, 2, "Бетоны анги"); TextBox tB = box(2, 3, ch.Concrete);
+            lab(3, 0, "Диаметр солих түвшин, м (хоосон = үгүй)"); TextBox tU = box(3, 1, ch.UpFrom);
+            lab(4, 0, "Түүнээс дээш: булангийн Ø, мм"); TextBox tUC = box(4, 1, ch.UpCornerD.ToString());
+            lab(4, 2, "завсрын Ø, мм"); TextBox tUM = box(4, 3, ch.UpMidD.ToString());
             body.Children.Add(BbTheme.Card("Арматур", g2));
             body.Children.Add(new TextBlock
             {
@@ -138,6 +145,11 @@ namespace MglBb.HiddenCol
                 { MessageBox.Show(w, "Саваа Ø 10…40 мм, хомут Ø 6…16 мм, хамгийн их зай 80…400 мм байна.", Title); return; }
                 try { BbRebarCode.Lap(a, BbSteel.A400, tB.Text.Trim()); }
                 catch { MessageBox.Show(w, "Бетоны анги танигдсангүй (жишээ нь B30).", Title); return; }
+                int uc = ch.UpCornerD, um = ch.UpMidD; double ul;
+                string ut = tU.Text.Trim().Replace(',', '.');
+                if (ut.Length > 0 && (!double.TryParse(ut, NumberStyles.Float, CultureInfo.InvariantCulture, out ul) || !int.TryParse(tUC.Text.Trim(), out uc) || !int.TryParse(tUM.Text.Trim(), out um) || uc < 10 || uc > 40 || um < 10 || um > 40))
+                { MessageBox.Show(w, "Диаметр солих түвшин тоо (жишээ нь 27.80), түүнээс дээшх Ø 10…40 мм байна.", Title); return; }
+                ch.UpFrom = ut; ch.UpCornerD = uc; ch.UpMidD = um;
                 if (!boxes.Any(x => x.Key.IsChecked == true)) { MessageBox.Show(w, "Дор хаяж нэг тэмдэг сонгоно уу.", Title); return; }
                 ch.CornerD = a; ch.MidD = b; ch.TieD = c; ch.PinD = d; ch.MaxSpacing = sp; ch.Concrete = tB.Text.Trim();
                 ch.OneStack = one.IsChecked == true; ch.ReplaceManual = repl.IsChecked == true;
@@ -178,6 +190,7 @@ namespace MglBb.HiddenCol
                 todo.AddRange(pick);
             }
             var preset = new BbHiddenColPreset { CornerD = ch.CornerD, MidD = ch.MidD, TieD = ch.TieD, PinD = ch.PinD, MaxSpacing = ch.MaxSpacing };
+            double upFrom = ch.UpFrom.Length > 0 ? double.Parse(ch.UpFrom, CultureInfo.InvariantCulture) : double.NaN;
             var notes = new List<string>();
             var lines = new List<string>();
             int made = 0, failed = 0, kept = 0;
@@ -185,7 +198,7 @@ namespace MglBb.HiddenCol
             {
                 BbHiddenColItem x = it;
                 string tag = it.Mark + " " + it.Level;
-                lines.Add(TaskDrawFlow.Step(doc, "MGL ББ: далд баганын арматур " + tag, tag, d => BbHiddenColRebarGen.Generate(d, x, preset, ch.Concrete, ch.ReplaceManual), ref made, ref failed, ref kept, notes));
+                lines.Add(TaskDrawFlow.Step(doc, "MGL ББ: далд баганын арматур " + tag, tag, d => BbHiddenColRebarGen.Generate(d, x, BbHiddenColRebarGen.PresetFor(preset, upFrom, ch.UpCornerD, ch.UpMidD, x), ch.Concrete, ch.ReplaceManual), ref made, ref failed, ref kept, notes));
             }
             // Алдаа, анхааруулгагүй бол цонхгүй (хэрэглэгч: хэрэгсэл цэвэр дуусвал үр дүнгийн цонх хэрэггүй).
             List<string> warn = notes.Where(n => n.IndexOf("үүсгэж чадсангүй", StringComparison.Ordinal) >= 0 || n.IndexOf("алдаа", StringComparison.Ordinal) >= 0 || n.IndexOf("алгас", StringComparison.Ordinal) >= 0 ||

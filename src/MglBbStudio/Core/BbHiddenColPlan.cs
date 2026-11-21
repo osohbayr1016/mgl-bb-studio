@@ -58,6 +58,8 @@ namespace MglBb.Core
         /// <summary>Булангийн савааны залгаасны түвшин (шалнаас дээш); 0 = завсрын савааны зөрүүлгийн урт (100-д дээш тэгшилсэн).</summary>
         public double Stagger = 0;
         public double CrankLen = 500, TopCover = 30;
+        /// <summary>Зөрүүлгийн уртыг тооцох диаметр (дээд давхрын саваа жижиг бол түүнийх); 0 = өөрийн диаметр.</summary>
+        public int LapCornerD = 0, LapMidD = 0;
     }
 
     public sealed class BbHiddenColRebar

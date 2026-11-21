@@ -134,6 +134,8 @@ namespace MglBb.RevitSide
                 // A2-ын өндөрт багтах (400 мм − гарчиг, давхрын тэмдэглэгээ, crop-ын нэмэлт) — сурсан утга (p90 ≈ 412) хуудаснаас урт гарч байв (Б-5, хэмжсэн).
                 List<BbSpan> parts = BbLayoutMath.SplitParts(extent, joints, Math.Min(ms.ElevMaxPartPaperMm, 330) * Math.Max(1, ms.ElevScale), ms.ElevOverlapMm);
                 List<string> partNames = null;
+                // Далд багана (Г / Т / + огтлол, B блок): нэр «ДАЛД БАГАНА …», давхрын муж ТҮВШНЭЭР (инженер: «/-4.30 ÷ -0.10/», баганын ёроол биш).
+                bool hidden = BbHiddenColRebarGen.IsHiddenMark(doc, mark);
                 if (opt.ColumnPerStorey)
                 {
                     // Арматуртай элемент бүрд нэг дэлгээс: ёроолоос дээд давхрын залгаас хүртэл; нэр = энэ элементийн ёроол ÷ дараагийн арматуртай
@@ -150,7 +152,14 @@ namespace MglBb.RevitSide
                             double top = k + 1 < withBars.Count ? st.Members[withBars[k + 1]].get_BoundingBox(null).Min.Z : st.Top;
                             double zb = BbGeom.ToMm(b.Min.Z) - 100, zt = Math.Min(BbGeom.ToMm(b.Max.Z) + 2700, BbGeom.ToMm(st.Top) + BbGeom.ToMm(vert));
                             parts.Add(new BbSpan(zb, zt));
-                            partNames.Add(BbNames.LevelText(BbGeom.ToMm(b.Min.Z)) + " ÷ " + BbNames.LevelText(BbGeom.ToMm(top)));
+                            if (hidden)
+                            {
+                                FamilyInstance mb = st.Members[withBars[k]];
+                                double lb = LevelElev(doc, mb, BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, b.Min.Z);
+                                double lt = k + 1 < withBars.Count ? LevelElev(doc, st.Members[withBars[k + 1]], BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, top) : LevelElev(doc, st.Members[st.Members.Count - 1], BuiltInParameter.FAMILY_TOP_LEVEL_PARAM, top);
+                                partNames.Add(BbNames.LevelText(BbGeom.ToMm(lb)) + " ÷ " + BbNames.LevelText(BbGeom.ToMm(lt)));
+                            }
+                            else partNames.Add(BbNames.LevelText(BbGeom.ToMm(b.Min.Z)) + " ÷ " + BbNames.LevelText(BbGeom.ToMm(top)));
                         }
                         res.Notes.Add(mark + ": дэлгээс арматуртай давхар бүрээр — " + parts.Count + " (нийт " + st.Members.Count + " давхраас)");
                     }
@@ -160,7 +169,8 @@ namespace MglBb.RevitSide
                 {
                     double z0 = BbGeom.Ft(parts[i].A), z1 = BbGeom.Ft(parts[i].B);
                     // ЖИШЭЭ-1: олон хэсэгтэй баганын дэлгээсийн нэр түвшний мужтай — «БАГАНА  Б-5 АРМАТУРЧЛАЛ   /+4.93-+21.43/».
-                    string name = (partNames != null ? ms.ElevName(mark, 1) + "   /" + partNames[i] + "/" : parts.Count > 1 ? ms.ElevName(mark, 1) + "   /" + LevelRange(doc, st, z0, z1) + "/" : ms.ElevName(mark, 1)) + opt.NameSuffix;
+                    string elevName1 = hidden ? BbHiddenColRebarGen.HiddenName(ms.ElevName(mark, 1)) : ms.ElevName(mark, 1);
+                    string name = (partNames != null ? elevName1 + "   /" + partNames[i] + "/" : parts.Count > 1 ? elevName1 + "   /" + LevelRange(doc, st, z0, z1) + "/" : elevName1) + opt.NameSuffix;
                     if (Exists(doc, name) && opt.Existing == "skip") { res.Notes.Add("«" + name + "» аль хэдийн байгаа — алгасав."); continue; }
                     XYZ o = new XYZ(st.Center.X, st.Center.Y, (z0 + z1) / 2) + R * ((r0 + r1) / 2) + V * planeV;
                     double hw = (r1 - r0) / 2, hh = (z1 - z0) / 2;

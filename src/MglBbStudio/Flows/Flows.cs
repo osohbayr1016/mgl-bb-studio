@@ -542,6 +542,9 @@ namespace MglBb.Generate
         /// <summary>Цонхгүй гүйцэтгэл (gate-ээр ч туршигдана): НЭГ TransactionGroup — үүсгэх → тэмдэглэх → хуудас.</summary>
         internal static GenRun Execute(Document doc, IList<Item> items, BbStandard std, BbGenOptions opt, bool annotate, bool onSheet, bool schedules = true)
         {
+            // Далд баганыг (Г / Т / + огтлол) дахин таних — хуудас, дэлгээсийн нэр «ДАЛД БАГАНА …».
+            BbHiddenColRebarGen.ResetHiddenMarks();
+            BbSheets.HiddenDoc = doc;
             var job = new GenJob(doc, items, std, opt, annotate, onSheet, schedules);
             using (var tg = new TransactionGroup(doc, "MGL ББ: ажлын зураг"))
             {
@@ -757,7 +760,7 @@ namespace MglBb.Generate
                                 try
                                 {
                                     var before = new HashSet<ElementId>(new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).ToElementIds());
-                                    string log = BbColumnSheetsA.Run(doc, it.Mark, false, false, std.Column.ElevName(it.Mark, 1), std.Sheet.ElevViewportType, std.Sheet.SecViewportType);
+                                    string log = BbColumnSheetsA.Run(doc, it.Mark, false, false, BbHiddenColRebarGen.IsHiddenMark(doc, it.Mark) ? BbHiddenColRebarGen.HiddenName(std.Column.ElevName(it.Mark, 1)) : std.Column.ElevName(it.Mark, 1), std.Sheet.ElevViewportType, std.Sheet.SecViewportType);
                                     g.CreatedSheets.RemoveAll(x => x == null || !x.IsValidObject);
                                     // Зохиомж хуудсыг шинээр үүсгэж / устгадаг — жагсаалт ба хуучин түүврийн хуудасны тэмдэглэлийг шинэчилнэ.
                                     foreach (ViewSheet ns in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => !before.Contains(x.Id)).OrderBy(x => x.SheetNumber, StringComparer.Ordinal))

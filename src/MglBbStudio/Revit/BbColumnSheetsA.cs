@@ -43,7 +43,8 @@ namespace MglBb.RevitSide
             var groups = new List<KeyValuePair<double, string>>();
             foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
             {
-                if ((r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") != "БАГАНА " + mark) continue;
+                string rp = r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "";
+                if (rp != "БАГАНА " + mark && rp != BbHiddenColRebarGen.PartitionHead + mark) continue;     // далд багана: «ДАЛД БАГАНА …»
                 string g = r.LookupParameter(BbRebarBuilder.GroupParam)?.AsString() ?? "";
                 if (g.Length == 0 || groups.Any(x => x.Value == g)) continue;
                 Element host = doc.GetElement(r.GetHostId());

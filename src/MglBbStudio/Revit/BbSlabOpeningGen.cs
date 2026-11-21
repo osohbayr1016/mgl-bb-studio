@@ -1,0 +1,106 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
+using MglBb.Core;
+
+namespace MglBb.RevitSide
+{
+    /// <summary>
+    /// Хучилтын нээлхийн хүчитгэл (B блок, «AI суралц» 2026-11-21): нээлхийн тал бүрд Ø16, 3 ш, а=50, булангаас 700 гаргана — тусдаа Partition
+    /// «ХУЧИЛТ … ХҮЧИТГЭЛ».  Нээлхийг хучилтын БИЕИЙН дээд нүүрнээс уншина (sketch-ийн нүх, Shaft Opening, void family бүгд орно).
+    /// Хучилтын үндсэн торны үүсгэгчээс (<see cref="BbSlabRebarGen"/>) тусдаа; түүний доод / дээд үеийн арматурт хүрэхгүй.
+    /// </summary>
+    internal static class BbSlabOpeningGen
+    {
+        static double Ft(double mm) { return BbGeom.Ft(mm); }
+        static double Mm(double ft) { return BbGeom.ToMm(ft); }
+
+        public static string Partition(Floor f) { return "ХУЧИЛТ " + BbSlabRebarGen.Name(f) + " ХҮЧИТГЭЛ"; }
+
+        /// <summary>Дээд нүүрний гогцоонууд: гадна (цагийн зүүний эсрэг) ба нээлхий, локал мм (ax / ay тэнхлэгээр).</summary>
+        public static void Loops(Floor f, XYZ ax, XYZ ay, out List<List<double[]>> outers, out List<List<double[]>> holes)
+        {
+            outers = new List<List<double[]>>(); holes = new List<List<double[]>>();
+            var faces = new List<PlanarFace>();
+            Action<GeometryElement> walk = null;
+            walk = ge =>
+            {
+                foreach (GeometryObject go in ge)
+                {
+                    if (go is GeometryInstance gi) walk(gi.GetInstanceGeometry());
+                    else if (go is Solid so && so.Volume > 1e-6)
+                        foreach (Face fc in so.Faces) if (fc is PlanarFace pf && pf.FaceNormal.Z > 0.99) faces.Add(pf);
+                }
+            };
+            GeometryElement g = f.get_Geometry(new Options { DetailLevel = ViewDetailLevel.Fine });
+            if (g == null) return;
+            walk(g);
+            if (faces.Count == 0) return;
+            double top = faces.Max(x => x.Origin.Z);
+            foreach (PlanarFace pf in faces.Where(x => x.Origin.Z > top - Ft(5)))
+                foreach (CurveLoop cl in pf.GetEdgesAsCurveLoops())
+                {
+                    var pts = new List<double[]>();
+                    foreach (Curve c in cl) { XYZ q = c.GetEndPoint(0); pts.Add(new[] { Math.Round(Mm(q.DotProduct(ax)), 1), Math.Round(Mm(q.DotProduct(ay)), 1) }); }
+                    if (pts.Count < 3) continue;
+                    bool ccw; try { ccw = cl.IsCounterclockwise(XYZ.BasisZ); } catch { continue; }
+                    (ccw ? outers : holes).Add(pts);
+                }
+        }
+
+        static bool In(List<double[]> poly, double x, double y)
+        {
+            bool c = false;
+            for (int i = 0, j = poly.Count - 1; i < poly.Count; j = i++)
+                if ((poly[i][1] > y) != (poly[j][1] > y) && x < (poly[j][0] - poly[i][0]) * (y - poly[i][1]) / (poly[j][1] - poly[i][1]) + poly[i][0]) c = !c;
+            return c;
+        }
+
+        public static List<ElementId> DeleteSet(Document doc, Floor f)
+        {
+            string part = Partition(f);
+            return BbBeamRebarGen.RebarsOf(doc, f).Where(r => BbBeamRebarGen.IsOwn(r) && (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") == part).Select(r => r.Id).ToList();
+        }
+
+        /// <param name="bottomD">Доод торны диаметр — хүчитгэлийн саваа доод торны хоёр үеийн дээр сууна.</param>
+        public static BbBeamRebarGen.Outcome Generate(Document doc, Floor f, BbSlabOpeningPreset p, int bottomD)
+        {
+            var o = new BbBeamRebarGen.Outcome();
+            BbSlabInput inp = BbSlabRebarGen.Input(doc, f, out XYZ origin, out XYZ ax, out XYZ ay, out string why);
+            if (inp == null) { o.Notes.Add("Нээлхийн хүчитгэл: " + why); return o; }
+            Loops(f, ax, ay, out List<List<double[]>> outers, out List<List<double[]>> holes);
+            if (outers.Count == 0) { o.Notes.Add("Нээлхийн хүчитгэл: хучилтын дээд нүүр уншигдсангүй."); return o; }
+            var sets = new List<BbSlabOpeningSet>();
+            var warn = new List<string>();
+            foreach (List<double[]> outer in outers)
+            {
+                var mine = holes.Where(h => In(outer, h.Average(q => q[0]), h.Average(q => q[1]))).ToList();
+                sets.AddRange(BbSlabOpeningPlan.Plan(outer, mine, p, warn));
+            }
+            o.Notes.AddRange(warn.Distinct());
+            var keep = new BbRebarKeep(doc, new List<Element> { f }, DeleteSet(doc, f));
+            keep.Build(o, () =>
+            {
+                var bld = new BbRebarBuilder(doc, o, Partition(f)) { Group = BbSlabRebarGen.LevelGroup(doc, f) };
+                RebarBarType bt = bld.BarType(p.D, "main");
+                if (bt == null) return;
+                // Доод торны хоёр үеийн дээр: X чигийн саваа доор, Y чигийнх түүний дээр (буланд огтлолцоно).
+                double zx = inp.CoverBottom + 2 * bottomD + p.D / 2.0, zy = zx + p.D;
+                foreach (BbSlabOpeningSet s in sets)
+                {
+                    double z = origin.Z + Ft(s.AlongX ? zx : zy);
+                    XYZ a = ax * Ft(s.X0) + ay * Ft(s.Y0), b = ax * Ft(s.X1) + ay * Ft(s.Y1);
+                    var pts = new List<XYZ> { new XYZ(a.X, a.Y, z), new XYZ(b.X, b.Y, z) };
+                    XYZ norm = (ax * s.NX + ay * s.NY).Normalize();
+                    Rebar r = bld.Create(RebarStyle.Standard, bt, null, null, f, norm, BbRebarBuilder.Poly(pts), "нээлхийн хүчитгэл Ø" + p.D);
+                    bld.Layout(r, s.Count, s.Step);
+                }
+            });
+            if (sets.Count > 0) BbRebarPosApply.Apply(doc, Partition(f), o.Notes);
+            o.Notes.Add("Нээлхий " + holes.Count + ", хүчитгэлийн олонлог " + sets.Count + " (Ø" + p.D + ", " + p.Count + " ш, а=" + p.Step + ", гаргалт " + p.Extend + ")");
+            return o;
+        }
+    }
+}

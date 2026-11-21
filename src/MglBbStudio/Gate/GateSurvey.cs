@@ -249,7 +249,7 @@ namespace MglBb.Gate
         }
 
         /// <summary>
-        /// dbrebar:list=1 — далд баганын жагсаалт (тэмдэг, хэлбэр, тоо).  dbrebar:ids=a|b[;replace=1][;cd=22;md=18;td=10;pd=8;ms=220;conc=B30] — далд баганад
+        /// dbrebar:list=1 — далд баганын жагсаалт (тэмдэг, хэлбэр, тоо).  dbrebar:ids=a|b[;replace=1][;cd=22;md=18;td=10;pd=8;ms=220;conc=B30][;up=27.8;ucd=18;umd=16] — далд баганад
         /// арматур (<see cref="MglBb.RevitSide.BbHiddenColRebarGen"/>), багана бүр өөрийн transaction.
         /// </summary>
         public static string DbRebar(Document doc, Dictionary<string, string> kv)
@@ -275,13 +275,39 @@ namespace MglBb.Gate
                 {
                     t.Start();
                     MglBb.Flows.FlowCommon.Swallow(t);
-                    var o = MglBb.RevitSide.BbHiddenColRebarGen.Generate(doc, it, p, conc, kv.ContainsKey("replace"));
+                    var o = MglBb.RevitSide.BbHiddenColRebarGen.Generate(doc, it, MglBb.RevitSide.BbHiddenColRebarGen.PresetFor(p, N("up", double.NaN), (int)N("ucd", 18), (int)N("umd", 16), it), conc, kv.ContainsKey("replace"));
                     TransactionStatus st = t.Commit();
                     sb.AppendLine(it.Column.Id.Value + " «" + it.Mark + "» " + st + " created " + o.Created + " kept " + o.Kept + " deleted " + o.Deleted + " failed " + o.Failed + " · " + sw.ElapsedMilliseconds + " ms");
                     foreach (string n in o.Notes.Distinct().Take(20)) sb.AppendLine("   note " + n);
                 }
             }
             if (sb.Length == 0) sb.AppendLine("далд багана олдсонгүй (ids=)");
+            return sb.ToString();
+        }
+
+        /// <summary>slabopen:marks=A|B[;d=16;n=3;s=50;ext=700;bd=12] — хучилтын нээлхийн хүчитгэл (<see cref="MglBb.RevitSide.BbSlabOpeningGen"/>).</summary>
+        public static string SlabOpen(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            Func<string, double, double> N = (k, d) => kv.TryGetValue(k, out string v) ? double.Parse(v, CultureInfo.InvariantCulture) : d;
+            var p = new BbSlabOpeningPreset { D = (int)N("d", 16), Count = (int)N("n", 3), Step = N("s", 50), Extend = N("ext", 700) };
+            foreach (string mark in (kv.TryGetValue("marks", out string ms) ? ms : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0))
+            {
+                Floor f = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>().FirstOrDefault(x => Mark(x) == mark);
+                if (f == null) { sb.AppendLine(mark + ": хучилт олдсонгүй"); continue; }
+                using (var t = new Transaction(doc, "MGL ББ: нээлхийн хүчитгэл " + mark))
+                {
+                    t.Start();
+                    MglBb.Flows.FlowCommon.Swallow(t);
+                    var o = MglBb.RevitSide.BbSlabOpeningGen.Generate(doc, f, p, (int)N("bd", 12));
+                    TransactionStatus st = t.Commit();
+                    sb.AppendLine(mark + ": " + st + " created " + o.Created + " kept " + o.Kept + " deleted " + o.Deleted + " failed " + o.Failed);
+                    foreach (string n in o.Notes.Distinct().Take(12)) sb.AppendLine("   note " + n);
+                }
+                string part = MglBb.RevitSide.BbSlabOpeningGen.Partition(f);
+                var mine = new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>().Where(r => r.GetHostId() == f.Id && (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") == part).ToList();
+                sb.AppendLine("   sets " + mine.Count + " bars " + mine.Sum(r => r.Quantity) + " | L: " + string.Join(", ", mine.GroupBy(r => Math.Round((r.get_Parameter(BuiltInParameter.REBAR_ELEM_LENGTH)?.AsDouble() ?? 0) * 304.8 / 50) * 50).OrderByDescending(x => x.Count()).Take(10).Select(x => x.Key + "×" + x.Count())));
+            }
             return sb.ToString();
         }
 
