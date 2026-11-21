@@ -387,7 +387,15 @@ namespace MglBb.RevitSide
 
             string part = Partition(name);
             // Өмнө үүсгэсэн өөрийн (энэ Partition-ы) арматурыг солино; суурийн гаргалгаа, гар арматурыг хөндөхгүй.
-            var old = BbBeamRebarGen.RebarsOf(doc, w).Where(r => BbBeamRebarGen.IsOwn(r) && (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") == part).Select(r => r.Id).ToList();
+            // Энэ ханын өмнөх өөрийн саваа: одоогийн тэмдгийн Partition, мөн ӨӨР тэмдгийн ханын Partition-тай нь ч (хэрэглэгч ханын тэмдгийг сольсон бол —
+            // 2026-11-21 «ЦХ-10 дугаарласан ханын арматурыг ЦХ-11 хана болгон зас, ЦХ-10 арматурыг устга»; өмнө нь хуучин тэмдгийн саваа үлдэж давхардаж байв).
+            string anyWall = Partition("");
+            var old = BbBeamRebarGen.RebarsOf(doc, w).Where(r =>
+            {
+                if (!BbBeamRebarGen.IsOwn(r)) return false;
+                string rp = r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "";
+                return rp == part || rp.StartsWith(anyWall, StringComparison.Ordinal);
+            }).Select(r => r.Id).ToList();
             if (old.Count > 0) { doc.Delete(old); o.Deleted += old.Count; doc.Regenerate(); }
 
             // Дээр / доор үргэлжлэх хана (тэмдэг хамаарахгүй) — босоо савааны муфт / зөрүүлэг.

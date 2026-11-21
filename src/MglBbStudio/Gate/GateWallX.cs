@@ -17,6 +17,37 @@ namespace MglBb.Gate
         public static string Run(Document doc, Dictionary<string, string> kv)
         {
             var sb = new StringBuilder();
+            if (kv.ContainsKey("stacks"))
+            {
+                // wallx:stacks=1[;fix=1] — нэг босоо шугам дээрх (дээр дээрээ суусан) ханууд өөр өөр тэмдэгтэй эгнээг жагсаана; fix=1 бол эгнээний бүх ханыг
+                // ХАМГИЙН ДООД ханын тэмдгээр тэмдэглэнэ (хэрэглэгч 2026-11-21: «өндөр нэг чиглэл байгаа [хана] адил марктай байна»).
+                var seen = new HashSet<long>();
+                var fixes = new List<Tuple<Wall, string>>();
+                int mixed = 0;
+                foreach (Wall w0 in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>().OrderBy(x => x.Id.Value))
+                {
+                    if (seen.Contains(w0.Id.Value) || string.IsNullOrEmpty(BbGeom.Mark(w0))) continue;
+                    List<Wall> st;
+                    try { st = BbWallRebarGen.Stack(doc, w0); } catch { continue; }
+                    foreach (Wall x in st) seen.Add(x.Id.Value);
+                    var marks = st.Select(x => BbGeom.Mark(x) ?? "").Distinct().ToList();
+                    if (st.Count < 2 || marks.Count < 2) continue;
+                    string low = BbGeom.Mark(st[0]);
+                    mixed++;
+                    sb.AppendLine("STACK " + st.Count + " walls, bottom «" + low + "»: " + string.Join(" ", st.Select(x => "«" + BbGeom.Mark(x) + "»t" + F(x.Width) + "#" + x.Id.Value + "r" + BbBeamRebarGen.RebarsOf(doc, x).Count())));
+                    if (!string.IsNullOrEmpty(low)) foreach (Wall x in st.Where(x => BbGeom.Mark(x) != low)) fixes.Add(Tuple.Create(x, low));
+                }
+                sb.AppendLine("stacks with mixed marks: " + mixed + ", walls to re-mark " + fixes.Count);
+                if (kv.ContainsKey("fix") && fixes.Count > 0)
+                    using (var t = new Transaction(doc, "MGL ББ: ханын тэмдэг — босоо эгнээгээр"))
+                    {
+                        t.Start();
+                        int done = 0;
+                        foreach (var f in fixes) { Parameter pm = f.Item1.get_Parameter(BuiltInParameter.ALL_MODEL_MARK); if (pm != null && !pm.IsReadOnly && pm.Set(f.Item2)) done++; }
+                        sb.AppendLine("re-marked " + done + " " + t.Commit());
+                    }
+                return sb.ToString();
+            }
             string mark = kv["mark"];
             var walls = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>()
                 .Where(x => BbGeom.Mark(x) == mark).OrderBy(x => x.get_BoundingBox(null)?.Min.Z ?? 0).ToList();
