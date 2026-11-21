@@ -491,6 +491,20 @@ namespace MglBb.RevitSide
                     ct0 = Math.Min(ct0, ct); ct1 = Math.Max(ct1, ct); cs0 = Math.Min(cs0, cs); cs1 = Math.Max(cs1, cs);
                 }
                 if (cs1 < sm0 - 50 || cs0 > sm1 + 50 || ct1 < tMin - 500 || ct0 > tMax + 500) continue;
+                // Хөндлөн ханын нээлхий (хаалга) энэ ханын нүүрний дэргэд (≤ 1 м) байвал хөндлөн хана тэр тал руу «үргэлжлээгүй» гэж үзнэ — эс бөгөөс хэвтээ
+                // саваа хаалганы нүх рүү матагддаг байв (ЦХ-8 ОГТЛОЛ 3, CY3 тэнхлэг, 2026-11-21).
+                try
+                {
+                    foreach (double[] xo in Openings(x, out XYZ xa, out XYZ xu))
+                    {
+                        if (xa == null || xo[3] < z0 + Ft(100) || xo[2] > z1 - Ft(100)) continue;
+                        double q0 = Mm((xa + xu * xo[0] - a).DotProduct(n)), q1 = Mm((xa + xu * xo[1] - a).DotProduct(n));
+                        double oLo = Math.Min(q0, q1), oHi = Math.Max(q0, q1);
+                        if (oLo >= sm1 - 50 && oLo <= sm1 + 1000) cs1 = Math.Min(cs1, oLo);
+                        if (oHi <= sm0 + 50 && oHi >= sm0 - 1000) cs0 = Math.Max(cs0, oHi);
+                    }
+                }
+                catch { }
                 crossW.Add(new[] { ct0, ct1, cs0, cs1, Mm(xb.Min.Z - z0), Mm(xb.Max.Z - z0) });
             }
             // Орой / ёроолд нийлсэн хучилт (OST_Floors; суурь биш): {доод z, дээд z (ханын ёроолоос, мм), s мин, s макс}.
