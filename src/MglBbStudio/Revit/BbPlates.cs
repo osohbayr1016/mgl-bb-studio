@@ -797,7 +797,7 @@ namespace MglBb.RevitSide
             bool hideForeign = true, bool neighbourMiddle = true)
         {
             bool slab = role.StartsWith("slab", StringComparison.Ordinal);
-            bool rebar = role == RoleRebar || role == RoleCutRebar || role == RoleCrossRebar || role == RoleSlabBottom || role == RoleSlabTop || role == RoleSlabStrength;
+            bool rebar = role == RoleRebar || role == RoleCutRebar || role == RoleCrossRebar || role == RoleSlabBottom || role == RoleSlabTop;   // хүчитгэл: MRA биш — BbSlabStrengthTags
             // ЖИШЭЭ-1: хананы хэв/арматурын дэлгээс ба хучилтын бүх төлөвлөгөөнд тэнхлэг(/түвшин)-ий гинж.
             bool grids = role == RoleForm || role == RoleRebar || slab;
             if (!rebar && !grids) return;
@@ -850,7 +850,9 @@ namespace MglBb.RevitSide
                 // Хүчитгэл: тусдаа төлөвлөгөөнд зөвхөн хүчитгэл; доод / дээд үеийн төлөвлөгөөнд хүчитгэлгүй (B блок).
                 if (role == RoleSlabStrength || role == RoleSlabBottom || role == RoleSlabTop) StrengthVisibility(doc, view, hosts, role == RoleSlabStrength, rep.Notes);
                 if (slab) HideLinks(doc, view);
-                if (role == RoleRebar || role == RoleSlabBottom || role == RoleSlabTop || role == RoleSlabStrength) made += MiddlePresentation(doc, view, hosts, neighbourMiddle);
+                if (role == RoleRebar || role == RoleSlabBottom || role == RoleSlabTop) made += MiddlePresentation(doc, view, hosts, neighbourMiddle);
+                if (role == RoleSlabStrength) { int stt = BbSlabStrengthTags.Apply(doc, view, hosts, StrengthWord); made += stt; rep.Notes.Add(mark + " «" + view.Name + "»: хүчитгэлийн шошго " + stt + " (олон заагчтай) [" + BbSlabStrengthTags.LastDiag + "]."); }
+                if (role == RoleSlabStrength) made += BbSlabOpeningDims.Apply(doc, view, hosts, ps.SlabGridDimType, rep.Notes);
                 if ((role == RoleSlabBottom || role == RoleSlabTop) && ps.SlabStaggerShownBars) { int st = StaggerLaps(doc, view, hosts); if (st > 0) rep.Notes.Add(mark + " «" + view.Name + "»: зөрүүлэгтэй " + st + " олонлогийн харуулах савааг зөрүүлэв (Select)."); }
                 foreach (Element h in rebar ? hosts : new List<Element>())
                 {

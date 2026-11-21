@@ -72,6 +72,31 @@ namespace MglBb.RevitSide
         }
 
         /// <param name="bottomD">Доод торны диаметр — хүчитгэлийн саваа доод торны хоёр үеийн дээр сууна.</param>
+        /// <summary>Хүчитгэх нүхнүүдийн тэгш өнцөгт (локал мм {x0, y0, x1, y1}): дотор нүх ба хананы дэргэдэх ховил (багана / ханаар дүүрээгүй), MinSide-аас том.</summary>
+        public static List<double[]> OpeningRects(Document doc, Floor f, out XYZ ax, out XYZ ay, double minSide = 200)
+        {
+            var res = new List<double[]>();
+            BbSlabInput inp = BbSlabRebarGen.Input(doc, f, out XYZ origin, out ax, out ay, out string why);
+            if (inp == null) return res;
+            Loops(f, ax, ay, out List<List<double[]>> outers, out List<List<double[]>> holes);
+            BoundingBoxXYZ fb = f.get_BoundingBox(null);
+            var solids = new List<BoundingBoxXYZ>();
+            if (fb != null)
+                foreach (Element e in new FilteredElementCollector(doc).WherePasses(new LogicalOrFilter(new ElementCategoryFilter(BuiltInCategory.OST_StructuralColumns), new ElementCategoryFilter(BuiltInCategory.OST_Walls))).WhereElementIsNotElementType())
+                {
+                    BoundingBoxXYZ b = e.get_BoundingBox(null);
+                    if (b != null && b.Max.Z > fb.Min.Z && b.Min.Z < fb.Max.Z + Ft(50) && b.Max.X > fb.Min.X && b.Min.X < fb.Max.X && b.Max.Y > fb.Min.Y && b.Min.Y < fb.Max.Y) solids.Add(b);
+                }
+            XYZ axx = ax, ayy = ay;
+            Func<double, double, bool> Filled = (lx, ly) => { XYZ w = axx * Ft(lx) + ayy * Ft(ly); double t = Ft(10); return solids.Any(b => w.X > b.Min.X + t && w.X < b.Max.X - t && w.Y > b.Min.Y + t && w.Y < b.Max.Y - t); };
+            Func<List<double[]>, double[]> Box = l => new[] { l.Min(q => q[0]), l.Min(q => q[1]), l.Max(q => q[0]), l.Max(q => q[1]) };
+            foreach (List<double[]> h in holes) { double[] b = Box(h); if (b[2] - b[0] >= minSide || b[3] - b[1] >= minSide) res.Add(b); }
+            foreach (List<double[]> outer in outers)
+                foreach (var nt in BbSlabOpeningPlan.Notches(outer).Where(nt => !Filled(nt.Average(q => q[0]), nt.Average(q => q[1]))))
+                    res.Add(Box(nt));
+            return res;
+        }
+
         public static BbBeamRebarGen.Outcome Generate(Document doc, Floor f, BbSlabOpeningPreset p, int bottomD)
         {
             var o = new BbBeamRebarGen.Outcome();

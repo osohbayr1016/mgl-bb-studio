@@ -380,6 +380,16 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>delpart:part=<Partition яг> — тэр Partition-тай арматурыг устгах (ЗӨВХӨН туршилтын хуулбарт).</summary>
+        public static string DelPart(Document doc, Dictionary<string, string> kv)
+        {
+            string want = kv.TryGetValue("part", out string pw) ? pw : "";
+            if (want.Length < 3) return "part= хэт богино";
+            var ids = new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>().Where(r => (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") == want).Select(r => r.Id).ToList();
+            using (var t = new Transaction(doc, "MGL ББ: delpart")) { t.Start(); MglBb.Flows.FlowCommon.Swallow(t); if (ids.Count > 0) doc.Delete(ids); t.Commit(); }
+            return "deleted " + ids.Count;
+        }
+
         private static string Trunc(string s) { return s; }
         private static string Tail(string s) { int i = (s ?? "").IndexOf('-'); return i >= 0 ? s.Substring(i + 1) : s; }
         private static double Num(string s)
