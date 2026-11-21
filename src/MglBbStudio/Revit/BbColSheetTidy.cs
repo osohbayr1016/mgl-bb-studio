@@ -38,7 +38,7 @@ namespace MglBb.RevitSide
             var hs = new List<DetailLine>(); var vs = new List<DetailLine>();
             foreach (DetailLine dl in new FilteredElementCollector(doc, sh.Id).OfClass(typeof(CurveElement)).OfType<DetailLine>())
             {
-                if (!(dl.GeometryCurve is Line ln)) continue;
+                if (!(dl.GeometryCurve is Line ln) || Busy(doc, dl.Id)) continue;
                 XYZ d = ln.Direction;
                 if (Math.Abs(d.Y) < 1e-6 && ln.Length > 0.5 * W) hs.Add(dl);
                 else if (Math.Abs(d.X) < 1e-6) vs.Add(dl);
@@ -133,7 +133,7 @@ namespace MglBb.RevitSide
             foreach (Viewport cv in cranks)
             {
                 View cview = doc.GetElement(cv.ViewId) as View;
-                if (cview == null) continue;
+                if (cview == null || Busy(doc, cv.Id)) continue;
                 // Аль дэлгээсийн дээд хагаст зүсэлтийн тэмдэг нь харагдана.
                 Viewport host = null; double best = -1;
                 foreach (Viewport ev in elevs)
@@ -153,26 +153,20 @@ namespace MglBb.RevitSide
                 Viewport reg = secs.OrderByDescending(v => v.GetBoxOutline().MaximumPoint.X).First();
                 BbSheets.Rect rr = BbSheets.Content(doc, reg, doc.GetElement(reg.ViewId) as View);
                 Viewport moved = cv;
+                BbSheets.Rect c0 = Own(doc, cv, cview);
+                XYZ spot = Spot(doc, sh, c0, rr, bl, sis, vps, cv.Id);   // шинэ зүүн доод булан
+                if (spot == null) { res.Notes.Add(cview.Name + ": багтсангүй" + (cv.SheetId != sh.Id ? " — хуучин хуудсандаа" : "") + " (" + LastWhy + ")"); continue; }
                 if (cv.SheetId != sh.Id)
                 {
-                    // Өөр хуудаснаас (Ерөнхий мэдээлэл) энд шилжүүлэх — эхлээд багтах эсэхийг шалгана.
-                    ElementId type = cv.GetTypeId(); ElementId oldSheet = cv.SheetId; XYZ oldC = cv.GetBoxCenter();
-                    string num = cv.get_Parameter(BuiltInParameter.VIEWPORT_DETAIL_NUMBER)?.AsString();
+                    // Өөр хуудаснаас (Ерөнхий мэдээлэл) энд — багтах нь тогтоогдсон тул л шилжүүлнэ.
+                    ElementId type = cv.GetTypeId();
                     doc.Delete(cv.Id);
-                    moved = Viewport.Create(doc, sh.Id, cview.Id, new XYZ(rr.X1 + 60 * Mm, (rr.Y0 + rr.Y1) / 2, 0));
+                    moved = Viewport.Create(doc, sh.Id, cview.Id, new XYZ(spot.X + c0.W / 2, spot.Y + c0.H / 2, 0));
                     try { moved.ChangeTypeId(type); } catch { }
-                    try { if (!string.IsNullOrEmpty(num)) moved.get_Parameter(BuiltInParameter.VIEWPORT_DETAIL_NUMBER)?.Set(num); } catch { }
                     doc.Regenerate();
-                    if (!Place(doc, sh, moved, reg, rr, bl, sis, vps))
-                    {
-                        doc.Delete(moved.Id);
-                        Viewport back = Viewport.Create(doc, oldSheet, cview.Id, oldC);
-                        try { back.ChangeTypeId(type); } catch { }
-                        res.Notes.Add(cview.Name + ": багтсангүй — хуучин хуудсандаа (" + LastWhy + ")");
-                        continue;
-                    }
                 }
-                else if (!Place(doc, sh, moved, reg, rr, bl, sis, vps)) { res.Notes.Add(cview.Name + ": багтсангүй (" + LastWhy + ")"); continue; }
+                BbSheets.Rect c1 = Own(doc, moved, cview);
+                Move(doc, moved.Id, new XYZ(spot.X - c1.X0, spot.Y - c1.Y0, 0));
                 res.Moved++;
                 // Огтлолын дугаар = нэрийн үсэг (Viewport.Create дараагийн тоог өгдөг).
                 try
@@ -199,18 +193,23 @@ namespace MglBb.RevitSide
         /// <summary>Энгийн огтлолын баруун талд доод ирмэгийг тэгшилж (зай 15 → 3 мм) — блок дотор, юутай ч давхцахгүй бол байрлуулна.</summary>
         public static string LastWhy = "";
 
-        private static bool Place(Document doc, ViewSheet sh, Viewport vp, Viewport reg, BbSheets.Rect rr, Block bl, List<ScheduleSheetInstance> sis, List<Viewport> vps)
+        /// <summary>Өөрийн хэмжээ = viewport-ийн хүрээ ба агуулгын огтлолцол (Content нь гүний crop-оор томордог).</summary>
+        private static BbSheets.Rect Own(Document doc, Viewport vp, View v)
         {
-            View v = doc.GetElement(vp.ViewId) as View;
+            BbSheets.Rect c = BbSheets.Content(doc, vp, v);
+            Outline bo = vp.GetBoxOutline();
+            c.X0 = Math.Max(c.X0, bo.MinimumPoint.X); c.Y0 = Math.Max(c.Y0, bo.MinimumPoint.Y);
+            c.X1 = Math.Min(c.X1, bo.MaximumPoint.X); c.Y1 = Math.Min(c.Y1, bo.MaximumPoint.Y);
+            return c;
+        }
+
+        /// <summary>Энгийн огтлолын баруун талд доод ирмэгийг тэгшилж (зай 15 → 3 мм) — блок дотор, юутай ч давхцахгүй зүүн доод булан; үгүй бол null.</summary>
+        private static XYZ Spot(Document doc, ViewSheet sh, BbSheets.Rect c, BbSheets.Rect rr, Block bl, List<ScheduleSheetInstance> sis, List<Viewport> vps, ElementId self)
+        {
             Func<double, string> M = ft => (ft / Mm).ToString("0");
             LastWhy = "";
             foreach (double gap in new[] { 15, 10, 6, 3 })
             {
-                // Өөрийн хэмжээ = viewport-ийн хүрээ ба агуулгын огтлолцол (Content нь гүний crop-оор томордог).
-                BbSheets.Rect c = BbSheets.Content(doc, vp, v);
-                Outline bo = vp.GetBoxOutline();
-                c.X0 = Math.Max(c.X0, bo.MinimumPoint.X); c.Y0 = Math.Max(c.Y0, bo.MinimumPoint.Y);
-                c.X1 = Math.Min(c.X1, bo.MaximumPoint.X); c.Y1 = Math.Min(c.Y1, bo.MaximumPoint.Y);
                 var d = new XYZ(rr.X1 + gap * Mm - c.X0, rr.Y0 - c.Y0, 0);
                 double x0 = c.X0 + d.X, x1 = c.X1 + d.X, y0 = c.Y0 + d.Y, y1 = c.Y1 + d.Y;
                 string at = " [" + M(x0) + "," + M(y0) + " " + M(x1) + "," + M(y1) + "] block [" + M(bl.L) + "," + M(bl.B) + " " + M(bl.R) + "," + M(bl.T) + "]";
@@ -222,16 +221,15 @@ namespace MglBb.RevitSide
                     if (b != null && x0 < b.Max.X && x1 > b.Min.X && y0 < b.Max.Y && y1 > b.Min.Y) { hit = true; LastWhy = "schedule " + doc.GetElement(s.ScheduleId)?.Name + at; break; }
                 }
                 if (!hit)
-                    foreach (Viewport o in vps.Where(o => o.IsValidObject && o.Id != vp.Id && o.SheetId == sh.Id))
+                    foreach (Viewport o in vps.Where(o => o.IsValidObject && o.Id != self && o.SheetId == sh.Id))
                     {
                         BbSheets.Rect r = BbSheets.Content(doc, o, doc.GetElement(o.ViewId) as View);
                         if (x0 < r.X1 && x1 > r.X0 && y0 < r.Y1 && y1 > r.Y0) { hit = true; LastWhy = "view " + doc.GetElement(o.ViewId)?.Name + " [" + M(r.X0) + "," + M(r.Y0) + " " + M(r.X1) + "," + M(r.Y1) + "]" + at; break; }
                     }
                 if (hit) continue;
-                ElementTransformUtils.MoveElement(doc, vp.Id, d);
-                return true;
+                return new XYZ(x0, y0, 0);
             }
-            return false;
+            return null;
         }
 
         private static bool IsCrank(string name)
@@ -266,9 +264,14 @@ namespace MglBb.RevitSide
             return -1;
         }
 
+        internal static bool Busy(Document doc, ElementId id)
+        {
+            try { return doc.IsWorkshared && WorksharingUtils.GetCheckoutStatus(doc, id) == CheckoutStatus.OwnedByOtherUser; } catch { return false; }
+        }
+
         private static int Move(Document doc, ElementId id, XYZ d)
         {
-            if (d.GetLength() < 0.2 * Mm) return 0;
+            if (d.GetLength() < 0.2 * Mm || Busy(doc, id)) return 0;
             ElementTransformUtils.MoveElement(doc, id, d);
             return 1;
         }

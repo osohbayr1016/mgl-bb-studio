@@ -64,6 +64,7 @@ namespace MglBb.RevitSide
                 try
                 {
                     if (d is SpotDimension || !(d.Curve is Line l) || Math.Abs(l.Direction.DotProduct(f.U)) < 0.99) continue;
+                    if (doc.IsWorkshared && WorksharingUtils.GetCheckoutStatus(doc, d.Id) == CheckoutStatus.OwnedByOtherUser) continue;
                     double r = f.Local(l.Origin).X;
                     if (r < face) continue;
                     bool levelsOnly = true;
@@ -81,6 +82,8 @@ namespace MglBb.RevitSide
             {
                 try
                 {
+                    // Хамтын загварт түвшинг өөр хүн эзэмшиж байвал (жишээ нь sync хийгээгүй засвар) хөндөхгүй.
+                    if (doc.IsWorkshared && WorksharingUtils.GetCheckoutStatus(doc, lv.Id) == CheckoutStatus.OwnedByOtherUser) continue;
                     IList<Curve> cs = lv.GetCurvesInView(DatumExtentType.ViewSpecific, view);
                     if (cs.Count == 0 || !(cs[0] is Line ln)) continue;
                     XYZ p0 = ln.GetEndPoint(0), p1 = ln.GetEndPoint(1);
@@ -106,6 +109,7 @@ namespace MglBb.RevitSide
                              .Where(x => x.ViewSpecific && (x.Symbol?.FamilyName ?? "").IndexOf("Муфт", StringComparison.OrdinalIgnoreCase) >= 0).OrderBy(x => x.Id.Value))
                 {
                     if (!(fi.Location is LocationPoint lp)) continue;
+                    if (doc.IsWorkshared && WorksharingUtils.GetCheckoutStatus(doc, fi.Id) == CheckoutStatus.OwnedByOtherUser) { kept.Add(f.Local(lp.Point)); continue; }
                     XYZ q = f.Local(lp.Point);
                     if (kept.Any(k => Math.Abs(k.X - q.X) < 0.5 * paper && Math.Abs(k.Y - q.Y) < 0.5 * paper)) { del.Add(fi.Id); continue; }
                     // Энэ өндрийг бүрхэх, тухайн R дээрх ширхгүүдээс хамгийн урд талынх — түүний төгсгөл муфттай таарах ёстой.

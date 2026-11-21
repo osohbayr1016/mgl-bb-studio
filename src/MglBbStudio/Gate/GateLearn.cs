@@ -100,8 +100,9 @@ namespace MglBb.Gate
                         bool main = false;
                         foreach (ElementId hid in tg.GetTaggedLocalElementIds())
                             if (doc.GetElement(hid) is Rebar rb && !(doc.GetElement(rb.GetShapeId()) is RebarShape rs && rs.RebarStyle == RebarStyle.StirrupTie)) main = true;
-                        if (main) ids.Add(tg.Id);
+                        if (main) { if (BbColSheetTidy.Busy(doc, tg.Id)) del = -1; ids.Add(tg.Id); }
                     }
+                    if (del < 0) { t.RollBack(); sb.AppendLine("«" + v.Name + "» алгасав — шошгыг өөр хүн эзэмшиж байна"); continue; }
                     del = ids.Count;
                     doc.Delete(ids);
                     t.Commit();
