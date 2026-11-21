@@ -38,6 +38,8 @@ namespace MglBb.RevitSide
 
         /// <summary>Муфтээр залгах хамгийн бага голч (хэрэглэгч 2026-11-20: «Ф18 болон түүнээс дээш … муфт, яг гаргалгаа шиг»; Ø16 ба доош — зөрүүлэг).</summary>
         public const int CouplerMinD = 18;
+        /// <summary>Багана ба нээлхийн хоорондох «нарийн хэсэг»-ийн хамгийн их өргөн (ханын төгсгөлөөс нээлхийн ирмэг хүртэл), мм — үүнээс бага бол П саваа баганад зоогдоно.</summary>
+        public const double PierUMax = 1400;
         /// <summary>Доороос гарч ирсэн саваа (гаргалгаа / доод давхрын саваа) энэ хананд дор хаяж ийм урт орсон бол «гарч ирсэн» гэж үзнэ, мм.</summary>
         public const double ProjMin = 600;
         static readonly int[] Series = { 6, 8, 10, 12, 14, 16, 18, 20, 22, 25, 28, 32, 36, 40 };
@@ -397,6 +399,19 @@ namespace MglBb.RevitSide
             bool[] aboveInset = { false, false }, belowOut = { false, false };
             if (wAbove != null && NRange(wAbove, a, n, out double an0, out double an1)) { aboveInset[0] = Mm(an0 - n0) > 20; aboveInset[1] = Mm(n1 - an1) > 20; }
             if (wBelow != null && NRange(wBelow, a, n, out double bn0, out double bn1)) { belowOut[0] = Mm(n0 - bn0) > 20; belowOut[1] = Mm(bn1 - n1) > 20; }
+            // Дээд ханын ёроолд суусан нээлхийнүүд (хаалга г.м.), энэ ханын локал t муж, мм: тэдний доорх босоо саваа дээш гарах газаргүй.
+            var aboveOpen = new List<double[]>();
+            if (wAbove != null)
+                try
+                {
+                    foreach (double[] ao in Openings(wAbove, out XYZ aa, out XYZ au))
+                    {
+                        if (aa == null || Mm(ao[2] - z1) > 300) continue;
+                        double q0 = Mm((aa + au * ao[0] - a).DotProduct(u)), q1 = Mm((aa + au * ao[1] - a).DotProduct(u));
+                        aboveOpen.Add(new[] { Math.Min(q0, q1), Math.Max(q0, q1) });
+                    }
+                }
+                catch { }
             bool coupler = d >= CouplerMinD;
 
             var bld = new BbRebarBuilder(doc, o, part) { Group = string.IsNullOrEmpty(group) ? GroupName(doc, w, mark) : group };
@@ -528,7 +543,16 @@ namespace MglBb.RevitSide
                 pH.CoverTop = pH.CoverBottom = Cover; pH.CoverSide = EndCover; pH.LapD = p.LapD; pH.StockMm = p.StockMm;
                 planH = BbSlabMeshPlan.Plan(pH, new List<BbSlabSupport>(), Math.Round(50.0 * dH / 50) * 50);
             }
-            int hSets = 0, vSets = 0, hBars = 0, vBars = 0, anch = 0, bent = 0, wallAnch = 0, jambAnch = 0, beamAnch = 0, slabBend = 0, stockCut = 0;
+            // Нээлхийнүүд (хэвтээ торны төлөвлөлтөд): багана ба нээлхийн хоорондох нарийн хэсгийг олоход.
+            List<double[]> pierRects = OpeningRects(p, H).Where(rc => rc[1] - rc[0] >= 200 && rc[3] - rc[2] >= 200 && rc[3] <= H - 150).ToList();
+            // Нээлхийн зүүн (left) / баруун талын нарийн хэсгийг хаасан багана: ханын төгсгөлд нийлсэн, нээлхийн өндрийг хамарсан, хэсгийн өргөн ≤ PierUMax.
+            Func<double[], bool, double[]> PierCol = (rc, left) =>
+            {
+                if (left ? rc[0] - tMin > PierUMax : tMax - rc[1] > PierUMax) return null;
+                if (pierRects.Any(po => po != rc && po[2] < rc[3] && po[3] > rc[2] && (left ? po[1] <= rc[0] : po[0] >= rc[1]))) return null;
+                return cols.FirstOrDefault(col => col[2] <= Math.Max(rc[2], 0) + 400 && col[3] >= rc[3] - 400 && (left ? Math.Abs(col[1] - tMin) <= 60 : Math.Abs(col[0] - tMax) <= 60));
+            };
+            int hSets = 0, vSets = 0, hBars = 0, vBars = 0, anch = 0, bent = 0, wallAnch = 0, jambAnch = 0, hookTop = 0, pierU = 0, beamAnch = 0, slabBend = 0, stockCut = 0;
             double legLen = 15 * d, legH = 15 * dH;
             var vb = new List<VBar>();
             double lanH = Lan(dH);
@@ -562,6 +586,11 @@ namespace MglBb.RevitSide
                     // Хэвтээ саваа хажуугийн баганад анкерлах уртаар зоогдоно (хэрэглэгч 2026-11-20: «баганад норм заасан стандартын дагуу зоох»);
                     // олонлогийн бүх мөр баганын өндөрт багтсан үед.
                     double cLast = c + (cnt - 1) * s.Step, leg0 = 0, leg1 = 0;     // хөл: + = n чигт, − = эсрэг
+                    // Багана ба нээлхийн хоорондох нарийн хэсэг (≤ PierUMax): шулуун саваа тавихгүй — оронд нь П саваа (торны голч) хөлөөрөө баганад зоогдоно
+                    // (хэрэглэгчийн засвар 2026-11-21, ЦХ-11 B2: «баганатай ойрхон байгаа … П хэлбэрийн арматурыг өөрчилсөн», Ø18 A = 1020).
+                    if (pierRects.Any(rc => c >= rc[2] - 1 && cLast <= rc[3] + 1
+                                            && ((PierCol(rc, true) != null && b0 <= tMin + EndCover + 80 && Math.Abs(b1 - (rc[0] - EndCover)) <= 80)
+                                                || (PierCol(rc, false) != null && b1 >= tMax - EndCover - 80 && Math.Abs(b0 - (rc[1] + EndCover)) <= 80)))) continue;
                     bool e0 = false, e1 = false;
                     // Багана: шулуун зоогдоно; зоолтын урт хүрэхгүй бол баганын цаад нүүр хүртэл яваад дотогш 15d матна (заавар 1).
                     foreach (double[] col in cols)
@@ -606,8 +635,10 @@ namespace MglBb.RevitSide
                         // Хөл: савааны тэнхлэгээс энэ ханын нүүр хүртэл + хөндлөн ханан дотор зоолтын урт (хөндлөн ханын цаад захаас хэтрэхгүй).
                         double legJ = Math.Min(lanH + (dirN > 0 ? sm1 - sN : sN - sm0), (dirN > 0 ? cw[3] - sN : sN - cw[2]) - EndCover);
                         if (legJ < 15 * dH) continue;
-                        // Хөндлөн ханаас хол нүүрний саваа нэг голч + 15 мм-ээр наана матна (хоёр хөл нэг шугамд давхцахгүй).
-                        double back = (far == (dirN > 0)) ? 0 : dH + 15;
+                        // Хөндлөн ханаас хол (булангийн гадна) нүүрний саваа хамгийн гадна талд матна; хөндлөн ханын талын нүүрнийх түүний дотор (2 голч + 25 мм
+                        // наана) — хоёр саваа огтлолцохгүй, бие биедээ багтана.  Хэрэглэгчийн засвар 2026-11-21 (ЦХ-11 B2: гадна 2390, дотор 2451); өмнө нь
+                        // эсрэгээр (дотор 2390, гадна 2423) байж хоёр саваа огтлолцож байв.
+                        double back = (far == (dirN > 0)) ? 2 * dH + 25 : 0;
                         if (!e0 && b0 > tMin + EndCover + 80 && b0 >= cw[0] - 10 && b0 <= cw[1] + 80) { e0 = true; b0 += back; leg0 = dirN * legJ; jambAnch++; }
                         if (!e1 && b1 < tMax - EndCover - 80 && b1 <= cw[1] + 10 && b1 >= cw[0] - 80) { e1 = true; b1 -= back; leg1 = dirN * legJ; jambAnch++; }
                     }
@@ -666,6 +697,14 @@ namespace MglBb.RevitSide
                     slabBend++;
                 }
                 if (underOpening) { }
+                else if (above && b1mesh >= H - TopZone && aboveOpen.Any(ao => x.T > ao[0] + 1 && x.T < ao[1] - 1))
+                {
+                    // Дээд давхарт яг дээр нь нээлхий (хаалга) байна: саваа дээш гарахгүй, ханын оройд (хамгаалалт 25) нөгөө нүүрний савааны тэнхлэг хүртэл
+                    // 90° матна — хэрэглэгчийн засвар 2026-11-21 (ЦХ-11 B1: «дамнурууны дээр нүх байгаа арматурыг зассан», (850,-93,-88)→(850,93,-34)).
+                    x.B1 = H - (25 + d / 2.0);
+                    x.Leg1 = (x.Far ? -1 : 1) * (sm1 - sm0 - 2 * (Cover + dH + d / 2.0));
+                    hookTop++;
+                }
                 else if (above) x.B1 = TopEnd(x.Far, x.B1);
                 else if (b1mesh >= H - TopZone && b1mesh < H - 100)
                 {
@@ -812,6 +851,16 @@ namespace MglBb.RevitSide
                                                  && cw[4] < rc[3] && cw[5] > rc[2] && (cw[3] - sm1 >= 300 || sm0 - cw[2] >= 300))) continue;
                             double tE = sg < 0 ? rc[0] - EndCover : rc[1] + EndCover, tL = sg < 0 ? Math.Max(tMin + EndCover, tE - legUH) : Math.Min(tMax - EndCover, tE + legUH);
                             if (zn >= 1) tL = sg < 0 ? Math.Max(tL, SideLimit(rc, zA, zA + (zn - 1) * stepH, true)) : Math.Min(tL, SideLimit(rc, zA, zA + (zn - 1) * stepH, false));
+                            // Багана ба нээлхийн хоорондох нарийн хэсэг: П саваа торны голчтой (ажлын арматур), хөл нь баганад зоолтын уртаар (багтахгүй бол баганын
+                            // цаад нүүр хүртэл) орно — энэ хэсэгт шулуун хэвтээ саваа тавигдаагүй (дээр).
+                            double[] pc = zn >= 1 ? PierCol(rc, sg < 0) : null;
+                            if (pc != null)
+                            {
+                                double tC = sg < 0 ? (pc[1] - pc[0] - EndCover >= lanH ? pc[1] - lanH : pc[0] + EndCover) : (pc[1] - pc[0] - EndCover >= lanH ? pc[0] + lanH : pc[1] - EndCover);
+                                double sPa = sm0 + Cover + dH / 2.0, sPb = sm1 - (Cover + dH / 2.0);
+                                Rebar rp = bld.CreatePath(btH, w, XYZ.BasisZ, new List<XYZ> { P(tC, sPa, zA), P(tE, sPa, zA), P(tE, sPb, zA), P(tC, sPb, zA) }, dH, "багана ба нээлхийн хоорондох П саваа Ø" + dH);
+                                if (rp != null) { if (zn > 1) bld.Layout(rp, zn, stepH); uBars += zn; pierU += zn; continue; }
+                            }
                             if (zn < 1 || Math.Abs(tL - tE) < 200 || (sg < 0 ? tL > tE : tL < tE)) continue;
                             Rebar r = bld.CreatePath(utH, w, XYZ.BasisZ, new List<XYZ> { P(tL, sA, zA), P(tE, sA, zA), P(tE, sB, zA), P(tL, sB, zA) }, dUH, "нээлхийн П саваа Ø" + dUH);
                             if (r != null) { if (zn > 1) bld.Layout(r, zn, stepH); uBars += zn; }
@@ -862,7 +911,7 @@ namespace MglBb.RevitSide
             o.Notes.Add("Хана «" + name + "» #" + w.Id.Value + ": " + L.ToString("0") + "×" + H.ToString("0") + "×" + T.ToString("0") + " мм, нээлхий " + (p.Loops.Count - 1) + " — хэвтээ Ø" + dH + " а" + stepH.ToString("0") + ": " + hSets + " олонлог / " + hBars + " саваа, босоо Ø" + d + " а" + step.ToString("0") + ": " + vSets + " / " + vBars
                 + (above ? (coupler && dAbove >= CouplerMinD ? " (муфт, шатлал " + projLen[0].ToString("0") + " / " + projLen[1].ToString("0") + ")" : " (оройд " + lapUp + " зөрүүлэг)") : "")
                 + ", гарч ирсэн саваан дээр " + onProj + ", баганад зоосон үзүүр " + anch + " (lan " + lanH.ToString("0") + "), нээлхий " + openings + " / хүчитгэл " + openBars + " / П саваа " + uBars
-                + (bent > 0 ? ", баганад матсан " + bent : "") + (wallAnch > 0 ? ", хөндлөн хананд матсан " + wallAnch : "") + (jambAnch > 0 ? ", нээлхийн ирмэгийн хөндлөн хананд матаж зоосон " + jambAnch : "") + (beamAnch > 0 ? ", дамнуруунд зоосон " + beamAnch : "")
+                + (bent > 0 ? ", баганад матсан " + bent : "") + (wallAnch > 0 ? ", хөндлөн хананд матсан " + wallAnch : "") + (jambAnch > 0 ? ", нээлхийн ирмэгийн хөндлөн хананд матаж зоосон " + jambAnch : "") + (pierU > 0 ? ", баганад зоосон П саваа " + pierU : "") + (hookTop > 0 ? ", дээрээ нээлхийтэй — оройд матсан " + hookTop : "") + (beamAnch > 0 ? ", дамнуруунд зоосон " + beamAnch : "")
                 + (slabBend > 0 ? ", хучилт руу матсан " + slabBend : "") + (stockCut > 0 ? ", тайралтаар богиносгосон " + stockCut : "") + ", C хомут " + ties + ".");
             return o;
         }
