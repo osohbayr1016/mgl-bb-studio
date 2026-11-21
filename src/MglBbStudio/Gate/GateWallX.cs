@@ -98,6 +98,9 @@ namespace MglBb.Gate
             {
                 string part = r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "";
                 bool onWall = hostIds.Contains(r.GetHostId().Value);
+                // wallx:mark=…;host=<ханын id> — зөвхөн тэр ханын саваа; ;notie=1 — C хомутгүй (товч жагсаалт).
+                if (kv.TryGetValue("host", out string hs) && r.GetHostId().Value.ToString() != hs) continue;
+                if (kv.ContainsKey("notie") && (doc.GetElement(r.GetShapeId())?.Name ?? "").IndexOf("хомут", StringComparison.Ordinal) >= 0) continue;
                 if (!onWall && part.IndexOf(mark, StringComparison.Ordinal) < 0) continue;
                 Element h = doc.GetElement(r.GetHostId());
                 double dia = (doc.GetElement(r.GetTypeId()) as RebarBarType)?.BarModelDiameter ?? 0;
