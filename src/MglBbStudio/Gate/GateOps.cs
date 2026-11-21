@@ -3432,6 +3432,9 @@ namespace MglBb.Gate
                 case "aisurvey":
                     sb.Append(GateSurvey.Run(doc, kv, outDir));
                     break;
+                case "couplerfamsave":
+                    sb.AppendLine(BbCouplerFamily.SaveApproved(doc));
+                    break;
                 case "colsheettidy":
                     sb.Append(GateLearn.ColSheetTidy(doc, kv));
                     break;
