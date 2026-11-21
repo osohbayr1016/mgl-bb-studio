@@ -40,6 +40,8 @@ namespace MglBb.RevitSide
         public const int CouplerMinD = 18;
         /// <summary>Багана ба нээлхийн хоорондох «нарийн хэсэг»-ийн хамгийн их өргөн (ханын төгсгөлөөс нээлхийн ирмэг хүртэл), мм — үүнээс бага бол П саваа баганад зоогдоно.</summary>
         public const double PierUMax = 1400;
+        /// <summary>Хэвтээ торны эхний / сүүлийн мөр ханын нүүрний доод / дээд ирмэгээс, мм (хэрэглэгч 2026-11-21: «50 – 100 мм, болж өгвөл 50»).</summary>
+        public const double HEdge = 50, HEdgeMax = 100;
         /// <summary>Доороос гарч ирсэн саваа (гаргалгаа / доод давхрын саваа) энэ хананд дор хаяж ийм урт орсон бол «гарч ирсэн» гэж үзнэ, мм.</summary>
         public const double ProjMin = 600;
         static readonly int[] Series = { 6, 8, 10, 12, 14, 16, 18, 20, 22, 25, 28, 32, 36, 40 };
@@ -544,13 +546,18 @@ namespace MglBb.RevitSide
             // Төлөвлөгч: X = ханын дагуу (t), Y = өндөр (z).  «Доод үе» = n0 нүүр, «дээд үе» = n1 нүүр; X чигийн саваа = хэвтээ.
             BbSlabRebar plan = BbSlabMeshPlan.Plan(p, new List<BbSlabSupport>(), lap);
             // Хэвтээ тор өөр голч / алхамтай бол тусад нь төлөвлөнө (төлөвлөгч нүүр бүрд нэг голч, алхам авдаг).
-            BbSlabRebar planH = plan;
-            if (dH != d || Math.Abs(stepH - step) > 0.5)
+            // Хэвтээ саваа доод, дээд ирмэгээс 50 – 100 мм зайтай, «болж өгвөл 50 мм байх нь хамгийн зөв» (хэрэглэгч 2026-11-21; өмнө нь төвлөрүүлж 100 – 150
+            // болдог байв): эхний мөр доод ирмэгээс HEdge, алхмаараа дээш; сүүлийн мөрийн дээрх зай HEdgeMax-аас их үлдвэл дээд ирмэгээс HEdge-д нэмэлт мөр.
+            BbSlabRebar planH;
             {
-                var pH = new BbSlabInput { Thickness = p.Thickness, BottomD = dH, BottomStep = stepH, TopD = dH, TopStep = stepH, NoSingleOnBeam = false, KeepTiny = true, Loops = p.Loops };
+                var pH = new BbSlabInput { Thickness = p.Thickness, BottomD = dH, BottomStep = stepH, TopD = dH, TopStep = stepH, NoSingleOnBeam = false, KeepTiny = true, EdgeFirst = HEdge, Loops = p.Loops };
                 pH.CoverTop = pH.CoverBottom = Cover; pH.CoverSide = EndCover; pH.LapD = p.LapD; pH.StockMm = p.StockMm;
-                planH = BbSlabMeshPlan.Plan(pH, new List<BbSlabSupport>(), Math.Round(50.0 * dH / 50) * 50);
+                planH = BbSlabMeshPlan.Plan(pH, new List<BbSlabSupport>(), dH == d ? lap : Math.Round(50.0 * dH / 50) * 50);
             }
+            double zLoF = p.Loops.SelectMany(q => q).Min(q => q[1]), zHiF = p.Loops.SelectMany(q => q).Max(q => q[1]);
+            int nRows = zHiF - zLoF >= 2 * HEdge ? (int)Math.Floor((zHiF - zLoF - 2 * HEdge) / stepH + 1e-6) + 1 : 0;
+            double lastRow = zLoF + HEdge + (nRows - 1) * stepH, extraRow = nRows > 0 && zHiF - lastRow > HEdgeMax + 1 ? zHiF - HEdge : double.NaN;
+            int extraTop = 0;
             // Нээлхийнүүд (хэвтээ торны төлөвлөлтөд): багана ба нээлхийн хоорондох нарийн хэсгийг олоход.
             List<double[]> pierRects = OpeningRects(p, H).Where(rc => rc[1] - rc[0] >= 200 && rc[3] - rc[2] >= 200 && rc[3] <= H - 150).ToList();
             // Нээлхийн зүүн (left) / баруун талын нарийн хэсгийг хаасан багана: ханын төгсгөлд нийлсэн, нээлхийн өндрийг хамарсан, хэсгийн өргөн ≤ PierUMax.
@@ -659,6 +666,17 @@ namespace MglBb.RevitSide
                     if (r == null) continue;
                     if (cnt > 1) bld.Layout(r, cnt, s.Step);
                     hSets++; hBars += cnt;
+                    // Дээд ирмэгийн нэмэлт мөр (сүүлийн мөрийн дээрх зай HEdgeMax-аас их үлдсэн): сүүлийн мөртэй ижил саваа дээд ирмэгээс HEdge-д.
+                    if (!double.IsNaN(extraRow) && Math.Abs(cLast - lastRow) < 1 && extraRow - cLast >= 40)
+                    {
+                        var he = new List<XYZ>();
+                        if (leg0 != 0) he.Add(P(b0, sN + leg0, extraRow));
+                        he.Add(P(b0, sN, extraRow)); he.Add(P(b1, sN, extraRow));
+                        if (leg1 != 0) he.Add(P(b1, sN + leg1, extraRow));
+                        Rebar re = he.Count > 2 ? bld.CreatePath(btH, w, XYZ.BasisZ, he, dH, what + " (дээд ирмэгийн нэмэлт)")
+                                                : bld.Create(RebarStyle.Standard, btH, null, null, w, XYZ.BasisZ, BbRebarBuilder.Poly(he), what + " (дээд ирмэгийн нэмэлт)");
+                        if (re != null) { hBars++; extraTop++; }
+                    }
                 }
             }
             // Босоо саваа: доороос гарч ирсэн саваа (гаргалгаа / доод давхар) байвал түүний тэнхлэгт сууна.
@@ -919,7 +937,7 @@ namespace MglBb.RevitSide
             o.Notes.Add("Хана «" + name + "» #" + w.Id.Value + ": " + L.ToString("0") + "×" + H.ToString("0") + "×" + T.ToString("0") + " мм, нээлхий " + (p.Loops.Count - 1) + " — хэвтээ Ø" + dH + " а" + stepH.ToString("0") + ": " + hSets + " олонлог / " + hBars + " саваа, босоо Ø" + d + " а" + step.ToString("0") + ": " + vSets + " / " + vBars
                 + (above ? (coupler && dAbove >= CouplerMinD ? " (муфт, шатлал " + projLen[0].ToString("0") + " / " + projLen[1].ToString("0") + ")" : " (оройд " + lapUp + " зөрүүлэг)") : "")
                 + ", гарч ирсэн саваан дээр " + onProj + ", баганад зоосон үзүүр " + anch + " (lan " + lanH.ToString("0") + "), нээлхий " + openings + " / хүчитгэл " + openBars + " / П саваа " + uBars
-                + (bent > 0 ? ", баганад матсан " + bent : "") + (wallAnch > 0 ? ", хөндлөн хананд матсан " + wallAnch : "") + (jambAnch > 0 ? ", нээлхийн ирмэгийн хөндлөн хананд матаж зоосон " + jambAnch : "") + (pierU > 0 ? ", баганад зоосон П саваа " + pierU : "") + (hookTop > 0 ? ", дээрээ нээлхийтэй — оройд матсан " + hookTop : "") + (beamAnch > 0 ? ", дамнуруунд зоосон " + beamAnch : "")
+                + (bent > 0 ? ", баганад матсан " + bent : "") + (wallAnch > 0 ? ", хөндлөн хананд матсан " + wallAnch : "") + (jambAnch > 0 ? ", нээлхийн ирмэгийн хөндлөн хананд матаж зоосон " + jambAnch : "") + (pierU > 0 ? ", баганад зоосон П саваа " + pierU : "") + ", хэвтээ мөр ирмэгээс " + HEdge.ToString("0") + (extraTop > 0 ? " (дээд ирмэгийн нэмэлт " + extraTop + ")" : "") + (hookTop > 0 ? ", дээрээ нээлхийтэй — оройд матсан " + hookTop : "") + (beamAnch > 0 ? ", дамнуруунд зоосон " + beamAnch : "")
                 + (slabBend > 0 ? ", хучилт руу матсан " + slabBend : "") + (stockCut > 0 ? ", тайралтаар богиносгосон " + stockCut : "") + ", C хомут " + ties + ".");
             return o;
         }

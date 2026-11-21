@@ -97,6 +97,11 @@ namespace MglBb.Core
             int setsFrom = res.Sets.Count;
             int nAll = (int)Math.Floor((cMax - cMin - 2 * EdgeGap) / step) + 1;
             double firstAll = cMin + (cMax - cMin - (nAll - 1) * step) / 2;
+            if (p.EdgeFirst > 0 && alongX && cMax - cMin >= 2 * p.EdgeFirst)
+            {
+                nAll = (int)Math.Floor((cMax - cMin - 2 * p.EdgeFirst) / step + 1e-6) + 1;
+                firstAll = cMin + p.EdgeFirst;
+            }
             var open = new Dictionary<string, BbSlabBarSet>();   // хэсэг → үргэлжилж буй олонлог (зурвас дамжина)
             for (int b = 0; b + 1 < cs.Count; b++)
             {

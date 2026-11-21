@@ -17,6 +17,66 @@ namespace MglBb.Gate
         public static string Run(Document doc, Dictionary<string, string> kv)
         {
             var sb = new StringBuilder();
+            if (kv.TryGetValue("remark", out string rmk))
+            {
+                // wallx:remark=<id>:<тэмдэг>|<id>:<тэмдэг>[;dry=1] — ханын тэмдгийг солиод, тэр ханын өөрийн арматурын Partition ба «Бүлэглэл»-ийг шинэ тэмдгээр
+                // шилжүүлж (дахин үүсгэхгүй), хөндөгдсөн Partition бүрийн позицыг дахин дугаарлана (хэрэглэгч 2026-11-21 «B1 B2 давхрын ханын марк буруу»).
+                var parts = new HashSet<string>();
+                var notes = new List<string>();
+                using (var t = new Transaction(doc, "MGL ББ: ханын тэмдэг солих"))
+                {
+                    t.Start();
+                    foreach (string it in rmk.Split('|').Select(x => x.Trim()).Where(x => x.Length > 0))
+                    {
+                        string[] kvp = it.Split(':');
+                        if (kvp.Length != 2 || !long.TryParse(kvp[0], out long wid) || !(doc.GetElement(new ElementId(wid)) is Wall w)) { sb.AppendLine("? " + it); continue; }
+                        string old = BbGeom.Mark(w) ?? "", nm = kvp[1].Trim();
+                        Parameter pm = w.get_Parameter(BuiltInParameter.ALL_MODEL_MARK);
+                        if (pm == null || pm.IsReadOnly) { sb.AppendLine("#" + wid + " тэмдэг бичигдэхгүй"); continue; }
+                        if (old != nm) pm.Set(nm);
+                        string np = BbWallRebarGen.Partition(nm), grp = BbWallRebarGen.GroupName(doc, w, nm), any = BbWallRebarGen.Partition("");
+                        int moved = 0;
+                        foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, w).Where(BbBeamRebarGen.IsOwn))
+                        {
+                            Parameter pp = r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM);
+                            string cur = pp?.AsString() ?? "";
+                            if (pp == null || pp.IsReadOnly || !cur.StartsWith(any, StringComparison.Ordinal)) continue;
+                            parts.Add(cur); parts.Add(np);
+                            if (cur != np) { pp.Set(np); moved++; }
+                            foreach (Parameter g in r.GetParameters(BbRebarBuilder.GroupParam))
+                                if (!g.IsReadOnly && g.StorageType == StorageType.String) g.Set(grp);
+                        }
+                        sb.AppendLine("#" + wid + " «" + old + "» → «" + nm + "», арматур " + moved + " → «" + np + "»");
+                    }
+                    doc.Regenerate();
+                    foreach (string pt in parts.OrderBy(x => x))
+                        try { sb.AppendLine("позиц «" + pt + "»: " + BbWallRebarGen.NumberWall(doc, pt, BbWallRebarGen.PosTolMm, notes)); } catch (Exception ex) { sb.AppendLine("позиц «" + pt + "»: " + ex.Message); }
+                    sb.AppendLine(kv.ContainsKey("dry") ? "dry " + t.RollBack() : "commit " + t.Commit());
+                }
+                foreach (string nn in notes) sb.AppendLine("   note " + nn);
+                return sb.ToString();
+            }
+            if (kv.ContainsKey("sel"))
+            {
+                // wallx:sel=1 — хэрэглэгчийн сонгосон ханууд: тэмдэг, түвшин, зузаан, тэнхлэг (дэлхийн мм), арматур, дээр / доорх ханын тэмдэг.
+                var ids = new Autodesk.Revit.UI.UIDocument(doc).Selection.GetElementIds();
+                sb.AppendLine("selected " + ids.Count);
+                IEnumerable<Element> src = ids.Select(i => doc.GetElement(i));
+                // ;zmax=<мм> — сонголтын оронд оройн өндөр нь үүнээс доош бүх хана (жишээ нь zmax=100 = зоорийн давхрууд).
+                if (kv.TryGetValue("zmax", out string zm) && double.TryParse(zm, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double zmx))
+                    src = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>().Where(x => { BoundingBoxXYZ q = x.get_BoundingBox(null); return q != null && q.Max.Z * 304.8 <= zmx; });
+                foreach (Wall w in src.OfType<Wall>().OrderBy(x => x.get_BoundingBox(null)?.Min.Z ?? 0).ThenBy(x => x.Id.Value))
+                {
+                    BoundingBoxXYZ b = w.get_BoundingBox(null);
+                    Line l = (w.Location as LocationCurve)?.Curve as Line;
+                    Wall up = null, dn = null;
+                    try { up = BbWallRebarGen.Above(doc, w); dn = BbWallRebarGen.Below(doc, w); } catch { }
+                    sb.AppendLine("W " + w.Id.Value + " «" + BbGeom.Mark(w) + "» «" + (doc.GetElement(w.LevelId) as Level)?.Name + "» z " + F(b.Min.Z) + ".." + F(b.Max.Z) + " t " + F(w.Width)
+                        + (l != null ? " L " + F(l.Length) + " (" + F(l.GetEndPoint(0).X) + "," + F(l.GetEndPoint(0).Y) + ")→(" + F(l.GetEndPoint(1).X) + "," + F(l.GetEndPoint(1).Y) + ")" : " (муруй)")
+                        + " rebar " + BbBeamRebarGen.RebarsOf(doc, w).Count() + " | below " + (dn == null ? "-" : "«" + BbGeom.Mark(dn) + "»#" + dn.Id.Value) + " above " + (up == null ? "-" : "«" + BbGeom.Mark(up) + "»#" + up.Id.Value));
+                }
+                return sb.ToString();
+            }
             if (kv.ContainsKey("stacks"))
             {
                 // wallx:stacks=1[;fix=1] — нэг босоо шугам дээрх (дээр дээрээ суусан) ханууд өөр өөр тэмдэгтэй эгнээг жагсаана; fix=1 бол эгнээний бүх ханыг
