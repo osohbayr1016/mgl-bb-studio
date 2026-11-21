@@ -4034,6 +4034,22 @@ namespace MglBb.Gate
                 case "stairstudy":
                     sb.Append(GateStair.Study(doc, kv));
                     break;
+                case "stairfollow":
+                    sb.Append(GateStair.Follow(app, doc, kv));
+                    break;
+                case "stairshow":
+                    app.ActiveUIDocument.ActiveView = (View)doc.GetElement(new ElementId(long.Parse(kv["view"])));
+                    sb.AppendLine("active " + app.ActiveUIDocument.ActiveView.Name);
+                    break;
+                case "stairmk":
+                    sb.Append(GateStair.Make(doc, kv));
+                    break;
+                case "stairmv":
+                    sb.Append(GateStair.Move(doc, kv));
+                    break;
+                case "stairfollowers":
+                    sb.Append(GateStair.FollowerList(doc, kv));
+                    break;
                 case "stairsynth":
                     sb.Append(GateStair.Synth(doc, kv));
                     break;

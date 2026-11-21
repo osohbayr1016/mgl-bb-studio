@@ -97,6 +97,10 @@ namespace MglBb
                     "Архитектурын (БА) link-ийн шатыг дагаж бүтээцийн шатыг «SFR-Шат,Цутгамал+Энгийн» Structural Framing-аар үүсгэнэ: марш бүр нэг элемент, " +
                     "тавцан нь маршийн үргэлжлэл (бетоны түүвэр ердийн дамнуруу шиг).  Link, шатнуудыг өөрөө олно — «Үүсгэх» дарахад л болно.  " +
                     "Дахин дарахад өмнө үүсгэснээ шинэчилнэ; гараар хийсэн шатыг хөндөхгүй.");
+                Add(shape, "MglBbStairFollow", "Шат\n(Stair-аас)", typeof(Commands.StairFollowCommand), "⇗",
+                    "Шатаа Revit-ийн Stair-аар ердийнхөөрөө зурна; энэ товч тэр Stair-ийг дагасан ББ шат (Structural Framing / Floor) үүсгэнэ — бетоны түүвэрт " +
+                    "дам нуруу, хавтан шиг орно, шүргэсэн бетон хавтан, дам нуруу, багана, ханатай Join болно.  Дараа нь Stair-аа засахад ББ шат өөрөө шинэчлэгдэнэ; " +
+                    "Stair нь хуудсан дээрх харагдацад нуугдана.");
                 Add(shape, "MglBbLinkModel", "Link-ээс\nзагвар", typeof(Commands.LinkModelCommand), "⇄",
                     "Revit link-ийг (байгаа эсвэл «Link нэмэх…»-ээр шинээр) дагаж багана, дам нуруу, хана (хаалга, цонхны нүхтэй), хавтан, суурийг ТАНЫ файлын төрөл, " +
                     "түвшингээр яг тэр байранд үүсгэнэ.  Link-ийн төрөл бүрд таны ижил хэмжээтэй төрлийг өөрөө олно; байхгүй бол таны төрлөөс шинэ хэмжээ эсвэл link-ийн төрөл.  " +
@@ -141,6 +145,8 @@ namespace MglBb
                 try { File.AppendAllText(Path.Combine(Paths.Root, "startup-error.txt"), DateTime.Now.ToString("o") + " " + ex + Environment.NewLine); }
                 catch { }
             }
+            // Хоёр дахь байнгын event: дагагчтай Stair өөрчлөгдөхөд ББ шатыг шинэчлэх (дагагчгүй загварт юу ч хийхгүй).
+            try { RevitSide.BbStairFollow.Init(application); } catch { }
             try { RevitSide.BbDeleteWatch.Init(application); }
             catch (Exception ex)
             {

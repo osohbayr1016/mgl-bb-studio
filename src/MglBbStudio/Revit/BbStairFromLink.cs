@@ -70,11 +70,17 @@ namespace MglBb.RevitSide
         /// <summary>Холбоосын бүх шат (олон давхрын шат давхар бүрээр), доод өндрөөр.</summary>
         public static List<BbLinkStair> Read(RevitLinkInstance li, ICollection<ElementId> only = null)
         {
-            var res = new List<BbLinkStair>();
             Document ld = li.GetLinkDocument();
-            if (ld == null) return res;
-            Transform t = li.GetTotalTransform();
-            string linkName = ld.Title;
+            if (ld == null) return new List<BbLinkStair>();
+            List<BbLinkStair> res = ReadDoc(ld, li.GetTotalTransform(), ld.Title, only);
+            foreach (BbLinkStair s in res) s.Link = li;
+            return res;
+        }
+
+        /// <summary>Нэг баримтын (холбоосын эсвэл хост загварын өөрийн) бүх Stairs — <paramref name="t"/>-ээр хост координатад.</summary>
+        public static List<BbLinkStair> ReadDoc(Document ld, Transform t, string linkName, ICollection<ElementId> only = null)
+        {
+            var res = new List<BbLinkStair>();
             foreach (Stairs s in new FilteredElementCollector(ld).OfClass(typeof(Stairs)).Cast<Stairs>())
             {
                 if (only != null && only.Count > 0 && !only.Contains(s.Id)) continue;
@@ -96,7 +102,6 @@ namespace MglBb.RevitSide
                 for (int k = 0; k < dzs.Count; k++)
                 {
                     BbLinkStair ls = ReadOne(ld, s, t, dzs[k]);
-                    ls.Link = li;
                     ls.Copy = k;
                     ls.Key = Tag + "|" + linkName + "|" + s.UniqueId + "|" + k;
                     res.Add(ls);
@@ -203,7 +208,7 @@ namespace MglBb.RevitSide
 
         public sealed class Result
         {
-            public int Flights, Floors, Replaced, StairsDone, ManualDeleted, Joins, Landings;
+            public int Flights, Floors, Replaced, StairsDone, ManualDeleted, Joins, Landings, NeighborJoins, Unchanged;
             public List<string> Notes = new List<string>();
             public List<ElementId> Created = new List<ElementId>();
         }
@@ -488,7 +493,79 @@ namespace MglBb.RevitSide
             res.Joins = joined;
         }
 
-        static string KeyOf(Element e)
+        /// <summary>
+        /// Хэрэглэгч 2026-11-21: Revit-ийн Stair бусад элементтэй Join болдоггүй — үүсгэсэн шатны элементийг шүргэсэн / давхцсан бетон хавтан, дам нуруу,
+        /// багана, хана, суурьтай Join хийнэ (орчны элемент шатыг огтолно — тэдний эзлэхүүн өөрчлөгдөхгүй, давхцал шатнаас хасагдана).
+        /// </summary>
+        public static void JoinNeighbors(Document doc, ICollection<ElementId> created, Result res)
+        {
+            if (created == null || created.Count == 0) return;
+            doc.Regenerate();
+            var set = new HashSet<long>(created.Select(i => i.Value));
+            var cats = new ElementMulticategoryFilter(new List<BuiltInCategory> { BuiltInCategory.OST_Floors, BuiltInCategory.OST_StructuralFraming, BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_Walls, BuiltInCategory.OST_StructuralFoundation });
+            int joined = 0, failed = 0;
+            double d = 0.01;
+            foreach (ElementId id in created)
+            {
+                Element e = doc.GetElement(id);
+                BoundingBoxXYZ bb = e?.get_BoundingBox(null);
+                if (bb == null) continue;
+                List<Solid> mine = Solids(e).ToList();
+                if (mine.Count == 0) continue;
+                var ol = new Outline(new XYZ(bb.Min.X - d, bb.Min.Y - d, bb.Min.Z - d), new XYZ(bb.Max.X + d, bb.Max.Y + d, bb.Max.Z + d));
+                foreach (Element o in new FilteredElementCollector(doc).WherePasses(cats).WhereElementIsNotElementType().WherePasses(new BoundingBoxIntersectsFilter(ol)).ToList())
+                {
+                    if (o.Id == id) continue;
+                    bool both = set.Contains(o.Id.Value);
+                    if (both && o.Id.Value < id.Value) continue;
+                    if (!both && !IsConcreteNeighbor(o)) continue;
+                    try
+                    {
+                        if (JoinGeometryUtils.AreElementsJoined(doc, o, e)) continue;
+                        if (!Touch(mine, Solids(o).ToList())) continue;
+                        JoinGeometryUtils.JoinGeometry(doc, o, e);
+                        joined++;
+                        if (!both) { try { if (!JoinGeometryUtils.IsCuttingElementInJoin(doc, o, e)) JoinGeometryUtils.SwitchJoinOrder(doc, o, e); } catch { } }
+                    }
+                    catch (Exception ex) { failed++; if (failed <= 3) res.Notes.Add("Join #" + o.Id.Value + " / #" + id.Value + " бүтсэнгүй (" + ex.Message + ")."); }
+                }
+            }
+            res.Joins += joined;
+            res.NeighborJoins += joined;
+            if (failed > 3) res.Notes.Add("Join бүтээгүй нийт " + failed + " хос.");
+        }
+
+        static bool IsConcreteNeighbor(Element o)
+        {
+            if (o is Wall w) return (w.get_Parameter(BuiltInParameter.WALL_STRUCTURAL_SIGNIFICANT)?.AsInteger() ?? 0) == 1;
+            if (o is Floor f) return (f.get_Parameter(BuiltInParameter.FLOOR_PARAM_IS_STRUCTURAL)?.AsInteger() ?? 0) == 1 || IsBbStair(o);
+            if (o is FamilyInstance fi)
+            {
+                if (IsBbStair(o)) return true;
+                StructuralMaterialType mt = fi.StructuralMaterialType;
+                return mt == StructuralMaterialType.Concrete || mt == StructuralMaterialType.PrecastConcrete;
+            }
+            return false;
+        }
+
+        /// <summary>Хоёр биет давхцсан эсвэл нүүрээрээ шүргэсэн үү.</summary>
+        static bool Touch(List<Solid> a, List<Solid> b)
+        {
+            foreach (Solid sa in a)
+                foreach (Solid sb in b)
+                {
+                    try { Solid x = BooleanOperationsUtils.ExecuteBooleanOperation(sa, sb, BooleanOperationsType.Intersect); if (x != null && x.Volume > 1e-7) return true; } catch { }
+                    try
+                    {
+                        Solid u = BooleanOperationsUtils.ExecuteBooleanOperation(sa, sb, BooleanOperationsType.Union);
+                        if (u != null && SolidUtils.SplitVolumes(u).Count == 1 && SolidUtils.SplitVolumes(sa).Count == 1 && SolidUtils.SplitVolumes(sb).Count == 1) return true;
+                    }
+                    catch { }
+                }
+            return false;
+        }
+
+        internal static string KeyOf(Element e)
         {
             string c = e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() ?? "";
             string[] p = c.Split('|');
