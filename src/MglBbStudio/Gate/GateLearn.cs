@@ -100,8 +100,9 @@ namespace MglBb.Gate
                         bool main = false;
                         foreach (ElementId hid in tg.GetTaggedLocalElementIds())
                             if (doc.GetElement(hid) is Rebar rb && !(doc.GetElement(rb.GetShapeId()) is RebarShape rs && rs.RebarStyle == RebarStyle.StirrupTie)) main = true;
-                        if (main) ids.Add(tg.Id);
+                        if (main) { if (BbColSheetTidy.Busy(doc, tg.Id)) del = -1; ids.Add(tg.Id); }
                     }
+                    if (del < 0) { t.RollBack(); sb.AppendLine("«" + v.Name + "» алгасав — шошгыг өөр хүн эзэмшиж байна"); continue; }
                     del = ids.Count;
                     doc.Delete(ids);
                     t.Commit();
@@ -128,6 +129,28 @@ namespace MglBb.Gate
                     if (smp == null || smp.Kind != BbMemberKind.Column) continue;
                     var r = BbColElevTidy.Apply(doc, v, BbAnnotate.ElevationHosts(doc, v, smp));
                     sb.AppendLine("«" + v.Name + "» dims " + r.Dims + " levels " + r.Levels + " couplers " + r.Couplers);
+                }
+                sb.AppendLine((kv.ContainsKey("dry") ? t.RollBack() : t.Commit()).ToString());
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>colsheettidy:mark=Б-1[;dry=1] — тэр баганын «АРМАТУРЧЛАЛ» хуудас бүрт BbColSheetTidy (шилжвэрийн огтлолыг «ЕРӨНХИЙ МЭДЭЭЛЭЛ»-ээс буцаана).</summary>
+        public static string ColSheetTidy(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string mark = kv.TryGetValue("mark", out string m1) ? m1 : "";
+            var sheets = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().ToList();
+            Func<ViewSheet, string, bool> Is = (s, what) => s.Name.StartsWith("БАГАНА " + mark + " " + what, StringComparison.Ordinal);
+            var info = sheets.Where(s => Is(s, "ЕРӨНХИЙ")).ToList();
+            using (var t = new Transaction(doc, "MGL ББ: баганын хуудас цэгцлэх " + mark))
+            {
+                t.Start();
+                MglBb.Flows.FlowCommon.Swallow(t);
+                foreach (ViewSheet sh in sheets.Where(s => Is(s, "АРМАТУРЧЛАЛ")).OrderBy(s => s.SheetNumber, StringComparer.Ordinal))
+                {
+                    var r = BbColSheetTidy.Apply(doc, sh, info);
+                    sb.AppendLine(sh.SheetNumber + ": lines " + r.Lines + " schedules " + r.Schedules + " crank " + r.Moved + " labels " + r.Labels + (r.Notes.Count > 0 ? " | " + string.Join("; ", r.Notes) : ""));
                 }
                 sb.AppendLine((kv.ContainsKey("dry") ? t.RollBack() : t.Commit()).ToString());
             }
