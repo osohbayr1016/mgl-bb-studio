@@ -3107,6 +3107,9 @@ namespace MglBb.Gate
                                 .OrderByDescending(BbGeom.RebarCount).FirstOrDefault();
                             if (e != null) sel.Add(e.Id);
                         }
+                        // ids=a|b — дурын элемент (хана г.м.) сонгох.
+                        foreach (string sid in (kv.TryGetValue("ids", out string idsu) ? idsu : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0))
+                            if (long.TryParse(sid, out long lid) && doc.GetElement(new ElementId(lid)) != null) sel.Add(new ElementId(lid));
                         foreach (string vn in (kv.TryGetValue("views", out string vsu) ? vsu : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0))
                         {
                             View v = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => !x.IsTemplate && x.Name == vn);

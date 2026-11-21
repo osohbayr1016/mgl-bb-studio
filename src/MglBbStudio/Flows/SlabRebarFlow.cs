@@ -234,6 +234,8 @@ namespace MglBb.SlabRebar
                 }
                 catch (Exception ex) { notes.Add("Ажлын зураг: " + ex.Message); }
             }
+            // Цэвэр дууссан бол цонхгүй (хэрэглэгчийн дүрэм «BB quiet dialogs», 0.2.0.191) — алдаа эсвэл юу ч үүсээгүй үед л.
+            if (failed > 0 || made + kept + sheets == 0)
             new TaskDialog(Title)
             {
                 MainInstruction = NameOf(ch.System) + ": " + made + " арматурын олонлог үүсгэв" + (kept > 0 ? ", " + kept + " хэвээр" : "") + (sheets > 0 ? "; " + sheets + " хуудас" : "") + (failed > 0 ? "; алдаа " + failed : "") + ".",
