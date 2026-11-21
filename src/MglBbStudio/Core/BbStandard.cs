@@ -531,6 +531,13 @@ namespace MglBb.Core
         public string SlabFormName = "{level} ТҮВШНИЙ ХУЧИЛТЫН ХЭВНИЙ БАЙГУУЛАЛТ";
         public string SlabBottomName = "{level} ТҮВШНИЙ ХУЧИЛТЫН ДООД ҮЕИЙН АРМАТУРЧЛАЛ";
         public string SlabTopName = "{level} ТҮВШНИЙ ХУЧИЛТЫН ДЭЭД ҮЕИЙН АРМАТУРЧЛАЛ";
+        /// <summary>
+        /// Нээлхийн хүчитгэлийн тусдаа төлөвлөгөө (B блок 7-42…7-48, «AI суралц» 2026-11-22): Partition-д «ХҮЧИТГЭЛ» орсон арматур байвал л үүснэ.
+        /// Төрөл хоосон = доод үеийнхтэй ижил.
+        /// </summary>
+        public string SlabStrengthViewType = "";
+        public string SlabStrengthTemplate = "Байгуулалт-ББ Хучилтын арматурчлалт + ХҮЧИТГЭЛ";
+        public string SlabStrengthName = "{level} ТҮВШНИЙ ХУЧИЛТЫН ХҮЧИТГЭЛ АРМАТУРЧЛАЛ";
         /// <summary>Зөрүүлэгтэй зэргэлдээ олонлогуудын харуулах савааг зөрүүлэх (GATEWAY A; хэрэглэгч 2026-11-18).</summary>
         public bool SlabStaggerShownBars = true;
         public int SlabScale = 120;

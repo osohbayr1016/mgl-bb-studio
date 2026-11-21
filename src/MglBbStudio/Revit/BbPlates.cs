@@ -55,7 +55,9 @@ namespace MglBb.RevitSide
     internal static class BbPlates
     {
         public const string RoleForm = "form", RoleRebar = "rebar", RoleCross = "cross", RoleCrossRebar = "cross-rebar", RoleCutForm = "cut-form", RoleCutRebar = "cut-rebar",
-            RoleSlabForm = "slab-form", RoleSlabBottom = "slab-bottom", RoleSlabTop = "slab-top";
+            RoleSlabForm = "slab-form", RoleSlabBottom = "slab-bottom", RoleSlabTop = "slab-top", RoleSlabStrength = "slab-strength";
+        /// <summary>Нээлхийн хүчитгэлийн Partition-ийн тэмдэг (ББ: «ХУЧИЛТ +8.00 ХҮЧИТГЭЛ», инженер: «+8.00 ТҮВШНИЙ ХҮЧИТГЭЛ АРМАТУРЧЛАЛ»).</summary>
+        public const string StrengthWord = "ХҮЧИТГЭЛ";
 
         // ── Хана ─────────────────────────────────────────────────────────
 
@@ -607,8 +609,11 @@ namespace MglBb.RevitSide
                 new { Vft = ps.SlabFormViewType, Tpl = ps.SlabFormTemplate, Name = ps.SlabFormName, Role = RoleSlabForm },
                 new { Vft = ps.SlabBottomViewType, Tpl = ps.SlabBottomTemplate, Name = ps.SlabBottomName, Role = RoleSlabBottom },
                 new { Vft = ps.SlabTopViewType, Tpl = ps.SlabTopTemplate, Name = ps.SlabTopName, Role = RoleSlabTop },
+                new { Vft = string.IsNullOrEmpty(ps.SlabStrengthViewType) ? ps.SlabBottomViewType : ps.SlabStrengthViewType, Tpl = ps.SlabStrengthTemplate, Name = ps.SlabStrengthName, Role = RoleSlabStrength },
             })
             {
+                // Хүчитгэлийн төлөвлөгөө — хүчитгэлийн арматур байвал л.
+                if (spec.Role == RoleSlabStrength && !sl.Floors.Any(fl => BbBeamRebarGen.RebarsOf(doc, fl).Any(r => (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").IndexOf(StrengthWord, StringComparison.Ordinal) >= 0))) continue;
                 if (formOnly && spec.Role != RoleSlabForm) continue;
                 if (opt.SlabParts == "rebar" && spec.Role == RoleSlabForm) continue;
                 // Төслийн байгаа хуудсууд «+4.50  ТҮВШНИЙ ХУЧИЛТЫН …» гэж нэмэх тэмдэгтэй бол эерэг түвшинд «+» (GATEWAY C).
@@ -792,7 +797,7 @@ namespace MglBb.RevitSide
             bool hideForeign = true, bool neighbourMiddle = true)
         {
             bool slab = role.StartsWith("slab", StringComparison.Ordinal);
-            bool rebar = role == RoleRebar || role == RoleCutRebar || role == RoleCrossRebar || role == RoleSlabBottom || role == RoleSlabTop;
+            bool rebar = role == RoleRebar || role == RoleCutRebar || role == RoleCrossRebar || role == RoleSlabBottom || role == RoleSlabTop || role == RoleSlabStrength;
             // ЖИШЭЭ-1: хананы хэв/арматурын дэлгээс ба хучилтын бүх төлөвлөгөөнд тэнхлэг(/түвшин)-ий гинж.
             bool grids = role == RoleForm || role == RoleRebar || slab;
             if (!rebar && !grids) return;
@@ -842,8 +847,10 @@ namespace MglBb.RevitSide
                 int made = 0;
                 if (hideForeign && (role == RoleRebar || role == RoleCutRebar || role == RoleCrossRebar)) HideForeignSlabBars(doc, view, hosts, mark, rep.Notes);
                 if (role == RoleSlabBottom || role == RoleSlabTop) HideOtherFloorBars(doc, view, hosts, rep.Notes);
+                // Хүчитгэл: тусдаа төлөвлөгөөнд зөвхөн хүчитгэл; доод / дээд үеийн төлөвлөгөөнд хүчитгэлгүй (B блок).
+                if (role == RoleSlabStrength || role == RoleSlabBottom || role == RoleSlabTop) StrengthVisibility(doc, view, hosts, role == RoleSlabStrength, rep.Notes);
                 if (slab) HideLinks(doc, view);
-                if (role == RoleRebar || role == RoleSlabBottom || role == RoleSlabTop) made += MiddlePresentation(doc, view, hosts, neighbourMiddle);
+                if (role == RoleRebar || role == RoleSlabBottom || role == RoleSlabTop || role == RoleSlabStrength) made += MiddlePresentation(doc, view, hosts, neighbourMiddle);
                 if ((role == RoleSlabBottom || role == RoleSlabTop) && ps.SlabStaggerShownBars) { int st = StaggerLaps(doc, view, hosts); if (st > 0) rep.Notes.Add(mark + " «" + view.Name + "»: зөрүүлэгтэй " + st + " олонлогийн харуулах савааг зөрүүлэв (Select)."); }
                 foreach (Element h in rebar ? hosts : new List<Element>())
                 {
@@ -957,6 +964,36 @@ namespace MglBb.RevitSide
         }
 
         /// <summary>Тэмдэгтэй ганц хучилтын төлөвлөгөөнд энэ хавтангийнх биш (Partition-аар) арматурыг (зэргэлдээ хучилт, шат) нуух — crop-ын захад тасарч харагддаг.</summary>
+        private static void StrengthVisibility(Document doc, View view, IList<Element> hosts, bool strengthPlan, List<string> notes)
+        {
+            var ids = new HashSet<long>(hosts.Select(h => h.Id.Value));
+            var hide = new List<ElementId>();
+            foreach (Rebar r in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Rebar)).Cast<Rebar>())
+            {
+                bool st = (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").IndexOf(StrengthWord, StringComparison.Ordinal) >= 0;
+                bool hideIt = strengthPlan ? !(st && ids.Contains(r.GetHostId().Value)) : st;
+                // Хүчитгэлийн төлөвлөгөөнд дээд үеийн давхар (доод үеийнхтэй төлөвлөгөөнд давхацдаг) олонлогийг нууна — нэг талд нэг шошго (B блок 7-44).
+                if (strengthPlan && !hideIt && UpperHalf(doc, r)) hideIt = true;
+                if (hideIt) { if (r.CanBeHidden(view) && !r.IsHidden(view)) hide.Add(r.Id); }
+            }
+            if (hide.Count == 0) return;
+            try { view.HideElements(hide); notes?.Add("«" + view.Name + "»: " + (strengthPlan ? "хүчитгэлээс бусад" : "хүчитгэлийн") + " арматур " + hide.Count + " нуув."); } catch { }
+            doc.Regenerate();
+        }
+
+        /// <summary>Савааны тэнхлэг хостын (хучилт) өндрийн дээд хагаст байна уу.</summary>
+        private static bool UpperHalf(Document doc, Rebar r)
+        {
+            try
+            {
+                BoundingBoxXYZ hb = doc.GetElement(r.GetHostId())?.get_BoundingBox(null);
+                if (hb == null) return false;
+                Curve c = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0).FirstOrDefault();
+                return c != null && c.GetEndPoint(0).Z > (hb.Min.Z + hb.Max.Z) / 2;
+            }
+            catch { return false; }
+        }
+
         private static void HideOtherFloorBars(Document doc, View view, IList<Element> hosts, List<string> notes)
         {
             if (hosts.Count != 1 || BbGeom.Mark(hosts[0]).Length == 0) return;
@@ -1093,7 +1130,8 @@ namespace MglBb.RevitSide
             string name = v.Name ?? "";
             if (v is ViewPlan vp && vp.GenLevel != null)
             {
-                string role = name.IndexOf("ДООД", StringComparison.OrdinalIgnoreCase) >= 0 ? RoleSlabBottom
+                string role = name.IndexOf(StrengthWord, StringComparison.OrdinalIgnoreCase) >= 0 ? RoleSlabStrength
+                    : name.IndexOf("ДООД", StringComparison.OrdinalIgnoreCase) >= 0 ? RoleSlabBottom
                     : name.IndexOf("ДЭЭД", StringComparison.OrdinalIgnoreCase) >= 0 ? RoleSlabTop
                     : name.IndexOf("ХЭВ", StringComparison.OrdinalIgnoreCase) >= 0 ? RoleSlabForm : null;
                 if (role == null) return null;

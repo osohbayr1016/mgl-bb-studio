@@ -81,6 +81,21 @@ namespace MglBb.RevitSide
             if (outers.Count == 0) { o.Notes.Add("Нээлхийн хүчитгэл: хучилтын дээд нүүр уншигдсангүй."); return o; }
             var sets = new List<BbSlabOpeningSet>();
             int nNotch = 0;
+            // Хучилтын өндөрт таарах багана, ханын хайрцаг (ховил дүүрсэн эсэхийг шалгахад).
+            BoundingBoxXYZ fb = f.get_BoundingBox(null);
+            var solids = new List<BoundingBoxXYZ>();
+            if (fb != null)
+                foreach (Element e in new FilteredElementCollector(doc).WherePasses(new LogicalOrFilter(new ElementCategoryFilter(BuiltInCategory.OST_StructuralColumns), new ElementCategoryFilter(BuiltInCategory.OST_Walls))).WhereElementIsNotElementType())
+                {
+                    BoundingBoxXYZ b = e.get_BoundingBox(null);
+                    if (b != null && b.Max.Z > fb.Min.Z && b.Min.Z < fb.Max.Z + Ft(50) && b.Max.X > fb.Min.X && b.Min.X < fb.Max.X && b.Max.Y > fb.Min.Y && b.Min.Y < fb.Max.Y) solids.Add(b);
+                }
+            Func<double, double, bool> Filled = (lx, ly) =>
+            {
+                XYZ w = ax * Ft(lx) + ay * Ft(ly);
+                double t = Ft(10);
+                return solids.Any(b => w.X > b.Min.X + t && w.X < b.Max.X - t && w.Y > b.Min.Y + t && w.Y < b.Max.Y - t);
+            };
             // Хучилтын sketch-ийн гадна хүрээ (хамгийн том гогцоо) — гаралтыг тасалдаг хил.
             List<double[]> clip = inp.Loops.OrderByDescending(l => Math.Abs(Area(l))).FirstOrDefault();
             var warn = new List<string>();
@@ -89,7 +104,8 @@ namespace MglBb.RevitSide
                 var mine = holes.Where(h => In(outer, h.Average(q => q[0]), h.Average(q => q[1]))).ToList();
                 sets.AddRange(BbSlabOpeningPlan.Plan(outer, mine, p, warn, null, clip, holes));
                 // Хананы дэргэдэх нүх (ховил): тал бүр — хананы нүүрэн дээрх тал нь хавтангийн гадна тул өөрөө алгасагдана.
-                var notches = BbSlabOpeningPlan.Notches(outer);
+                // Багана / хана дүүргэсэн ховил (Г, Т баганын далавчийг тойрсон шат) нүх биш — төв нь тэдгээрийн дотор.
+                var notches = BbSlabOpeningPlan.Notches(outer).Where(nt => !Filled(nt.Average(q => q[0]), nt.Average(q => q[1]))).ToList();
                 nNotch += notches.Count;
                 foreach (var nt in notches) sets.AddRange(BbSlabOpeningPlan.Plan(outer, mine, p, warn, nt, clip, holes));
             }
