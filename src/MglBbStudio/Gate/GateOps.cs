@@ -3426,6 +3426,12 @@ namespace MglBb.Gate
                 case "tagdump":
                     sb.Append(GateRaft.TagDump(doc, kv));
                     break;
+                case "learndump":
+                    sb.Append(GateLearn.LearnDump(doc, kv));
+                    break;
+                case "coltagregroup":
+                    sb.Append(GateLearn.ColTagRegroup(doc, kv));
+                    break;
                 case "beamtags":
                     sb.Append(GateRaft.BeamTags(doc, kv));
                     break;
