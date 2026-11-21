@@ -798,6 +798,18 @@ namespace MglBb.RevitSide
             if (!rebar && !grids) return;
             bool frame = slab && hosts.Count > 0 && hosts[0] is Floor ff && (ps.SlabFrameRulesAllSystems || (hosts.Count == 1 && IsFrameSlab(doc, ff)));
             string mraName = slab ? (frame && Exists(doc, ps.FrameSlabMraType, typeof(MultiReferenceAnnotationType)) ? ps.FrameSlabMraType : ps.SlabMraType) : ps.WallMraType;
+            // Ханын N / F (сонголтоор): арматурт байрлалын код, MRA нь кодыг харуулдаг олон тооны шошготой төрөл.
+            if (!slab && rebar && ps.WallFaceMarks && !string.IsNullOrEmpty(mark))
+                using (var tn = new Transaction(doc, "MGL ББ: ханын N / F"))
+                {
+                    tn.Start();
+                    MglBb.Flows.FlowCommon.Swallow(tn);
+                    var nfNotes = new List<string>();
+                    MultiReferenceAnnotationType nf = BbWallFaceMarks.EnsureNfMra(doc, nfNotes);
+                    if (nf != null) { BbWallFaceMarks.Apply(doc, mark, false); mraName = nf.Name; }
+                    foreach (string x in nfNotes) rep?.Issues.Add(new BbIssue { Tool = "Тэмдэглэх", Member = mark, Severity = BbSeverity.Warning, Problem = "N / F: " + x, Proposal = "Олон тооны шошгоны family-г ачаалах эсвэл N / F-г унтраах.", Key = "anno|wallnf|" + x });
+                    tn.Commit();
+                }
             string mraDimName = slab ? (frame && Exists(doc, ps.FrameSlabMraDimType, typeof(DimensionType)) ? ps.FrameSlabMraDimType : ps.SlabMraDimType) : ps.WallMraDimType;
             var allMras = new List<ElementId>();
             bool wallDone = false;
