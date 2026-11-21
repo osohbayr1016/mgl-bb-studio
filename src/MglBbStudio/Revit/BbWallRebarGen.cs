@@ -825,7 +825,10 @@ namespace MglBb.RevitSide
                     {
                         double sV = far ? sm1 - (Cover + dH + dn / 2.0) : sm0 + (Cover + dH + dn / 2.0), sH = far ? sm1 - (Cover + dnH / 2.0) : sm0 + (Cover + dnH / 2.0);
                         // Хажуугийн босоо хос (ирмэгээс 50 ба 100).
-                        double vz0 = rc[2] <= 100 ? EndCover : Math.Max(EndCover, rc[2] - la), vz1 = Math.Min(H - EndCover, rc[3] + la);
+                        // Ёроол: доор хана үргэлжилж байвал хүчитгэлийн босоо саваа үндсэн босоо саваатай адил доод давхрын оройн ирмэгээс 0 зайтай эхэлнэ
+                        // (хэрэглэгч 2026-11-21: «хүчитгэлийн арматур 40 мм дээр эхлэхгүй, үндсэн ажлын арматуртай адил 0 зайтай байх хэрэгтэй»).
+                        double vzMin = wBelow != null ? 0 : EndCover;
+                        double vz0 = rc[2] <= 100 ? vzMin : Math.Max(vzMin, rc[2] - la), vz1 = Math.Min(H - EndCover, rc[3] + la);
                         foreach (double t in new[] { rc[0] - 100, rc[1] + 50 })
                         {
                             if (t < tMin + EndCover || t + 50 > tMax - EndCover) continue;
