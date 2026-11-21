@@ -935,6 +935,15 @@ namespace MglBb.Generate
                 BbAnnotate.Elevation(doc, v, eh, ms, rep, smp.Mark);
                 // Баганын дэлгээс: позиц бүрт нэг шошго баруун талд (Жишээ-1; хэрэглэгч 2026-11-10).
                 if (smp.Kind == BbMemberKind.Column && ms.ElevPosTags) BbColElevTags.Apply(doc, v, eh, ms, rep, smp.Mark);
+                // Хэрэглэгчийн Б-1 гар засвар (2026-11-21): хэмжээсийн зай, түвшний шугам, давхардсан / ард далдлагдсан муфт.
+                if (smp.Kind == BbMemberKind.Column && ms.ElevPosTagGroups)
+                    using (var t = new Transaction(doc, "MGL ББ: баганын дэлгээс цэгцлэх"))
+                    {
+                        t.Start();
+                        FlowCommon.Swallow(t);
+                        BbColElevTidy.Apply(doc, v, eh);
+                        t.Commit();
+                    }
             }
         }
 

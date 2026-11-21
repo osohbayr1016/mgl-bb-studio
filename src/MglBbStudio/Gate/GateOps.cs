@@ -3429,6 +3429,9 @@ namespace MglBb.Gate
                 case "learndump":
                     sb.Append(GateLearn.LearnDump(doc, kv));
                     break;
+                case "colelevtidy":
+                    sb.Append(GateLearn.ColElevTidy(doc, kv));
+                    break;
                 case "coltagregroup":
                     sb.Append(GateLearn.ColTagRegroup(doc, kv));
                     break;

@@ -112,6 +112,28 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>colelevtidy:like=…[;dry=1] — BbColElevTidy (хэмжээсийн зай, түвшний шугам, муфтын давхардал) баганын дэлгээсүүдэд.</summary>
+        public static string ColElevTidy(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string like = kv.TryGetValue("like", out string l1) ? l1 : "";
+            using (var t = new Transaction(doc, "MGL ББ: баганын дэлгээс цэгцлэх"))
+            {
+                t.Start();
+                MglBb.Flows.FlowCommon.Swallow(t);
+                foreach (ViewSection v in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>()
+                             .Where(x => !x.IsTemplate && x.Name.IndexOf(like, StringComparison.Ordinal) >= 0 && x.Name.IndexOf("АРМАТУРЧЛАЛ", StringComparison.Ordinal) >= 0).ToList())
+                {
+                    BbViewSample smp = BbLearner.Classify(doc, v);
+                    if (smp == null || smp.Kind != BbMemberKind.Column) continue;
+                    var r = BbColElevTidy.Apply(doc, v, BbAnnotate.ElevationHosts(doc, v, smp));
+                    sb.AppendLine("«" + v.Name + "» dims " + r.Dims + " levels " + r.Levels + " couplers " + r.Couplers);
+                }
+                sb.AppendLine((kv.ContainsKey("dry") ? t.RollBack() : t.Commit()).ToString());
+            }
+            return sb.ToString();
+        }
+
         private static string Crop(View v)
         {
             try
