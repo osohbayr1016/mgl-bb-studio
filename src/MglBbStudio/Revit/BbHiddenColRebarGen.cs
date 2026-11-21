@@ -17,6 +17,8 @@ namespace MglBb.RevitSide
         public BbHiddenColInput Input = new BbHiddenColInput();
         public string Mark = "", Level = "", Skip, Shape = "";
         public int Foreign, Own;
+        /// <summary>Давтагдах давхрын мөрийн сүүлийн элемент (энэ давхар түүнийг хүртэл төлөөлнө) — «Бүлэглэл»-ийн дээд түвшин; null = өөрөө.</summary>
+        public FamilyInstance RunTop;
     }
 
     /// <summary>
@@ -137,11 +139,50 @@ namespace MglBb.RevitSide
                     if (t >= 100 && t <= 600) joint = Math.Max(joint, t);
                 }
                 it.Input.Joint = joint > 0 ? Math.Round(joint) : 200;
+                // Доор нь хавтан суурь / суурь (дээд нүүр нь баганын ёроолд ± 100): гаргалгаа суурийн ёроол + 130 хүртэл бууна (B блок ДБГ).
+                if (!it.Input.HasBelow)
+                    foreach (Element fe in new FilteredElementCollector(doc).WherePasses(new LogicalOrFilter(new ElementCategoryFilter(BuiltInCategory.OST_Floors), new ElementCategoryFilter(BuiltInCategory.OST_StructuralFoundation))).WhereElementIsNotElementType())
+                    {
+                        BoundingBoxXYZ f = fe.get_BoundingBox(null);
+                        if (f == null || Math.Abs(f.Max.Z - it.ZBase) > Ft(100) || f.Max.X < b.Min.X || f.Min.X > b.Max.X || f.Max.Y < b.Min.Y || f.Min.Y > b.Max.Y) continue;
+                        double depth = Mm(it.ZBase - f.Min.Z) - 130;
+                        if (depth >= 300 && depth <= 4000) it.Input.FootDepth = Math.Max(it.Input.FootDepth, Math.Round(depth));
+                    }
             }
             return res.OrderBy(x => x.Mark, StringComparer.CurrentCulture).ThenBy(x => x.ZBase).ToList();
         }
 
         public static string Partition(BbHiddenColItem it) { return PartitionHead + it.Mark; }
+
+        /// <summary>
+        /// Давтагдах давхар (B блок: ДБ-6 8.00 ÷ 24.50 ба 27.80 ÷ 67.40-ийг инженер НЭГ давхраар загварчилж түүвэрт олшруулсан): нэг босоо мөрийн
+        /// доороос дээш дараалсан давхруудаас огтлол, өндөр, диаметр (зөрүүлгийн диаметр ч), дээд / доод хөрш ижил бол эхнийх нь л арматурчлагдана.
+        /// Буцаах: алгасах элементүүд.  <paramref name="presetOf"/> = тухайн давхрын тохиргоо.
+        /// </summary>
+        public static HashSet<long> Repeats(IEnumerable<BbHiddenColItem> stack, Func<BbHiddenColItem, BbHiddenColPreset> presetOf)
+        {
+            var skip = new HashSet<long>();
+            string prev = null;
+            BbHiddenColItem keeper = null;
+            foreach (BbHiddenColItem it in stack.OrderBy(x => x.ZBase))
+            {
+                BbHiddenColPreset p = presetOf(it);
+                string sig = string.Join(";", it.Input.Outline.Select(q => q[0] + "," + q[1])) + "|" + it.Input.Height + "|" + it.Input.Joint + "|" + it.Input.ContinuesAbove + "|" + it.Input.HasBelow +
+                             "|" + p.CornerD + "|" + p.MidD + "|" + p.LapCornerD + "|" + p.LapMidD + "|" + p.TieD;
+                if (sig == prev && it.Skip == null) { skip.Add(it.Column.Id.Value); if (keeper != null) keeper.RunTop = it.Column; }
+                else keeper = it;
+                prev = sig;
+            }
+            return skip;
+        }
+
+        /// <summary>Алгассан (давтагдах) давхарт өмнө ББ-ийн үүсгэсэн далд баганын арматурыг устгана (гараар тавьсныг хөндөхгүй).</summary>
+        public static int ClearOwn(Document doc, BbHiddenColItem it)
+        {
+            var ids = DeleteSet(doc, it, false);
+            if (ids.Count > 0) doc.Delete(ids);
+            return ids.Count;
+        }
 
         /// <summary>Далд баганын тэмдгүүд (тухайн баримтад) — ажлын зургийн нэр, хуудас, түүвэрт «ДАЛД БАГАНА» болгоход.  Нэг удаа тооцоод хадгална.</summary>
         static readonly Dictionary<string, HashSet<string>> hiddenMarks = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
@@ -178,9 +219,17 @@ namespace MglBb.RevitSide
         /// <summary>«Бүлэглэл»: «ДАЛД БАГАНА ДБ-6 /-0.10 ÷ 4.10/» (ёроол / оройн төслийн түвшин, м).</summary>
         public static string GroupName(Document doc, BbHiddenColItem it)
         {
-            double off = 0;
-            try { off = (doc.GetElement(it.Column.LevelId) as Level) is Level l ? l.ProjectElevation - l.Elevation : 0; } catch { }
-            return Partition(it) + " /" + BbNames.LevelText(Mm(it.ZBase + off)) + " ÷ " + BbNames.LevelText(Mm(it.ZTop + off)) + "/";
+            // Инженер шиг ТҮВШНЭЭР («ДАЛД БАГАНА ДБ-1 /-0.10 ÷ 4.10/»), давтагдах давхарт мөрийн оройн түвшин хүртэл («/8.00 ÷ 24.50/»).
+            double lo = LevelOf(doc, it.Column, BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, it.ZBase);
+            FamilyInstance top = it.RunTop ?? it.Column;
+            double hi = LevelOf(doc, top, BuiltInParameter.FAMILY_TOP_LEVEL_PARAM, top.get_BoundingBox(null)?.Max.Z ?? it.ZTop);
+            return Partition(it) + " /" + BbNames.LevelText(Mm(lo)) + " ÷ " + BbNames.LevelText(Mm(hi)) + "/";
+        }
+
+        static double LevelOf(Document doc, FamilyInstance m, BuiltInParameter bip, double fallback)
+        {
+            try { if (doc.GetElement(m.get_Parameter(bip)?.AsElementId() ?? ElementId.InvalidElementId) is Level l) return l.ProjectElevation; } catch { }
+            return fallback;
         }
 
         /// <summary>

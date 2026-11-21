@@ -268,8 +268,16 @@ namespace MglBb.Gate
             var cols = (kv.TryGetValue("ids", out string ids) ? ids : "").Split('|').Where(x => x.Trim().Length > 0).Select(x => doc.GetElement(new ElementId(long.Parse(x.Trim()))) as FamilyInstance).Where(x => x != null).ToList();
             var p = new BbHiddenColPreset { CornerD = (int)N("cd", 22), MidD = (int)N("md", 18), TieD = (int)N("td", 10), PinD = (int)N("pd", 8), MaxSpacing = N("ms", 220) };
             string conc = kv.TryGetValue("conc", out string cc) ? cc : "B30";
-            foreach (var it in MglBb.RevitSide.BbHiddenColRebarGen.Collect(doc, cols))
+            var items = MglBb.RevitSide.BbHiddenColRebarGen.Collect(doc, cols);
+            Func<MglBb.RevitSide.BbHiddenColItem, BbHiddenColPreset> pOf = x => MglBb.RevitSide.BbHiddenColRebarGen.PresetFor(p, N("up", double.NaN), (int)N("ucd", 18), (int)N("umd", 16), x);
+            var skipRep = kv.ContainsKey("skiprep") ? MglBb.RevitSide.BbHiddenColRebarGen.Repeats(items, pOf) : new HashSet<long>();
+            foreach (var it in items)
             {
+                if (skipRep.Contains(it.Column.Id.Value))
+                {
+                    using (var t0 = new Transaction(doc, "MGL ББ: давтагдах давхар " + it.Mark)) { t0.Start(); int nDel = MglBb.RevitSide.BbHiddenColRebarGen.ClearOwn(doc, it); t0.Commit(); sb.AppendLine(it.Column.Id.Value + " «" + it.Mark + "» давтагдах давхар — алгасав (өмнөх " + nDel + " устгав)"); }
+                    continue;
+                }
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 using (var t = new Transaction(doc, "MGL ББ: далд баганын арматур " + it.Mark))
                 {

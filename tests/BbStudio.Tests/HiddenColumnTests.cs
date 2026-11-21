@@ -117,5 +117,20 @@ namespace MglBb.Tests
                         Assert.True(System.Math.Abs(r.Bars[i].X - r.Bars[j].X) + System.Math.Abs(r.Bars[i].Y - r.Bars[j].Y) > 40, "давхцал");
             }
         }
+
+        [Test]
+        public static void StarterInRaftGetsFootAndTies()
+        {
+            // B блок ДБГ: 1000 өндөр, доор нь 1500 хавтан суурь → хөл суурийн ёроол + 130 (1370 доош), гадагш 250; хомут Ø10-100 суурь дотор.
+            var c = new BbHiddenColInput { Outline = Ell, Height = 1000, ContinuesAbove = true, HasBelow = false, FootDepth = 1370 };
+            BbHiddenColRebar r = BbHiddenColPlan.Plan(c, new BbHiddenColPreset());
+            BbHcBar b = r.Bars.First();
+            Assert.Eq(-1370.0, b.Path[0][2]); Assert.Eq(-1370.0, b.Path[1][2]);
+            Assert.Eq(250.0, System.Math.Abs(b.Path[0][0] - b.Path[1][0]) + System.Math.Abs(b.Path[0][1] - b.Path[1][1]));
+            Assert.True(System.Math.Abs(b.Path[0][0]) + System.Math.Abs(b.Path[0][1]) > System.Math.Abs(b.Path[1][0]) + System.Math.Abs(b.Path[1][1]), "хөл гадагш");
+            BbHcZone raft = r.Zones[0];
+            Assert.Eq(100.0, raft.Spacing);
+            Assert.True(raft.Z0 < -1200 && raft.Z0 + (raft.Count - 1) * raft.Spacing <= -40, "суурь дотор хомут " + raft.Z0 + " × " + raft.Count);
+        }
     }
 }

@@ -40,6 +40,10 @@ namespace MglBb.Core
         public bool ContinuesAbove, HasBelow;
         /// <summary>Дээд зангилааны (хучилт) зузаан, мм — дээд хомут түүний доор.</summary>
         public double Joint = 200;
+        /// <summary>
+        /// Доор нь суурь (хавтан суурь) байвал: баганын ёроолоос доош хөлний түвшин хүртэлх зай, мм (суурийн ёроол + 130 — B блокийн ДБГ); 0 = хөлгүй.
+        /// </summary>
+        public double FootDepth;
     }
 
     /// <summary>
@@ -58,6 +62,8 @@ namespace MglBb.Core
         /// <summary>Булангийн савааны залгаасны түвшин (шалнаас дээш); 0 = завсрын савааны зөрүүлгийн урт (100-д дээш тэгшилсэн).</summary>
         public double Stagger = 0;
         public double CrankLen = 500, TopCover = 30;
+        /// <summary>Суурийн доторх L хөлний урт (гадагш), мм; суурь доторх хомутын алхам.</summary>
+        public double FootLen = 250, FootTieStep = 100;
         /// <summary>Зөрүүлгийн уртыг тооцох диаметр (дээд давхрын саваа жижиг бол түүнийх); 0 = өөрийн диаметр.</summary>
         public int LapCornerD = 0, LapMidD = 0;
     }
@@ -219,6 +225,13 @@ namespace MglBb.Core
             {
                 double z0 = c.HasBelow && b.Corner ? stagger : 0;
                 if (!c.HasBelow) z0 = 50;
+                bool foot = !c.HasBelow && c.FootDepth > 0;
+                // Суурийн гаргалгаа (B блок ДБГ): суурийн ёроол хүртэл бууж гадагш L хөл — хөл нь баганын төвөөс холдох чиг (NX, NY нь дотогш).
+                if (foot)
+                {
+                    z0 = -c.FootDepth;
+                    b.Path.Add(new[] { b.X - b.NX * p.FootLen, b.Y - b.NY * p.FootLen, z0 });
+                }
                 if (!c.ContinuesAbove)
                 {
                     b.Path.Add(new[] { b.X, b.Y, z0 });
@@ -255,6 +268,13 @@ namespace MglBb.Core
                     res.Zones.Add(new BbHcZone { Z0 = a + (gap - span) / 2, Count = m, Spacing = p.NormalStep });
                 }
                 res.Zones.Add(new BbHcZone { Z0 = b2, Count = nd, Spacing = p.DenseStep });
+            }
+            if (!c.HasBelow && c.FootDepth > 0)
+            {
+                // Суурь дотор хомут тасрахгүй (B блок: Ø10-100 суурийн ёроол + 120-оос баганын ёроол хүртэл).
+                double zb = -c.FootDepth + 120, ze = p.FirstTie - p.DenseStep;
+                int nb = (int)Math.Floor((ze - zb) / p.FootTieStep + 1e-9) + 1;
+                if (nb >= 2) res.Zones.Insert(0, new BbHcZone { Z0 = ze - (nb - 1) * p.FootTieStep, Count = nb, Spacing = p.FootTieStep });
             }
             if (res.Pins.Count > 0)
             {

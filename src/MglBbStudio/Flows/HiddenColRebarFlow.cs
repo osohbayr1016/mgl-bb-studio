@@ -33,7 +33,7 @@ namespace MglBb.HiddenCol
             public int CornerD = 22, MidD = 18, TieD = 10, PinD = 8;
             public double MaxSpacing = 220;
             public string Concrete = "B30";
-            public bool OneStack = true, ReplaceManual = false;
+            public bool OneStack = true, ReplaceManual = false, SkipRepeats = true;
             /// <summary>Диаметр солих түвшин, м («» = солихгүй) ба түүнээс дээшх диаметр (B блок: 27.80 → Ø18 + Ø16).</summary>
             public string UpFrom = "";
             public int UpCornerD = 18, UpMidD = 16;
@@ -49,6 +49,7 @@ namespace MglBb.HiddenCol
                     c.CornerD = int.Parse(p[0]); c.MidD = int.Parse(p[1]); c.TieD = int.Parse(p[2]); c.PinD = int.Parse(p[3]);
                     c.MaxSpacing = double.Parse(p[4], CultureInfo.InvariantCulture); c.Concrete = p[5]; c.OneStack = p[6] == "1";
                     if (p.Length > 9) { c.UpFrom = p[7]; c.UpCornerD = int.Parse(p[8]); c.UpMidD = int.Parse(p[9]); }
+                    if (p.Length > 10) c.SkipRepeats = p[10] != "0";
                 }
                 catch { }
                 return c;
@@ -56,7 +57,7 @@ namespace MglBb.HiddenCol
 
             public void Save()
             {
-                try { File.WriteAllText(PathOf(), string.Join("|", CornerD, MidD, TieD, PinD, MaxSpacing.ToString(CultureInfo.InvariantCulture), Concrete, OneStack ? "1" : "0", UpFrom, UpCornerD, UpMidD)); } catch { }
+                try { File.WriteAllText(PathOf(), string.Join("|", CornerD, MidD, TieD, PinD, MaxSpacing.ToString(CultureInfo.InvariantCulture), Concrete, OneStack ? "1" : "0", UpFrom, UpCornerD, UpMidD, SkipRepeats ? "1" : "0")); } catch { }
             }
         }
 
@@ -124,7 +125,8 @@ namespace MglBb.HiddenCol
             });
             var one = new CheckBox { Content = "Ижил тэмдэгтэй баганаас НЭГ босоо мөрийг л арматурчлах (сонгосон багана байвал түүний мөр)", IsChecked = ch.OneStack, Margin = new Thickness(2, 2, 0, 4) };
             var repl = new CheckBox { Content = "Гараар тавьсан далд баганын арматурыг солих (ханын арматурт хүрэхгүй)", IsChecked = false, Margin = new Thickness(2, 2, 0, 10) };
-            body.Children.Add(one); body.Children.Add(repl);
+            var rep = new CheckBox { Content = "Давтагдах давхрыг алгасах (огтлол, өндөр, диаметр ижил бол эхний давхар л — инженерийн загварын адил)", IsChecked = ch.SkipRepeats, Margin = new Thickness(2, 2, 0, 4) };
+            body.Children.Add(one); body.Children.Add(rep); body.Children.Add(repl);
 
             var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             var ok = new Button { Content = "Үүсгэх", IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
@@ -152,7 +154,7 @@ namespace MglBb.HiddenCol
                 ch.UpFrom = ut; ch.UpCornerD = uc; ch.UpMidD = um;
                 if (!boxes.Any(x => x.Key.IsChecked == true)) { MessageBox.Show(w, "Дор хаяж нэг тэмдэг сонгоно уу.", Title); return; }
                 ch.CornerD = a; ch.MidD = b; ch.TieD = c; ch.PinD = d; ch.MaxSpacing = sp; ch.Concrete = tB.Text.Trim();
-                ch.OneStack = one.IsChecked == true; ch.ReplaceManual = repl.IsChecked == true;
+                ch.OneStack = one.IsChecked == true; ch.ReplaceManual = repl.IsChecked == true; ch.SkipRepeats = rep.IsChecked == true;
                 go = true;
                 w.Close();
             };
@@ -194,11 +196,21 @@ namespace MglBb.HiddenCol
             var notes = new List<string>();
             var lines = new List<string>();
             int made = 0, failed = 0, kept = 0;
-            foreach (BbHiddenColItem it in todo.OrderBy(x => x.Mark, StringComparer.CurrentCulture).ThenBy(x => x.ZBase))
+            Func<BbHiddenColItem, BbHiddenColPreset> pOf = it2 => BbHiddenColRebarGen.PresetFor(preset, upFrom, ch.UpCornerD, ch.UpMidD, it2);
+            var skipRep = new HashSet<long>();
+            if (ch.SkipRepeats) foreach (var g in todo.GroupBy(x => x.Mark + "|" + StackKey(x))) skipRep.UnionWith(BbHiddenColRebarGen.Repeats(g, pOf));
+            if (skipRep.Count > 0)
+                using (var t0 = new Transaction(doc, "MGL ББ: далд багана — давтагдах давхар"))
+                {
+                    t0.Start();
+                    foreach (BbHiddenColItem it2 in todo.Where(x => skipRep.Contains(x.Column.Id.Value))) BbHiddenColRebarGen.ClearOwn(doc, it2);
+                    t0.Commit();
+                }
+            foreach (BbHiddenColItem it in todo.Where(x => !skipRep.Contains(x.Column.Id.Value)).OrderBy(x => x.Mark, StringComparer.CurrentCulture).ThenBy(x => x.ZBase))
             {
                 BbHiddenColItem x = it;
                 string tag = it.Mark + " " + it.Level;
-                lines.Add(TaskDrawFlow.Step(doc, "MGL ББ: далд баганын арматур " + tag, tag, d => BbHiddenColRebarGen.Generate(d, x, BbHiddenColRebarGen.PresetFor(preset, upFrom, ch.UpCornerD, ch.UpMidD, x), ch.Concrete, ch.ReplaceManual), ref made, ref failed, ref kept, notes));
+                lines.Add(TaskDrawFlow.Step(doc, "MGL ББ: далд баганын арматур " + tag, tag, d => BbHiddenColRebarGen.Generate(d, x, pOf(x), ch.Concrete, ch.ReplaceManual), ref made, ref failed, ref kept, notes));
             }
             // Алдаа, анхааруулгагүй бол цонхгүй (хэрэглэгч: хэрэгсэл цэвэр дуусвал үр дүнгийн цонх хэрэггүй).
             List<string> warn = notes.Where(n => n.IndexOf("үүсгэж чадсангүй", StringComparison.Ordinal) >= 0 || n.IndexOf("алдаа", StringComparison.Ordinal) >= 0 || n.IndexOf("алгас", StringComparison.Ordinal) >= 0 ||
