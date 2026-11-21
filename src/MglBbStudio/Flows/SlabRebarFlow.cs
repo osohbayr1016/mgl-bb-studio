@@ -28,8 +28,12 @@ namespace MglBb.SlabRebar
     internal static class SlabRebarFlow
     {
         private const string Title = "MGL ББ — Хучилтын арматур";
-        public const string SystemFrame = "frame", SystemBraced = "braced";
-        public const string FrameName = "Энгийн раман систем", BracedName = "Рам-холбоост систем";
+        public const string SystemFrame = "frame", SystemBraced = "braced", SystemCast = "cast";
+        public const string FrameName = "Энгийн раман систем", BracedName = "Рам-холбоост систем", CastName = "Бүрэн цутгамал (ханан) систем";
+        // B блок (бүрэн цутгамал, «AI суралц» 2026-11-21): дээд үе ханын дээгүүр Ø12 а=150 + алгаслын дунд Ø10 а=300, доод үе бүтэн тор Ø12 / Ø10 а=150.  Хэрэглэгч: «Сонголтыг нэмье,
+        // гэхдээ рам-холбоост дээр хэрэггүй» — тусдаа систем; дээд үеийн горим нь «Энгийн раман»-тай ижил («support»), +8.00 хучилт дээр инженерийнхтэй тулгасан (доод 93 %, дээд 81 % уртаар).
+        public const string CastHint = "Дамнуруугүй, цутгамал хана дээр тулсан хавтан (B блокийн хэв маяг): дээд үе зөвхөн ханын дээгүүр — нүүрнээс тал бүрд алгаслын 1/4 урт саваа; алгаслын дунд хөнгөн Ø10 а=300 (500 давхцалтай).  Доод үе: бүтэн тор.  Санал болгох утга: Ø12 а=150 (ердийн давхарт доод үе Ø10 а=150).";
+        public static string NameOf(string system) { return system == SystemBraced ? BracedName : system == SystemCast ? CastName : FrameName; }
         public const string FrameHint = "Дээд үе: зөвхөн үндсэн дамнуруу, ханын дээгүүр — тулгуурын нүүрнээс тал бүрд алгаслын 1/4 урт саваа; алгаслын дунд хөнгөн Ø10 а=300 (500 давхцалтай).  Туслах дамнуруу (ТДН-…) тулгуурт тооцогдохгүй.  Доод үе: бүтэн тор.";
         public const string BracedHint = "Хоёр үед, хоёр чиглэлд тасралтгүй тор (GATEWAY A блокийн хэв маяг): саваа үндсэн тулгуураас дараагийн тулгуур хүртэл, зөрүүлэг тулгуурын тэнхлэг дээр (Ø ≤ 16: 800 мм); дээд үеийн саваа хоёр үзүүртээ доош хөлтэй; ташуу ирмэгт урт нь хувьсах олонлог.  Түвшний тоогоор тэмдэглэсэн хавтангууд (4.40 ба уналттай 4.10) нэг «Бүлэглэл»-тэй.";
 
@@ -57,7 +61,7 @@ namespace MglBb.SlabRebar
                     string[] p = File.ReadAllText(PathOf()).Split('|');
                     c.BottomD = int.Parse(p[0]); c.BottomStep = double.Parse(p[1], CultureInfo.InvariantCulture);
                     c.TopD = int.Parse(p[2]); c.TopStep = double.Parse(p[3], CultureInfo.InvariantCulture);
-                    c.System = p[4] == SystemBraced ? SystemBraced : SystemFrame; c.Drawings = p[5] == "1";
+                    c.System = p[4] == SystemBraced ? SystemBraced : p[4] == SystemCast ? SystemCast : SystemFrame; c.Drawings = p[5] == "1";
                 }
                 catch { }
                 return c;
@@ -108,12 +112,15 @@ namespace MglBb.SlabRebar
 
             // Бүтээцийн систем — дээд үеийн хэлбэрийг энэ тодорхойлно.
             var sys = new StackPanel();
-            var rFrame = new RadioButton { Content = FrameName, FontWeight = FontWeights.SemiBold, IsChecked = ch.System != SystemBraced, GroupName = "sys" };
+            var rFrame = new RadioButton { Content = FrameName, FontWeight = FontWeights.SemiBold, IsChecked = ch.System != SystemBraced && ch.System != SystemCast, GroupName = "sys" };
             var rBraced = new RadioButton { Content = BracedName, FontWeight = FontWeights.SemiBold, IsChecked = ch.System == SystemBraced, GroupName = "sys", Margin = new Thickness(0, 8, 0, 0) };
             sys.Children.Add(rFrame);
             sys.Children.Add(new TextBlock { Text = FrameHint, TextWrapping = TextWrapping.Wrap, Foreground = BbTheme.Muted, Margin = new Thickness(20, 2, 0, 0) });
             sys.Children.Add(rBraced);
             sys.Children.Add(new TextBlock { Text = BracedHint, TextWrapping = TextWrapping.Wrap, Foreground = BbTheme.Muted, Margin = new Thickness(20, 2, 0, 0) });
+            var rCast = new RadioButton { Content = CastName, FontWeight = FontWeights.SemiBold, IsChecked = ch.System == SystemCast, GroupName = "sys", Margin = new Thickness(0, 8, 0, 0) };
+            sys.Children.Add(rCast);
+            sys.Children.Add(new TextBlock { Text = CastHint, TextWrapping = TextWrapping.Wrap, Foreground = BbTheme.Muted, Margin = new Thickness(20, 2, 0, 0) });
             body.Children.Add(BbTheme.Card("Барилгын бүтээцийн систем", sys));
 
             var g = new Grid();
@@ -124,6 +131,8 @@ namespace MglBb.SlabRebar
             lab(0, 0, "Доод үе"); lab(0, 1, "диаметр Ø, мм"); TextBox bD = box(0, 2, ch.BottomD.ToString()); lab(0, 3, "алхам а, мм"); TextBox bS = box(0, 4, ch.BottomStep.ToString(CultureInfo.InvariantCulture));
             lab(1, 0, "Дээд үе"); lab(1, 1, "диаметр Ø, мм"); TextBox tD = box(1, 2, ch.TopD.ToString()); lab(1, 3, "алхам а, мм"); TextBox tS = box(1, 4, ch.TopStep.ToString(CultureInfo.InvariantCulture));
             body.Children.Add(BbTheme.Card("Арматур (хоёр чиглэлд ижил)", g));
+            // «Бүрэн цутгамал»-ыг ШИНЭЭР сонгоход B блокийн утгыг санал болгоно (хэрэглэгч дараа нь өөрчилж болно).
+            rCast.Click += (s, e) => { bD.Text = "12"; bS.Text = "150"; tD.Text = "12"; tS.Text = "150"; };
 
             var draw = new CheckBox { Content = "Дараа нь арматурын зураг үүсгэх: доод үе, дээд үе (хэвний байгуулалт — «Хэвний зураг» товч)", IsChecked = ch.Drawings, Margin = new Thickness(2, 2, 0, 10) };
             body.Children.Add(draw);
@@ -146,7 +155,7 @@ namespace MglBb.SlabRebar
                 { MessageBox.Show(w, "Диаметр 6…40 мм (0 = тэр үегүй), алхам 50…600 мм байна.", Title); return; }
                 if (!boxes.Any(x => x.Key.IsChecked == true)) { MessageBox.Show(w, "Дор хаяж нэг хучилт сонгоно уу.", Title); return; }
                 ch.BottomD = a; ch.TopD = b2; ch.BottomStep = c; ch.TopStep = d;
-                ch.System = rBraced.IsChecked == true ? SystemBraced : SystemFrame;
+                ch.System = rBraced.IsChecked == true ? SystemBraced : rCast.IsChecked == true ? SystemCast : SystemFrame;
                 ch.Drawings = draw.IsChecked == true;
                 go = true;
                 w.Close();
@@ -184,7 +193,7 @@ namespace MglBb.SlabRebar
             }
             new TaskDialog(Title)
             {
-                MainInstruction = (ch.System == SystemBraced ? BracedName : FrameName) + ": " + made + " арматурын олонлог үүсгэв" + (kept > 0 ? ", " + kept + " хэвээр" : "") + (sheets > 0 ? "; " + sheets + " хуудас" : "") + (failed > 0 ? "; алдаа " + failed : "") + ".",
+                MainInstruction = NameOf(ch.System) + ": " + made + " арматурын олонлог үүсгэв" + (kept > 0 ? ", " + kept + " хэвээр" : "") + (sheets > 0 ? "; " + sheets + " хуудас" : "") + (failed > 0 ? "; алдаа " + failed : "") + ".",
                 MainContent = string.Join(Environment.NewLine, lines.Concat(notes.Distinct().Take(12))),
             }.Show();
             return made + kept + sheets > 0 ? Result.Succeeded : Result.Cancelled;
