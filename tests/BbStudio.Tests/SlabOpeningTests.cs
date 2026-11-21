@@ -48,5 +48,18 @@ namespace MglBb.Tests
             // Жижиг нүх (хоолойн) хүчитгэхгүй.
             Assert.Eq(0, BbSlabOpeningPlan.Plan(Rect(0, 0, 8000, 6000), new List<List<double[]>> { Rect(1000, 1000, 1150, 1150) }, new BbSlabOpeningPreset()).Count);
         }
+
+        [Test]
+        public static void NotchAtWallFaceGetsThreeSides()
+        {
+            // B блок +8.00: хавтангийн ирмэг (хананы нүүр) x = 3000 дээр 225 x 600 ховил — гурван тал нь хавтанд, дөрөв дэх нь хананы нүүр.
+            var loop = new List<double[]> { new[] { 0.0, 0 }, new[] { 3000.0, 0 }, new[] { 3000.0, 2000 }, new[] { 2775.0, 2000 }, new[] { 2775.0, 2600 }, new[] { 3000.0, 2600 }, new[] { 3000.0, 6000 }, new[] { 0.0, 6000 } };
+            var notches = BbSlabOpeningPlan.Notches(loop);
+            Assert.Eq(1, notches.Count);
+            var sets = BbSlabOpeningPlan.Plan(loop, new List<List<double[]>>(), new BbSlabOpeningPreset(), null, notches[0]);
+            Assert.Eq(3, sets.Count);
+            Assert.True(sets.All(x => x.X0 >= 25 - 1e-6 && x.X1 <= 2975 + 1e-6), "хавтанд багтсан");
+            Assert.Eq(1, sets.Count(x => !x.AlongX && x.X0 == 2725));
+        }
     }
 }

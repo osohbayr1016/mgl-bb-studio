@@ -3430,6 +3430,9 @@ namespace MglBb.Gate
                 case "learndump":
                     sb.Append(GateLearn.LearnDump(doc, kv));
                     break;
+                case "partdump":
+                    sb.Append(GateSurvey.PartDump(doc, kv));
+                    break;
                 case "slabopen":
                     sb.Append(GateSurvey.SlabOpen(doc, kv));
                     break;

@@ -58,6 +58,13 @@ namespace MglBb.RevitSide
             return c;
         }
 
+        static double Area(List<double[]> l)
+        {
+            double a = 0;
+            for (int i = 0, j = l.Count - 1; i < l.Count; j = i++) a += (l[j][0] + l[i][0]) * (l[j][1] - l[i][1]);
+            return a / 2;
+        }
+
         public static List<ElementId> DeleteSet(Document doc, Floor f)
         {
             string part = Partition(f);
@@ -73,11 +80,18 @@ namespace MglBb.RevitSide
             Loops(f, ax, ay, out List<List<double[]>> outers, out List<List<double[]>> holes);
             if (outers.Count == 0) { o.Notes.Add("Нээлхийн хүчитгэл: хучилтын дээд нүүр уншигдсангүй."); return o; }
             var sets = new List<BbSlabOpeningSet>();
+            int nNotch = 0;
+            // Хучилтын sketch-ийн гадна хүрээ (хамгийн том гогцоо) — гаралтыг тасалдаг хил.
+            List<double[]> clip = inp.Loops.OrderByDescending(l => Math.Abs(Area(l))).FirstOrDefault();
             var warn = new List<string>();
             foreach (List<double[]> outer in outers)
             {
                 var mine = holes.Where(h => In(outer, h.Average(q => q[0]), h.Average(q => q[1]))).ToList();
-                sets.AddRange(BbSlabOpeningPlan.Plan(outer, mine, p, warn));
+                sets.AddRange(BbSlabOpeningPlan.Plan(outer, mine, p, warn, null, clip, holes));
+                // Хананы дэргэдэх нүх (ховил): тал бүр — хананы нүүрэн дээрх тал нь хавтангийн гадна тул өөрөө алгасагдана.
+                var notches = BbSlabOpeningPlan.Notches(outer);
+                nNotch += notches.Count;
+                foreach (var nt in notches) sets.AddRange(BbSlabOpeningPlan.Plan(outer, mine, p, warn, nt, clip, holes));
             }
             o.Notes.AddRange(warn.Distinct());
             var keep = new BbRebarKeep(doc, new List<Element> { f }, DeleteSet(doc, f));
@@ -88,9 +102,12 @@ namespace MglBb.RevitSide
                 if (bt == null) return;
                 // Доод торны хоёр үеийн дээр: X чигийн саваа доор, Y чигийнх түүний дээр (буланд огтлолцоно).
                 double zx = inp.CoverBottom + 2 * bottomD + p.D / 2.0, zy = zx + p.D;
+                // Хоёр үед (B блок): дээд — дээд торны хоёр үеийн доор.
+                double tx = inp.Thickness - (inp.CoverTop + 2 * bottomD + p.D / 2.0), ty = tx - p.D;
                 foreach (BbSlabOpeningSet s in sets)
+                foreach (double zl in (p.BothLayers && ty > zy + p.D ? new[] { s.AlongX ? zx : zy, s.AlongX ? tx : ty } : new[] { s.AlongX ? zx : zy }))
                 {
-                    double z = origin.Z + Ft(s.AlongX ? zx : zy);
+                    double z = origin.Z + Ft(zl);
                     XYZ a = ax * Ft(s.X0) + ay * Ft(s.Y0), b = ax * Ft(s.X1) + ay * Ft(s.Y1);
                     var pts = new List<XYZ> { new XYZ(a.X, a.Y, z), new XYZ(b.X, b.Y, z) };
                     XYZ norm = (ax * s.NX + ay * s.NY).Normalize();
@@ -99,7 +116,7 @@ namespace MglBb.RevitSide
                 }
             });
             if (sets.Count > 0) BbRebarPosApply.Apply(doc, Partition(f), o.Notes);
-            o.Notes.Add("Нээлхий " + holes.Count + ", хүчитгэлийн олонлог " + sets.Count + " (Ø" + p.D + ", " + p.Count + " ш, а=" + p.Step + ", гаргалт " + p.Extend + ")");
+            o.Notes.Add("Нээлхий " + holes.Count + ", ханын дэргэдэх нүх (ховил) " + nNotch + ", хүчитгэлийн олонлог " + sets.Count + (p.BothLayers ? " × 2 үе" : "") + " (Ø" + p.D + ", " + p.Count + " ш, а=" + p.Step + ", гаргалт " + p.Extend + ")");
             return o;
         }
     }

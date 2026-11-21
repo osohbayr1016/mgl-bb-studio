@@ -319,6 +319,46 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>partdump:part=<Partition-ий хэсэг>[;host=<id>] — тэр Partition-тай арматур: хост, Ø, хэлбэр, тоо, алхам, эхний / сүүлийн савааны цэгүүд (дэлхийн мм).  Мөн хостын дээд нүүрний гогцоонууд.</summary>
+        public static string PartDump(Document doc, Dictionary<string, string> kv)
+        {
+            const double mm = 304.8;
+            var sb = new StringBuilder();
+            string want = kv.TryGetValue("part", out string pw) ? pw : "";
+            Func<XYZ, string> P = q => "(" + F(q.X * mm) + "," + F(q.Y * mm) + "," + F(q.Z * mm) + ")";
+            var hosts = new HashSet<long>();
+            foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
+            {
+                string part = r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "";
+                if (part.IndexOf(want, StringComparison.Ordinal) < 0) continue;
+                if (kv.TryGetValue("host", out string hs) && r.GetHostId().Value.ToString() != hs) continue;
+                hosts.Add(r.GetHostId().Value);
+                var bt = doc.GetElement(r.GetTypeId()) as RebarBarType;
+                string line = "RB " + r.Id.Value + " host " + r.GetHostId().Value + " «" + part + "» Ø" + F((bt?.BarModelDiameter ?? 0) * mm) + " n " + r.Quantity + " s " + F((r.LayoutRule == RebarLayoutRule.Single ? 0 : r.MaxSpacing) * mm);
+                try
+                {
+                    var c0 = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                    line += " | " + string.Join(" ", c0.Select(c => P(c.GetEndPoint(0)))) + " " + P(c0[c0.Count - 1].GetEndPoint(1));
+                    if (r.NumberOfBarPositions > 1) line += " | last " + P(r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, r.NumberOfBarPositions - 1)[0].GetEndPoint(0));
+                }
+                catch { }
+                sb.AppendLine(line);
+            }
+            foreach (long h in hosts)
+            {
+                Element e = doc.GetElement(new ElementId(h));
+                GeometryElement g = e?.get_Geometry(new Options());
+                if (g == null) continue;
+                foreach (GeometryObject go in g)
+                    if (go is Solid so && so.Volume > 1e-6)
+                        foreach (Face fc in so.Faces)
+                            if (fc is PlanarFace pf && pf.FaceNormal.Z > 0.99)
+                                foreach (CurveLoop cl in pf.GetEdgesAsCurveLoops())
+                                    sb.AppendLine("LOOP host " + h + " z " + F(pf.Origin.Z * mm) + " ccw " + cl.IsCounterclockwise(XYZ.BasisZ) + " : " + string.Join(" ", cl.Select(c => P(c.GetEndPoint(0)))));
+            }
+            return sb.ToString();
+        }
+
         private static string Trunc(string s) { return s; }
         private static string Tail(string s) { int i = (s ?? "").IndexOf('-'); return i >= 0 ? s.Substring(i + 1) : s; }
         private static double Num(string s)
