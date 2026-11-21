@@ -514,6 +514,11 @@ namespace MglBb.Core
         public double WallPlaneOutMm = 300;
         public double WallFarBeyondMm = 300;
         public string WallMraType = "(Поз)⌀Диаметр-Алхам";
+        /// <summary>
+        /// Ханын шошгонд N / F байрлалын код (ISO 3766; хэрэглэгч 2026-11-21: «тусдаа ашиглах боломжтой, хэрэглэгч аль ашиглахыг шийднэ»).
+        /// true = MRA «(Поз)Нийт Тоо/ш-⌀Диаметр-Алхам-N/F» + арматурт «N2,F2» … ; false = өнөөдрийн шошго.
+        /// </summary>
+        public bool WallFaceMarks = false;
         public string WallMraDimType = "Шулуун 2.5 - Ташуу зураас_BIMon";
         public string WallDimType = "Арматур хэмжээ - 2.5 / Алхам";
 

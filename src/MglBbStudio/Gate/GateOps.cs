@@ -3432,6 +3432,42 @@ namespace MglBb.Gate
                 case "aisurvey":
                     sb.Append(GateSurvey.Run(doc, kv, outDir));
                     break;
+                case "wallnf":
+                    {
+                        // wallnf:mark=ЦХ-11[;clear=1][;dry=1] — ханын арматурт N / F байрлалын код.
+                        using (var t = new Transaction(doc, "MGL ББ: ханын N / F"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            var r = BbWallFaceMarks.Apply(doc, kv.TryGetValue("mark", out string wm) ? wm : "", kv.ContainsKey("clear"));
+                            sb.AppendLine("walls " + r.Walls + " bars " + r.Bars + " written " + r.Written + (r.Notes.Count > 0 ? " | " + string.Join("; ", r.Notes) : ""));
+                            sb.AppendLine((kv.ContainsKey("dry") ? t.RollBack() : t.Commit()).ToString());
+                        }
+                        break;
+                    }
+                case "wallmratype":
+                    {
+                        // wallmratype:like=<харагдацын нэрийн хэсэг>;type=<MRA төрлийн нэр>[;dry=1] — тэр харагдацуудын MRA-г өөр төрөлд.
+                        string lk = kv.TryGetValue("like", out string wl) ? wl : "", tn = kv.TryGetValue("type", out string wt) ? wt : "";
+                        using (var t = new Transaction(doc, "MGL ББ: MRA төрөл"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            var notes = new List<string>();
+                            MultiReferenceAnnotationType mt = tn == "nf" ? BbWallFaceMarks.EnsureNfMra(doc, notes)
+                                : new FilteredElementCollector(doc).OfClass(typeof(MultiReferenceAnnotationType)).Cast<MultiReferenceAnnotationType>().FirstOrDefault(x => x.Name == tn);
+                            if (mt == null) { sb.AppendLine("MRA type not found " + string.Join("; ", notes)); t.RollBack(); break; }
+                            int n = 0;
+                            foreach (View v in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(x => !x.IsTemplate && x.Name.IndexOf(lk, StringComparison.Ordinal) >= 0).ToList())
+                                foreach (MultiReferenceAnnotation m in new FilteredElementCollector(doc, v.Id).OfClass(typeof(MultiReferenceAnnotation)).Cast<MultiReferenceAnnotation>().ToList())
+                                    if (m.GetTypeId() != mt.Id) { try { m.ChangeTypeId(mt.Id); n++; } catch { } }
+                            sb.AppendLine("changed " + n + " " + (kv.ContainsKey("dry") ? t.RollBack() : t.Commit()));
+                        }
+                        break;
+                    }
+                case "tagfaminfo":
+                    sb.Append(GateLearn.TagFamInfo(doc, kv));
+                    break;
                 case "couplerfamsave":
                     sb.AppendLine(BbCouplerFamily.SaveApproved(doc));
                     break;

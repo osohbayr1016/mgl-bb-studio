@@ -67,6 +67,8 @@ namespace MglBb.Core
         public string Name = "";
         public BbTagSet Beam = new BbTagSet(), BeamAux = new BbTagSet(), Column = new BbTagSet();
         public string WallMraType = "", SlabMraType = "";
+        /// <summary>Ханын шошгонд N / F (null = сурсан / стандартын утга).</summary>
+        public bool? WallFaceMarks;
         public BbTagLayout SecTags = new BbTagLayout();
 
         public BbTagSet For(BbMemberKind k)
@@ -105,6 +107,7 @@ namespace MglBb.Core
             {
                 if (!string.IsNullOrWhiteSpace(WallMraType)) std.Plate.WallMraType = WallMraType;
                 if (!string.IsNullOrWhiteSpace(SlabMraType)) std.Plate.SlabMraType = SlabMraType;
+                if (WallFaceMarks.HasValue) std.Plate.WallFaceMarks = WallFaceMarks.Value;
             }
             return std;
         }
@@ -119,6 +122,7 @@ namespace MglBb.Core
                 ["column"] = BbFieldJson.ToJson(Column),
                 ["wallMraType"] = WallMraType,
                 ["slabMraType"] = SlabMraType,
+                ["wallFaceMarks"] = WallFaceMarks.HasValue ? (object)WallFaceMarks.Value : null,
                 ["secTags"] = BbFieldJson.ToJson(SecTags ?? new BbTagLayout()),
             };
         }
@@ -133,6 +137,7 @@ namespace MglBb.Core
                 Column = BbFieldJson.FromJson(BbJson.Obj(o, "column"), new BbTagSet()),
                 WallMraType = BbJson.Str(o, "wallMraType", ""),
                 SlabMraType = BbJson.Str(o, "slabMraType", ""),
+                WallFaceMarks = o is Dictionary<string, object> od && od.TryGetValue("wallFaceMarks", out object wfv) && wfv is bool wf ? wf : (bool?)null,
                 SecTags = BbFieldJson.FromJson(BbJson.Obj(o, "secTags"), new BbTagLayout()),
             };
         }

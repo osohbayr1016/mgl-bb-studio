@@ -157,6 +157,47 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>tagfaminfo[:like=…] — арматурын шошгоны family бүр: төрлүүд, family доторх shared параметр (label-д ашигласан), текст параметрүүд.</summary>
+        public static string TagFamInfo(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string like = kv.TryGetValue("like", out string l1) ? l1 : "";
+            var fams = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_RebarTags).WhereElementIsElementType().OfType<FamilySymbol>()
+                .GroupBy(s => s.Family.Id).Select(g => g.First().Family).Where(f => f.Name.IndexOf(like, StringComparison.Ordinal) >= 0 || f.Name.Length == 0).ToList();
+            foreach (Family fam in fams)
+            {
+                sb.AppendLine("FAMILY «" + fam.Name + "» types: " + string.Join(" | ", fam.GetFamilySymbolIds().Select(id => doc.GetElement(id).Name)));
+                if (!fam.IsEditable) continue;
+                Document fd = doc.EditFamily(fam);
+                try
+                {
+                    foreach (SharedParameterElement sp in new FilteredElementCollector(fd).OfClass(typeof(SharedParameterElement)).Cast<SharedParameterElement>())
+                        sb.AppendLine("   shared «" + sp.Name + "» " + sp.GuidValue);
+                    foreach (FamilyParameter fp in fd.FamilyManager.Parameters)
+                        sb.AppendLine("   fparam «" + fp.Definition.Name + "» " + (fp.IsInstance ? "inst" : "type"));
+                    int labels = new FilteredElementCollector(fd).OfClass(typeof(TextElement)).GetElementCount();
+                    sb.AppendLine("   text elements " + labels);
+                }
+                finally { fd.Close(false); }
+            }
+            foreach (MultiReferenceAnnotationType mt in new FilteredElementCollector(doc).OfClass(typeof(MultiReferenceAnnotationType)).Cast<MultiReferenceAnnotationType>())
+            {
+                var tt = doc.GetElement(mt.TagTypeId) as FamilySymbol;
+                sb.AppendLine("MRA «" + mt.Name + "» tag " + (tt == null ? "-" : tt.FamilyName + " : " + tt.Name));
+            }
+            Rebar any = new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>().FirstOrDefault();
+            if (any != null)
+                foreach (Parameter p in any.Parameters)
+                    if (p.Definition.Name.IndexOf("Эдлэхүүн", StringComparison.Ordinal) >= 0 || p.Definition.Name.IndexOf("байрлал", StringComparison.Ordinal) >= 0)
+                        sb.AppendLine("REBAR param «" + p.Definition.Name + "» " + p.StorageType + (p.IsShared ? " shared " + p.GUID : "") + " = «" + p.AsString() + "» ro " + p.IsReadOnly);
+            if (kv.TryGetValue("type", out string tn))
+            {
+                var ts = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_RebarTags).WhereElementIsElementType().OfType<FamilySymbol>().FirstOrDefault(s => s.FamilyName + " : " + s.Name == tn);
+                if (ts != null) foreach (Parameter p in ts.Parameters) sb.AppendLine("  TYPEPARAM «" + p.Definition.Name + "» " + p.StorageType + " = " + (p.StorageType == StorageType.Integer ? p.AsInteger().ToString() : p.AsValueString()));
+            }
+            return sb.ToString();
+        }
+
         private static string Crop(View v)
         {
             try
