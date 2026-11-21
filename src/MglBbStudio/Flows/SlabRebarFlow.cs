@@ -28,6 +28,8 @@ namespace MglBb.SlabRebar
     internal static class SlabRebarFlow
     {
         private const string Title = "MGL ББ — Хучилтын арматур";
+        /// <summary>Тест (gate ui:cmd=slabrebar;shot=…): цонхыг зураад хаана.</summary>
+        internal static string ShotPath;
         public const string SystemFrame = "frame", SystemBraced = "braced", SystemCast = "cast";
         public const string FrameName = "Энгийн раман систем", BracedName = "Рам-холбоост систем", CastName = "Бүрэн цутгамал (ханан) систем";
         // B блок (бүрэн цутгамал, «AI суралц» 2026-11-21): дээд үе ханын дээгүүр Ø12 а=150 + алгаслын дунд Ø10 а=300, доод үе бүтэн тор Ø12 / Ø10 а=150.  Хэрэглэгч: «Сонголтыг нэмье,
@@ -50,6 +52,9 @@ namespace MglBb.SlabRebar
             public double BottomStep = 200, TopStep = 200;
             public string System = SystemFrame;
             public bool Drawings = true;
+            /// <summary>Нээлхийн хүчитгэл (B блок: Ø16, тал бүрд 3 ш, а=50, 700 гаргана, доод ба дээд үе) — хэрэглэгч 2026-11-22 «AI суралц».</summary>
+            public bool Openings = false;
+            public int OpenD = 16;
 
             static string PathOf() { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MGL", "BbStudio", "slab-rebar.txt"); }
 
@@ -62,6 +67,7 @@ namespace MglBb.SlabRebar
                     c.BottomD = int.Parse(p[0]); c.BottomStep = double.Parse(p[1], CultureInfo.InvariantCulture);
                     c.TopD = int.Parse(p[2]); c.TopStep = double.Parse(p[3], CultureInfo.InvariantCulture);
                     c.System = p[4] == SystemBraced ? SystemBraced : p[4] == SystemCast ? SystemCast : SystemFrame; c.Drawings = p[5] == "1";
+                    if (p.Length > 7) { c.Openings = p[6] == "1"; c.OpenD = int.Parse(p[7]); }
                 }
                 catch { }
                 return c;
@@ -72,7 +78,7 @@ namespace MglBb.SlabRebar
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(PathOf()));
-                    File.WriteAllText(PathOf(), string.Join("|", BottomD, BottomStep.ToString(CultureInfo.InvariantCulture), TopD, TopStep.ToString(CultureInfo.InvariantCulture), System, Drawings ? "1" : "0"));
+                    File.WriteAllText(PathOf(), string.Join("|", BottomD, BottomStep.ToString(CultureInfo.InvariantCulture), TopD, TopStep.ToString(CultureInfo.InvariantCulture), System, Drawings ? "1" : "0", Openings ? "1" : "0", OpenD));
                 }
                 catch { }
             }
@@ -135,7 +141,12 @@ namespace MglBb.SlabRebar
             rCast.Click += (s, e) => { bD.Text = "12"; bS.Text = "150"; tD.Text = "12"; tS.Text = "150"; };
 
             var draw = new CheckBox { Content = "Дараа нь арматурын зураг үүсгэх: доод үе, дээд үе (хэвний байгуулалт — «Хэвний зураг» товч)", IsChecked = ch.Drawings, Margin = new Thickness(2, 2, 0, 10) };
+            var openRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 0, 0, 10) };
+            var open = new CheckBox { Content = "Нээлхийн хүчитгэл (тал бүрд 3 саваа, а=50, 700 гаргана, хоёр үед), Ø", IsChecked = ch.Openings, VerticalAlignment = VerticalAlignment.Center };
+            var openD = new TextBox { Text = ch.OpenD.ToString(), Width = 40, Margin = new Thickness(6, 0, 0, 0), Padding = new Thickness(3, 2, 3, 2) };
+            openRow.Children.Add(open); openRow.Children.Add(openD);
             body.Children.Add(draw);
+            body.Children.Add(openRow);
 
             var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             var ok = new Button { Content = "Үүсгэх", IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
@@ -157,9 +168,29 @@ namespace MglBb.SlabRebar
                 ch.BottomD = a; ch.TopD = b2; ch.BottomStep = c; ch.TopStep = d;
                 ch.System = rBraced.IsChecked == true ? SystemBraced : rCast.IsChecked == true ? SystemCast : SystemFrame;
                 ch.Drawings = draw.IsChecked == true;
+                ch.Openings = open.IsChecked == true;
+                if (ch.Openings && (!int.TryParse(openD.Text.Trim(), out ch.OpenD) || ch.OpenD < 8 || ch.OpenD > 32)) { MessageBox.Show(w, "Нээлхийн хүчитгэлийн Ø 8…32 мм байна.", Title); return; }
                 go = true;
                 w.Close();
             };
+            if (ShotPath != null)
+            {
+                string shot = ShotPath;
+                w.ContentRendered += (s, e) =>
+                {
+                    try
+                    {
+                        var fe = (FrameworkElement)w.Content;
+                        var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(fe.ActualWidth * 1.5), (int)Math.Ceiling(fe.ActualHeight * 1.5), 144, 144, System.Windows.Media.PixelFormats.Pbgra32);
+                        rtb.Render(fe);
+                        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+                        using (var fs = File.Create(shot)) enc.Save(fs);
+                    }
+                    catch { }
+                    w.Close();
+                };
+            }
             w.ShowDialog();
             if (!go) return Result.Cancelled;
             ch.Save();
@@ -173,6 +204,9 @@ namespace MglBb.SlabRebar
                 Floor x = f;
                 lines.Add(TaskDrawFlow.Step(doc, "MGL ББ: хучилтын арматур " + BbSlabRebarGen.Name(f), BbSlabRebarGen.Name(f),
                     d => BbSlabRebarGen.GenerateAuto(d, x, ch.BottomD, ch.BottomStep, ch.TopD, ch.TopStep, false, TopMode(ch.System)), ref made, ref failed, ref kept, notes));
+                if (ch.Openings)
+                    lines.Add(TaskDrawFlow.Step(doc, "MGL ББ: нээлхийн хүчитгэл " + BbSlabRebarGen.Name(f), BbSlabRebarGen.Name(f) + " хүчитгэл",
+                        d => BbSlabOpeningGen.Generate(d, x, new BbSlabOpeningPreset { D = ch.OpenD }, ch.BottomD), ref made, ref failed, ref kept, notes));
             }
             int sheets = 0;
             if (ch.Drawings)

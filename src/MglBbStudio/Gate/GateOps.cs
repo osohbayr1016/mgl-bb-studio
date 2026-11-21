@@ -3130,6 +3130,7 @@ namespace MglBb.Gate
                             case "beamrebar": res = MglBb.BeamRebar.BeamRebarFlow.Run(ud); break;
                             case "colrebar": res = MglBb.BeamRebar.ColumnRebarFlow.Run(ud); break;
                             case "wallrebar": MglBb.WallRebar.WallRebarFlow.ShotPath = kv.TryGetValue("shot", out string wsp) ? wsp : null; try { res = MglBb.WallRebar.WallRebarFlow.Run(ud); } finally { MglBb.WallRebar.WallRebarFlow.ShotPath = null; } break;
+                            case "slabrebar": MglBb.SlabRebar.SlabRebarFlow.ShotPath = kv.TryGetValue("shot", out string ssp) ? ssp : null; try { res = MglBb.SlabRebar.SlabRebarFlow.Run(ud); } finally { MglBb.SlabRebar.SlabRebarFlow.ShotPath = null; } break;
                             case "hiddencol": MglBb.HiddenCol.HiddenColRebarFlow.ShotPath = kv.TryGetValue("shot", out string hsp) ? hsp : null; try { res = MglBb.HiddenCol.HiddenColRebarFlow.Run(ud); } finally { MglBb.HiddenCol.HiddenColRebarFlow.ShotPath = null; } break;
                             default: return "cmd=generate|annotate|issues|learn|settings|dimline|beamrebar|colrebar|wallrebar|hiddencol";
                         }
