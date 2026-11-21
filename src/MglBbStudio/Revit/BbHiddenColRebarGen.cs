@@ -228,7 +228,8 @@ namespace MglBb.RevitSide
 
         static double LevelOf(Document doc, FamilyInstance m, BuiltInParameter bip, double fallback)
         {
-            try { if (doc.GetElement(m.get_Parameter(bip)?.AsElementId() ?? ElementId.InvalidElementId) is Level l) return l.ProjectElevation; } catch { }
+            // Түвшний ХАРАГДАХ утга (тэмдэг, инженерийн бичвэр «8.00»); ProjectElevation нь суурь цэгийн зөрүүтэй байж болно (B блок: 8.18).
+            try { if (doc.GetElement(m.get_Parameter(bip)?.AsElementId() ?? ElementId.InvalidElementId) is Level l) return l.Elevation; } catch { }
             return fallback;
         }
 

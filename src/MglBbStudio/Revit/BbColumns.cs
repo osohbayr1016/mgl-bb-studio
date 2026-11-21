@@ -155,8 +155,8 @@ namespace MglBb.RevitSide
                             if (hidden)
                             {
                                 FamilyInstance mb = st.Members[withBars[k]];
-                                double lb = LevelElev(doc, mb, BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, b.Min.Z);
-                                double lt = k + 1 < withBars.Count ? LevelElev(doc, st.Members[withBars[k + 1]], BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, top) : LevelElev(doc, st.Members[st.Members.Count - 1], BuiltInParameter.FAMILY_TOP_LEVEL_PARAM, top);
+                                double lb = LevelShown(doc, mb, BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, b.Min.Z);
+                                double lt = k + 1 < withBars.Count ? LevelShown(doc, st.Members[withBars[k + 1]], BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, top) : LevelShown(doc, st.Members[st.Members.Count - 1], BuiltInParameter.FAMILY_TOP_LEVEL_PARAM, top);
                                 partNames.Add(BbNames.LevelText(BbGeom.ToMm(lb)) + " ÷ " + BbNames.LevelText(BbGeom.ToMm(lt)));
                             }
                             else partNames.Add(BbNames.LevelText(BbGeom.ToMm(b.Min.Z)) + " ÷ " + BbNames.LevelText(BbGeom.ToMm(top)));
@@ -311,6 +311,13 @@ namespace MglBb.RevitSide
             if (lo > hi) { lo = z0; hi = z1; }
             Func<double, string> fmt = ft => { double m = BbGeom.ToMm(ft) / 1000; return (m >= 0 ? "+" : "") + m.ToString("0.00", CultureInfo.InvariantCulture); };
             return fmt(lo) + "-" + fmt(hi);
+        }
+
+        /// <summary>Түвшний харагдах утга (далд баганын нэрэнд) — <see cref="LevelElev"/> нь ProjectElevation.</summary>
+        private static double LevelShown(Document doc, FamilyInstance m, BuiltInParameter bip, double fallback)
+        {
+            try { if (doc.GetElement(m.get_Parameter(bip)?.AsElementId() ?? ElementId.InvalidElementId) is Level l) return l.Elevation; } catch { }
+            return fallback;
         }
 
         private static double LevelElev(Document doc, FamilyInstance m, BuiltInParameter bip, double fallback)
