@@ -134,6 +134,28 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>colsheettidy:mark=Б-1[;dry=1] — тэр баганын «АРМАТУРЧЛАЛ» хуудас бүрт BbColSheetTidy (шилжвэрийн огтлолыг «ЕРӨНХИЙ МЭДЭЭЛЭЛ»-ээс буцаана).</summary>
+        public static string ColSheetTidy(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string mark = kv.TryGetValue("mark", out string m1) ? m1 : "";
+            var sheets = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().ToList();
+            Func<ViewSheet, string, bool> Is = (s, what) => s.Name.StartsWith("БАГАНА " + mark + " " + what, StringComparison.Ordinal);
+            var info = sheets.Where(s => Is(s, "ЕРӨНХИЙ")).ToList();
+            using (var t = new Transaction(doc, "MGL ББ: баганын хуудас цэгцлэх " + mark))
+            {
+                t.Start();
+                MglBb.Flows.FlowCommon.Swallow(t);
+                foreach (ViewSheet sh in sheets.Where(s => Is(s, "АРМАТУРЧЛАЛ")).OrderBy(s => s.SheetNumber, StringComparer.Ordinal))
+                {
+                    var r = BbColSheetTidy.Apply(doc, sh, info);
+                    sb.AppendLine(sh.SheetNumber + ": lines " + r.Lines + " schedules " + r.Schedules + " crank " + r.Moved + " labels " + r.Labels + (r.Notes.Count > 0 ? " | " + string.Join("; ", r.Notes) : ""));
+                }
+                sb.AppendLine((kv.ContainsKey("dry") ? t.RollBack() : t.Commit()).ToString());
+            }
+            return sb.ToString();
+        }
+
         private static string Crop(View v)
         {
             try

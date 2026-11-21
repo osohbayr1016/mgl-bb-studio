@@ -255,6 +255,21 @@ namespace MglBb.Annotate
                     int n = 0;
                     try { n = BbTitleBlockApply.Apply(doc, sh, kind.Value); } catch (Exception ex) { res.Skipped.Add(sh.SheetNumber + ": хүрээ — " + ex.Message); }
                     n += FillEmpty(sh, SheetParams(std.Sheet, kind.Value));
+                    // Баганын арматурчлалын хуудас: хэрэглэгчийн Б-1 гар засвараас сурсан байрлал (2026-11-21).
+                    if (kind.Value == BbMemberKind.Column && (sh.Name ?? "").Contains("АРМАТУРЧЛАЛ"))
+                    {
+                        try
+                        {
+                            string mk = sh.Name.Substring(0, sh.Name.IndexOf(" АРМАТУРЧЛАЛ", StringComparison.Ordinal));
+                            var info = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>()
+                                .Where(s => (s.Name ?? "").StartsWith(mk + " ЕРӨНХИЙ", StringComparison.Ordinal)).ToList();
+                            var r = BbColSheetTidy.Apply(doc, sh, info);
+                            int m = r.Lines + r.Schedules + r.Moved;
+                            if (m > 0) res.Changes.Add(sh.SheetNumber + ": байрлал — шугам " + r.Lines + ", хүснэгт " + r.Schedules + ", шилжвэрийн огтлол " + r.Moved + ".");
+                            n += m;
+                        }
+                        catch (Exception ex) { res.Skipped.Add(sh.SheetNumber + ": байрлал — " + ex.Message); }
+                    }
                     if (n > 0) { t.Commit(); res.SheetsFlagged++; res.Changes.Add(sh.SheetNumber + ": хуудасны " + n + " утга."); }
                     else t.RollBack();
                 }
