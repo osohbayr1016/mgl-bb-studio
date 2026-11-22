@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -230,6 +231,24 @@ namespace MglBb.WallRebar
                 Margin = new Thickness(0, 8, 0, 0),
             };
             opts.Children.Add(stock);
+            // Барилгын систем ба зузаан өөрчлөгдөх — өөр төслийн хэрэглэгч сонгоно (хэрэглэгч 2026-11-22).  Сүүлийн сонголтыг санана.
+            string[] sysKeys = { "auto", "cast", "frame" };
+            string sysSaved = "auto"; bool jogSaved = true;
+            try { string[] sv = File.ReadAllText(Path.Combine(Paths.Root, "wall-rebar-opts.txt")).Split('|'); sysSaved = sv[0]; jogSaved = sv[1] != "0"; } catch { }
+            var sysRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+            var sysBox = new ComboBox { Width = 430 };
+            sysBox.Items.Add("Автомат — Г, Т, + далд баганыг дайрна, тэгш өнцөгт баганад зоолтоор");
+            sysBox.Items.Add("Бүрэн цутгамал — хэвтээ саваа баганыг дайрч хөрш хана руу үргэлжилнэ");
+            sysBox.Items.Add("Каркас — хэвтээ саваа баганад зоолтоор (lan) төгсөнө");
+            sysBox.SelectedIndex = Math.Max(0, Array.IndexOf(sysKeys, sysSaved));
+            sysRow.Children.Add(ql("Барилгын систем")); sysRow.Children.Add(sysBox);
+            opts.Children.Add(sysRow);
+            var jog = new CheckBox
+            {
+                Content = new TextBlock { Text = "Хана нимгэрэх давхарт доод савааг тахирлах (≤ 100 мм, оройгоос 300 доор) — эс бөгөөс дээд ханын саваа доош зөрүүлнэ", TextWrapping = TextWrapping.Wrap },
+                IsChecked = jogSaved, Margin = new Thickness(0, 8, 0, 0),
+            };
+            opts.Children.Add(jog);
             opts.Children.Add(new TextBlock
             {
                 Text = "Дүрэм: босоо Ø18 ба дээш — муфтээр (гаргалгааны шатлалаар), Ø16 ба доош — зөрүүлгээр, доод давхрын оройгоос 0 зайтай.  Хэвтээ саваа баганад шулуун "
@@ -251,7 +270,8 @@ namespace MglBb.WallRebar
             var jobs = new List<Job>();
             int tieD = BbWallRebarGen.TieD;
             double tieS = BbWallRebarGen.TieStep;
-            bool go = false, stockCut = false;
+            bool go = false, stockCut = false, jogOn = true;
+            string sysKey = "auto";
             ok.Click += (s, e) =>
             {
                 jobs.Clear();
@@ -280,6 +300,8 @@ namespace MglBb.WallRebar
                 if (!int.TryParse(tD.Text.Trim(), out tieD) || !double.TryParse(tS.Text.Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out tieS) || tieD < 0 || tieD > 16 || (tieD > 0 && (tieS < 100 || tieS > 1000)))
                 { MessageBox.Show(w, "C хомут: Ø 6…16 мм (0 = хомутгүй), алхам 100…1000 мм байна.", Title); return; }
                 stockCut = stock.IsChecked == true;
+                sysKey = sysKeys[Math.Max(0, sysBox.SelectedIndex)]; jogOn = jog.IsChecked == true;
+                try { File.WriteAllText(Path.Combine(Paths.Root, "wall-rebar-opts.txt"), sysKey + "|" + (jogOn ? "1" : "0")); } catch { }
                 go = true;
                 w.Close();
             };
@@ -321,7 +343,7 @@ namespace MglBb.WallRebar
                 Wall x = j.Wall;
                 int d = j.D;
                 double st = j.Step;
-                var o = new BbWallRebarGen.Opts { DAbove = DiaOf(BbWallRebarGen.Above(doc, x)), DBelow = DiaOf(BbWallRebarGen.Below(doc, x)), StockCut = stockCut, DH = j.DH, StepH = j.StepH, ProjA = j.ProjA, ProjB = j.ProjB, LapUpMm = j.Lap, Face1Dir = face1 };
+                var o = new BbWallRebarGen.Opts { DAbove = DiaOf(BbWallRebarGen.Above(doc, x)), DBelow = DiaOf(BbWallRebarGen.Below(doc, x)), StockCut = stockCut, DH = j.DH, StepH = j.StepH, ProjA = j.ProjA, ProjB = j.ProjB, LapUpMm = j.Lap, Face1Dir = face1, System = sysKey, Jog = jogOn };
                 string tag = (BbGeom.Mark(x).Length > 0 ? BbGeom.Mark(x) : "#" + x.Id.Value) + " " + ((doc.GetElement(x.LevelId) as Level)?.Name ?? "");
                 lines.Add(TaskDrawFlow.Step(doc, "MGL ББ: ханын арматур " + tag, tag, dd => BbWallRebarGen.Generate(dd, x, d, st, tieD, tieS, tieS, null, o), ref made, ref failed, ref kept, notes));
             }

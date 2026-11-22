@@ -3107,6 +3107,9 @@ namespace MglBb.Gate
                                 .OrderByDescending(BbGeom.RebarCount).FirstOrDefault();
                             if (e != null) sel.Add(e.Id);
                         }
+                        // ids=a|b — дурын элемент (хана г.м.) сонгох.
+                        foreach (string sid in (kv.TryGetValue("ids", out string idsu) ? idsu : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0))
+                            if (long.TryParse(sid, out long lid) && doc.GetElement(new ElementId(lid)) != null) sel.Add(new ElementId(lid));
                         foreach (string vn in (kv.TryGetValue("views", out string vsu) ? vsu : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0))
                         {
                             View v = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => !x.IsTemplate && x.Name == vn);
@@ -3130,7 +3133,9 @@ namespace MglBb.Gate
                             case "beamrebar": res = MglBb.BeamRebar.BeamRebarFlow.Run(ud); break;
                             case "colrebar": res = MglBb.BeamRebar.ColumnRebarFlow.Run(ud); break;
                             case "wallrebar": MglBb.WallRebar.WallRebarFlow.ShotPath = kv.TryGetValue("shot", out string wsp) ? wsp : null; try { res = MglBb.WallRebar.WallRebarFlow.Run(ud); } finally { MglBb.WallRebar.WallRebarFlow.ShotPath = null; } break;
-                            default: return "cmd=generate|annotate|issues|learn|settings|dimline|beamrebar|colrebar";
+                            case "slabrebar": MglBb.SlabRebar.SlabRebarFlow.ShotPath = kv.TryGetValue("shot", out string ssp) ? ssp : null; try { res = MglBb.SlabRebar.SlabRebarFlow.Run(ud); } finally { MglBb.SlabRebar.SlabRebarFlow.ShotPath = null; } break;
+                            case "hiddencol": MglBb.HiddenCol.HiddenColRebarFlow.ShotPath = kv.TryGetValue("shot", out string hsp) ? hsp : null; try { res = MglBb.HiddenCol.HiddenColRebarFlow.Run(ud); } finally { MglBb.HiddenCol.HiddenColRebarFlow.ShotPath = null; } break;
+                            default: return "cmd=generate|annotate|issues|learn|settings|dimline|beamrebar|colrebar|wallrebar|hiddencol";
                         }
                         sb.AppendLine("result " + res + " selected " + sel.Count + " active «" + ud.ActiveView?.Name + "»");
                         break;
@@ -3193,7 +3198,7 @@ namespace MglBb.Gate
                                 t.Start();
                                 MglBb.Flows.FlowCommon.Swallow(t);
                                 BbBeamRebarGen.Outcome wo = BbWallRebarGen.Generate(doc, ww, (int)WN("d", 16), WN("s", 200), (int)WN("tie", 8), WN("ta", BbWallRebarGen.TieStep), WN("tu", BbWallRebarGen.TieStep), kv.TryGetValue("group", out string wg) ? wg : null,
-                                    new BbWallRebarGen.Opts { DAbove = (int)WN("da", 0), DBelow = (int)WN("db", 0), StockCut = kv.ContainsKey("stock"), DH = (int)WN("dh", 0), StepH = WN("sh", 0), ProjA = WN("pa", 0), ProjB = WN("pb", 0), LapUpMm = WN("lap", 0), Face1Dir = kv.ContainsKey("f1") ? BbWallRebarGen.ViewerDir(doc, ww) : null });
+                                    new BbWallRebarGen.Opts { DAbove = (int)WN("da", 0), DBelow = (int)WN("db", 0), StockCut = kv.ContainsKey("stock"), System = kv.TryGetValue("sys", out string wsys) ? wsys : "auto", Jog = !(kv.TryGetValue("jog", out string wjog) && wjog == "0"), DH = (int)WN("dh", 0), StepH = WN("sh", 0), ProjA = WN("pa", 0), ProjB = WN("pb", 0), LapUpMm = WN("lap", 0), Face1Dir = kv.ContainsKey("f1") ? BbWallRebarGen.ViewerDir(doc, ww) : null });
                                 // Үүссэн савааны хэлбэрийн тойм (dry-д ч): Ø | хэлбэр → олонлог / саваа.
                                 string shapes = string.Join(", ", BbBeamRebarGen.RebarsOf(doc, ww).Where(BbBeamRebarGen.IsOwn)
                                     .GroupBy(r => "Ø" + Math.Round(((doc.GetElement(r.GetTypeId()) as Autodesk.Revit.DB.Structure.RebarBarType)?.BarModelDiameter ?? 0) * 304.8) + " «" + doc.GetElement(r.GetShapeId())?.Name + "»")
@@ -3429,8 +3434,88 @@ namespace MglBb.Gate
                 case "learndump":
                     sb.Append(GateLearn.LearnDump(doc, kv));
                     break;
+                case "collevels":
+                    sb.Append(GateSurvey.ColLevels(doc, kv));
+                    break;
+                case "delpart":
+                    sb.Append(GateSurvey.DelPart(doc, kv));
+                    break;
+                case "slabchair":
+                    sb.Append(GateSurvey.SlabChair(doc, kv));
+                    break;
+                case "partdump":
+                    sb.Append(GateSurvey.PartDump(doc, kv));
+                    break;
+                case "slabopen":
+                    sb.Append(GateSurvey.SlabOpen(doc, kv));
+                    break;
+                case "dbrebar":
+                    sb.Append(GateSurvey.DbRebar(doc, kv));
+                    break;
+                case "dbdump":
+                    sb.Append(GateSurvey.DbDump(doc, kv));
+                    break;
                 case "aisurvey":
                     sb.Append(GateSurvey.Run(doc, kv, outDir));
+                    break;
+                case "wallnf":
+                    {
+                        // wallnf:mark=ЦХ-11[;clear=1][;dry=1] — ханын арматурт N / F байрлалын код.
+                        using (var t = new Transaction(doc, "MGL ББ: ханын N / F"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            var r = BbWallFaceMarks.Apply(doc, kv.TryGetValue("mark", out string wm) ? wm : "", kv.ContainsKey("clear"));
+                            sb.AppendLine("walls " + r.Walls + " bars " + r.Bars + " written " + r.Written + (r.Notes.Count > 0 ? " | " + string.Join("; ", r.Notes) : ""));
+                            BbSwallowWarnings.LastErrors.Clear();
+                            sb.AppendLine((kv.ContainsKey("dry") ? t.RollBack() : t.Commit()).ToString() + " " + string.Join("; ", BbSwallowWarnings.LastErrors));
+                        }
+                        break;
+                    }
+                case "wallmratype":
+                    {
+                        // wallmratype:like=<харагдацын нэрийн хэсэг>;type=<MRA төрлийн нэр>[;dry=1] — тэр харагдацуудын MRA-г өөр төрөлд.
+                        string lk = kv.TryGetValue("like", out string wl) ? wl : "", tn = kv.TryGetValue("type", out string wt) ? wt : "";
+                        using (var t = new Transaction(doc, "MGL ББ: MRA төрөл"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            var notes = new List<string>();
+                            MultiReferenceAnnotationType mt = tn == "nf" ? BbWallFaceMarks.EnsureNfMra(doc, notes)
+                                : new FilteredElementCollector(doc).OfClass(typeof(MultiReferenceAnnotationType)).Cast<MultiReferenceAnnotationType>().FirstOrDefault(x => x.Name == tn);
+                            if (mt == null) { sb.AppendLine("MRA type not found " + string.Join("; ", notes)); t.RollBack(); break; }
+                            int n = 0;
+                            foreach (View v in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(x => !x.IsTemplate && x.Name.IndexOf(lk, StringComparison.Ordinal) >= 0).ToList())
+                                foreach (MultiReferenceAnnotation m in new FilteredElementCollector(doc, v.Id).OfClass(typeof(MultiReferenceAnnotation)).Cast<MultiReferenceAnnotation>().ToList())
+                                    if (m.GetTypeId() != mt.Id) { try { m.ChangeTypeId(mt.Id); n++; } catch { } }
+                            sb.AppendLine("changed " + n + " " + (kv.ContainsKey("dry") ? t.RollBack() : t.Commit()));
+                        }
+                        break;
+                    }
+                case "wallnfsum":
+                    {
+                        // wallnfsum:like=<харагдац>[;dry=1] — туршилт: ханын MRA-ийн шошгонд нөгөө нүүрийн ижил позицийн олонлогийг нэмж тоо нийлэх эсэх.
+                        string lk = kv.TryGetValue("like", out string wl2) ? wl2 : "";
+                        using (var t = new Transaction(doc, "MGL ББ: N/F нийлбэр"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            foreach (View v in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(x => !x.IsTemplate && x.Name.IndexOf(lk, StringComparison.Ordinal) >= 0).ToList())
+                            {
+                                var r = BbWallFaceMarks.SumFaces(doc, v);
+                                var hn = new List<string>();
+                                int hz = BbWallFaceMarks.HorizNoCount(doc, v, null, hn);
+                                sb.AppendLine(v.Name + " | босоо MRA " + r.Mras + " нийлүүлэв " + r.Summed + " алдаа " + r.Failed + " | хэвтээ тоогүй " + hz + (r.Notes.Count + hn.Count > 0 ? " | " + string.Join("; ", r.Notes.Concat(hn)) : ""));
+                            }
+                            sb.AppendLine((kv.ContainsKey("dry") ? t.RollBack() : t.Commit()).ToString());
+                        }
+                        break;
+                    }
+                case "tagfaminfo":
+                    sb.Append(GateLearn.TagFamInfo(doc, kv));
+                    break;
+                case "couplerfamsave":
+                    sb.AppendLine(BbCouplerFamily.SaveApproved(doc));
                     break;
                 case "colsheettidy":
                     sb.Append(GateLearn.ColSheetTidy(doc, kv));
@@ -4277,8 +4362,9 @@ namespace MglBb.Gate
                     break;
                 case "plateanno":
                     {
-                        // Хана/хучилтын инженерийн харагдацыг (тэмдэглэгээгүй) хуулбарлаж плагинаар тэмдэглээд MRA-г хэмжинэ.
+                        // Хана/хучилтын инженерийн харагдацыг (тэмдэглэгээгүй) хуулбарлаж плагинаар тэмдэглээд MRA-г хэмжинэ.  nf=1 — ханын N / F асаана.
                         BbStandard std = LoadStd(kv, outDir);
+                        if (kv.ContainsKey("nf")) std.Plate.WallFaceMarks = true;
                         var dups = new List<string>();
                         foreach (string vname in (kv.TryGetValue("views", out string pv) ? pv : "").Split('|').Where(x => x.Length > 0))
                         {

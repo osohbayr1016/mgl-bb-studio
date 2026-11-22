@@ -17,13 +17,20 @@ namespace MglBb.RevitSide
     {
         internal const string FamilyName = "MGL_Муфт";
 
+        /// <summary>Хэрэглэгчийн зассан, батлагдсан family (2026-11-21: «цаашид үргэлж үүнийг ашигла») — байвал түүнийг ачаална.</summary>
+        internal static string ApprovedPath(string version)
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MGL", "BbStudio", "families", version, FamilyName + " (батлагдсан).rfa");
+        }
+
         public static FamilySymbol Ensure(Document doc, List<string> notes)
         {
             FamilySymbol have = Find(doc);
             if (have != null) return Activate(doc, have);
             string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MGL", "BbStudio", "families", doc.Application.VersionNumber);
             Directory.CreateDirectory(dir);
-            string path = Path.Combine(dir, FamilyName + ".rfa");
+            string path = ApprovedPath(doc.Application.VersionNumber);
+            if (!File.Exists(path)) path = Path.Combine(dir, FamilyName + ".rfa");
             if (!File.Exists(path) && !Create(doc.Application, path, notes)) return null;
             using (var t = new Transaction(doc, "MGL ББ: муфтны тэмдэг ачаалах"))
             {
@@ -34,6 +41,19 @@ namespace MglBb.RevitSide
             }
             have = Find(doc);
             return have == null ? null : Activate(doc, have);
+        }
+
+        /// <summary>Төслийн «MGL_Муфт»-ийг батлагдсан family болгон хадгална (EditFamily → SaveAs; төсөлд өөрчлөлтгүй).  Нээлттэй Transaction-гүй үед.</summary>
+        public static string SaveApproved(Document doc)
+        {
+            FamilySymbol s = Find(doc);
+            if (s == null) return "«" + FamilyName + "» төсөлд алга";
+            string path = ApprovedPath(doc.Application.VersionNumber);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            Document fam = doc.EditFamily(s.Family);
+            try { fam.SaveAs(path, new SaveAsOptions { OverwriteExistingFile = true }); }
+            finally { fam.Close(false); }
+            return "saved " + path + " " + new FileInfo(path).Length;
         }
 
         private static FamilySymbol Find(Document doc)

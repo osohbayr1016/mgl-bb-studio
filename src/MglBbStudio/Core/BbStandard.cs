@@ -497,6 +497,13 @@ namespace MglBb.Core
         public string WallSecName = "ЦУТГАМАЛ ХАНА {mark} ОГТЛОЛ {n}";
         /// <summary>Босоо арматурын огтлолууд: давхар хоорондын залгаас (муфт / зөрүүлэг) ба нээлхийн хүчитгэл (хэрэглэгч 2026-11-20, заавар 8).</summary>
         public bool WallJointSections = true;
+        /// <summary>Хэвний дэлгээс ханын хуудсанд (ЖИШЭЭ-1 / Мандала: тийм; B блок: хэв тусдаа 3-10… цувралд — арматурын хуудсанд зөвхөн арматурчлал).</summary>
+        public bool WallFormElevation = true;
+        /// <summary>
+        /// Ханын дэлгээсийн MRA-ийн байрлал: «column» — хэвтээ торных баруун баганад, босоо торных давхрын оройн доор мөрөөр (Мандала «Хана ББ»);
+        /// «near» — хөдөлгүүрийн тавьсан байрандаа, саваатайгаа ойр, богино заагчтай (B блок 6-1: «㉑ 27⌀12-100» төлөөлөх савааны дэргэд).
+        /// </summary>
+        public string WallMraPlace = "column";
         public int WallElevScaleLong = 100;
         public int WallElevScaleShort = 50;
         /// <summary>Дэлгээсийг богино масштабаар (1:50) зурах цаасны дээд урт; давбал 1:100 (ЦХ-7 7.9 м → 1:50, ЦХ-4 28.5 м → 1:100).</summary>
@@ -514,6 +521,11 @@ namespace MglBb.Core
         public double WallPlaneOutMm = 300;
         public double WallFarBeyondMm = 300;
         public string WallMraType = "(Поз)⌀Диаметр-Алхам";
+        /// <summary>
+        /// Ханын шошгонд N / F байрлалын код (ISO 3766; хэрэглэгч 2026-11-21: «тусдаа ашиглах боломжтой, хэрэглэгч аль ашиглахыг шийднэ»).
+        /// true = MRA «(Поз)Нийт Тоо/ш-⌀Диаметр-Алхам-N/F» + арматурт «N2,F2» … ; false = өнөөдрийн шошго.
+        /// </summary>
+        public bool WallFaceMarks = false;
         public string WallMraDimType = "Шулуун 2.5 - Ташуу зураас_BIMon";
         public string WallDimType = "Арматур хэмжээ - 2.5 / Алхам";
 
@@ -526,6 +538,13 @@ namespace MglBb.Core
         public string SlabFormName = "{level} ТҮВШНИЙ ХУЧИЛТЫН ХЭВНИЙ БАЙГУУЛАЛТ";
         public string SlabBottomName = "{level} ТҮВШНИЙ ХУЧИЛТЫН ДООД ҮЕИЙН АРМАТУРЧЛАЛ";
         public string SlabTopName = "{level} ТҮВШНИЙ ХУЧИЛТЫН ДЭЭД ҮЕИЙН АРМАТУРЧЛАЛ";
+        /// <summary>
+        /// Нээлхийн хүчитгэлийн тусдаа төлөвлөгөө (B блок 7-42…7-48, «AI суралц» 2026-11-22): Partition-д «ХҮЧИТГЭЛ» орсон арматур байвал л үүснэ.
+        /// Төрөл хоосон = доод үеийнхтэй ижил.
+        /// </summary>
+        public string SlabStrengthViewType = "";
+        public string SlabStrengthTemplate = "Байгуулалт-ББ Хучилтын арматурчлалт + ХҮЧИТГЭЛ";
+        public string SlabStrengthName = "{level} ТҮВШНИЙ ХУЧИЛТЫН ХҮЧИТГЭЛ АРМАТУРЧЛАЛ";
         /// <summary>Зөрүүлэгтэй зэргэлдээ олонлогуудын харуулах савааг зөрүүлэх (GATEWAY A; хэрэглэгч 2026-11-18).</summary>
         public bool SlabStaggerShownBars = true;
         public int SlabScale = 120;

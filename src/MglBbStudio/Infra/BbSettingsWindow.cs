@@ -107,6 +107,17 @@ namespace MglBb.Infra
             AddRow(grid, "Хучилт", "MRA", o => o.SlabMraType, (o, v) => o.SlabMraType = v, mraTypes);
             body.Children.Add(Heading("Шошго ба MRA-ийн төрөл"));
             body.Children.Add(grid);
+            // Ханын N / F (ISO 3766 байрлалын код) — хэрэглэгч өөрөө сонгоно (2026-11-21).
+            _wallNf = new CheckBox { Content = "Ханын шошгонд N / F (наад / цаад нүүр): «80⌀20-300-N2,F2»", Margin = new Thickness(150, 6, 0, 0) };
+            RoutedEventHandler nfChanged = (s, e) =>
+            {
+                if (_loading) return;
+                BbOption o = _book.Find(SelectedName);
+                if (o != null) o.WallFaceMarks = _wallNf.IsChecked == true;
+                UpdateState();
+            };
+            _wallNf.Checked += nfChanged; _wallNf.Unchecked += nfChanged;
+            body.Children.Add(_wallNf);
             body.Children.Add(Heading("Огтлолын арматурын шошго (дамнуруу, туслах дамнуруу, багана)"));
             body.Children.Add(LayoutPanel());
             body.Children.Add(_state);
@@ -189,6 +200,8 @@ namespace MglBb.Infra
                 r.Box.IsEnabled = !isBase;
             }
             _del.IsEnabled = !isBase;
+            _wallNf.IsChecked = shown.WallFaceMarks ?? _learned?.Plate?.WallFaceMarks ?? false;
+            _wallNf.IsEnabled = !isBase;
             BbTagLayout learnedLayout = BbTagLayout.From(_learned?.Beam), own = isBase ? null : shown.SecTags;
             foreach (Action<BbTagLayout, BbTagLayout, bool> show in _layoutShow) show(own, learnedLayout, !isBase);
             _learnedNote.Text = "Сурсан утга (дамнуруу): " + Mm(learnedLayout.TagOutMm) + " · " + Mm(learnedLayout.TagGapMm) + " · leader " + Mm(learnedLayout.LeaderLandingMm) +
@@ -201,6 +214,7 @@ namespace MglBb.Infra
         // ── Огтлолын шошгоны байрлал (үндсэн plugin-ий «Хэмжээ, тэмдэглэгээ»-ийн хэсэг) ─────────────────────────
 
         /// <summary>(option-ий утга эсвэл null, сурсан утга, засах боломжтой эсэх) — харуулна.</summary>
+        private CheckBox _wallNf;
         private readonly List<Action<BbTagLayout, BbTagLayout, bool>> _layoutShow = new List<Action<BbTagLayout, BbTagLayout, bool>>();
         private readonly TextBlock _learnedNote = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 0) };
         private Button _resetLayout;

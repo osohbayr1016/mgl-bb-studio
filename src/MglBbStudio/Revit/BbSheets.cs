@@ -345,11 +345,15 @@ namespace MglBb.RevitSide
             }
         }
 
+        /// <summary>Хуудасны нэрэнд далд баганыг танихад (BaseName-д баримт дамжуулдаггүй) — хуудас үүсгэгч дуудахын өмнө ононо.</summary>
+        internal static Document HiddenDoc;
+
         private static string BaseName(BbSheetStandard ss, BbMemberKind kind, string mark)
         {
             if (kind == BbMemberKind.Slab || kind == BbMemberKind.Frame) return mark;     // хучилт, рам: хуудасны нэр = төлөвлөгөөний нэр
             if (kind == BbMemberKind.Wall) return ss.WallSheetNamePattern.Replace("{mark}", mark);
             string pattern = kind == BbMemberKind.Column ? ss.ColumnSheetNamePattern : ss.BeamSheetNamePattern;
+            if (kind == BbMemberKind.Column && HiddenDoc != null && BbHiddenColRebarGen.IsHiddenMark(HiddenDoc, mark)) pattern = BbHiddenColRebarGen.HiddenName(pattern);
             if (kind == BbMemberKind.BeamAux && !pattern.StartsWith("ТУСЛАХ", StringComparison.Ordinal)) pattern = "ТУСЛАХ " + pattern;
             return pattern.Replace("{mark}", mark);
         }

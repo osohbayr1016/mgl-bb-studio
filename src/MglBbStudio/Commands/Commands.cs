@@ -268,6 +268,17 @@ namespace MglBb.Commands
     }
 
     [Transaction(TransactionMode.Manual)]
+    public sealed class HiddenColRebarCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return HiddenCol.HiddenColRebarFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Далд баганын арматур", ex); }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
     public sealed class SlabRebarCommand : IExternalCommand
     {
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)

@@ -5,6 +5,7 @@ using System.Text;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Structure;
 using MglBb.Core;
+using MglBb.Infra;
 
 namespace MglBb.RevitSide
 {
@@ -25,6 +26,14 @@ namespace MglBb.RevitSide
             // ── дэлгээс (давхар бүрийн) ба огтлол: одоогийн хуудсуудаас
             var sheets = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>()
                 .Where(s => (s.Name ?? "").StartsWith(elevPrefix, StringComparison.Ordinal)).OrderBy(s => SheetOrder(s.SheetNumber)).ToList();
+            // Зөвхөн ББ-ийн ҮҮСГЭСЭН дэлгээс / огтлол ба тэдгээрийг агуулсан хуудас (B блок, 2026-11-22: инженерийн гараар хийсэн «ДАЛД БАГАНА ДБ-6 АРМАТУРЧЛАЛ …»
+            // хуудас, дэлгээс энэ зохиомжид холилдож, хуудас нь хоослогдох эрсдэлтэй байв).  «… ТҮҮВЭР» хуудас — ББ-ийн дэлгээсээс хойш үүссэн (Id их) бол л.
+            sheets = sheets.Where(s => s.GetAllPlacedViews().Any(id => doc.GetElement(id) is View pv && !(pv is ViewSchedule) && BbAnnoStore.IsGenerated(pv))).ToList()
+                .Concat(sheets.Where(s => s.GetAllPlacedViews().Count == 0 && (s.Name ?? "").IndexOf("ТҮҮВЭР", StringComparison.Ordinal) >= 0)).ToList();
+            {
+                long firstGen = sheets.SelectMany(s => s.GetAllPlacedViews()).Select(id => doc.GetElement(id) as View).Where(v => v != null && BbAnnoStore.IsGenerated(v)).Select(v => v.Id.Value).DefaultIfEmpty(long.MaxValue).Min();
+                sheets = sheets.Where(s => s.GetAllPlacedViews().Count > 0 || s.Id.Value > firstGen).OrderBy(s => SheetOrder(s.SheetNumber)).ToList();
+            }
             if (sheets.Count == 0) return mark + ": хуудас алга";
             var elevs = new List<View>();
             var secs = new List<View>();
@@ -32,7 +41,7 @@ namespace MglBb.RevitSide
                 foreach (ElementId vid in s.GetAllPlacedViews())
                 {
                     View v = doc.GetElement(vid) as View;
-                    if (v == null || v is ViewSchedule) continue;
+                    if (v == null || v is ViewSchedule || !BbAnnoStore.IsGenerated(v)) continue;
                     if ((v.Name ?? "").StartsWith(elevPrefix, StringComparison.Ordinal)) elevs.Add(v);
                     else if (v is ViewSection && Math.Abs(v.ViewDirection.Z) > 0.9) secs.Add(v);
                 }
@@ -43,7 +52,8 @@ namespace MglBb.RevitSide
             var groups = new List<KeyValuePair<double, string>>();
             foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
             {
-                if ((r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") != "БАГАНА " + mark) continue;
+                string rp = r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "";
+                if (rp != "БАГАНА " + mark && rp != BbHiddenColRebarGen.PartitionHead + mark) continue;     // далд багана: «ДАЛД БАГАНА …»
                 string g = r.LookupParameter(BbRebarBuilder.GroupParam)?.AsString() ?? "";
                 if (g.Length == 0 || groups.Any(x => x.Value == g)) continue;
                 Element host = doc.GetElement(r.GetHostId());

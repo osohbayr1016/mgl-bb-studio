@@ -55,7 +55,9 @@ namespace MglBb.RevitSide
     internal static class BbPlates
     {
         public const string RoleForm = "form", RoleRebar = "rebar", RoleCross = "cross", RoleCrossRebar = "cross-rebar", RoleCutForm = "cut-form", RoleCutRebar = "cut-rebar",
-            RoleSlabForm = "slab-form", RoleSlabBottom = "slab-bottom", RoleSlabTop = "slab-top";
+            RoleSlabForm = "slab-form", RoleSlabBottom = "slab-bottom", RoleSlabTop = "slab-top", RoleSlabStrength = "slab-strength";
+        /// <summary>Нээлхийн хүчитгэлийн Partition-ийн тэмдэг (ББ: «ХУЧИЛТ +8.00 ХҮЧИТГЭЛ», инженер: «+8.00 ТҮВШНИЙ ХҮЧИТГЭЛ АРМАТУРЧЛАЛ»).</summary>
+        public const string StrengthWord = "ХҮЧИТГЭЛ";
 
         // ── Хана ─────────────────────────────────────────────────────────
 
@@ -141,6 +143,7 @@ namespace MglBb.RevitSide
                     new { Vft = ps.WallRebarViewType, Tpl = ps.WallRebarTemplate, Name = ps.WallRebarName, Role = RoleRebar },
                 })
                 {
+                    if (spec.Role == RoleForm && !ps.WallFormElevation) continue;
                     string name = ps.WallName(spec.Name, mark) + (segs.Count > 1 ? " /" + SegText(storeys, sg) + "/" : "") + opt.NameSuffix;
                     if (Exists(doc, name) && opt.Existing == "skip") { res.Notes.Add("«" + name + "» аль хэдийн байгаа — алгасав."); continue; }
                     ViewFamilyType vft = Vft(doc, spec.Vft, mark, res);
@@ -275,6 +278,8 @@ namespace MglBb.RevitSide
         internal sealed class WallStoreyInfo
         {
             public double Z0, Z1;
+            /// <summary>Түвшний ХАРАГДАХ утга (мм) — хамгийн ойр Level-ийн Elevation (B блок: хана 8.18-аас эхэлдэг, түвшин 8.00); NaN = олдсонгүй.</summary>
+            public double L0 = double.NaN, L1 = double.NaN;
             public string Sig = "";
             public readonly List<Wall> Members = new List<Wall>();
         }
@@ -284,7 +289,8 @@ namespace MglBb.RevitSide
         /// <summary>«-9.20 ÷ 4.10» эсвэл давтагдах бол «18.00 ÷ 72.70, ДАВТАГДАХ 15 ДАВХАР».</summary>
         internal static string SegText(List<WallStoreyInfo> st, BbWallSegment g)
         {
-            string t = BbNames.LevelText(BbGeom.ToMm(st[g.From].Z0)) + " ÷ " + BbNames.LevelText(BbGeom.ToMm(st[g.RepTo].Z1));
+            double a = double.IsNaN(st[g.From].L0) ? BbGeom.ToMm(st[g.From].Z0) : st[g.From].L0, b = double.IsNaN(st[g.RepTo].L1) ? BbGeom.ToMm(st[g.RepTo].Z1) : st[g.RepTo].L1;
+            string t = BbNames.LevelText(a) + " ÷ " + BbNames.LevelText(b);
             return g.Repeat ? t + ", ДАВТАГДАХ " + g.Count + " ДАВХАР" : t;
         }
 
@@ -301,6 +307,10 @@ namespace MglBb.RevitSide
                 s.Z1 = Math.Max(s.Z1, bb.Max.Z);
                 s.Members.Add(w);
             }
+            // Түвшний харагдах утга: хамгийн ойр Level (ProjectElevation-оор, ≤ 500 мм) — хананы ёроол / орой хучилтын зузаанаар зөрдөг.
+            var lvls = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().ToList();
+            Func<double, double> Shown = ft => { Level l = lvls.OrderBy(x => Math.Abs(x.ProjectElevation - ft)).FirstOrDefault(); return l != null && Math.Abs(l.ProjectElevation - ft) <= BbGeom.Ft(500) ? BbGeom.ToMm(l.Elevation) : double.NaN; };
+            foreach (WallStoreyInfo wi in res) { wi.L0 = Shown(wi.Z0); wi.L1 = Shown(wi.Z1); }
             Func<double, string> R10 = ft => (Math.Round(BbGeom.ToMm(ft) / 10) * 10).ToString("0", CultureInfo.InvariantCulture);
             // Байрлал / савааны уртыг 200 мм-ээр бүдүүвчилнэ, ширхгийн тоог тооцохгүй: ижил давхруудад тор 1 ширхгээр, үзүүр 20–30 мм-ээр зөрдөг
             // (ЦХ-2: 14 ба 15 хэвтээ саваа, хэмжсэн) — зураглалын хувьд ижил давхар.
@@ -607,8 +617,11 @@ namespace MglBb.RevitSide
                 new { Vft = ps.SlabFormViewType, Tpl = ps.SlabFormTemplate, Name = ps.SlabFormName, Role = RoleSlabForm },
                 new { Vft = ps.SlabBottomViewType, Tpl = ps.SlabBottomTemplate, Name = ps.SlabBottomName, Role = RoleSlabBottom },
                 new { Vft = ps.SlabTopViewType, Tpl = ps.SlabTopTemplate, Name = ps.SlabTopName, Role = RoleSlabTop },
+                new { Vft = string.IsNullOrEmpty(ps.SlabStrengthViewType) ? ps.SlabBottomViewType : ps.SlabStrengthViewType, Tpl = ps.SlabStrengthTemplate, Name = ps.SlabStrengthName, Role = RoleSlabStrength },
             })
             {
+                // Хүчитгэлийн төлөвлөгөө — хүчитгэлийн арматур байвал л.
+                if (spec.Role == RoleSlabStrength && !sl.Floors.Any(fl => BbBeamRebarGen.RebarsOf(doc, fl).Any(r => (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").IndexOf(StrengthWord, StringComparison.Ordinal) >= 0))) continue;
                 if (formOnly && spec.Role != RoleSlabForm) continue;
                 if (opt.SlabParts == "rebar" && spec.Role == RoleSlabForm) continue;
                 // Төслийн байгаа хуудсууд «+4.50  ТҮВШНИЙ ХУЧИЛТЫН …» гэж нэмэх тэмдэгтэй бол эерэг түвшинд «+» (GATEWAY C).
@@ -792,12 +805,24 @@ namespace MglBb.RevitSide
             bool hideForeign = true, bool neighbourMiddle = true)
         {
             bool slab = role.StartsWith("slab", StringComparison.Ordinal);
-            bool rebar = role == RoleRebar || role == RoleCutRebar || role == RoleCrossRebar || role == RoleSlabBottom || role == RoleSlabTop;
+            bool rebar = role == RoleRebar || role == RoleCutRebar || role == RoleCrossRebar || role == RoleSlabBottom || role == RoleSlabTop;   // хүчитгэл: MRA биш — BbSlabStrengthTags
             // ЖИШЭЭ-1: хананы хэв/арматурын дэлгээс ба хучилтын бүх төлөвлөгөөнд тэнхлэг(/түвшин)-ий гинж.
             bool grids = role == RoleForm || role == RoleRebar || slab;
             if (!rebar && !grids) return;
             bool frame = slab && hosts.Count > 0 && hosts[0] is Floor ff && (ps.SlabFrameRulesAllSystems || (hosts.Count == 1 && IsFrameSlab(doc, ff)));
             string mraName = slab ? (frame && Exists(doc, ps.FrameSlabMraType, typeof(MultiReferenceAnnotationType)) ? ps.FrameSlabMraType : ps.SlabMraType) : ps.WallMraType;
+            // Ханын N / F (сонголтоор): арматурт байрлалын код, MRA нь кодыг харуулдаг олон тооны шошготой төрөл.
+            if (!slab && rebar && ps.WallFaceMarks && !string.IsNullOrEmpty(mark))
+                using (var tn = new Transaction(doc, "MGL ББ: ханын N / F"))
+                {
+                    tn.Start();
+                    MglBb.Flows.FlowCommon.Swallow(tn);
+                    var nfNotes = new List<string>();
+                    MultiReferenceAnnotationType nf = BbWallFaceMarks.EnsureNfMra(doc, nfNotes);
+                    if (nf != null) { BbWallFaceMarks.Apply(doc, mark, false); mraName = nf.Name; }
+                    foreach (string x in nfNotes) rep?.Issues.Add(new BbIssue { Tool = "Тэмдэглэх", Member = mark, Severity = BbSeverity.Warning, Problem = "N / F: " + x, Proposal = "Олон тооны шошгоны family-г ачаалах эсвэл N / F-г унтраах.", Key = "anno|wallnf|" + x });
+                    tn.Commit();
+                }
             string mraDimName = slab ? (frame && Exists(doc, ps.FrameSlabMraDimType, typeof(DimensionType)) ? ps.FrameSlabMraDimType : ps.SlabMraDimType) : ps.WallMraDimType;
             var allMras = new List<ElementId>();
             bool wallDone = false;
@@ -830,8 +855,12 @@ namespace MglBb.RevitSide
                 int made = 0;
                 if (hideForeign && (role == RoleRebar || role == RoleCutRebar || role == RoleCrossRebar)) HideForeignSlabBars(doc, view, hosts, mark, rep.Notes);
                 if (role == RoleSlabBottom || role == RoleSlabTop) HideOtherFloorBars(doc, view, hosts, rep.Notes);
+                // Хүчитгэл: тусдаа төлөвлөгөөнд зөвхөн хүчитгэл; доод / дээд үеийн төлөвлөгөөнд хүчитгэлгүй (B блок).
+                if (role == RoleSlabStrength || role == RoleSlabBottom || role == RoleSlabTop) StrengthVisibility(doc, view, hosts, role == RoleSlabStrength, rep.Notes);
                 if (slab) HideLinks(doc, view);
                 if (role == RoleRebar || role == RoleSlabBottom || role == RoleSlabTop) made += MiddlePresentation(doc, view, hosts, neighbourMiddle);
+                if (role == RoleSlabStrength) { int stt = BbSlabStrengthTags.Apply(doc, view, hosts, StrengthWord); made += stt; rep.Notes.Add(mark + " «" + view.Name + "»: хүчитгэлийн шошго " + stt + " (олон заагчтай) [" + BbSlabStrengthTags.LastDiag + "]."); }
+                if (role == RoleSlabStrength) made += BbSlabOpeningDims.Apply(doc, view, hosts, ps.SlabGridDimType, rep.Notes);
                 if ((role == RoleSlabBottom || role == RoleSlabTop) && ps.SlabStaggerShownBars) { int st = StaggerLaps(doc, view, hosts); if (st > 0) rep.Notes.Add(mark + " «" + view.Name + "»: зөрүүлэгтэй " + st + " олонлогийн харуулах савааг зөрүүлэв (Select)."); }
                 foreach (Element h in rebar ? hosts : new List<Element>())
                 {
@@ -845,9 +874,16 @@ namespace MglBb.RevitSide
                         // Ханын огтлол (хэвтээ / босоо): хоёр нүүрний ижил олонлогт нэг шошго (хэрэглэгч 2026-11-20 «хийж цэгцэл»).
                         bool wallSec = !slab && (role == RoleCutRebar || role == RoleCrossRebar) && BbRebarRules.Current.WallMraTidy;
                         if ((wallTidy || wallSec) && r.Made > 0) { int dd = BbWallMraDedupe.Run(doc, view, r.Created, wallSec); if (dd > 0) { r.Made -= dd; rep.Notes.Add(mark + " «" + view.Name + "»: хоёр нүүрний давхцсан MRA " + dd + " хасав."); } }
+                        // Ханын N / F (Mandala «Хана ББ»): босоо олонлогийн шошгоны тоо = хоёр нүүрийн нийлбэр; хэвтээ шошго тоогүй.
+                        if (!slab && role == RoleRebar && ps.WallFaceMarks && r.Made > 0)
+                        {
+                            var sf = BbWallFaceMarks.SumFaces(doc, view, r.Created);
+                            int hz = BbWallFaceMarks.HorizNoCount(doc, view, r.Created, rep.Notes);
+                            if (sf.Summed + hz > 0) rep.Notes.Add(mark + " «" + view.Name + "»: N / F — босоо шошго " + sf.Summed + " хоёр нүүрийн нийлбэр, хэвтээ " + hz + " тоогүй.");
+                        }
                         int mid = r.Made > 0 && slab ? BbPlateMraMid.Apply(doc, view, r.Created, ps) : 0;
                         // Хана: хэвтээ торны MRA баруун талд нэг баганаар, босоо торных давхрын оройн доор нэг мөрөөр («Хана ББ» жишээ зураг).
-                        if (wallTidy && r.Made > 0)
+                        if (wallTidy && r.Made > 0 && !string.Equals(ps.WallMraPlace, "near", StringComparison.OrdinalIgnoreCase))
                         {
                             int wl = BbWallMraLayout.Apply(doc, view, r.Created, h, hosts);
                             if (wl > 0) rep.Notes.Add(mark + " «" + view.Name + "»: MRA " + wl + " — хэвтээ баруун баганад, босоо давхрын оройн доорх мөрөнд.");
@@ -891,7 +927,7 @@ namespace MglBb.RevitSide
                         // Ханын дэлгээс: шошго цэгцэлсний дараа ч давхцсан жижиг олонлогийн (нээлхийн хүчитгэлийн хос) MRA-г савааны дагуу чөлөөтэй байр руу.
                         if (!slab && role == RoleRebar)
                         {
-                            int dc = BbWallMraLayout.Declutter(doc, view, allMras);
+                            int dc = BbWallMraLayout.Declutter(doc, view, allMras, string.Equals(ps.WallMraPlace, "near", StringComparison.OrdinalIgnoreCase) ? int.MaxValue : BbWallMraLayout.SmallSet);
                             if (dc > 0) rep.Notes.Add(mark + " «" + view.Name + "»: давхцсан шошготой жижиг олонлогийн MRA " + dc + " зөөв.");
                         }
                     }
@@ -945,6 +981,36 @@ namespace MglBb.RevitSide
         }
 
         /// <summary>Тэмдэгтэй ганц хучилтын төлөвлөгөөнд энэ хавтангийнх биш (Partition-аар) арматурыг (зэргэлдээ хучилт, шат) нуух — crop-ын захад тасарч харагддаг.</summary>
+        private static void StrengthVisibility(Document doc, View view, IList<Element> hosts, bool strengthPlan, List<string> notes)
+        {
+            var ids = new HashSet<long>(hosts.Select(h => h.Id.Value));
+            var hide = new List<ElementId>();
+            foreach (Rebar r in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Rebar)).Cast<Rebar>())
+            {
+                bool st = (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").IndexOf(StrengthWord, StringComparison.Ordinal) >= 0;
+                bool hideIt = strengthPlan ? !(st && ids.Contains(r.GetHostId().Value)) : st;
+                // Хүчитгэлийн төлөвлөгөөнд дээд үеийн давхар (доод үеийнхтэй төлөвлөгөөнд давхацдаг) олонлогийг нууна — нэг талд нэг шошго (B блок 7-44).
+                if (strengthPlan && !hideIt && UpperHalf(doc, r)) hideIt = true;
+                if (hideIt) { if (r.CanBeHidden(view) && !r.IsHidden(view)) hide.Add(r.Id); }
+            }
+            if (hide.Count == 0) return;
+            try { view.HideElements(hide); notes?.Add("«" + view.Name + "»: " + (strengthPlan ? "хүчитгэлээс бусад" : "хүчитгэлийн") + " арматур " + hide.Count + " нуув."); } catch { }
+            doc.Regenerate();
+        }
+
+        /// <summary>Савааны тэнхлэг хостын (хучилт) өндрийн дээд хагаст байна уу.</summary>
+        private static bool UpperHalf(Document doc, Rebar r)
+        {
+            try
+            {
+                BoundingBoxXYZ hb = doc.GetElement(r.GetHostId())?.get_BoundingBox(null);
+                if (hb == null) return false;
+                Curve c = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0).FirstOrDefault();
+                return c != null && c.GetEndPoint(0).Z > (hb.Min.Z + hb.Max.Z) / 2;
+            }
+            catch { return false; }
+        }
+
         private static void HideOtherFloorBars(Document doc, View view, IList<Element> hosts, List<string> notes)
         {
             if (hosts.Count != 1 || BbGeom.Mark(hosts[0]).Length == 0) return;
@@ -1081,7 +1147,8 @@ namespace MglBb.RevitSide
             string name = v.Name ?? "";
             if (v is ViewPlan vp && vp.GenLevel != null)
             {
-                string role = name.IndexOf("ДООД", StringComparison.OrdinalIgnoreCase) >= 0 ? RoleSlabBottom
+                string role = name.IndexOf(StrengthWord, StringComparison.OrdinalIgnoreCase) >= 0 ? RoleSlabStrength
+                    : name.IndexOf("ДООД", StringComparison.OrdinalIgnoreCase) >= 0 ? RoleSlabBottom
                     : name.IndexOf("ДЭЭД", StringComparison.OrdinalIgnoreCase) >= 0 ? RoleSlabTop
                     : name.IndexOf("ХЭВ", StringComparison.OrdinalIgnoreCase) >= 0 ? RoleSlabForm : null;
                 if (role == null) return null;

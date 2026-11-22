@@ -14,7 +14,7 @@ namespace MglBb.RevitSide
     /// </summary>
     internal static class BbWallMraDedupe
     {
-        private sealed class It { public ElementId Id; public string Key; public double A0, A1, Depth; }
+        private sealed class It { public ElementId Id; public string Key; public double A0, A1, Depth; public int Qty; }
 
         /// <param name="anyDepth">Огтлолд: хоёр нүүрний саваа харагдацад өөр газар (зүүн / баруун) харагддаг тул савааны дагуух давхцлыг шалгахгүй — ижил
         /// позиц, голч, тархалтын мужтай бол нэг шошго.</param>
@@ -49,7 +49,7 @@ namespace MglBb.RevitSide
                     string dir = Math.Abs(spread.DotProduct(view.RightDirection)) > 0.7 ? "H" : "V";
                     items.Add(new It
                     {
-                        Id = id, Depth = depth / cntp, A0 = a0, A1 = a1,
+                        Id = id, Depth = depth / cntp, A0 = a0, A1 = a1, Qty = rb.Quantity,
                         Key = dir + "|" + pos + "|" + Math.Round(dia * 304.8) + "|" + Math.Round(s0 * 304.8 / 20) + "|" + Math.Round(s1 * 304.8 / 20) + "|" + rb.Quantity,
                     });
                 }
@@ -62,7 +62,11 @@ namespace MglBb.RevitSide
                 var kept = new List<It>();
                 foreach (It it in g.OrderByDescending(x => x.Depth))
                 {
-                    bool dup = kept.Any(k => anyDepth || Math.Min(k.A1, it.A1) - Math.Max(k.A0, it.A0) > 0.5 * Math.Min(k.A1 - k.A0, it.A1 - it.A0));
+                    // Дэлгээсийн хэвтээ торны олонлог (тархалт босоо, > 4 саваа): ижил позиц, голч, мөрийн мужтай бол нээлхийн хооронд өөр өөр хэсэгт байсан ч
+                    // НЭГ шошго хангалттай — шошгууд баруун талын нэг баганад очдог тул хэсэг бүрийнх зэрэгцээ 10 эгнээ болж хуудаснаас хэтэрдэг байв
+                    // (ЦХ-8, гурван нээлхийтэй хана, 2026-11-21).
+                    bool rowSet = !anyDepth && g.Key.StartsWith("V|", StringComparison.Ordinal) && it.Qty > BbWallMraLayout.SmallSet;
+                    bool dup = kept.Any(k => anyDepth || rowSet || Math.Min(k.A1, it.A1) - Math.Max(k.A0, it.A0) > 0.5 * Math.Min(k.A1 - k.A0, it.A1 - it.A0));
                     if (!dup) { kept.Add(it); continue; }
                     try { doc.Delete(it.Id); mraIds.Remove(it.Id); del++; } catch { }
                 }

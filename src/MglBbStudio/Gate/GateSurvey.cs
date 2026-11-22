@@ -183,6 +183,234 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
+        /// <summary>
+        /// dbdump:ids=a|b — далд баганын (Г / Т / + хэлбэр) инженерийн арматурыг судлах: төрлийн хэмжээсүүд, огтлолын контур (баганын локал XY, мм),
+        /// арматур бүрийн Ø, хэлбэр, тоо, алхам, эхний ба сүүлийн савааны тэнхлэгийн цэгүүд (локал x,y,z мм).  Зөвхөн уншина.
+        /// </summary>
+        public static string DbDump(Document doc, Dictionary<string, string> kv)
+        {
+            const double mm = 304.8;
+            var sb = new StringBuilder();
+            foreach (string sid in (kv.TryGetValue("ids", out string ids) ? ids : "").Split('|').Where(x => x.Trim().Length > 0))
+            {
+                var fi = doc.GetElement(new ElementId(long.Parse(sid.Trim()))) as FamilyInstance;
+                if (fi == null) { sb.AppendLine(sid + ": олдсонгүй"); continue; }
+                Transform tr = fi.GetTransform(); Transform inv = tr.Inverse;
+                BoundingBoxXYZ bb = fi.get_BoundingBox(null);
+                Func<XYZ, string> P = q => { XYZ l = inv.OfPoint(q); return F(l.X * mm) + "," + F(l.Y * mm) + "," + F((q.Z - bb.Min.Z) * mm); };
+                sb.AppendLine("COLUMN " + fi.Id.Value + " «" + Mark(fi) + "» " + TypeName(doc, fi) + " H " + F((bb.Max.Z - bb.Min.Z) * mm) + " rot " + F(Math.Atan2(tr.BasisX.Y, tr.BasisX.X) * 180 / Math.PI) + "° mirrored " + fi.Mirrored + " hand " + fi.HandFlipped + " facing " + fi.FacingFlipped);
+                var ps = new List<string>();
+                foreach (Parameter p in fi.Symbol.Parameters) if (p.StorageType == StorageType.Double && p.HasValue && Math.Abs(p.AsDouble()) > 1e-9) ps.Add(p.Definition.Name + "=" + F(p.AsDouble() * mm));
+                foreach (Parameter p in fi.Parameters) if (p.StorageType == StorageType.Double && p.HasValue && !p.IsReadOnly && Math.Abs(p.AsDouble()) > 1e-9 && p.Definition.Name.Length < 14) ps.Add("i:" + p.Definition.Name + "=" + F(p.AsDouble() * mm));
+                sb.AppendLine("  params " + string.Join(" ", ps.Take(40)));
+                // огтлолын контур — доош харсан хамгийн доод нүүр
+                try
+                {
+                    var opt = new Options { DetailLevel = ViewDetailLevel.Fine };
+                    PlanarFace low = null;
+                    Action<GeometryElement, Transform> walk = null;
+                    walk = (ge, t0) =>
+                    {
+                        foreach (GeometryObject go in ge)
+                        {
+                            if (go is GeometryInstance gi) walk(gi.GetInstanceGeometry(), t0);
+                            else if (go is Solid so && so.Volume > 1e-6)
+                                foreach (Face fc in so.Faces)
+                                    if (fc is PlanarFace pf && pf.FaceNormal.Z < -0.99 && (low == null || pf.Origin.Z < low.Origin.Z - 1e-6 || (Math.Abs(pf.Origin.Z - low.Origin.Z) < 1e-6 && pf.Area > low.Area))) low = pf;
+                        }
+                    };
+                    walk(fi.get_Geometry(opt), Transform.Identity);
+                    if (low != null)
+                        foreach (CurveLoop cl in low.GetEdgesAsCurveLoops())
+                            sb.AppendLine("  outline " + string.Join(" ", cl.Select(c => { XYZ l = inv.OfPoint(c.GetEndPoint(0)); return "(" + F(l.X * mm) + "," + F(l.Y * mm) + ")"; })));
+                }
+                catch (Exception ex) { sb.AppendLine("  outline ERR " + ex.Message); }
+                foreach (Rebar rb in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>().Where(r => r.GetHostId() == fi.Id).OrderBy(r => r.Id.Value))
+                {
+                    var bt = doc.GetElement(rb.GetTypeId()) as RebarBarType;
+                    string shape = ""; try { shape = doc.GetElement(rb.GetShapeId())?.Name ?? ""; } catch { shape = "free"; }
+                    string line = "  RB " + rb.Id.Value + " Ø" + F((bt?.BarModelDiameter ?? 0) * mm) + " " + (bt?.Name ?? "") + " shape «" + shape + "» n " + rb.Quantity + " " + rb.LayoutRule + " s " + F((rb.LayoutRule == RebarLayoutRule.Single ? 0 : rb.MaxSpacing) * mm) +
+                        " L " + F((rb.get_Parameter(BuiltInParameter.REBAR_ELEM_LENGTH)?.AsDouble() ?? 0) * mm) + " part «" + (rb.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") + "» №" + (rb.get_Parameter(BuiltInParameter.REBAR_NUMBER)?.AsString() ?? "");
+                    try
+                    {
+                        var c0 = rb.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                        line += " | first " + string.Join(" ", c0.Select(c => P(c.GetEndPoint(0)))) + " " + P(c0[c0.Count - 1].GetEndPoint(1));
+                        if (rb.NumberOfBarPositions > 1)
+                        {
+                            var c1 = rb.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, rb.NumberOfBarPositions - 1);
+                            line += " | last " + P(c1[0].GetEndPoint(0));
+                        }
+                    }
+                    catch (Exception ex) { line += " | curves ERR " + ex.Message; }
+                    sb.AppendLine(line);
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// dbrebar:list=1 — далд баганын жагсаалт (тэмдэг, хэлбэр, тоо).  dbrebar:ids=a|b[;replace=1][;cd=22;md=18;td=10;pd=8;ms=220;conc=B30][;up=27.8;ucd=18;umd=16] — далд баганад
+        /// арматур (<see cref="MglBb.RevitSide.BbHiddenColRebarGen"/>), багана бүр өөрийн transaction.
+        /// </summary>
+        public static string DbRebar(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            Func<string, double, double> N = (k, d) => kv.TryGetValue(k, out string v) ? double.Parse(v, CultureInfo.InvariantCulture) : d;
+            if (kv.ContainsKey("list"))
+            {
+                var all = MglBb.RevitSide.BbHiddenColRebarGen.Collect(doc, new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralColumns).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>());
+                sb.AppendLine("далд багана " + all.Count);
+                foreach (var g in all.GroupBy(x => x.Mark + " " + x.Shape).OrderBy(g => g.Key, StringComparer.Ordinal))
+                    sb.AppendLine("  " + g.Key + " × " + g.Count() + " H " + string.Join("/", g.Select(x => x.Input.Height).Distinct().OrderBy(x => x)) + " own " + g.Sum(x => x.Own) + " foreign " + g.Sum(x => x.Foreign) +
+                        (g.Any(x => x.Skip != null) ? " skip «" + g.First(x => x.Skip != null).Skip + "»" : ""));
+                return sb.ToString();
+            }
+            var cols = (kv.TryGetValue("ids", out string ids) ? ids : "").Split('|').Where(x => x.Trim().Length > 0).Select(x => doc.GetElement(new ElementId(long.Parse(x.Trim()))) as FamilyInstance).Where(x => x != null).ToList();
+            var p = new BbHiddenColPreset { CornerD = (int)N("cd", 22), MidD = (int)N("md", 18), TieD = (int)N("td", 10), PinD = (int)N("pd", 8), MaxSpacing = N("ms", 220) };
+            string conc = kv.TryGetValue("conc", out string cc) ? cc : "B30";
+            var items = MglBb.RevitSide.BbHiddenColRebarGen.Collect(doc, cols);
+            Func<MglBb.RevitSide.BbHiddenColItem, BbHiddenColPreset> pOf = x => MglBb.RevitSide.BbHiddenColRebarGen.PresetFor(p, N("up", double.NaN), (int)N("ucd", 18), (int)N("umd", 16), x);
+            var skipRep = kv.ContainsKey("skiprep") ? MglBb.RevitSide.BbHiddenColRebarGen.Repeats(items, pOf) : new HashSet<long>();
+            foreach (var it in items)
+            {
+                if (skipRep.Contains(it.Column.Id.Value))
+                {
+                    using (var t0 = new Transaction(doc, "MGL ББ: давтагдах давхар " + it.Mark)) { t0.Start(); int nDel = MglBb.RevitSide.BbHiddenColRebarGen.ClearOwn(doc, it); t0.Commit(); sb.AppendLine(it.Column.Id.Value + " «" + it.Mark + "» давтагдах давхар — алгасав (өмнөх " + nDel + " устгав)"); }
+                    continue;
+                }
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                using (var t = new Transaction(doc, "MGL ББ: далд баганын арматур " + it.Mark))
+                {
+                    t.Start();
+                    MglBb.Flows.FlowCommon.Swallow(t);
+                    var o = MglBb.RevitSide.BbHiddenColRebarGen.Generate(doc, it, MglBb.RevitSide.BbHiddenColRebarGen.PresetFor(p, N("up", double.NaN), (int)N("ucd", 18), (int)N("umd", 16), it), conc, kv.ContainsKey("replace"));
+                    TransactionStatus st = t.Commit();
+                    sb.AppendLine(it.Column.Id.Value + " «" + it.Mark + "» " + st + " created " + o.Created + " kept " + o.Kept + " deleted " + o.Deleted + " failed " + o.Failed + " · " + sw.ElapsedMilliseconds + " ms");
+                    foreach (string n in o.Notes.Distinct().Take(20)) sb.AppendLine("   note " + n);
+                }
+            }
+            if (sb.Length == 0) sb.AppendLine("далд багана олдсонгүй (ids=)");
+            return sb.ToString();
+        }
+
+        /// <summary>slabopen:marks=A|B[;d=16;n=3;s=50;ext=700;bd=12] — хучилтын нээлхийн хүчитгэл (<see cref="MglBb.RevitSide.BbSlabOpeningGen"/>).</summary>
+        public static string SlabOpen(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            Func<string, double, double> N = (k, d) => kv.TryGetValue(k, out string v) ? double.Parse(v, CultureInfo.InvariantCulture) : d;
+            var p = new BbSlabOpeningPreset { D = (int)N("d", 16), Count = (int)N("n", 3), Step = N("s", 50), Extend = N("ext", 700) };
+            foreach (string mark in (kv.TryGetValue("marks", out string ms) ? ms : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0))
+            {
+                Floor f = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>().FirstOrDefault(x => Mark(x) == mark);
+                if (f == null) { sb.AppendLine(mark + ": хучилт олдсонгүй"); continue; }
+                using (var t = new Transaction(doc, "MGL ББ: нээлхийн хүчитгэл " + mark))
+                {
+                    t.Start();
+                    MglBb.Flows.FlowCommon.Swallow(t);
+                    var o = MglBb.RevitSide.BbSlabOpeningGen.Generate(doc, f, p, (int)N("bd", 12));
+                    TransactionStatus st = t.Commit();
+                    sb.AppendLine(mark + ": " + st + " created " + o.Created + " kept " + o.Kept + " deleted " + o.Deleted + " failed " + o.Failed);
+                    foreach (string n in o.Notes.Distinct().Take(12)) sb.AppendLine("   note " + n);
+                }
+                string part = MglBb.RevitSide.BbSlabOpeningGen.Partition(f);
+                var mine = new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>().Where(r => r.GetHostId() == f.Id && (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") == part).ToList();
+                sb.AppendLine("   sets " + mine.Count + " bars " + mine.Sum(r => r.Quantity) + " | L: " + string.Join(", ", mine.GroupBy(r => Math.Round((r.get_Parameter(BuiltInParameter.REBAR_ELEM_LENGTH)?.AsDouble() ?? 0) * 304.8 / 50) * 50).OrderByDescending(x => x.Count()).Take(10).Select(x => x.Key + "×" + x.Count())));
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>partdump:part=<Partition-ий хэсэг>[;host=<id>] — тэр Partition-тай арматур: хост, Ø, хэлбэр, тоо, алхам, эхний / сүүлийн савааны цэгүүд (дэлхийн мм).  Мөн хостын дээд нүүрний гогцоонууд.</summary>
+        public static string PartDump(Document doc, Dictionary<string, string> kv)
+        {
+            const double mm = 304.8;
+            var sb = new StringBuilder();
+            string want = kv.TryGetValue("part", out string pw) ? pw : "";
+            Func<XYZ, string> P = q => "(" + F(q.X * mm) + "," + F(q.Y * mm) + "," + F(q.Z * mm) + ")";
+            var hosts = new HashSet<long>();
+            foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
+            {
+                string part = r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "";
+                if (part.IndexOf(want, StringComparison.Ordinal) < 0) continue;
+                if (kv.TryGetValue("host", out string hs) && r.GetHostId().Value.ToString() != hs) continue;
+                hosts.Add(r.GetHostId().Value);
+                var bt = doc.GetElement(r.GetTypeId()) as RebarBarType;
+                string line = "RB " + r.Id.Value + " host " + r.GetHostId().Value + " «" + part + "» Ø" + F((bt?.BarModelDiameter ?? 0) * mm) + " n " + r.Quantity + " s " + F((r.LayoutRule == RebarLayoutRule.Single ? 0 : r.MaxSpacing) * mm);
+                try
+                {
+                    var c0 = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                    line += " | " + string.Join(" ", c0.Select(c => P(c.GetEndPoint(0)))) + " " + P(c0[c0.Count - 1].GetEndPoint(1));
+                    if (r.NumberOfBarPositions > 1) line += " | last " + P(r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, r.NumberOfBarPositions - 1)[0].GetEndPoint(0));
+                }
+                catch { }
+                sb.AppendLine(line);
+            }
+            foreach (long h in hosts)
+            {
+                Element e = doc.GetElement(new ElementId(h));
+                GeometryElement g = e?.get_Geometry(new Options());
+                if (g == null) continue;
+                foreach (GeometryObject go in g)
+                    if (go is Solid so && so.Volume > 1e-6)
+                        foreach (Face fc in so.Faces)
+                            if (fc is PlanarFace pf && pf.FaceNormal.Z > 0.99)
+                                foreach (CurveLoop cl in pf.GetEdgesAsCurveLoops())
+                                    sb.AppendLine("LOOP host " + h + " z " + F(pf.Origin.Z * mm) + " ccw " + cl.IsCounterclockwise(XYZ.BasisZ) + " : " + string.Join(" ", cl.Select(c => P(c.GetEndPoint(0)))));
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>slabchair:marks=A|B[;d=8;s=600;bd=12;td=12] — хучилтын эмээл (<see cref="MglBb.RevitSide.BbSlabChairGen"/>).</summary>
+        public static string SlabChair(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            Func<string, double, double> N = (k, d) => kv.TryGetValue(k, out string v) ? double.Parse(v, CultureInfo.InvariantCulture) : d;
+            foreach (string mark in (kv.TryGetValue("marks", out string ms) ? ms : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0))
+            {
+                Floor f = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>().FirstOrDefault(x => Mark(x) == mark);
+                if (f == null) { sb.AppendLine(mark + ": хучилт олдсонгүй"); continue; }
+                using (var t = new Transaction(doc, "MGL ББ: эмээл " + mark))
+                {
+                    t.Start();
+                    MglBb.Flows.FlowCommon.Swallow(t);
+                    var o = MglBb.RevitSide.BbSlabChairGen.Generate(doc, f, (int)N("d", 8), N("s", 600), (int)N("bd", 12), (int)N("td", 12));
+                    sb.AppendLine(mark + ": " + t.Commit() + " created " + o.Created + " kept " + o.Kept + " deleted " + o.Deleted + " failed " + o.Failed);
+                    foreach (string n in o.Notes.Distinct().Take(10)) sb.AppendLine("   note " + n);
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>delpart:part=<Partition яг> — тэр Partition-тай арматурыг устгах (ЗӨВХӨН туршилтын хуулбарт).</summary>
+        public static string DelPart(Document doc, Dictionary<string, string> kv)
+        {
+            string want = kv.TryGetValue("part", out string pw) ? pw : (kv.TryGetValue("prefix", out string pp) ? pp : "");
+            bool prefix = kv.ContainsKey("prefix");
+            if (want.Length < 3) return "part= / prefix= хэт богино";
+            var ids = new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>().Where(r => { string v = r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? ""; return prefix ? v.StartsWith(want, StringComparison.Ordinal) : v == want; }).Select(r => r.Id).ToList();
+            using (var t = new Transaction(doc, "MGL ББ: delpart")) { t.Start(); MglBb.Flows.FlowCommon.Swallow(t); if (ids.Count > 0) doc.Delete(ids); t.Commit(); }
+            return "deleted " + ids.Count;
+        }
+
+        /// <summary>collevels:mark=ДБ-6 — баганын давхар бүрийн суурь / дээд түвшин (нэр, Elevation, ProjectElevation, offset) ба хайрцаг.</summary>
+        public static string ColLevels(Document doc, Dictionary<string, string> kv)
+        {
+            const double mm = 304.8;
+            var sb = new StringBuilder();
+            string m = kv.TryGetValue("mark", out string mk) ? mk : "";
+            foreach (FamilyInstance f in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralColumns).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>().Where(x => Mark(x) == m).OrderBy(x => x.get_BoundingBox(null)?.Min.Z ?? 0))
+            {
+                BoundingBoxXYZ b = f.get_BoundingBox(null);
+                Func<BuiltInParameter, BuiltInParameter, string> L = (lp, op) =>
+                {
+                    Level l = doc.GetElement(f.get_Parameter(lp)?.AsElementId() ?? ElementId.InvalidElementId) as Level;
+                    double off = (f.get_Parameter(op)?.AsDouble() ?? 0) * mm;
+                    return l == null ? "—" : "«" + l.Name + "» e " + F(l.Elevation * mm) + " pe " + F(l.ProjectElevation * mm) + " off " + F(off);
+                };
+                sb.AppendLine(f.Id.Value + " z " + F(b.Min.Z * mm) + ".." + F(b.Max.Z * mm) + " base " + L(BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, BuiltInParameter.FAMILY_BASE_LEVEL_OFFSET_PARAM) + " top " + L(BuiltInParameter.FAMILY_TOP_LEVEL_PARAM, BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM) + " level «" + (doc.GetElement(f.LevelId) as Level)?.Name + "»");
+            }
+            return sb.ToString();
+        }
+
         private static string Trunc(string s) { return s; }
         private static string Tail(string s) { int i = (s ?? "").IndexOf('-'); return i >= 0 ? s.Substring(i + 1) : s; }
         private static double Num(string s)
