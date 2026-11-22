@@ -204,10 +204,40 @@ namespace MglBb.RevitSide
                     catch { st.RollBack(); }
                 }
             }
-            if (moved > 0) doc.Regenerate();
+            // 2-р алхам («near»): давхцсан хэвээр шошгоны толгойг ойр орчинд (цаасан ≤ 15 мм, 3 мм алхмаар, ойроос нь) чөлөөтэй байр руу — заагч уртасна.
+            int heads = 0;
+            if (all)
+            {
+                if (moved > 0) doc.Regenerate();
+                double hs = BbGeom.Ft(3 * sc);
+                var offs = new List<double[]>();
+                for (int i = -5; i <= 5; i++) for (int j = -5; j <= 5; j++) if (i != 0 || j != 0) offs.Add(new[] { i * hs, j * hs });
+                offs.Sort((a, b) => (a[0] * a[0] + a[1] * a[1]).CompareTo(b[0] * b[0] + b[1] * b[1]));
+                foreach (ElementId id in boxes.Keys.ToList())
+                {
+                    double[] bx = boxes[id];
+                    if (!boxes.Any(k => k.Key != id && Hit(bx, k.Value))) continue;
+                    if (!(doc.GetElement(id) is MultiReferenceAnnotation m) || !(doc.GetElement(m.TagId) is IndependentTag tg)) continue;
+                    double[] pick = offs.FirstOrDefault(o2 => { var b2 = new[] { bx[0] + o2[0], bx[1] + o2[0], bx[2] + o2[1], bx[3] + o2[1] }; return !boxes.Any(k => k.Key != id && Hit(b2, k.Value)); });
+                    if (pick == null) continue;
+                    using (var st = new SubTransaction(doc))
+                    {
+                        st.Start();
+                        try
+                        {
+                            tg.TagHeadPosition = tg.TagHeadPosition + rt * pick[0] + up * pick[1];
+                            st.Commit(); heads++;
+                            boxes[id] = new[] { bx[0] + pick[0], bx[1] + pick[0], bx[2] + pick[1], bx[3] + pick[1] };
+                        }
+                        catch { st.RollBack(); }
+                    }
+                }
+            }
+            if (moved + heads > 0) doc.Regenerate();
+            moved += heads;
             int after = 0;
             foreach (var k in boxes) after += boxes.Count(q => q.Key != k.Key && Hit(k.Value, q.Value));
-            LastDiag = "шошго " + boxes.Count + ", хөдлөх " + small.Count + ", давхцал " + before / 2 + " → " + after / 2;
+            LastDiag = "шошго " + boxes.Count + ", хөдлөх " + small.Count + ", толгой " + heads + ", давхцал " + before / 2 + " → " + after / 2;
             return moved;
         }
 
