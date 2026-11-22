@@ -37,6 +37,14 @@ namespace MglBb.Gate
                 UIDocument ud = app.OpenAndActivateDocument(ModelPathUtils.ConvertUserVisiblePathToModelPath(pp[1].Trim()), oo, false);
                 return "new local «" + ud.Document.Title + "» worksets open " + new FilteredWorksetCollector(ud.Document).OfKind(WorksetKind.UserWorkset).Count(w => w.IsOpen);
             }
+            // Төвөөс сүүлийн өөрчлөлтийг татах (Reload Latest; төв рүү юу ч илгээхгүй): reloadlatest:
+            if ((args ?? "").StartsWith("reloadlatest:", StringComparison.Ordinal))
+            {
+                Document rd = app.ActiveUIDocument?.Document;
+                if (rd == null || !rd.IsWorkshared) return "workshared document алга";
+                rd.ReloadLatest(new ReloadLatestOptions());
+                return "reloaded «" + rd.Title + "»";
+            }
             // Төвтэй синк (эзэмшлийг хадгална): syncnow:<тайлбар>
             if ((args ?? "").StartsWith("syncnow:", StringComparison.Ordinal))
             {

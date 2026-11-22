@@ -1556,6 +1556,10 @@ namespace MglBb.Gate
                         sb.AppendLine("ties " + nt + " dims " + nd + (dry ? " (dry)" : ""));
                         break;
                     }
+                case "coltotalsave":
+                    // coltotalsave — идэвхтэй төслийн «202.ББ.РАМ.АРМАТУР НЭГДСЭН Б-n НИЙТ» түүврийг загварын сан болгон хадгална (C блокийн үндсэн файлаас).
+                    sb.Append(MglBb.RevitSide.BbColTotalTemplate.Save(doc));
+                    break;
                 case "colinfo":
                     {
                         // colinfo:mark=Б-1[;sheet=4-0] — хэрэглэгч 2026-11-20 «Баганын байршлын схемийг хийгээд хажууд нь нэгдсэн түүврийг хийгээд үз» (А блокийн
@@ -1694,6 +1698,13 @@ namespace MglBb.Gate
                                     sb.AppendLine("  түүвэр хуулав ← «" + os.Name + "» («" + od.Title + "»)");
                                     break;
                                 }
+                            // А файл нээлттэй биш бол хадгалсан загварын сангаас (BbColTotalTemplate; C блокийн үндсэн файлаас сурсан, 2026-11-22).
+                            if (sched == null)
+                            {
+                                var tl = new List<string>();
+                                sched = MglBb.RevitSide.BbColTotalTemplate.Load(doc, tl);
+                                foreach (string x in tl) sb.AppendLine("  " + x);
+                            }
                             if (sched != null)
                             {
                                 try { sched.Name = schedName; } catch { }
