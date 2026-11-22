@@ -163,7 +163,8 @@ namespace MglBb.RevitSide
             if (opt.Sections)
             {
                 int n = 0;
-                // 1) Хэвний БОСОО огтлол (тэнхлэгийн дагуу харж) — ханын дунд.
+                // 1) Хэвний БОСОО огтлол (тэнхлэгийн дагуу харж) — ханын дунд.  B блок (хэв тусдаа цувралд): алгасна.
+                if (ps.WallFormElevation)
                 {
                     n++;
                     string name = ps.WallName(ps.WallSecName, mark, n) + opt.NameSuffix;
@@ -217,6 +218,7 @@ namespace MglBb.RevitSide
                     new { Vft = ps.WallRebarViewType, Tpl = ps.WallCutRebarTemplate, Scale = ps.WallCutRebarScale, Role = RoleCutRebar },
                 })
                 {
+                    if (spec.Role == RoleCutForm && !ps.WallFormElevation) continue;
                     n++;
                     string name = ps.WallName(ps.WallSecName, mark, n) + opt.NameSuffix;
                     if (Exists(doc, name) && opt.Existing == "skip") { res.Notes.Add("«" + name + "» аль хэдийн байгаа — алгасав."); continue; }
@@ -928,7 +930,7 @@ namespace MglBb.RevitSide
                         if (!slab && role == RoleRebar)
                         {
                             int dc = BbWallMraLayout.Declutter(doc, view, allMras, string.Equals(ps.WallMraPlace, "near", StringComparison.OrdinalIgnoreCase) ? int.MaxValue : BbWallMraLayout.SmallSet);
-                            if (dc > 0) rep.Notes.Add(mark + " «" + view.Name + "»: давхцсан шошготой жижиг олонлогийн MRA " + dc + " зөөв.");
+                            rep.Notes.Add(mark + " «" + view.Name + "»: давхцсан шошготой олонлогийн MRA " + dc + " зөөв [" + BbWallMraLayout.LastDiag + "].");
                         }
                     }
                     catch (Exception ex) { rep.Notes.Add(mark + " «" + view.Name + "»: шошго цэгцлэх — " + ex.Message.Split('\n')[0]); }

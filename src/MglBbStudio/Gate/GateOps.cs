@@ -1444,7 +1444,7 @@ namespace MglBb.Gate
                         string xl = Path.Combine(outDir, "issues-" + DateTime.Now.ToString("HHmmss") + ".xlsx");
                         BbIssueBook.Merge(xl, g.Issues, DateTime.Now);
                         sb.AppendLine("excel " + xl);
-                        foreach (string nn in g.Notes.Take(12)) sb.AppendLine("  note " + nn);
+                        foreach (string nn in g.Notes.Take(kv.ContainsKey("allnotes") ? 1000 : 12)) sb.AppendLine("  note " + nn);
                         foreach (BbIssue iss in g.Issues.Where(x => x.Severity != BbSeverity.Info).Take(12)) sb.AppendLine("  issue " + iss.Member + " | " + iss.View + " | " + iss.Problem);
                         sb.AppendLine("  түүвэр " + g.Schedules);
                         foreach (ViewSheet sh in g.CreatedSheets)

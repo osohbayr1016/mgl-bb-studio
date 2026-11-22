@@ -167,22 +167,30 @@ namespace MglBb.RevitSide
             Func<double[], double[], bool> Hit = (a, b) => a[0] < b[1] && b[0] < a[1] && a[2] < b[3] && b[2] < a[3];
             double stepU = BbGeom.Ft(4 * sc), margin = BbGeom.Ft(3 * sc);
             int moved = 0;
-            foreach (var it in small)
+            int before = 0;
+            foreach (var k in boxes) before += boxes.Count(q => q.Key != k.Key && Hit(k.Value, q.Value));
+            // «near» (B блок): бүх олонлог, савааны бүх уртаар хайна; чөлөөтэй байр байхгүй бол хамгийн цөөн давхцалтай байр (ЦХ-1 6-45 доод давхрууд, 2026-11-22).
+            bool all = maxSet > SmallSet;
+            int steps = all ? 120 : 30;
+            foreach (var it in all ? small.OrderByDescending(x => boxes.Count(k => k.Key != x.Item1 && Hit(boxes[x.Item1], k.Value))).ToList() : small)
             {
                 double[] bx = boxes[it.Item1];
-                Func<double, bool> Free = sh =>
+                Func<double, int> Clash = sh =>
                 {
                     var b2 = it.Item5 ? new[] { bx[0] + sh, bx[1] + sh, bx[2], bx[3] } : new[] { bx[0], bx[1], bx[2] + sh, bx[3] + sh };
-                    return !boxes.Any(k => k.Key != it.Item1 && Hit(b2, k.Value));
+                    return boxes.Count(k => k.Key != it.Item1 && Hit(b2, k.Value));
                 };
-                if (Free(0)) continue;
+                int c0 = Clash(0);
+                if (c0 == 0) continue;
                 double best = 0;
-                for (int k = 1; k <= 30 && best == 0; k++)
+                int bestC = c0;
+                for (int k = 1; k <= steps && (best == 0 || bestC > 0); k++)
                     foreach (double sh in new[] { k * stepU, -k * stepU })
                     {
                         double at = it.Item4 + sh;
-                        if (at < it.Item2 + margin || at > it.Item3 - margin || !Free(sh)) continue;
-                        best = sh; break;
+                        if (at < it.Item2 + margin || at > it.Item3 - margin) continue;
+                        int c = Clash(sh);
+                        if (c < bestC && (c == 0 || all)) { best = sh; bestC = c; if (c == 0) break; }
                     }
                 if (best == 0) continue;
                 using (var st = new SubTransaction(doc))
@@ -197,7 +205,13 @@ namespace MglBb.RevitSide
                 }
             }
             if (moved > 0) doc.Regenerate();
+            int after = 0;
+            foreach (var k in boxes) after += boxes.Count(q => q.Key != k.Key && Hit(k.Value, q.Value));
+            LastDiag = "шошго " + boxes.Count + ", хөдлөх " + small.Count + ", давхцал " + before / 2 + " → " + after / 2;
             return moved;
         }
+
+        /// <summary>Сүүлийн <see cref="Declutter"/>-ийн оношилгоо (тайланд).</summary>
+        public static string LastDiag = "";
     }
 }
