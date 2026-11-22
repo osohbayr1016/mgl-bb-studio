@@ -88,6 +88,13 @@ namespace MglBb.Core
         {
             string dir = Directory.Exists(folderOrFile) ? folderOrFile : Path.GetDirectoryName(folderOrFile);
             string snap = Path.Combine(dir, "model.snap");
+            // «MGL Лира даалгавар» 0.7-оос даалгаврыг (project.json) Desktop\Лира даалгавар\<нэр>-д хадгалдаг, харин LIRA-ийн загварын хуулбар (model.snap) нь
+            // хуучин байрандаа (%LOCALAPPDATA%\MGL\LiraDaalgavar\<нэр>) үлддэг — ижил нэртэй хавтаснаас нь авна (хэрэглэгч 2026-11-22: Desktop-ийн хавтсыг заасан).
+            if (!File.Exists(snap))
+            {
+                string alt = Path.Combine(Root, Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)), "model.snap");
+                if (File.Exists(alt)) snap = alt;
+            }
             if (!File.Exists(snap)) throw new FileNotFoundException("«MGL Лира даалгавар»-ын model.snap алга — тэр программд загвараа нээж уншуулна уу.", snap);
             var t = new BbLiraTask { Folder = dir };
             t.ReadSnap(snap);

@@ -89,11 +89,15 @@ namespace MglBb.Gate
         public static string ColClear(Document doc, Dictionary<string, string> kv)
         {
             var sb = new StringBuilder();
-            if (!kv.TryGetValue("file", out string file) || !File.Exists(file)) return "file?";
+            // colclear:all=1[;dry=1] — БҮХ баганын ББ-ийн үүсгэсэн арматур (хэрэглэгч 2026-11-22: «бүх баганын арматур, ажлын зургийг устгаад … Б-1-ийг
+            // даалгавраас арматурчлаад үз»); эс бөгөөс file= + stacks= (мөрийн тодорхойлолтоор).
+            bool allCols = kv.ContainsKey("all");
+            string file = null;
+            if (!allCols && (!kv.TryGetValue("file", out file) || !File.Exists(file))) return "file?";
             bool dry = kv.ContainsKey("dry");
             var stacks = new HashSet<string>((kv.TryGetValue("stacks", out string ss) ? ss : "").Split(',').Select(x => x.Trim()).Where(x => x.Length > 0), StringComparer.Ordinal);
-            Dictionary<long, Spec> spec = Read(file);
-            List<FamilyInstance> cols = BbColumnRebarGen.AllColumns(doc).Where(c => spec.TryGetValue(c.Id.Value, out Spec sp) && stacks.Contains(sp.Stack)).ToList();
+            Dictionary<long, Spec> spec = allCols ? new Dictionary<long, Spec>() : Read(file);
+            List<FamilyInstance> cols = BbColumnRebarGen.AllColumns(doc).Where(c => allCols || (spec.TryGetValue(c.Id.Value, out Spec sp) && stacks.Contains(sp.Stack))).ToList();
             var del = new List<ElementId>(); int foreign = 0;
             foreach (FamilyInstance c in cols)
                 foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, c)) { if (BbBeamRebarGen.IsOwn(r)) del.Add(r.Id); else foreign++; }
