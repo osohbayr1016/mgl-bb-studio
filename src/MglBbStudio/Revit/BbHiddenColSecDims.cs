@@ -1,0 +1,116 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Autodesk.Revit.DB;
+using MglBb.Core;
+using MglBb.Infra;
+
+namespace MglBb.RevitSide
+{
+    /// <summary>
+    /// Далд баганын (Г / Т / + огтлол) хөндлөн огтлолын хэмжээс — хөдөлгүүр ийм огтлолд «ManyStirrups, HostFaceAmbiguous» гэж хоосон төлөвлөгөө
+    /// буцаадаг (B блок, «AI суралц» 2026-11-22).  Дээд ба баруун талд бетоны бүх ирмэг (гарын хил) + огтлолыг дайрсан тэнхлэгийн гинж (инженерийн
+    /// «ОГТЛОЛ 1-1» шиг), гадна талд нийт хэмжээ.  Нээлттэй Transaction дотор.
+    /// </summary>
+    internal static class BbHiddenColSecDims
+    {
+        sealed class FaceInfo { public XYZ N, O, A, B; public Reference Ref; }
+
+        static double Ft(double mm) { return BbGeom.Ft(mm); }
+        static double Mm(double ft) { return BbGeom.ToMm(ft); }
+
+        /// <summary>Эхний гинж огтлолоос (цаасан мм), гинж хоорондын зай.</summary>
+        public static double FirstPaperMm = 8, PitchPaperMm = 7;
+
+        public static int Apply(Document doc, View view, Element host, string dimTypeName, List<string> notes)
+        {
+            if (!(host is FamilyInstance fi) || Math.Abs(view.ViewDirection.Z) < 0.9) return 0;
+            DimensionType dt = new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>()
+                .FirstOrDefault(x => x.Name == dimTypeName && x.StyleType == DimensionStyleType.Linear)
+                ?? new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>().FirstOrDefault(x => x.StyleType == DimensionStyleType.Linear);
+            XYZ R = view.RightDirection, U = view.UpDirection;
+            double z = view.Origin.Z;
+            // Огтлолын хавтгайг дайрсан босоо нүүрүүд (лавлагаатай)
+            var faces = new List<FaceInfo>();
+            Action<GeometryElement> walk = null;
+            walk = ge =>
+            {
+                foreach (GeometryObject go in ge)
+                {
+                    if (go is GeometryInstance gi) walk(gi.GetInstanceGeometry());
+                    else if (go is Solid so && so.Volume > 1e-6)
+                        foreach (Face fc in so.Faces)
+                            if (fc is PlanarFace pf && Math.Abs(pf.FaceNormal.Z) < 0.01 && pf.Reference != null)
+                            {
+                                BoundingBoxUV bb = pf.GetBoundingBox();
+                                double z0 = Math.Min(pf.Evaluate(bb.Min).Z, pf.Evaluate(bb.Max).Z), z1 = Math.Max(pf.Evaluate(bb.Min).Z, pf.Evaluate(bb.Max).Z);
+                                // Хэмжээс үүсгэсний дараа загвар шинэчлэгдэж PlanarFace хүчингүй болдог (SEHException — Revit унах эрсдэлтэй) — өгөгдлийг одоо хуулна.
+                                if (z0 <= z + 1e-6 && z1 >= z - 1e-6) faces.Add(new FaceInfo { N = pf.FaceNormal, O = pf.Origin, A = pf.Evaluate(bb.Min), B = pf.Evaluate(bb.Max), Ref = pf.Reference });
+                            }
+                }
+            };
+            GeometryElement g = fi.get_Geometry(new Options { ComputeReferences = true, View = view });
+            if (g == null) return 0;
+            walk(g);
+            if (faces.Count < 4) return 0;
+            double sc = Math.Max(1, view.Scale);
+            int made = 0;
+            var created = new List<Element>();
+            // нүүрийн хүрээ (R, U) — гинжний байрлалд
+            double rMax = double.MinValue, uMax = double.MinValue, rMin = double.MaxValue, uMin = double.MaxValue;
+            foreach (FaceInfo pf in faces)
+                foreach (XYZ q in new[] { pf.A, pf.B })
+                {
+                    rMax = Math.Max(rMax, q.DotProduct(R)); rMin = Math.Min(rMin, q.DotProduct(R));
+                    uMax = Math.Max(uMax, q.DotProduct(U)); uMin = Math.Min(uMin, q.DotProduct(U));
+                }
+            var grids = new FilteredElementCollector(doc, view.Id).OfClass(typeof(Grid)).Cast<Grid>().Where(gg => gg.Curve is Line).ToList();
+            foreach (bool horiz in new[] { true, false })
+            {
+                XYZ d = horiz ? R : U;           // хэмжих чиг
+                // нүүр: хэвийн нь d-тэй зэрэгцээ; байрлалаар нэг нэгээр (давхардлыг хасна)
+                var refs = new SortedDictionary<double, Reference>();
+                foreach (FaceInfo pf in faces)
+                {
+                    if (Math.Abs(Math.Abs(pf.N.DotProduct(d)) - 1) > 0.01) continue;
+                    double pos = Math.Round(Mm(pf.O.DotProduct(d)), 1);
+                    if (!refs.Keys.Any(k => Math.Abs(k - pos) < 1)) refs[pos] = pf.Ref;
+                }
+                if (refs.Count < 2) continue;
+                double lo = refs.Keys.First(), hi = refs.Keys.Last();
+                // огтлолыг дайрсан тэнхлэг (d-д перпендикуляр, бетоны хүрээнд)
+                var gref = new SortedDictionary<double, Reference>();
+                foreach (Grid gr in grids)
+                {
+                    Line gl = (Line)gr.Curve;
+                    if (Math.Abs(gl.Direction.DotProduct(d)) > 0.01) continue;
+                    double pos = Math.Round(Mm(gl.Origin.DotProduct(d)), 1);
+                    if (pos > lo - 1 && pos < hi + 1 && !refs.Keys.Any(k => Math.Abs(k - pos) < 1)) gref[pos] = new Reference(gr);
+                }
+                // 1) ирмэг + тэнхлэгийн гинж
+                var ra = new ReferenceArray();
+                foreach (var kv in refs.Concat(gref).OrderBy(x => x.Key)) ra.Append(kv.Value);
+                double off1 = Ft(FirstPaperMm * sc), off2 = Ft((FirstPaperMm + PitchPaperMm) * sc);
+                XYZ across = horiz ? U : R;
+                double edge = horiz ? uMax : rMax;
+                Func<double, double, XYZ> W = (alongFt, acrossFt) => { XYZ q = d * alongFt + across * acrossFt; return new XYZ(q.X, q.Y, z); };
+                try
+                {
+                    if (refs.Count + gref.Count > 2)
+                    {
+                        Dimension dm = doc.Create.NewDimension(view, Line.CreateBound(W(Ft(lo), edge + off1), W(Ft(hi), edge + off1)), ra, dt);
+                        if (dm != null) { created.Add(dm); made++; }
+                    }
+                    // 2) нийт хэмжээ (гадна)
+                    var ro = new ReferenceArray();
+                    ro.Append(refs[lo]); ro.Append(refs[hi]);
+                    Dimension dt2 = doc.Create.NewDimension(view, Line.CreateBound(W(Ft(lo), edge + (refs.Count + gref.Count > 2 ? off2 : off1)), W(Ft(hi), edge + (refs.Count + gref.Count > 2 ? off2 : off1))), ro, dt);
+                    if (dt2 != null) { created.Add(dt2); made++; }
+                }
+                catch (Exception ex) { notes?.Add("«" + view.Name + "»: хэмжээс — " + ex.Message); }
+            }
+            if (created.Count > 0) BbAnnoStore.Append(view, created);
+            return made;
+        }
+    }
+}

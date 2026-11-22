@@ -59,6 +59,19 @@ namespace MglBb.RevitSide
             RfSectionPlan plan = RfSectionService.Plan(ctx, ui);
             if (plan.Dims.Count + plan.Chains.Count + plan.MemberChains.Count + plan.Tags.Count == 0)
             {
+                // Далд багана (Г / Т / + огтлол): хөдөлгүүр хоосон төлөвлөгөө буцаадаг — ББ-ийн өөрийн ирмэг / тэнхлэгийн хэмжээс (B блок, 2026-11-22).
+                if (isColumn && BbHiddenColRebarGen.Analyze(doc, host as FamilyInstance) != null)
+                {
+                    int hd = 0;
+                    using (var hst = new Transaction(doc, "MGL ББ: далд баганын огтлолын хэмжээс"))
+                    {
+                        hst.Start();
+                        MglBb.Flows.FlowCommon.Swallow(hst);
+                        hd = BbHiddenColSecDims.Apply(doc, view, host, string.IsNullOrEmpty(ms.DimType) ? "Арматур хэмжээ - 2.5 / Алхам" : ms.DimType, null);
+                        hst.Commit();
+                    }
+                    if (hd > 0) { rep.Views++; rep.SecDims += hd; return; }
+                }
                 rep.Issues.Add(Issue(mark, view, BbSeverity.Warning, "Огтлолд тавих хэмжээс/шошго олдсонгүй (" + string.Join(", ", plan.Warnings.Take(3).Select(w => w.Code + (string.IsNullOrEmpty(w.Arg) ? "" : ":" + w.Arg))) + ").",
                     "Огтлолд арматур харагдаж байгаа эсэх (VG), хомут бүрэн загварчлагдсан эсэхийг шалгах.", "sec-empty"));
                 return;
