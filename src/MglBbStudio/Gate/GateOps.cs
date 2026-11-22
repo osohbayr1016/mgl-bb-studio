@@ -3467,7 +3467,8 @@ namespace MglBb.Gate
                             MglBb.Flows.FlowCommon.Swallow(t);
                             var r = BbWallFaceMarks.Apply(doc, kv.TryGetValue("mark", out string wm) ? wm : "", kv.ContainsKey("clear"));
                             sb.AppendLine("walls " + r.Walls + " bars " + r.Bars + " written " + r.Written + (r.Notes.Count > 0 ? " | " + string.Join("; ", r.Notes) : ""));
-                            sb.AppendLine((kv.ContainsKey("dry") ? t.RollBack() : t.Commit()).ToString());
+                            BbSwallowWarnings.LastErrors.Clear();
+                            sb.AppendLine((kv.ContainsKey("dry") ? t.RollBack() : t.Commit()).ToString() + " " + string.Join("; ", BbSwallowWarnings.LastErrors));
                         }
                         break;
                     }
@@ -3488,6 +3489,25 @@ namespace MglBb.Gate
                                 foreach (MultiReferenceAnnotation m in new FilteredElementCollector(doc, v.Id).OfClass(typeof(MultiReferenceAnnotation)).Cast<MultiReferenceAnnotation>().ToList())
                                     if (m.GetTypeId() != mt.Id) { try { m.ChangeTypeId(mt.Id); n++; } catch { } }
                             sb.AppendLine("changed " + n + " " + (kv.ContainsKey("dry") ? t.RollBack() : t.Commit()));
+                        }
+                        break;
+                    }
+                case "wallnfsum":
+                    {
+                        // wallnfsum:like=<харагдац>[;dry=1] — туршилт: ханын MRA-ийн шошгонд нөгөө нүүрийн ижил позицийн олонлогийг нэмж тоо нийлэх эсэх.
+                        string lk = kv.TryGetValue("like", out string wl2) ? wl2 : "";
+                        using (var t = new Transaction(doc, "MGL ББ: N/F нийлбэр"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            foreach (View v in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(x => !x.IsTemplate && x.Name.IndexOf(lk, StringComparison.Ordinal) >= 0).ToList())
+                            {
+                                var r = BbWallFaceMarks.SumFaces(doc, v);
+                                var hn = new List<string>();
+                                int hz = BbWallFaceMarks.HorizNoCount(doc, v, null, hn);
+                                sb.AppendLine(v.Name + " | босоо MRA " + r.Mras + " нийлүүлэв " + r.Summed + " алдаа " + r.Failed + " | хэвтээ тоогүй " + hz + (r.Notes.Count + hn.Count > 0 ? " | " + string.Join("; ", r.Notes.Concat(hn)) : ""));
+                            }
+                            sb.AppendLine((kv.ContainsKey("dry") ? t.RollBack() : t.Commit()).ToString());
                         }
                         break;
                     }
@@ -4102,6 +4122,22 @@ namespace MglBb.Gate
                 case "stairstudy":
                     sb.Append(GateStair.Study(doc, kv));
                     break;
+                case "stairfollow":
+                    sb.Append(GateStair.Follow(app, doc, kv));
+                    break;
+                case "stairshow":
+                    app.ActiveUIDocument.ActiveView = (View)doc.GetElement(new ElementId(long.Parse(kv["view"])));
+                    sb.AppendLine("active " + app.ActiveUIDocument.ActiveView.Name);
+                    break;
+                case "stairmk":
+                    sb.Append(GateStair.Make(doc, kv));
+                    break;
+                case "stairmv":
+                    sb.Append(GateStair.Move(doc, kv));
+                    break;
+                case "stairfollowers":
+                    sb.Append(GateStair.FollowerList(doc, kv));
+                    break;
                 case "stairsynth":
                     sb.Append(GateStair.Synth(doc, kv));
                     break;
@@ -4326,8 +4362,9 @@ namespace MglBb.Gate
                     break;
                 case "plateanno":
                     {
-                        // Хана/хучилтын инженерийн харагдацыг (тэмдэглэгээгүй) хуулбарлаж плагинаар тэмдэглээд MRA-г хэмжинэ.
+                        // Хана/хучилтын инженерийн харагдацыг (тэмдэглэгээгүй) хуулбарлаж плагинаар тэмдэглээд MRA-г хэмжинэ.  nf=1 — ханын N / F асаана.
                         BbStandard std = LoadStd(kv, outDir);
+                        if (kv.ContainsKey("nf")) std.Plate.WallFaceMarks = true;
                         var dups = new List<string>();
                         foreach (string vname in (kv.TryGetValue("views", out string pv) ? pv : "").Split('|').Where(x => x.Length > 0))
                         {

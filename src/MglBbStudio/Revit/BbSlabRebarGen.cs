@@ -702,7 +702,7 @@ namespace MglBb.RevitSide
             doc.Regenerate();
             NumberByLength(doc, f, PosTolMm, null);
             // Алтан дүрэм rebarRule.PlateGroupOnButton: үүсгэхэд бүлэглэхгүй — хэрэглэгч засаад «Арматур бүлэглэх» товчоор.
-            if (ungrouped > 0) o.Notes.Add("Хучилт «" + Name(f) + "»: дахин үүсгэхийн тулд " + ungrouped + " арматурын бүлгийг задлав — засаж дуусаад «Арматур бүлэглэх» товчийг дахин дарна.");
+            if (ungrouped > 0) o.Notes.Add("Хучилт «" + Name(f) + "»: дахин үүсгэхийн тулд " + ungrouped + " арматурын бүлгийг задлав — засаж дуусаад «Арматур групп» товчийг дахин дарна.");
             return o;
         }
 

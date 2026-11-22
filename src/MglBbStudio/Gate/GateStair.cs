@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -145,6 +145,136 @@ namespace MglBb.Gate
                 sb.AppendLine(kv.ContainsKey("dry") ? "rolled back " + t.RollBack() : "committed " + t.Commit());
             }
             return sb.ToString();
+        }
+
+        /// <summary>stairfollow[:ids=a|b][;sh=0|1|2][;dz=][;join=0][;hide=1][;auto=1][;keep=1][;force=1][;dry=1] — «Шат (Stair-аас)» товчийн адил; auto=1 бол зөвхөн event-ийг залгана.</summary>
+        public static string Follow(Autodesk.Revit.UI.UIApplication app, Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            BbStairFollow.InitForGate(app);
+            if (kv.ContainsKey("auto")) return "wired";
+            var ids = (kv.TryGetValue("ids", out string i) ? i : "").Split('|').Where(x => x.Trim().Length > 0).Select(x => new ElementId(long.Parse(x.Trim()))).ToList();
+            if (ids.Count == 0) ids = BbStairFollow.ReadHost(doc).Select(s => s.Stairs.Id).Distinct().ToList();
+            int sh = kv.TryGetValue("sh", out string shs) ? int.Parse(shs) : 2;
+            List<FamilySymbol> syms = sh == 0 ? BbStairFromLink.StairSymbols(doc, true) : new List<FamilySymbol>();
+            var st = new BbStairFollow.Settings { Shape = sh, Dz = kv.TryGetValue("dz", out string dzs) ? double.Parse(dzs, CultureInfo.InvariantCulture) : 0, Join = !(kv.TryGetValue("join", out string j) && j == "0"), TypeName = syms.FirstOrDefault()?.Name };
+            BbStairFollow.Plan plan = BbStairFollow.Prepare(doc, ids, kv.ContainsKey("keep") ? null : st, kv.ContainsKey("force"), true);
+            sb.AppendLine("plan build " + plan.Build.Count + " delete " + plan.Delete.Count + " unchanged " + plan.Unchanged);
+            if (!plan.Any) { foreach (string n in plan.Notes) sb.AppendLine("  note " + n); return sb.ToString(); }
+            using (var t = new Transaction(doc, "MGL ББ: шат (Stair-аас)"))
+            {
+                t.Start();
+                MglBb.Flows.FlowCommon.Swallow(t);
+                BbStairFromLink.Result r = BbStairFollow.Apply(doc, plan, kv.ContainsKey("hide"));
+                sb.AppendLine("done " + r.StairsDone + " flights " + r.Flights + " floors " + r.Floors + " landings " + r.Landings + " replaced " + r.Replaced + " joins " + r.Joins + " neighbor joins " + r.NeighborJoins);
+                foreach (string n in r.Notes) sb.AppendLine("  note " + n);
+                sb.AppendLine(kv.ContainsKey("dry") ? "rolled back " + t.RollBack() : "committed " + t.Commit());
+            }
+            return sb.ToString() + FollowerList(doc, kv);
+        }
+
+        /// <summary>stairfollowers — дагагч элементүүд: эзлэхүүн, хүрээ, Join хийгдсэн элементүүд.</summary>
+        public static string FollowerList(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            foreach (var u in BbStairFollow.Followers(doc))
+            {
+                Element st = doc.GetElement(u.Key);
+                sb.AppendLine("STAIR " + (st == null ? "(missing) " + u.Key : "" + st.Id.Value));
+                foreach (var c in u.Value.OrderBy(x => x.Key))
+                    foreach (Element e in c.Value)
+                    {
+                        BoundingBoxXYZ bb = e.get_BoundingBox(null);
+                        double vol = (e.get_Parameter(BuiltInParameter.HOST_VOLUME_COMPUTED)?.AsDouble() ?? 0) * 0.0283168;
+                        var joined = JoinGeometryUtils.GetJoinedElements(doc, e).Select(id => doc.GetElement(id)).Where(x => x != null).Select(x => x.Category?.Name + "#" + x.Id.Value + (JoinGeometryUtils.IsCuttingElementInJoin(doc, x, e) ? "(cuts)" : "")).ToList();
+                        sb.AppendLine("  copy " + c.Key + " #" + e.Id.Value + " " + e.Category?.Name + " «" + doc.GetElement(e.GetTypeId())?.Name + "» V " + vol.ToString("0.000", CultureInfo.InvariantCulture) + (bb == null ? "" : " bbox " + P(bb.Min) + "-" + P(bb.Max))
+                            + " key " + (e.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.AsString() ?? "").Split('|')[1] + " joined [" + string.Join(", ", joined) + "]");
+                    }
+            }
+            return sb.ToString();
+        }
+
+        sealed class StairsOk : IFailuresPreprocessor
+        {
+            public FailureProcessingResult PreprocessFailures(FailuresAccessor a) { a.DeleteAllWarnings(); return FailureProcessingResult.Continue; }
+        }
+
+        /// <summary>stairmk:x=;y=(мм);base=&lt;түвшний нэр&gt;;top=&lt;түвшний нэр&gt;[;u=1] — туршилтын Revit Stair (шулуун эсвэл U) үүсгэнэ.</summary>
+        public static string Make(Document doc, Dictionary<string, string> kv)
+        {
+            var lv = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().OrderBy(l => l.Elevation).ToList();
+            Level b = lv.FirstOrDefault(l => kv.TryGetValue("base", out string bn) && l.Name == bn), tp = lv.FirstOrDefault(l => kv.TryGetValue("top", out string tn) && l.Name == tn);
+            if (b == null || tp == null) return "levels: " + string.Join(" | ", lv.Select(l => l.Name + "=" + F(l.Elevation)));
+            double x = double.Parse(kv["x"], CultureInfo.InvariantCulture) / 304.8, y = double.Parse(kv["y"], CultureInfo.InvariantCulture) / 304.8;
+            ElementId sid; string note = "";
+            using (var scope = new StairsEditScope(doc, "BB test stair"))
+            {
+                sid = scope.Start(b.Id, tp.Id);
+                using (var t = new Transaction(doc, "BB test stair runs"))
+                {
+                    t.Start();
+                    Stairs st = (Stairs)doc.GetElement(sid);
+                    int n = st.DesiredRisersNumber;
+                    double tr = st.ActualTreadDepth;
+                    if (kv.ContainsKey("u"))
+                    {
+                        int n1 = n / 2, n2 = n - n1;
+                        StairsRun r1 = null; string e1 = "";
+                        foreach (double zz in new[] { b.Elevation, st.BaseElevation, 0.0 })
+                        {
+                            try { r1 = StairsRun.CreateStraightRun(doc, sid, Line.CreateBound(new XYZ(x, y, zz), new XYZ(x + n1 * tr, y, zz)), StairsRunJustification.Center); e1 += " OK z=" + F(zz); break; }
+                            catch (Exception ex) { e1 += " z=" + F(zz) + ":" + ex.Message.Split((char)10)[0]; }
+                        }
+                        if (r1 == null) throw new InvalidOperationException("run1" + e1 + " n=" + n + " tr=" + F(tr) + " stbase=" + F(st.BaseElevation) + " h=" + F(st.Height));
+                        r1.EndsWithRiser = false;
+                        doc.Regenerate();
+                        double w = r1.ActualRunWidth, z1 = b.Elevation + r1.TopElevation;
+                        StairsRun r2 = null; string err = "";
+                        foreach (double zz in new[] { z1, r1.TopElevation, st.BaseElevation + r1.TopElevation })
+                        {
+                            try { r2 = StairsRun.CreateStraightRun(doc, sid, Line.CreateBound(new XYZ(x + n1 * tr, y + w + 0.5, zz), new XYZ(x + n1 * tr - n2 * tr, y + w + 0.5, zz)), StairsRunJustification.Center); break; }
+                            catch (Exception ex) { err += " z=" + F(zz) + ":" + ex.Message.Split((char)10)[0]; }
+                        }
+                        if (r2 == null) throw new InvalidOperationException("run2" + err + " n=" + n + " tr=" + F(tr) + " r1top=" + F(r1.TopElevation) + " r1base=" + F(r1.BaseElevation) + " stbase=" + F(st.BaseElevation));
+                        r2.EndsWithRiser = false;
+                        doc.Regenerate();
+                        try { r2.BaseElevation = r1.TopElevation; } catch (Exception ex) { e1 += " r2base:" + ex.Message; }
+                        doc.Regenerate();
+                        try { StairsLanding.CreateAutomaticLanding(doc, r1.Id, r2.Id); }
+                        catch
+                        {
+                            double xa = x + n1 * tr, ya = y - w / 2, yb = y + w + 0.5 + w / 2, ze = st.BaseElevation + r1.TopElevation;
+                            var cl = new CurveLoop();
+                            XYZ p1 = new XYZ(xa, ya, ze), p2 = new XYZ(xa + w, ya, ze), p3 = new XYZ(xa + w, yb, ze), p4 = new XYZ(xa, yb, ze);
+                            cl.Append(Line.CreateBound(p1, p2)); cl.Append(Line.CreateBound(p2, p3)); cl.Append(Line.CreateBound(p3, p4)); cl.Append(Line.CreateBound(p4, p1));
+                            StairsLanding.CreateSketchedLanding(doc, sid, cl, r1.TopElevation);
+                        }
+                        note = e1 + " r1 " + F(r1.BaseElevation) + ".." + F(r1.TopElevation) + " r2 " + F(r2.BaseElevation) + ".." + F(r2.TopElevation);
+                    }
+                    else
+                    {
+                        StairsRun r1 = StairsRun.CreateStraightRun(doc, sid, Line.CreateBound(new XYZ(x, y, st.BaseElevation), new XYZ(x + n * tr, y, st.BaseElevation)), StairsRunJustification.Center);
+                        r1.EndsWithRiser = false;
+                    }
+                    t.Commit();
+                }
+                scope.Commit(new StairsOk());
+            }
+            return "stairs " + sid.Value + note;
+        }
+
+        /// <summary>stairmv:id=;dx=мм[;del=1] — Stair-ийг зөөнө / устгана (автомат шинэчлэлийг турших).</summary>
+        public static string Move(Document doc, Dictionary<string, string> kv)
+        {
+            var id = new ElementId(long.Parse(kv["id"]));
+            using (var t = new Transaction(doc, "BB test stair move"))
+            {
+                t.Start();
+                if (kv.ContainsKey("del")) doc.Delete(id);
+                else ElementTransformUtils.MoveElement(doc, id, new XYZ(double.Parse(kv["dx"], CultureInfo.InvariantCulture) / 304.8, 0, 0));
+                t.Commit();
+            }
+            return "ok";
         }
 
         /// <summary>stairfaces:ids=a|b — элементийн дээш харсан хэвтээ нүүрүүд (өндөр, талбай, хүрээ) ба доод налуу нүүр.</summary>
