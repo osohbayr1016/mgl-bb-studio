@@ -64,6 +64,29 @@ namespace MglBb.RevitSide
             return made;
         }
 
+        /// <summary>
+        /// Огтлолд зүсэгдсэн БҮХ ширхгийн төвийг <paramref name="d"/> (харагдацын R эсвэл U, дэлхийн) чигт төсөөлж, байрлал бүрд (≤ 20 мм нэгтгэнэ) нэг
+        /// «загалмай» лавлагаа.  Далд баганын (Г / Т / +) огтлолын «30 | 190 | 50 | 150 | 120 | 30» гинжинд (B блок p.54).  Түлхүүр = фут, d-ийн дагуу.
+        /// </summary>
+        internal static SortedDictionary<double, Reference> ProjectedBarRefs(Document doc, ViewSection view, Element host, XYZ d)
+        {
+            var res = new SortedDictionary<double, Reference>();
+            BbFrame f = BbFrame.Of(view);
+            List<BarPt> bars = Bars(doc, view, host, f);
+            if (bars.Count == 0) return res;
+            bool horiz = Math.Abs(d.DotProduct(view.RightDirection)) > 0.99;
+            var cache = new Dictionary<long, List<CrossLine>>();
+            double tol = BbGeom.Ft(20);
+            foreach (BarPt b in bars.OrderBy(x => x.R).ThenBy(x => x.U))
+            {
+                double t = f.World(b.R, b.U, 0).DotProduct(d);
+                if (res.Keys.Any(k => Math.Abs(k - t) < tol)) continue;
+                Reference r = BarReference(doc, view, b, f, horiz, cache, true) ?? BarReference(doc, view, b, f, horiz, cache, false);
+                if (r != null) res[t] = r;
+            }
+            return res;
+        }
+
         /// <summary>Gate-ийн оношилгоо: огтлол дахь ширхгүүд ба тэдгээрийн «загалмай» лавлагааны байрлал.</summary>
         internal static string Diagnose(Document doc, ViewSection view, IList<Element> hosts)
         {

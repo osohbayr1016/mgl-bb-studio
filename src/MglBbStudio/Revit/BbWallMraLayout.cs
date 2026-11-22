@@ -204,14 +204,14 @@ namespace MglBb.RevitSide
                     catch { st.RollBack(); }
                 }
             }
-            // 2-р алхам («near»): давхцсан хэвээр шошгоны толгойг ойр орчинд (цаасан ≤ 15 мм, 3 мм алхмаар, ойроос нь) чөлөөтэй байр руу — заагч уртасна.
+            // 2-р алхам («near»): давхцсан хэвээр шошгоны толгойг ойр орчинд (цаасан ≤ 30 мм, 3 мм алхмаар, ойроос нь — ЦХ-1: ±15 мм-т 21 давхцал үлдсэн) чөлөөтэй байр руу — заагч уртасна.
             int heads = 0;
             if (all)
             {
                 if (moved > 0) doc.Regenerate();
                 double hs = BbGeom.Ft(3 * sc);
                 var offs = new List<double[]>();
-                for (int i = -5; i <= 5; i++) for (int j = -5; j <= 5; j++) if (i != 0 || j != 0) offs.Add(new[] { i * hs, j * hs });
+                for (int i = -10; i <= 10; i++) for (int j = -10; j <= 10; j++) if (i != 0 || j != 0) offs.Add(new[] { i * hs, j * hs });
                 offs.Sort((a, b) => (a[0] * a[0] + a[1] * a[1]).CompareTo(b[0] * b[0] + b[1] * b[1]));
                 foreach (ElementId id in boxes.Keys.ToList())
                 {

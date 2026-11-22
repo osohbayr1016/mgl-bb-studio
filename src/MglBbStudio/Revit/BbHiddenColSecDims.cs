@@ -92,26 +92,63 @@ namespace MglBb.RevitSide
                     double pos = Math.Round(Mm(gl.Origin.DotProduct(d)), 1);
                     if (pos > lo - 1 && pos < hi + 1 && !refs.Keys.Any(k => Math.Abs(k - pos) < 1)) gref[pos] = new Reference(gr);
                 }
-                // 1) ирмэг + тэнхлэгийн гинж
-                var ra = new ReferenceArray();
-                foreach (var kv in refs.Concat(gref).OrderBy(x => x.Key)) ra.Append(kv.Value);
-                double off1 = Ft(FirstPaperMm * sc), off2 = Ft((FirstPaperMm + PitchPaperMm) * sc);
                 XYZ across = horiz ? U : R;
                 double sgn = horiz ? (hTop ? 1 : -1) : (vRight ? 1 : -1);
                 double edge = horiz ? (hTop ? uMax : uMin) : (vRight ? rMax : rMin);
                 Func<double, double, XYZ> W = (alongFt, acrossFt) => { XYZ q = d * alongFt + across * acrossFt; return new XYZ(q.X, q.Y, z); };
+                int level = 0;
+                Func<double> Off = () => Ft((FirstPaperMm + PitchPaperMm * level++) * sc);
+                // 0) Огтлолд хамгийн ойр: «ирмэг | савааны төвүүд | ирмэг» (B блок p.54: «30 | 190 | 50 | 150 | 120 | 30»).  Утгыг шалгана — буруу бол буцаана.
+                bool barChain = false;
+                if (view is ViewSection vs)
+                {
+                    try
+                    {
+                        var bars = BbBarChain.ProjectedBarRefs(doc, vs, host, d).Where(kv => Mm(kv.Key) > lo + 1 && Mm(kv.Key) < hi - 1).ToList();
+                        if (bars.Count > 0)
+                        {
+                            var pts = new List<KeyValuePair<double, Reference>> { new KeyValuePair<double, Reference>(Ft(lo), refs[lo]) };
+                            pts.AddRange(bars);
+                            pts.Add(new KeyValuePair<double, Reference>(Ft(hi), refs[hi]));
+                            var rb = new ReferenceArray();
+                            foreach (var kv in pts) rb.Append(kv.Value);
+                            using (var st = new SubTransaction(doc))
+                            {
+                                st.Start();
+                                double o0 = Ft(FirstPaperMm * sc);
+                                Dimension db = doc.Create.NewDimension(view, Line.CreateBound(W(Ft(lo), edge + sgn * o0), W(Ft(hi), edge + sgn * o0)), rb, dt);
+                                bool ok = db != null;
+                                if (ok)
+                                {
+                                    doc.Regenerate();
+                                    ok = db.Segments != null && db.Segments.Size == pts.Count - 1;
+                                    for (int i = 0; ok && i < pts.Count - 1; i++)
+                                        ok = Math.Abs((db.Segments.get_Item(i).Value ?? 0) - (pts[i + 1].Key - pts[i].Key)) < Ft(1);
+                                }
+                                if (ok) { st.Commit(); created.Add(db); made++; barChain = true; level++; }
+                                else { st.RollBack(); notes?.Add("«" + view.Name + "»: савааны гинжийн утга таарсангүй — бетоны гинж л."); }
+                            }
+                        }
+                    }
+                    catch (Exception ex) { notes?.Add("«" + view.Name + "»: савааны гинж — " + ex.Message.Split('\n')[0]); }
+                }
                 try
                 {
-                    if (refs.Count + gref.Count > 2)
+                    // 1) бетоны ирмэг + тэнхлэгийн гинж (хоёр л цэгтэй бол энэ нь нийт хэмжээ)
+                    var ra = new ReferenceArray();
+                    foreach (var kv in refs.Concat(gref).OrderBy(x => x.Key)) ra.Append(kv.Value);
+                    double o1 = Off();
+                    Dimension dm = doc.Create.NewDimension(view, Line.CreateBound(W(Ft(lo), edge + sgn * o1), W(Ft(hi), edge + sgn * o1)), ra, dt);
+                    if (dm != null) { created.Add(dm); made++; }
+                    // 2) нийт хэмжээ — савааны гинжгүй, бетоны гинж олон хэсэгтэй үед (инженерийн хоёр гинжээс илүүг нэмэхгүй)
+                    if (!barChain && refs.Count + gref.Count > 2)
                     {
-                        Dimension dm = doc.Create.NewDimension(view, Line.CreateBound(W(Ft(lo), edge + sgn * off1), W(Ft(hi), edge + sgn * off1)), ra, dt);
-                        if (dm != null) { created.Add(dm); made++; }
+                        var ro = new ReferenceArray();
+                        ro.Append(refs[lo]); ro.Append(refs[hi]);
+                        double o2 = Off();
+                        Dimension dt2 = doc.Create.NewDimension(view, Line.CreateBound(W(Ft(lo), edge + sgn * o2), W(Ft(hi), edge + sgn * o2)), ro, dt);
+                        if (dt2 != null) { created.Add(dt2); made++; }
                     }
-                    // 2) нийт хэмжээ (гадна)
-                    var ro = new ReferenceArray();
-                    ro.Append(refs[lo]); ro.Append(refs[hi]);
-                    Dimension dt2 = doc.Create.NewDimension(view, Line.CreateBound(W(Ft(lo), edge + sgn * (refs.Count + gref.Count > 2 ? off2 : off1)), W(Ft(hi), edge + sgn * (refs.Count + gref.Count > 2 ? off2 : off1))), ro, dt);
-                    if (dt2 != null) { created.Add(dt2); made++; }
                 }
                 catch (Exception ex) { notes?.Add("«" + view.Name + "»: хэмжээс — " + ex.Message); }
             }
