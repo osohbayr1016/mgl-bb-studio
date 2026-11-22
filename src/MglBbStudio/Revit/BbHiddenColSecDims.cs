@@ -22,7 +22,7 @@ namespace MglBb.RevitSide
         /// <summary>Эхний гинж огтлолоос (цаасан мм), гинж хоорондын зай.</summary>
         public static double FirstPaperMm = 8, PitchPaperMm = 7;
 
-        public static int Apply(Document doc, View view, Element host, string dimTypeName, List<string> notes)
+        public static int Apply(Document doc, View view, Element host, string dimTypeName, List<string> notes, bool? preferRight = null)
         {
             if (!(host is FamilyInstance fi) || Math.Abs(view.ViewDirection.Z) < 0.9) return 0;
             DimensionType dt = new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>()
@@ -65,6 +65,11 @@ namespace MglBb.RevitSide
                     uMax = Math.Max(uMax, q.DotProduct(U)); uMin = Math.Min(uMin, q.DotProduct(U));
                 }
             var grids = new FilteredElementCollector(doc, view.Id).OfClass(typeof(Grid)).Cast<Grid>().Where(gg => gg.Curve is Line).ToList();
+            // Шошго цөөн тал руу хэмжээс (инженер: хэмжээс дээд / баруун, шошго зүүн) — шошготой давхцахгүй.
+            var heads = new FilteredElementCollector(doc, view.Id).OfClass(typeof(IndependentTag)).Cast<IndependentTag>().Select(t => { try { return t.TagHeadPosition; } catch { return null; } }).Where(q => q != null).ToList();
+            int rightTags = heads.Count(q => q.DotProduct(R) > rMax), leftTags = heads.Count(q => q.DotProduct(R) < rMin);
+            int upTags = heads.Count(q => q.DotProduct(U) > uMax), downTags = heads.Count(q => q.DotProduct(U) < uMin);
+            bool vRight = heads.Count == 0 && preferRight.HasValue ? preferRight.Value : rightTags <= leftTags, hTop = upTags <= downTags;
             foreach (bool horiz in new[] { true, false })
             {
                 XYZ d = horiz ? R : U;           // хэмжих чиг
@@ -92,19 +97,20 @@ namespace MglBb.RevitSide
                 foreach (var kv in refs.Concat(gref).OrderBy(x => x.Key)) ra.Append(kv.Value);
                 double off1 = Ft(FirstPaperMm * sc), off2 = Ft((FirstPaperMm + PitchPaperMm) * sc);
                 XYZ across = horiz ? U : R;
-                double edge = horiz ? uMax : rMax;
+                double sgn = horiz ? (hTop ? 1 : -1) : (vRight ? 1 : -1);
+                double edge = horiz ? (hTop ? uMax : uMin) : (vRight ? rMax : rMin);
                 Func<double, double, XYZ> W = (alongFt, acrossFt) => { XYZ q = d * alongFt + across * acrossFt; return new XYZ(q.X, q.Y, z); };
                 try
                 {
                     if (refs.Count + gref.Count > 2)
                     {
-                        Dimension dm = doc.Create.NewDimension(view, Line.CreateBound(W(Ft(lo), edge + off1), W(Ft(hi), edge + off1)), ra, dt);
+                        Dimension dm = doc.Create.NewDimension(view, Line.CreateBound(W(Ft(lo), edge + sgn * off1), W(Ft(hi), edge + sgn * off1)), ra, dt);
                         if (dm != null) { created.Add(dm); made++; }
                     }
                     // 2) нийт хэмжээ (гадна)
                     var ro = new ReferenceArray();
                     ro.Append(refs[lo]); ro.Append(refs[hi]);
-                    Dimension dt2 = doc.Create.NewDimension(view, Line.CreateBound(W(Ft(lo), edge + (refs.Count + gref.Count > 2 ? off2 : off1)), W(Ft(hi), edge + (refs.Count + gref.Count > 2 ? off2 : off1))), ro, dt);
+                    Dimension dt2 = doc.Create.NewDimension(view, Line.CreateBound(W(Ft(lo), edge + sgn * (refs.Count + gref.Count > 2 ? off2 : off1)), W(Ft(hi), edge + sgn * (refs.Count + gref.Count > 2 ? off2 : off1))), ro, dt);
                     if (dt2 != null) { created.Add(dt2); made++; }
                 }
                 catch (Exception ex) { notes?.Add("«" + view.Name + "»: хэмжээс — " + ex.Message); }

@@ -67,7 +67,7 @@ namespace MglBb.RevitSide
                     {
                         hst.Start();
                         MglBb.Flows.FlowCommon.Swallow(hst);
-                        hd = BbHiddenColSecDims.Apply(doc, view, host, string.IsNullOrEmpty(ms.DimType) ? "Арматур хэмжээ - 2.5 / Алхам" : ms.DimType, null);
+                        hd = BbHiddenColSecDims.Apply(doc, view, host, string.IsNullOrEmpty(ms.DimType) ? "Арматур хэмжээ - 2.5 / Алхам" : ms.DimType, null, ms.SecRightSide);   // SecRightSide: хэмжээс баруун (шошго зүүн)
                         hst.Commit();
                     }
                     if (hd > 0) { rep.Views++; rep.SecDims += hd; return; }
