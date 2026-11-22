@@ -390,6 +390,26 @@ namespace MglBb.Gate
             return "deleted " + ids.Count;
         }
 
+        /// <summary>collevels:mark=ДБ-6 — баганын давхар бүрийн суурь / дээд түвшин (нэр, Elevation, ProjectElevation, offset) ба хайрцаг.</summary>
+        public static string ColLevels(Document doc, Dictionary<string, string> kv)
+        {
+            const double mm = 304.8;
+            var sb = new StringBuilder();
+            string m = kv.TryGetValue("mark", out string mk) ? mk : "";
+            foreach (FamilyInstance f in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralColumns).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>().Where(x => Mark(x) == m).OrderBy(x => x.get_BoundingBox(null)?.Min.Z ?? 0))
+            {
+                BoundingBoxXYZ b = f.get_BoundingBox(null);
+                Func<BuiltInParameter, BuiltInParameter, string> L = (lp, op) =>
+                {
+                    Level l = doc.GetElement(f.get_Parameter(lp)?.AsElementId() ?? ElementId.InvalidElementId) as Level;
+                    double off = (f.get_Parameter(op)?.AsDouble() ?? 0) * mm;
+                    return l == null ? "—" : "«" + l.Name + "» e " + F(l.Elevation * mm) + " pe " + F(l.ProjectElevation * mm) + " off " + F(off);
+                };
+                sb.AppendLine(f.Id.Value + " z " + F(b.Min.Z * mm) + ".." + F(b.Max.Z * mm) + " base " + L(BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, BuiltInParameter.FAMILY_BASE_LEVEL_OFFSET_PARAM) + " top " + L(BuiltInParameter.FAMILY_TOP_LEVEL_PARAM, BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM) + " level «" + (doc.GetElement(f.LevelId) as Level)?.Name + "»");
+            }
+            return sb.ToString();
+        }
+
         private static string Trunc(string s) { return s; }
         private static string Tail(string s) { int i = (s ?? "").IndexOf('-'); return i >= 0 ? s.Substring(i + 1) : s; }
         private static double Num(string s)

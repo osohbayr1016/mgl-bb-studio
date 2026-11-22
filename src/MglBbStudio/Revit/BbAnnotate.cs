@@ -59,7 +59,7 @@ namespace MglBb.RevitSide
             RfSectionPlan plan = RfSectionService.Plan(ctx, ui);
             if (plan.Dims.Count + plan.Chains.Count + plan.MemberChains.Count + plan.Tags.Count == 0)
             {
-                rep.Issues.Add(Issue(mark, view, BbSeverity.Warning, "Огтлолд тавих хэмжээс/шошго олдсонгүй (" + string.Join(", ", plan.Warnings.Take(2).Select(w => w.ToString())) + ").",
+                rep.Issues.Add(Issue(mark, view, BbSeverity.Warning, "Огтлолд тавих хэмжээс/шошго олдсонгүй (" + string.Join(", ", plan.Warnings.Take(3).Select(w => w.Code + (string.IsNullOrEmpty(w.Arg) ? "" : ":" + w.Arg))) + ").",
                     "Огтлолд арматур харагдаж байгаа эсэх (VG), хомут бүрэн загварчлагдсан эсэхийг шалгах.", "sec-empty"));
                 return;
             }

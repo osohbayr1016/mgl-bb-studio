@@ -3434,6 +3434,9 @@ namespace MglBb.Gate
                 case "learndump":
                     sb.Append(GateLearn.LearnDump(doc, kv));
                     break;
+                case "collevels":
+                    sb.Append(GateSurvey.ColLevels(doc, kv));
+                    break;
                 case "delpart":
                     sb.Append(GateSurvey.DelPart(doc, kv));
                     break;
