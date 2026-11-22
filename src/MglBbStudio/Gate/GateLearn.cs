@@ -175,8 +175,20 @@ namespace MglBb.Gate
                         sb.AppendLine("   shared «" + sp.Name + "» " + sp.GuidValue);
                     foreach (FamilyParameter fp in fd.FamilyManager.Parameters)
                         sb.AppendLine("   fparam «" + fp.Definition.Name + "» " + (fp.IsInstance ? "inst" : "type"));
-                    int labels = new FilteredElementCollector(fd).OfClass(typeof(TextElement)).GetElementCount();
-                    sb.AppendLine("   text elements " + labels);
+                    var tes = new FilteredElementCollector(fd).OfClass(typeof(TextElement)).Cast<TextElement>().ToList();
+                    sb.AppendLine("   text elements " + tes.Count);
+                    if (kv.ContainsKey("labels"))
+                        foreach (TextElement te in tes)
+                        {
+                            Parameter vp = te.get_Parameter(BuiltInParameter.IS_VISIBLE_PARAM);
+                            FamilyParameter afp = vp == null ? null : fd.FamilyManager.GetAssociatedFamilyParameter(vp);
+                            string txt = ""; try { txt = te.Text; } catch { }
+                            sb.AppendLine("     TE " + te.Id.Value + " " + te.GetType().Name + " «" + txt.Replace("\r", "\\r").Replace("\n", "\\n") + "» at " + F(te.Coord.X * 304.8) + "," + F(te.Coord.Y * 304.8)
+                                + " w " + F(te.Width * 304.8) + " vis=" + (afp == null ? "-" : afp.Definition.Name));
+                        }
+                    if (kv.ContainsKey("labels"))
+                        foreach (FamilyParameter fp in fd.FamilyManager.Parameters)
+                            sb.AppendLine("     FP «" + fp.Definition.Name + "» formula «" + fp.Formula + "» " + fp.StorageType + " assoc " + fp.AssociatedParameters.Size);
                 }
                 finally { fd.Close(false); }
             }

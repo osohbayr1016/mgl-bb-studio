@@ -874,6 +874,13 @@ namespace MglBb.RevitSide
                         // Ханын огтлол (хэвтээ / босоо): хоёр нүүрний ижил олонлогт нэг шошго (хэрэглэгч 2026-11-20 «хийж цэгцэл»).
                         bool wallSec = !slab && (role == RoleCutRebar || role == RoleCrossRebar) && BbRebarRules.Current.WallMraTidy;
                         if ((wallTidy || wallSec) && r.Made > 0) { int dd = BbWallMraDedupe.Run(doc, view, r.Created, wallSec); if (dd > 0) { r.Made -= dd; rep.Notes.Add(mark + " «" + view.Name + "»: хоёр нүүрний давхцсан MRA " + dd + " хасав."); } }
+                        // Ханын N / F (Mandala «Хана ББ»): босоо олонлогийн шошгоны тоо = хоёр нүүрийн нийлбэр; хэвтээ шошго тоогүй.
+                        if (!slab && role == RoleRebar && ps.WallFaceMarks && r.Made > 0)
+                        {
+                            var sf = BbWallFaceMarks.SumFaces(doc, view, r.Created);
+                            int hz = BbWallFaceMarks.HorizNoCount(doc, view, r.Created, rep.Notes);
+                            if (sf.Summed + hz > 0) rep.Notes.Add(mark + " «" + view.Name + "»: N / F — босоо шошго " + sf.Summed + " хоёр нүүрийн нийлбэр, хэвтээ " + hz + " тоогүй.");
+                        }
                         int mid = r.Made > 0 && slab ? BbPlateMraMid.Apply(doc, view, r.Created, ps) : 0;
                         // Хана: хэвтээ торны MRA баруун талд нэг баганаар, босоо торных давхрын оройн доор нэг мөрөөр («Хана ББ» жишээ зураг).
                         if (wallTidy && r.Made > 0 && !string.Equals(ps.WallMraPlace, "near", StringComparison.OrdinalIgnoreCase))
