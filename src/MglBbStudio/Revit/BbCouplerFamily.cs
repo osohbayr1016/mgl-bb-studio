@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -26,7 +26,11 @@ namespace MglBb.RevitSide
         public static FamilySymbol Ensure(Document doc, List<string> notes)
         {
             FamilySymbol have = Find(doc);
-            if (have != null) return Activate(doc, have);
+            if (have != null)
+            {
+                Upgrade(doc, notes);
+                return Activate(doc, Find(doc) ?? have);
+            }
             string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MGL", "BbStudio", "families", doc.Application.VersionNumber);
             Directory.CreateDirectory(dir);
             string path = ApprovedPath(doc.Application.VersionNumber);
@@ -54,6 +58,62 @@ namespace MglBb.RevitSide
             try { fam.SaveAs(path, new SaveAsOptions { OverwriteExistingFile = true }); }
             finally { fam.Close(false); }
             return "saved " + path + " " + new FileInfo(path).Length;
+        }
+
+        private static readonly HashSet<string> _checked = new HashSet<string>();
+        internal static string LastInfo = "";
+
+        /// <summary>
+        /// Төсөлд ББ-ийн анх үүсгэсэн (саарал гурвалжин + хар цэг) хуучин family үлдсэн бол хэрэглэгчийн баталсан family-аар солино (хэрэглэгч 2026-11-22,
+        /// туршилтын файл: «Муфтны тэмдэглэгээ мөн буруу байна»; 2026-11-21: «цаашид үргэлж үүнийг ашигла»).  Хэрэглэгчийн зассан family-тай төсөлд
+        /// хүрэхгүй — зөвхөн анхны үүсгэмлийг таньсан үед.  ⚠️ EditFamily нь нээлттэй Transaction / TransactionGroup-д ажилладаггүй тул ажлын зураг
+        /// үүсгэхийн ӨМНӨ (бүлэг нээхээс өмнө) дуудна; бүлэг дотроос дуудвал юу ч хийхгүй, дараагийн удаа дахин оролдоно.
+        /// </summary>
+        public static void Upgrade(Document doc, List<string> notes)
+        {
+            try
+            {
+                FamilySymbol have = Find(doc);
+                string ap = ApprovedPath(doc.Application.VersionNumber);
+                if (have == null || !File.Exists(ap) || doc.IsModifiable) return;
+                string key = doc.PathName + "|" + have.Family.Id.Value;
+                if (_checked.Contains(key)) return;
+                bool gen = IsGenerated(doc, have.Family);      // бүлэг дотор бол exception → _checked-д орохгүй
+                _checked.Add(key);
+                if (!gen) { notes?.Add("«" + FamilyName + "»: төслийн family анхны үүсгэмэл биш (" + LastInfo + ") — хэвээр."); return; }
+                using (var t = new Transaction(doc, "MGL ББ: муфтны тэмдэг — батлагдсан family"))
+                {
+                    t.Start();
+                    bool ok = doc.LoadFamily(ap, new Overwrite(), out Family _);
+                    t.Commit();
+                    notes?.Add(ok ? "«" + FamilyName + "»: анхны үүсгэмлийг батлагдсан family-аар солив." : "«" + FamilyName + "»: батлагдсан family ачаалагдсангүй.");
+                }
+            }
+            catch { }
+        }
+
+        private sealed class Overwrite : IFamilyLoadOptions
+        {
+            public bool OnFamilyFound(bool familyInUse, out bool overwriteParameterValues) { overwriteParameterValues = true; return true; }
+            public bool OnSharedFamilyFound(Family sharedFamily, bool familyInUse, out FamilySource source, out bool overwriteParameterValues)
+            { source = FamilySource.Family; overwriteParameterValues = true; return true; }
+        }
+
+        /// <summary>Төслийн family нь <see cref="Create"/>-ийн анхны үүсгэмэл эсэх: яг 2 дүүргэлттэй муж («MGL Муфт саарал» + «MGL Муфт хар»), өөр зураас / бичвэргүй.</summary>
+        private static bool IsGenerated(Document doc, Family f)
+        {
+            Document fam = null;
+            try
+            {
+                fam = doc.EditFamily(f);
+                var regs = new FilteredElementCollector(fam).OfClass(typeof(FilledRegion)).Cast<FilledRegion>().ToList();
+                var names = regs.Select(x => fam.GetElement(x.GetTypeId())?.Name ?? "").OrderBy(x => x).ToList();
+                int curves = new FilteredElementCollector(fam).OfClass(typeof(CurveElement)).GetElementCount();
+                int texts = new FilteredElementCollector(fam).OfClass(typeof(TextElement)).GetElementCount();
+                LastInfo = "regions " + regs.Count + " [" + string.Join(", ", names) + "] curves " + curves + " texts " + texts;
+                return regs.Count == 2 && names[0] == "MGL Муфт саарал" && names[1] == "MGL Муфт хар" && texts == 0;
+            }
+            finally { try { fam?.Close(false); } catch { } }
         }
 
         private static FamilySymbol Find(Document doc)

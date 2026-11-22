@@ -253,6 +253,8 @@ namespace MglBb.Core
     {
         /// <summary>Гаргалгаа ба цагирагийн цэгийн зөрүү: <see cref="StarterSnap"/> хүртэл савааг шилжүүлэхгүй (зөвхөн эхлэлийн өндөр); <see cref="StarterReach"/> хүртэл шилжүүлнэ.</summary>
         public const double StarterSnap = 30, StarterReach = 230;
+        /// <summary>Гаргалгаа ба баганын арматур таарахгүй гэсэн анхааруулгын эхлэл (дуудагч үүгээр таньж хэрэглэгчид тусад нь харуулна).</summary>
+        public const string StarterMismatch = "⚠ ГАРГАЛГАА ТААРАХГҮЙ";
 
         static double ZS(BbColumnInput c, double zFloor, int g) { return c.SpliceStart != null && g < c.SpliceStart.Length && c.SpliceStart[g] > 0 ? c.SpliceStart[g] : zFloor * (g + 1); }
         static double ZE(BbColumnInput c, double zUp, int g) { return c.SpliceEnd != null && g < c.SpliceEnd.Length && c.SpliceEnd[g] > 0 ? c.SpliceEnd[g] : zUp * (g + 1); }
@@ -355,6 +357,17 @@ namespace MglBb.Core
                 r.Warnings.Add("Гаргалгаа: " + hit + " / " + ring.Count + " саваа гаргалгааны оройгоос (байгаа " + c.Starters.Count + "), хамгийн их зөрүү " + Math.Round(maxOff0) + " мм, шилжүүлсэн " + moved
                     + (hit < ring.Count ? " — " + (ring.Count - hit) + " саваанд гаргалгаа АЛГА (сууринд нэмэх шаардлагатай)" : "") + (spare > 0 ? "; ашиглагдаагүй гаргалгаа " + spare : "") + ".");
                 starterNote = true;
+                // Тоо / голчийн зөрүү — угсралтын эрсдэл (алтан дүрэм rebarRule.ColStarterCheck).
+                if (BbRebarRules.Current.ColStarterCheck)
+                {
+                    var dias = c.Starters.Where(q => q.Length > 3 && q[3] > 0).Select(q => (int)q[3]).Distinct().OrderBy(q => q).ToList();
+                    bool diaBad = dias.Any(q => q != p.D);
+                    if (hit < ring.Count || spare > 0 || diaBad)
+                        r.Warnings.Add(StarterMismatch + ": баганын ажлын арматур " + ring.Count + "Ø" + p.D + ", суурийн гаргалгаа " + c.Starters.Count
+                            + (dias.Count > 0 ? "Ø" + string.Join(" / Ø", dias) : "")
+                            + (hit < ring.Count ? " — " + (ring.Count - hit) + " саваанд гаргалгаа алга" : "") + (spare > 0 ? " — " + spare + " гаргалгаа илүү (баганын саваа тааралгүй)" : "")
+                            + (diaBad ? " — голч зөрсөн" : "") + ".  Угсралтын алдаанаас сэргийлж гаргалгаа эсвэл баганын арматурыг тааруулна уу.");
+                }
             }
             r.Nb = nb; r.Nh = nh; r.Cc = cc;
             double area = ring.Count * BbRebarCode.Area(p.D), ratio = area / (c.B * c.H);

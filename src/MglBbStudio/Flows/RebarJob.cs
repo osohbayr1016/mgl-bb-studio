@@ -94,6 +94,18 @@ namespace MglBb.BeamRebar
             int n = _steps.Count;
             string instruction = reason ?? (_next < n ? "Зогсоосон — " + _next + " / " + n + ".  " : "") + _instruction(_next, n);
             List<string> lines = _lines();
+            // Гаргалгаа ба баганын арматур таарахгүй бол явцын цонхноос гадна тусад нь анхааруулна (алтан дүрэм rebarRule.ColStarterCheck).
+            try
+            {
+                List<string> bad = lines.Where(l => l != null && l.IndexOf(MglBb.Core.BbColumnRebarPlan.StarterMismatch, StringComparison.Ordinal) >= 0).Distinct().ToList();
+                if (bad.Count > 0)
+                {
+                    var td = new TaskDialog(_title) { MainIcon = TaskDialogIcon.TaskDialogIconWarning, MainInstruction = "Суурийн гаргалгаа баганын арматуртай таарахгүй байна",
+                        MainContent = string.Join(Environment.NewLine + Environment.NewLine, bad.Take(8)) };
+                    td.Show();
+                }
+            }
+            catch { }
             if (_win.IsOpen) _win.Complete(instruction, lines, false, false);
             else TaskDialog.Show(_title, instruction + Environment.NewLine + Environment.NewLine + string.Join(Environment.NewLine, lines.Take(12)));
         }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -578,9 +578,12 @@ namespace MglBb.Generate
             private readonly Dictionary<BbMemberKind, List<BbSchedules.Role>> _roleCache = new Dictionary<BbMemberKind, List<BbSchedules.Role>>();
             private readonly Dictionary<long, string> _roles = new Dictionary<long, string>();
             private bool _finished;
+            public readonly List<string> PreNotes = new List<string>();
 
             public GenJob(Document doc, IList<Item> items, BbStandard std, BbGenOptions opt, bool annotate, bool onSheet, bool schedules)
             {
+                // Муфтны тэмдгийн анхны үүсгэмлийг батлагдсан family-аар (EditFamily бүлэг дотор ажилладаггүй тул ажил эхлэхээс өмнө).
+                try { BbCouplerFamily.Upgrade(doc, PreNotes); } catch { }
                 Doc = doc; Items = items; _std = std; _opt = opt; _annotate = annotate; _onSheet = onSheet; _schedules = schedules;
             }
 
@@ -773,6 +776,9 @@ namespace MglBb.Generate
                                 }
                                 catch (Exception ex) { notes.Add(it.Mark + ": A блокийн хуудасны зохиомж — " + ex.Message); }
                             }
+                            // Сүүлд сурсан баганын зураг эхнээсээ (алтан дүрэм): шилжвэрийн огтлол, ерөнхий мэдээллийн хуудас, хуудасны цэгцлэлт.
+                            if (it.Kind == BbMemberKind.Column && opt.ColumnPerStorey && schedules && !string.IsNullOrEmpty(it.Mark) && !BbHiddenColRebarGen.IsHiddenMark(doc, it.Mark))
+                                BbColumnFinish.Run(doc, it.Mark, notes);
                         }
                     }
                 }
@@ -786,6 +792,7 @@ namespace MglBb.Generate
                     _finished = true;
                     _g.Issues.AddRange(_g.Rep.Issues);
                     _g.Notes.AddRange(_g.Rep.Notes);
+                    _g.Notes.AddRange(PreNotes);
                 }
                 return _g;
             }
