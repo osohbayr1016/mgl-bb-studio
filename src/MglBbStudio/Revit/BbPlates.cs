@@ -143,6 +143,7 @@ namespace MglBb.RevitSide
                     new { Vft = ps.WallRebarViewType, Tpl = ps.WallRebarTemplate, Name = ps.WallRebarName, Role = RoleRebar },
                 })
                 {
+                    if (spec.Role == RoleForm && !ps.WallFormElevation) continue;
                     string name = ps.WallName(spec.Name, mark) + (segs.Count > 1 ? " /" + SegText(storeys, sg) + "/" : "") + opt.NameSuffix;
                     if (Exists(doc, name) && opt.Existing == "skip") { res.Notes.Add("«" + name + "» аль хэдийн байгаа — алгасав."); continue; }
                     ViewFamilyType vft = Vft(doc, spec.Vft, mark, res);
@@ -277,6 +278,8 @@ namespace MglBb.RevitSide
         internal sealed class WallStoreyInfo
         {
             public double Z0, Z1;
+            /// <summary>Түвшний ХАРАГДАХ утга (мм) — хамгийн ойр Level-ийн Elevation (B блок: хана 8.18-аас эхэлдэг, түвшин 8.00); NaN = олдсонгүй.</summary>
+            public double L0 = double.NaN, L1 = double.NaN;
             public string Sig = "";
             public readonly List<Wall> Members = new List<Wall>();
         }
@@ -286,7 +289,8 @@ namespace MglBb.RevitSide
         /// <summary>«-9.20 ÷ 4.10» эсвэл давтагдах бол «18.00 ÷ 72.70, ДАВТАГДАХ 15 ДАВХАР».</summary>
         internal static string SegText(List<WallStoreyInfo> st, BbWallSegment g)
         {
-            string t = BbNames.LevelText(BbGeom.ToMm(st[g.From].Z0)) + " ÷ " + BbNames.LevelText(BbGeom.ToMm(st[g.RepTo].Z1));
+            double a = double.IsNaN(st[g.From].L0) ? BbGeom.ToMm(st[g.From].Z0) : st[g.From].L0, b = double.IsNaN(st[g.RepTo].L1) ? BbGeom.ToMm(st[g.RepTo].Z1) : st[g.RepTo].L1;
+            string t = BbNames.LevelText(a) + " ÷ " + BbNames.LevelText(b);
             return g.Repeat ? t + ", ДАВТАГДАХ " + g.Count + " ДАВХАР" : t;
         }
 
@@ -303,6 +307,10 @@ namespace MglBb.RevitSide
                 s.Z1 = Math.Max(s.Z1, bb.Max.Z);
                 s.Members.Add(w);
             }
+            // Түвшний харагдах утга: хамгийн ойр Level (ProjectElevation-оор, ≤ 500 мм) — хананы ёроол / орой хучилтын зузаанаар зөрдөг.
+            var lvls = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().ToList();
+            Func<double, double> Shown = ft => { Level l = lvls.OrderBy(x => Math.Abs(x.ProjectElevation - ft)).FirstOrDefault(); return l != null && Math.Abs(l.ProjectElevation - ft) <= BbGeom.Ft(500) ? BbGeom.ToMm(l.Elevation) : double.NaN; };
+            foreach (WallStoreyInfo wi in res) { wi.L0 = Shown(wi.Z0); wi.L1 = Shown(wi.Z1); }
             Func<double, string> R10 = ft => (Math.Round(BbGeom.ToMm(ft) / 10) * 10).ToString("0", CultureInfo.InvariantCulture);
             // Байрлал / савааны уртыг 200 мм-ээр бүдүүвчилнэ, ширхгийн тоог тооцохгүй: ижил давхруудад тор 1 ширхгээр, үзүүр 20–30 мм-ээр зөрдөг
             // (ЦХ-2: 14 ба 15 хэвтээ саваа, хэмжсэн) — зураглалын хувьд ижил давхар.
@@ -868,7 +876,7 @@ namespace MglBb.RevitSide
                         if ((wallTidy || wallSec) && r.Made > 0) { int dd = BbWallMraDedupe.Run(doc, view, r.Created, wallSec); if (dd > 0) { r.Made -= dd; rep.Notes.Add(mark + " «" + view.Name + "»: хоёр нүүрний давхцсан MRA " + dd + " хасав."); } }
                         int mid = r.Made > 0 && slab ? BbPlateMraMid.Apply(doc, view, r.Created, ps) : 0;
                         // Хана: хэвтээ торны MRA баруун талд нэг баганаар, босоо торных давхрын оройн доор нэг мөрөөр («Хана ББ» жишээ зураг).
-                        if (wallTidy && r.Made > 0)
+                        if (wallTidy && r.Made > 0 && !string.Equals(ps.WallMraPlace, "near", StringComparison.OrdinalIgnoreCase))
                         {
                             int wl = BbWallMraLayout.Apply(doc, view, r.Created, h, hosts);
                             if (wl > 0) rep.Notes.Add(mark + " «" + view.Name + "»: MRA " + wl + " — хэвтээ баруун баганад, босоо давхрын оройн доорх мөрөнд.");
@@ -912,7 +920,7 @@ namespace MglBb.RevitSide
                         // Ханын дэлгээс: шошго цэгцэлсний дараа ч давхцсан жижиг олонлогийн (нээлхийн хүчитгэлийн хос) MRA-г савааны дагуу чөлөөтэй байр руу.
                         if (!slab && role == RoleRebar)
                         {
-                            int dc = BbWallMraLayout.Declutter(doc, view, allMras);
+                            int dc = BbWallMraLayout.Declutter(doc, view, allMras, string.Equals(ps.WallMraPlace, "near", StringComparison.OrdinalIgnoreCase) ? int.MaxValue : BbWallMraLayout.SmallSet);
                             if (dc > 0) rep.Notes.Add(mark + " «" + view.Name + "»: давхцсан шошготой жижиг олонлогийн MRA " + dc + " зөөв.");
                         }
                     }

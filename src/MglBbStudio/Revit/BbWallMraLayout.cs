@@ -40,6 +40,29 @@ namespace MglBb.RevitSide
             }
             foreach (double z in new[] { hb.Min.Z, hb.Max.Z }) top = Math.Max(top, (new XYZ(hb.Min.X, hb.Min.Y, z) - o).DotProduct(up));
             double colAt = right + BbGeom.Ft(ColumnRightPaperMm * sc), rowAt = top - BbGeom.Ft(RowBelowTopMm);
+            // Эгнээ дэлгээсийн хүрээнээс (crop) / давхраас гарахгүй — B блок ЦХ-1 6-45: мөр бүр 9 мм доошилсоор шошго, дагалдах шугам давхар, хүрээнээс доош гарч байв (2026-11-22).
+            double bottom = double.MaxValue;
+            foreach (double z in new[] { hb.Min.Z, hb.Max.Z }) bottom = Math.Min(bottom, (new XYZ(hb.Min.X, hb.Min.Y, z) - o).DotProduct(up));
+            double cropR = double.MaxValue, cropB = double.MinValue;
+            try
+            {
+                if (view.CropBoxActive && view.CropBox != null)
+                {
+                    BoundingBoxXYZ cb = view.CropBox;
+                    foreach (XYZ q in new[] { cb.Min, cb.Max, new XYZ(cb.Min.X, cb.Max.Y, cb.Min.Z), new XYZ(cb.Max.X, cb.Min.Y, cb.Min.Z) })
+                    {
+                        XYZ w = cb.Transform.OfPoint(q);
+                        double u = (w - o).DotProduct(rt), v = (w - o).DotProduct(up);
+                        cropR = cropR == double.MaxValue ? u : Math.Max(cropR, u);
+                        cropB = cropB == double.MinValue ? v : Math.Min(cropB, v);
+                    }
+                }
+            }
+            catch { }
+            double rowGap = BbGeom.Ft(RowGapPaperMm * sc), colGap = BbGeom.Ft(ColGapPaperMm * sc);
+            double rowMin = Math.Max(bottom + BbGeom.Ft(300), cropB + BbGeom.Ft(6 * sc));
+            int maxRows = Math.Max(1, (int)Math.Floor((rowAt - rowMin) / rowGap) + 1);
+            int maxCols = cropR == double.MaxValue ? int.MaxValue : Math.Max(1, (int)Math.Floor((cropR - BbGeom.Ft(18 * sc) - colAt) / colGap) + 1);
             int moved = 0;
             // Давхцах олонлогуудыг шатлуулна: босоо торны мөрүүд доошоо (RowGapPaperMm), хэвтээ торны баганууд баруун тийш (ColGapPaperMm).
             var items = new List<Tuple<ElementId, bool, double, double, XYZ>>();     // id, шугам босоо эсэх, шугамын дагуух муж, шугамын цэг
@@ -79,7 +102,8 @@ namespace MglBb.RevitSide
                     int lane = lanes.FindIndex(e => it.Item3 >= e + pad);
                     if (lane < 0) { lane = lanes.Count; lanes.Add(0); }
                     lanes[lane] = it.Item4;
-                    double target = vertical ? colAt + lane * BbGeom.Ft(ColGapPaperMm * sc) : rowAt - lane * BbGeom.Ft(RowGapPaperMm * sc);
+                    int slot = lane % (vertical ? maxCols : maxRows);      // багтахгүй бол эхний эгнээ рүү эргэнэ (хүрээнээс гарахаас дээр)
+                    double target = vertical ? colAt + slot * colGap : rowAt - slot * rowGap;
                     XYZ by = vertical ? rt * (target - (it.Item5 - o).DotProduct(rt)) : up * (target - (it.Item5 - o).DotProduct(up));
                     if (by.GetLength() < BbGeom.Ft(1)) continue;
                     using (var st = new SubTransaction(doc))
@@ -99,7 +123,7 @@ namespace MglBb.RevitSide
         /// чөлөөтэй байрлал руу зөөнө — ЦХ-10 6-93: нээлхийн дээрх «1 Ø18x50» нь босоо торны мөрийн «4 Ø16x200»-тай давхцаж байв (2026-11-20).
         /// ⚠️ Нээлттэй Transaction ДОТОР, шошго цэгцэлсний (BbSlabTagTidy) ДАРАА.  Зөөсөн тоо.
         /// </summary>
-        public static int Declutter(Document doc, View view, IEnumerable<ElementId> mraIds)
+        public static int Declutter(Document doc, View view, IEnumerable<ElementId> mraIds, int maxSet = SmallSet)
         {
             XYZ rt = view.RightDirection, up = view.UpDirection, o = view.Origin;
             double sc = Math.Max(1, view.Scale);
@@ -133,7 +157,7 @@ namespace MglBb.RevitSide
                     bool barH = Math.Abs(dl.Direction.DotProduct(up)) > 0.9;
                     if (!barH && Math.Abs(dl.Direction.DotProduct(rt)) < 0.9) continue;
                     Rebar rb = d.References.Cast<Reference>().Select(r => doc.GetElement(r.ElementId)).OfType<Rebar>().FirstOrDefault();
-                    if (rb == null || rb.Quantity > SmallSet) continue;
+                    if (rb == null || rb.Quantity > maxSet) continue;
                     double[] rbx = Box(rb);
                     if (rbx == null) continue;
                     small.Add(Tuple.Create(id, barH ? rbx[0] : rbx[2], barH ? rbx[1] : rbx[3], (d.Origin - o).DotProduct(barH ? rt : up), barH));

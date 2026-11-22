@@ -383,9 +383,10 @@ namespace MglBb.Gate
         /// <summary>delpart:part=<Partition яг> — тэр Partition-тай арматурыг устгах (ЗӨВХӨН туршилтын хуулбарт).</summary>
         public static string DelPart(Document doc, Dictionary<string, string> kv)
         {
-            string want = kv.TryGetValue("part", out string pw) ? pw : "";
-            if (want.Length < 3) return "part= хэт богино";
-            var ids = new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>().Where(r => (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") == want).Select(r => r.Id).ToList();
+            string want = kv.TryGetValue("part", out string pw) ? pw : (kv.TryGetValue("prefix", out string pp) ? pp : "");
+            bool prefix = kv.ContainsKey("prefix");
+            if (want.Length < 3) return "part= / prefix= хэт богино";
+            var ids = new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>().Where(r => { string v = r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? ""; return prefix ? v.StartsWith(want, StringComparison.Ordinal) : v == want; }).Select(r => r.Id).ToList();
             using (var t = new Transaction(doc, "MGL ББ: delpart")) { t.Start(); MglBb.Flows.FlowCommon.Swallow(t); if (ids.Count > 0) doc.Delete(ids); t.Commit(); }
             return "deleted " + ids.Count;
         }
