@@ -13,8 +13,8 @@ namespace MglBb.RevitSide
     /// <list type="bullet">
     /// <item>хучилт: үе (Partition «ХУЧИЛТ ‹тэмдэг› ДООД / ДЭЭД ҮЕ») × савааны чиг (X / Y) — «‹Partition› X», «‹Partition› Y»
     ///   (хэрэглэгч: «дээд болон доод үеийг тусад нь X болон Y чиглэлд тусад нь»); ташуу бүсийн саваа ойрын тэнхлэгт;</item>
-    /// <item>хана: нүүр (Revit-ийн гадна тал = «ГАДНА», нөгөө = «ДОТОР») × хэвтээ / босоо, C хомут тусдаа (миний сонголт — хучилтын дүрмийн адил).</item>
     /// </list>
+    /// Хэрэглэгч 2026-11-22: товч «Арматур групп», зөвхөн хучилтад — ханын арматурыг групп болгохгүй.
     /// Арматур үүсгэх нь бүлэглэхгүй; дахин үүсгэхэд тухайн хостын бүлгийг эхлээд задална (элементийн id хэвээр).
     /// </summary>
     internal static class BbSlabGroups
@@ -67,9 +67,9 @@ namespace MglBb.RevitSide
         static List<string> GroupRebar(Document doc, List<Rebar> rebars, List<string> notes)
         {
             var made = new List<string>();
-            // Зөвхөн хучилт, ханын арматур.
-            rebars = rebars.Where(r => { Element h = doc.GetElement(r.GetHostId()); return h is Floor || h is Wall; }).ToList();
-            if (rebars.Count == 0) { notes?.Add("Харагдацад хучилт, ханын арматур алга."); return made; }
+            // Зөвхөн хучилтын арматур (хэрэглэгч 2026-11-22: «зөвхөн хучилтанд нөлөөл нь хананд хэрэггүй»).
+            rebars = rebars.Where(r => doc.GetElement(r.GetHostId()) is Floor).ToList();
+            if (rebars.Count == 0) { notes?.Add("Харагдацад хучилтын арматур алга."); return made; }
             // Эдгээр арматурыг агуулсан хуучин бүлгийг (бусад арматуртай нь) задлаад, хамт дахин бүлэглэнэ.
             var all = new Dictionary<long, Rebar>();
             foreach (Rebar r in rebars) all[r.Id.Value] = r;
@@ -122,18 +122,7 @@ namespace MglBb.RevitSide
                 string p = part.Length > 0 ? part : BbSlabRebarGen.Partition(f, top);
                 return p + (Math.Abs(d.X) >= Math.Abs(d.Y) ? " X" : " Y");
             }
-            if (host is Wall w)
-            {
-                string p = part.Length > 0 ? part : "ЦУТГАМАЛ ХАНА " + BbGeom.Mark(w);
-                if ((RebarStyle)(r.get_Parameter(BuiltInParameter.REBAR_ELEM_HOOK_STYLE)?.AsInteger() ?? 0) == RebarStyle.StirrupTie) return p + " C ХОМУТ";
-                bool vertical = Math.Abs(d.Z) > Math.Sqrt(d.X * d.X + d.Y * d.Y);
-                XYZ n = w.Orientation;
-                Curve lc = (w.Location as LocationCurve)?.Curve;
-                XYZ mid = (a + b) / 2;
-                double off = lc == null ? 0 : (mid - lc.Project(mid).XYZPoint).DotProduct(new XYZ(n.X, n.Y, 0));
-                return p + (off >= 0 ? " ГАДНА" : " ДОТОР") + (vertical ? " БОСОО" : " ХЭВТЭЭ");
-            }
-            return null;
+            return null; // хана болон бусад арматурыг групп болгохгүй
         }
     }
 }
