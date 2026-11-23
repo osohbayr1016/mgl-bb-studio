@@ -3477,6 +3477,9 @@ namespace MglBb.Gate
                 case "setmarks":
                     sb.Append(GateRaft.SetMarks(doc, kv));
                     break;
+                case "wallmradump":
+                    sb.Append(GateWallMra.Dump(doc, kv));
+                    break;
                 case "tagdump":
                     sb.Append(GateRaft.TagDump(doc, kv));
                     break;

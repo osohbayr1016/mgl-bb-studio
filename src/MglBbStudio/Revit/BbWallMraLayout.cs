@@ -16,12 +16,17 @@ namespace MglBb.RevitSide
     internal static class BbWallMraLayout
     {
         /// <summary>Давхрын оройгоос босоо торны MRA-ийн мөр хүртэл, мм (загварын).</summary>
-        public const double RowBelowTopMm = 450;
+        public const double RowBelowTopMm = 1350;   // хэрэглэгчийн засвар 2026-11-23 (C блок ЦХ-1 6-2): 1350…1850 (өмнө 450)
         /// <summary>Хананы баруун ирмэгээс хэвтээ торны MRA-ийн багана хүртэл, цаасан мм.</summary>
         public const double ColumnRightPaperMm = 7;
         public const int SmallSet = 4;
         /// <summary>Давхцах олонлогийн дараагийн мөр / багана хүртэл, цаасан мм.</summary>
-        public const double RowGapPaperMm = 9, ColGapPaperMm = 24;
+        public const double RowGapPaperMm = 5, ColGapPaperMm = 24;
+        /// <summary>
+        /// Хэвтээ торны MRA-ийн шугам олонлогийнхоо дотор: савааны зүүн үзүүрээс уртын ийм хэсэгт (хэрэглэгчийн засвар 2026-11-23, C блок ЦХ-1 6-2: B2-т
+        /// 0.54…0.58) — хананы баруун талын нэг баганад биш, багана хоорондох хэсэг бүрт.
+        /// </summary>
+        public const double HorizAlongFrac = 0.56;
 
         public static int Apply(Document doc, View view, IEnumerable<ElementId> mraIds, Element host, IList<Element> allHosts)
         {
@@ -66,6 +71,7 @@ namespace MglBb.RevitSide
             int moved = 0;
             // Давхцах олонлогуудыг шатлуулна: босоо торны мөрүүд доошоо (RowGapPaperMm), хэвтээ торны баганууд баруун тийш (ColGapPaperMm).
             var items = new List<Tuple<ElementId, bool, double, double, XYZ>>();     // id, шугам босоо эсэх, шугамын дагуух муж, шугамын цэг
+            var barU = new Dictionary<ElementId, double[]>();                         // хэвтээ олонлогийн савааны u муж (харагдацын баруун чигт)
             foreach (ElementId id in mraIds.ToList())
             {
                 try
@@ -90,6 +96,17 @@ namespace MglBb.RevitSide
                     XYZ ax = lineVertical ? up : rt;
                     double lo = Math.Min((a - o).DotProduct(ax), (b - o).DotProduct(ax)), hi = Math.Max((a - o).DotProduct(ax), (b - o).DotProduct(ax));
                     items.Add(Tuple.Create(id, lineVertical, lo, hi, (a + b) / 2));
+                    if (lineVertical)
+                    {
+                        double u0 = double.MaxValue, u1 = double.MinValue;
+                        foreach (int k in new[] { 0, rb.NumberOfBarPositions - 1 }.Distinct())
+                        {
+                            if (!rb.DoesBarExistAtPosition(k)) continue;
+                            foreach (Curve c in rb.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, k))
+                                foreach (XYZ q in new[] { c.GetEndPoint(0), c.GetEndPoint(1) }) { double uu = (q - o).DotProduct(rt); u0 = Math.Min(u0, uu); u1 = Math.Max(u1, uu); }
+                        }
+                        if (u1 > u0) barU[id] = new[] { u0, u1 };
+                    }
                 }
                 catch { }
             }
@@ -97,6 +114,27 @@ namespace MglBb.RevitSide
             {
                 var lanes = new List<double>();      // эгнээ бүрийн сүүлийн төгсгөл
                 double pad = BbGeom.Ft((vertical ? 2 : 16) * sc);      // мөрөнд шошгоны өргөн (≈ 16 мм цаасан) багтах зай
+                // Хэвтээ торны MRA (шугам босоо): олонлог бүр өөрийн хэсэгт — савааны уртын HorizAlongFrac-д; v муж давхцах өөр MRA ойр (ColGap) байвал баруун тийш шилжинэ.
+                if (vertical)
+                {
+                    var placed = new List<double[]>();     // u, v0, v1
+                    foreach (var it in items.Where(x => x.Item2 && barU.ContainsKey(x.Item1)).OrderBy(x => barU[x.Item1][0]).ThenBy(x => x.Item3))
+                    {
+                        double[] bu = barU[it.Item1];
+                        double target = bu[0] + HorizAlongFrac * (bu[1] - bu[0]);
+                        for (int g = 0; g < 6 && placed.Any(pq => Math.Abs(pq[0] - target) < colGap && pq[1] < it.Item4 && pq[2] > it.Item3); g++) target += colGap;
+                        placed.Add(new[] { target, it.Item3, it.Item4 });
+                        XYZ by = rt * (target - (it.Item5 - o).DotProduct(rt));
+                        if (by.GetLength() < BbGeom.Ft(1)) continue;
+                        using (var st = new SubTransaction(doc))
+                        {
+                            st.Start();
+                            try { ElementTransformUtils.MoveElement(doc, it.Item1, by); st.Commit(); moved++; }
+                            catch { st.RollBack(); }
+                        }
+                    }
+                    continue;
+                }
                 foreach (var it in items.Where(x => x.Item2 == vertical).OrderBy(x => x.Item3))
                 {
                     int lane = lanes.FindIndex(e => it.Item3 >= e + pad);
