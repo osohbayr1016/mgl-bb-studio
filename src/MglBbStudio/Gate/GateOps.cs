@@ -39,6 +39,23 @@ namespace MglBb.Gate
             var sb = new StringBuilder();
             switch (op)
             {
+                case "batch":
+                    {
+                        // batch:file=<UTF-8 файл> — мөр бүр «op:args» (жишээ нь wallrebar:ids=…;d=22), дарааллаар; мөр бүрийн «#» / «note Хана» мөрийг буцаана.
+                        foreach (string line in System.IO.File.ReadAllLines(kv["file"], Encoding.UTF8))
+                        {
+                            string ln = line.Trim();
+                            if (ln.Length == 0 || ln.StartsWith("//")) continue;
+                            int ci = ln.IndexOf(':');
+                            string res;
+                            try { res = Run(app, doc, ci > 0 ? ln.Substring(0, ci) : ln, ci > 0 ? ln.Substring(ci + 1) : "", outDir); }
+                            catch (Exception ex) { res = "! " + ex.Message; }
+                            sb.AppendLine("> " + ln);
+                            foreach (string rl in (res ?? "").Split((char)10))
+                                if (rl.StartsWith("#") || rl.Contains("note Хана") || rl.StartsWith("!") || rl.Contains("✓") || rl.Contains("✗")) sb.AppendLine(rl.TrimEnd());
+                        }
+                        break;
+                    }
                 case "generate":
                     {
                         BbStandard std = LoadStd(kv, outDir);
@@ -3209,7 +3226,7 @@ namespace MglBb.Gate
                                 t.Start();
                                 MglBb.Flows.FlowCommon.Swallow(t);
                                 BbBeamRebarGen.Outcome wo = BbWallRebarGen.Generate(doc, ww, (int)WN("d", 16), WN("s", 200), (int)WN("tie", 8), WN("ta", BbWallRebarGen.TieStep), WN("tu", BbWallRebarGen.TieStep), kv.TryGetValue("group", out string wg) ? wg : null,
-                                    new BbWallRebarGen.Opts { DAbove = (int)WN("da", 0), DBelow = (int)WN("db", 0), StockCut = kv.ContainsKey("stock"), System = kv.TryGetValue("sys", out string wsys) ? wsys : "auto", Jog = !(kv.TryGetValue("jog", out string wjog) && wjog == "0"), DH = (int)WN("dh", 0), StepH = WN("sh", 0), ProjA = WN("pa", 0), ProjB = WN("pb", 0), LapUpMm = WN("lap", 0), Face1Dir = kv.ContainsKey("f1") ? BbWallRebarGen.ViewerDir(doc, ww) : null });
+                                    new BbWallRebarGen.Opts { DAbove = (int)WN("da", 0), DBelow = (int)WN("db", 0), StockCut = kv.ContainsKey("stock"), HorizU = kv.ContainsKey("hu"), System = kv.TryGetValue("sys", out string wsys) ? wsys : "auto", Jog = !(kv.TryGetValue("jog", out string wjog) && wjog == "0"), DH = (int)WN("dh", 0), StepH = WN("sh", 0), ProjA = WN("pa", 0), ProjB = WN("pb", 0), LapUpMm = WN("lap", 0), Face1Dir = kv.ContainsKey("f1") ? BbWallRebarGen.ViewerDir(doc, ww) : null });
                                 // Үүссэн савааны хэлбэрийн тойм (dry-д ч): Ø | хэлбэр → олонлог / саваа.
                                 string shapes = string.Join(", ", BbBeamRebarGen.RebarsOf(doc, ww).Where(BbBeamRebarGen.IsOwn)
                                     .GroupBy(r => "Ø" + Math.Round(((doc.GetElement(r.GetTypeId()) as Autodesk.Revit.DB.Structure.RebarBarType)?.BarModelDiameter ?? 0) * 304.8) + " «" + doc.GetElement(r.GetShapeId())?.Name + "»")

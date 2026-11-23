@@ -454,6 +454,36 @@ namespace MglBb.Gate
                 // арматуртай хувилбарынх.
                 byName = byName.GroupBy(x => { int i = x.Key.IndexOf('÷'); return i > 0 ? x.Key.Substring(0, i) : x.Key; }, StringComparer.Ordinal)
                     .ToDictionary(g => g.OrderByDescending(x => x.Value.Count).First().Key, g => g.SelectMany(x => x.Value).ToList(), StringComparer.Ordinal);
+                // Давтагдах давхар (хэрэглэгч 2026-11-23: «давтагдах давхрын арматурыг нэг группд оруулаарай»): ижил тэмдгийн дараалсан давхруудын арматур
+                // (хэлбэр, Ø, тоо, нэг савааны урт; C хомутаас бусад — тоо нь бутархайгаар зөрдөг) ижил бол нэг group «… /эхний ёроол ÷ сүүлийн орой/».  norepeat=1 = давхар тус бүрээр.
+                if (!kv.ContainsKey("norepeat"))
+                {
+                    Func<List<ElementId>, string> sig = ids => string.Join(";", ids.Select(id => doc.GetElement(id) as Rebar).Where(r => r != null && (doc.GetElement(r.GetShapeId())?.Name ?? "").IndexOf("хомут", StringComparison.OrdinalIgnoreCase) < 0).Select(r =>
+                    {
+                        double len = 0;
+                        try { len = r.TotalLength / Math.Max(1, r.Quantity) * 304.8; } catch { }
+                        return (doc.GetElement(r.GetShapeId())?.Name ?? "") + "|" + Math.Round((doc.GetElement(r.GetTypeId()) as RebarBarType)?.BarModelDiameter * 304.8 ?? 0) + "|" + r.Quantity + "|" + Math.Round(len / 10);
+                    }).OrderBy(x => x, StringComparer.Ordinal));
+                    var rx = new System.Text.RegularExpressions.Regex(@"^(.*?/)\s*([-+]?[0-9.,]+)\s*÷\s*([-+]?[0-9.,]+)\s*/\s*$");
+                    var merged = new Dictionary<string, List<ElementId>>(StringComparer.Ordinal);
+                    var parsed = byName.Select(x => new { x.Key, x.Value, M = rx.Match(x.Key) }).ToList();
+                    foreach (var kvp0 in parsed.Where(x => !x.M.Success)) merged[kvp0.Key] = kvp0.Value;
+                    foreach (var grp in parsed.Where(x => x.M.Success).GroupBy(x => x.M.Groups[1].Value, StringComparer.Ordinal))
+                    {
+                        var ordered = grp.OrderBy(x => double.Parse(x.M.Groups[2].Value.Replace(',', '.'), System.Globalization.CultureInfo.InvariantCulture)).ToList();
+                        for (int i = 0; i < ordered.Count;)
+                        {
+                            string s0 = sig(ordered[i].Value);
+                            int j = i;
+                            while (j + 1 < ordered.Count && sig(ordered[j + 1].Value) == s0) j++;
+                            string nm = j == i ? ordered[i].Key : grp.Key + ordered[i].M.Groups[2].Value + " ÷ " + ordered[j].M.Groups[3].Value + "/";
+                            merged[nm] = ordered.Skip(i).Take(j - i + 1).SelectMany(x => x.Value).ToList();
+                            if (j > i) sb.AppendLine("  давтагдах давхар: «" + nm + "» (" + (j - i + 1) + " давхар)");
+                            i = j + 1;
+                        }
+                    }
+                    byName = merged;
+                }
             }
             sb.AppendLine("бүлэглэл " + byName.Count + ", арматур " + byName.Values.Sum(v => v.Count) + ", аль хэдийн group-т " + grouped);
             Func<int> annos = () => new FilteredElementCollector(doc).OfClass(typeof(IndependentTag)).GetElementCount()
