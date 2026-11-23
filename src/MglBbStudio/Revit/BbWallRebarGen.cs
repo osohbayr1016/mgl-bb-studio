@@ -70,9 +70,10 @@ namespace MglBb.RevitSide
             public XYZ Face1Dir;
             /// <summary>Босоо савааг тайралтаар (үйлдвэрийн 12 м-ийн бүхэл хуваагдал) тооцох — хэрэглэгч 2026-11-20 «тайралтаар тооцох боломжтой байх».</summary>
             public bool StockCut;
-            /// <summary>Хэвтээ П саваа (нээлхийн хажуу, багана–нээлхийн нарийн хэсэг). Анхдагч: байхгүй — хэрэглэгч 2026-11-23 «хэвтээ чиглэлд П арматур
-            /// хэрэггүй шууд багана руу зоо»: нарийн хэсэгт шулуун хэвтээ саваа баганад зоогдоно, нээлхийн ирмэгт шулуун төгсөнө.  Gate hu=1 = хуучин.</summary>
-            public bool HorizU;
+            /// <summary>Хэвтээ П саваа (нээлхийн хажуу, багана–нээлхийн нарийн хэсэг).  Анхдагч: байна — хэрэглэгч 2026-11-23 «нүхний төгсгөл баганатай
+            /// ойр байх үед шулуун биш 1 П арматур, урт үед нэмэлт П арматур» (C туршилтын файлын дүрэм).  «П хэрэггүй, багана руу зоо» нь зөвхөн баганаар
+            /// дүүрсэн нүхэнд (ColFill) хамаатай байв.  Gate hu=0 = П-гүй.</summary>
+            public bool HorizU = true;
             /// <summary>
             /// Хэвтээ саваа баганад (хэрэглэгч 2026-11-22: «бүрэн цутгамал барилгад B блок нь зөв, каркас нь зоолтоор», «цонхонд сонголт»):
             /// "auto" = Г / Т / + далд баганыг таньж бүрэн цутгамал гэж үзнэ; "cast" = бүх баганыг дайрна (цаана нь хана үргэлжилсэн бол); "frame" = үргэлж зоолтоор.
@@ -688,7 +689,7 @@ namespace MglBb.RevitSide
                 double off = horiz ? CV(far) + dH / 2.0 : CV(far) + dH + d / 2.0;
                 // Босоо: доороос ирсэн савааны тэнхлэгт (хэвтээ саваатай огтлолцохгүй бол).
                 double ax = vAxis[far ? 1 : 0];
-                if (!horiz && !coupler && !double.IsNaN(ax))
+                if (!horiz && !double.IsNaN(ax))
                 {
                     double axOff = far ? sm1 - ax : ax - sm0;
                     if (axOff >= CV(far) + dH + d / 2.0 - 1 && axOff <= T / 2) off = axOff;
@@ -824,33 +825,25 @@ namespace MglBb.RevitSide
             }
             // Босоо саваа: доороос гарч ирсэн саваа (гаргалгаа / доод давхар) байвал түүний тэнхлэгт сууна.
             int onProj = 0;
-            if (coupler)
             {
-                // Муфт: гарч ирсэн саваа бүрийн оройгоос үргэлжилнэ; тэр орчмын (≤ 110 мм) ёроолоос эхэлсэн торны саваа хасагдана.
-                var used = new List<Proj>();
-                foreach (Proj pj in projs.Where(x => x.D >= CouplerMinD))
-                {
-                    double[] iv = BbSlabMeshPlan.Intervals(p, false, pj.T, true).FirstOrDefault(x => x[0] <= pj.Top + 50 && x[1] >= pj.Top + 350);
-                    if (iv == null) continue;
-                    vb.Add(new VBar { T = pj.T, S = pj.S, B0 = pj.Top, B1 = iv[1] - EndCover, Far = pj.Far });
-                    used.Add(pj);
-                    onProj++;
-                }
-                vb.RemoveAll(x => x.B0 <= 100 && !used.Any(q => q.T == x.T && q.S == x.S && q.Top == x.B0) && used.Any(q => q.Far == x.Far && Math.Abs(q.T - x.T) <= 110));
-            }
-            else
-            {
-                // Зөрүүлэг: ёроолд эхэлсэн торны саваа хамгийн ойрын гарч ирсэн савааны дагуу байрлалд шилжинэ (алхам тэнцүү үед), ёроол 0-ээс (гаргалгааны
-                // дээд урт бүтнээрээ зөрүүлэг болно; WallLapFromZero-той ижил санаа).
+                // Торны саваа жигд алхмаараа үлдэнэ (хэрэглэгч 2026-11-23: «ханын арматур адил зайтай үүснэ»): ёроолд эхэлсэн саваа бүр хамгийн ойрын
+                // тохирох гарч ирсэн саваа (голч ±4, ханын нүүрийн хүрээнд — баганын Ø28 гаргалгаа биш) руу шилжинэ; муфтэд тэр савааны оройгоос, зөрүүлэгт
+                // ёроол 0-ээс.  Өмнө нь муфтын хана бүх гарч ирсэн саваан дээр (баганын гаргалгаа ч) суугаад @94, @150 зэрэг жигд бус болдог байв.
                 var taken = new HashSet<Proj>();
                 foreach (VBar x in vb.Where(v => v.B0 <= EndCover + 1).OrderBy(v => v.T))
                 {
                     if (!vSnap[x.Far ? 1 : 0]) continue;
                     Proj pj = projs.Where(q => q.Far == x.Far && LapProj(q) && !taken.Contains(q) && Math.Abs(q.T - x.T) <= 0.55 * step).OrderBy(q => Math.Abs(q.T - x.T)).FirstOrDefault();
                     if (pj == null) continue;
+                    if (coupler && pj.D >= CouplerMinD)
+                    {
+                        double[] iv = BbSlabMeshPlan.Intervals(p, false, pj.T, true).FirstOrDefault(q => q[0] <= pj.Top + 50 && q[1] >= pj.Top + 350);
+                        if (iv == null) continue;
+                        x.B0 = pj.Top;
+                    }
+                    else x.B0 = 0;
                     taken.Add(pj);
                     x.T = pj.T;
-                    x.B0 = 0;
                     onProj++;
                 }
             }
