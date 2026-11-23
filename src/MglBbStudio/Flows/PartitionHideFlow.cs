@@ -51,6 +51,21 @@ namespace MglBb.PartitionHide
 
             var lines = new List<string>();
             int done = 0, skipped = 0;
+            // Workshared: харагдацыг эхлээд эзэмшинэ — өөр хэрэглэгч / таны өөр local эзэмшиж байвал нуух нь чимээгүй бүтэлгүйтдэг байв (хэрэглэгч 2026-11-23).
+            var locked = new HashSet<long>();
+            if (doc.IsWorkshared)
+            {
+                foreach (View v in views)
+                {
+                    try
+                    {
+                        if (WorksharingUtils.GetCheckoutStatus(doc, v.Id) == CheckoutStatus.OwnedByOtherUser) { locked.Add(v.Id.Value); continue; }
+                        ICollection<ElementId> got = WorksharingUtils.CheckoutElements(doc, new List<ElementId> { v.Id });
+                        if (!got.Contains(v.Id)) locked.Add(v.Id.Value);
+                    }
+                    catch { }   // төвгүй (detached) файл — шалгах шаардлагагүй
+                }
+            }
             using (var t = new Transaction(doc, "MGL ББ: арматурыг Partition-аар нуух"))
             {
                 t.Start();
@@ -59,17 +74,27 @@ namespace MglBb.PartitionHide
                 var bars = new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>().ToList();
                 foreach (View v in views)
                 {
-                    if (doc.IsWorkshared && WorksharingUtils.GetCheckoutStatus(doc, v.Id) == CheckoutStatus.OwnedByOtherUser)
+                    if (locked.Contains(v.Id.Value))
                     {
-                        lines.Add("«" + v.Name + "»: өөр хэрэглэгчийн эзэмшилд — алгасав.");
+                        string who = "";
+                        try { who = WorksharingUtils.GetWorksharingTooltipInfo(doc, v.Id).Owner; } catch { }
+                        lines.Add("«" + v.Name + "»: харагдацыг " + (who.Length > 0 ? "«" + who + "»" : "өөр хэрэглэгч / өөр local") + " эзэмшиж байна — засах эрхгүй, алгасав.");
                         skipped++;
                         continue;
                     }
                     string r = null;
-                    try { r = BbPartitionHide.ConvertView(doc, v, marks, bars); }
+                    var problems = new List<string>();
+                    try { r = BbPartitionHide.ConvertView(doc, v, marks, bars, problems); }
                     catch (Exception ex) { r = "«" + v.Name + "»: алдаа — " + ex.Message.Split('\n')[0]; skipped++; }
                     if (r == null) { lines.Add("«" + v.Name + "»: нэрэнд гишүүний тэмдэг олдсонгүй — алгасав."); skipped++; }
-                    else { lines.Add(r); if (!r.Contains("алдаа")) done++; }
+                    else
+                    {
+                        lines.Add(r);
+                        lines.AddRange(problems.Select(p => "   ⚠ " + p));
+                        if (r.Contains("алдаа")) { }
+                        else if (problems.Count > 0) skipped++;
+                        else done++;
+                    }
                 }
                 if (t.Commit() != TransactionStatus.Committed)
                 {

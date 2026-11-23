@@ -69,8 +69,22 @@ namespace MglBb.RevitSide
             if (TryFilter(doc, view, keep)) return foreign.Count;
 
             var can = foreign.Where(id => { try { return doc.GetElement(id).CanBeHidden(view); } catch { return false; } }).ToList();
+            if (foreign.Count > can.Count) notes?.Add(label + " «" + view.Name + "»: " + (foreign.Count - can.Count) + " арматурыг энэ харагдацад нуух боломжгүй (Revit CanBeHidden = үгүй).");
             if (can.Count == 0) return 0;
-            try { view.HideElements(can); return can.Count; } catch { return 0; }
+            try { view.HideElements(can); return can.Count; }
+            catch (Exception ex)
+            {
+                // Нэг дор нуух бүтэлгүйтвэл (эзэмшил, буруу элемент …) нэг нэгээр — чадсанаа нууж, шалтгааныг чимээгүй залгихгүй.
+                int ok = 0;
+                string why = ex.Message.Split((char)10)[0];
+                foreach (ElementId id in can)
+                {
+                    try { view.HideElements(new List<ElementId> { id }); ok++; }
+                    catch (Exception ex1) { why = ex1.Message.Split((char)10)[0]; }
+                }
+                if (ok < can.Count) notes?.Add(label + " «" + view.Name + "»: " + (can.Count - ok) + " / " + can.Count + " арматурыг нууж чадсангүй — " + why);
+                return ok;
+            }
         }
 
         /// <summary>Тэмдэг → элемент (дамнуруу, багана, хана, хучилт, суурь); 2-оос богино тэмдэг алгасна.</summary>
@@ -107,7 +121,10 @@ namespace MglBb.RevitSide
         /// орсон тэмдэг.  Хуучин дүрмээр (хост өөр учраас) нуугдсан, Partition нь энэ гишүүнийх арматурыг харуулна; гишүүндээ хостлогдсон нуусан
         /// арматурыг (инженер гараар нуусан) хөндөхгүй.  Нээлттэй Transaction дотор.  Буцаах: тайлбар мөр, эсвэл null (тэмдэг олдсонгүй).
         /// </summary>
-        public static string ConvertView(Document doc, View view, Dictionary<string, List<Element>> marks, List<Rebar> allBars)
+        public static string ConvertView(Document doc, View view, Dictionary<string, List<Element>> marks, List<Rebar> allBars) => ConvertView(doc, view, marks, allBars, null);
+
+        /// <param name="problems">Нууж чадаагүй шалтгаан (хэрэглэгчид харуулна).</param>
+        public static string ConvertView(Document doc, View view, Dictionary<string, List<Element>> marks, List<Rebar> allBars, List<string> problems)
         {
             var found = marks.Keys.Where(m => BbNames.IndexOfMark(view.Name ?? "", m) >= 0).ToList();
             if (found.Count == 0) return null;
@@ -148,8 +165,12 @@ namespace MglBb.RevitSide
                 }
                 catch { }
             }
-            if (unhide.Count > 0) { try { view.UnhideElements(unhide); } catch { unhide.Clear(); } }
-            int hidden = Apply(doc, view, keep, null, string.Join(", ", found));
+            if (unhide.Count > 0)
+            {
+                try { view.UnhideElements(unhide); }
+                catch (Exception ex) { problems?.Add("«" + view.Name + "»: " + unhide.Count + " арматурыг дахин харуулж чадсангүй — " + ex.Message.Split((char)10)[0]); unhide.Clear(); }
+            }
+            int hidden = Apply(doc, view, keep, problems, string.Join(", ", found));
             return "«" + view.Name + "»: гишүүн " + string.Join(", ", found) + " · үлдэх Partition " + keep.Count + " · дахин харуулсан " + unhide.Count + " · нуусан " + hidden;
         }
 
