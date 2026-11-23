@@ -416,6 +416,8 @@ namespace MglBb.RevitSide
 
             // Дээр / доор үргэлжлэх хана (тэмдэг хамаарахгүй) — босоо савааны муфт / зөрүүлэг.
             double tMin = p.Loops[0].Min(q => q[0]), tMax = p.Loops[0].Max(q => q[0]);
+            // Нүүр багануудаар хэд хэдэн хүрээ болж хуваагдсан байж болно (Loops[0] = хамгийн том нь л) — багана, гарч ирсэн саваа бүх хүрээнээс.
+            double tAll0 = p.Loops.SelectMany(q => q).Min(q => q[0]), tAll1 = p.Loops.SelectMany(q => q).Max(q => q[0]);
             XYZ mid = a + u * Ft((tMin + tMax) / 2) + n * ((n0 + n1) / 2);
             Wall wAbove = Neighbour(doc, w, mid, z1, true), wBelow = Neighbour(doc, w, mid, z0, false);
             bool above = wAbove != null;
@@ -482,7 +484,7 @@ namespace MglBb.RevitSide
                     double ct = Mm((q2 - a).DotProduct(u)), cs = Mm((q2 - a).DotProduct(n));
                     ct0 = Math.Min(ct0, ct); ct1 = Math.Max(ct1, ct); cs0 = Math.Min(cs0, cs); cs1 = Math.Max(cs1, cs);
                 }
-                if (cs1 < sm0 + 20 || cs0 > sm1 - 20 || ct1 < tMin - 100 || ct0 > tMax + 100) continue;
+                if (cs1 < sm0 + 20 || cs0 > sm1 - 20 || ct1 < tAll0 - 100 || ct0 > tAll1 + 100) continue;
                 // [4] = 1: далд багана (Г / Т / + огтлол) — бүрэн цутгамал систем (хэрэглэгч 2026-11-22: «бүрэн цутгамал барилгад B блок нь зөв, каркас нь зоолтоор»).
                 cols.Add(new[] { ct0, ct1, Mm(cb.Min.Z - z0), Mm(cb.Max.Z - z0), (opts.System == "cast" || (opts.System != "frame" && BbHiddenColRebarGen.Analyze(doc, c) != null)) ? 1 : 0 });
             }
@@ -545,8 +547,6 @@ namespace MglBb.RevitSide
             // Доороос ирсэн (гаргалгаа / доод хана) ХЭВТЭЭ савааны нүүрээс хүртэлх хамгаалалт, нүүр бүрээр — зоорийн гадна хана гадна талдаа зузаан
             // хамгаалалттай (хэрэглэгч 2026-11-23, C блок ЦХ-1: гаргалгаа гадна 50 / дотор 30); энэ ханын тор түүнтэй уялдана.
             var covBelow = new[] { new List<double>(), new List<double>() };
-            // Нүүр багануудаар хэд хэдэн хүрээ болж хуваагдсан байж болно (Loops[0] = хамгийн том нь л) — гарч ирсэн саваа бүх хүрээнээс.
-            double tAll0 = p.Loops.SelectMany(q => q).Min(q => q[0]), tAll1 = p.Loops.SelectMany(q => q).Max(q => q[0]);
             foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
             {
                 bool starter = (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").IndexOf("ГАРГАЛГАА", StringComparison.Ordinal) >= 0;
@@ -587,8 +587,8 @@ namespace MglBb.RevitSide
             Func<bool, double> CV = far => cov[far ? 1 : 0];
             // Босоо тор (зөрүүлгээр залгах, Ø < 18): доороос ирсэн босоо савааны тэнхлэгт (нүүрээс зай ба дагуу байрлал) — «ханын гаргалгаатай уялдуулж»
             // (хэрэглэгч 2026-11-23).  Гарч ирсэн савааны алхам торны алхамтай тэнцүү үед л дагуу байрлалыг тааруулна.
-            // Зөрүүлэгт тохирох гарч ирсэн саваа: голч ойролцоо (баганын Ø28 гаргалгаа биш), баганы доторх биш.
-            Func<Proj, bool> LapProj = q => Math.Abs(q.D - d) <= 4 && !cols.Any(c => q.T > c[0] + 10 && q.T < c[1] - 10);
+            // Зөрүүлэгт тохирох гарч ирсэн саваа: голч ойролцоо (баганын Ø28 гаргалгаа биш), ханын нүүрийн хүрээнд (хамгаалалтын дотор; баганын хайрцагаар биш — хазгай багана).
+            Func<Proj, bool> LapProj = q => Math.Abs(q.D - d) <= 4 && p.Loops.Any(lp => q.T >= lp.Min(z => z[0]) + EndCover - 5 && q.T <= lp.Max(z => z[0]) - EndCover + 5);
             double[] vAxis = { double.NaN, double.NaN };
             bool[] vSnap = { false, false };
             for (int f = 0; f < 2; f++)
@@ -629,7 +629,10 @@ namespace MglBb.RevitSide
             double lastRow = zLoF + HEdge + (nRows - 1) * stepH, extraRow = nRows > 0 && zHiF - lastRow > HEdgeMax + 1 ? zHiF - HEdge : double.NaN;
             int extraTop = 0;
             // Нээлхийнүүд (хэвтээ торны төлөвлөлтөд): багана ба нээлхийн хоорондох нарийн хэсгийг олоход.
-            List<double[]> pierRects = OpeningRects(p, H).Where(rc => rc[1] - rc[0] >= 200 && rc[3] - rc[2] >= 200 && rc[3] <= H - 150).ToList();
+            // Баганаар дүүрсэн «нүх» (багана ханын нүүрийг зүсэж, дээгүүр нь хана үргэлжилсэн) — нээлхий биш: П саваа, хүчитгэл тавихгүй, хэвтээ саваа
+            // баганад зоогдоно (хэрэглэгч 2026-11-23, C блок ЦХ-1 B1: «хэвтээ чиглэлд П арматур хэрэггүй шууд багана руу зоо»).
+            Func<double[], bool> ColFill = rc => cols.Any(c => c[0] <= rc[0] + 100 && c[1] >= rc[1] - 100 && c[2] <= rc[2] + 100 && c[3] >= rc[3] - 150);
+            List<double[]> pierRects = OpeningRects(p, H).Where(rc => rc[1] - rc[0] >= 200 && rc[3] - rc[2] >= 200 && rc[3] <= H - 150 && !ColFill(rc)).ToList();
             // Нээлхийн зүүн (left) / баруун талын нарийн хэсгийг хаасан багана: ханын төгсгөлд нийлсэн, нээлхийн өндрийг хамарсан, хэсгийн өргөн ≤ PierUMax.
             Func<double[], bool, double[]> PierCol = (rc, left) =>
             {
@@ -731,17 +734,26 @@ namespace MglBb.RevitSide
                                 if (posU) b1 = col[1] + EndCover + lapH;
                             }
                         }
-                        if (!e0 && Math.Abs(b0 - (col[1] + EndCover)) <= 80)
+                        double f0 = b0 - EndCover, f1 = b1 + EndCover;     // ханын нүүрний (баганын) ирмэг савааны шугам дээр
+                        bool in0 = f0 - 20 > col[0] && f0 - 20 < col[1], in1 = f1 + 20 > col[0] && f1 + 20 < col[1];
+                        if (!e0 && (Math.Abs(b0 - (col[1] + EndCover)) <= 80 || in0))
                         {
                             e0 = true; anch++;
-                            if (col[1] - col[0] - EndCover >= lanH) b0 = col[1] - lanH;
+                            double nf = in0 ? Math.Min(f0, col[1]) : col[1];
+                            // Баганын цаана ханын нүүр үргэлжилсэн (хана багануудаар хэсэглэгдсэн): шулуун зоолтын уртаар — матахгүй.
+                            bool beyond0 = p.Loops.Any(lp => lp.Max(q => q[0]) < f0 - 20 && lp.Max(q => q[0]) > f0 - 3000);
+                            if (in0 && beyond0) b0 = f0 - lanH;
+                            else if (nf - col[0] - EndCover >= lanH) b0 = nf - lanH;
                             // Хоёр нүүрний хөл нэг шугамд давхцахгүй: дотор нүүрнийх нэг голч + 15 мм-ээр наана матна.
                             else { b0 = col[0] + EndCover + (far ? dH + 15 : 0); leg0 = (far ? -1 : 1) * legH; bent++; }
                         }
-                        if (!e1 && Math.Abs(b1 - (col[0] - EndCover)) <= 80)
+                        if (!e1 && (Math.Abs(b1 - (col[0] - EndCover)) <= 80 || in1))
                         {
                             e1 = true; anch++;
-                            if (col[1] - col[0] - EndCover >= lanH) b1 = col[0] + lanH;
+                            double nf = in1 ? Math.Max(f1, col[0]) : col[0];
+                            bool beyond1 = p.Loops.Any(lp => lp.Min(q => q[0]) > f1 + 20 && lp.Min(q => q[0]) < f1 + 3000);
+                            if (in1 && beyond1) b1 = f1 + lanH;
+                            else if (col[1] - nf - EndCover >= lanH) b1 = nf + lanH;
                             // Хоёр нүүрний саваа АДИЛ байхаар (хэрэглэгч 2026-11-21: «хэвтээ арматурыг адил хийж болох бол адил хий, өөр байх шаардлагагүй»):
                             // наана матах зөрүүг эхлэл төгсгөлд ЭСРЭГ нүүрэнд өгнө — эхлэлд дотор нүүрний, төгсгөлд гадна нүүрний саваа; тэгэхэд хоёр саваа
                             // ижил урт, ижил хэлбэртэй (нэг позиц) болно.  Өмнө нь хоёр үзүүрт хоёуланд нь дотор нүүрнийх богиносож хоёр өөр позиц гардаг байв.
@@ -847,7 +859,7 @@ namespace MglBb.RevitSide
             };
             double lapMin = BbRebarCode.CeilTo(BbRebarCode.Lap(d, BbSteel.A500, conc), 50);
             // Нээлхийнүүд (жижиг ба оройд хүрсэн = дамнурууны зүсэлтийг хассан).
-            List<double[]> openRects = OpeningRects(p, H).Where(rc => rc[1] - rc[0] >= 200 && rc[3] - rc[2] >= 200 && rc[3] <= H - 150).ToList();
+            List<double[]> openRects = OpeningRects(p, H).Where(rc => rc[1] - rc[0] >= 200 && rc[3] - rc[2] >= 200 && rc[3] <= H - 150 && !ColFill(rc)).ToList();
             double lanV = Lan(d);
             foreach (VBar x in vb)
             {
