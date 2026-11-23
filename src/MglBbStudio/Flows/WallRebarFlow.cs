@@ -233,8 +233,15 @@ namespace MglBb.WallRebar
             opts.Children.Add(stock);
             // Барилгын систем ба зузаан өөрчлөгдөх — өөр төслийн хэрэглэгч сонгоно (хэрэглэгч 2026-11-22).  Сүүлийн сонголтыг санана.
             string[] sysKeys = { "auto", "cast", "frame" };
-            string sysSaved = "auto"; bool jogSaved = true;
-            try { string[] sv = File.ReadAllText(Path.Combine(Paths.Root, "wall-rebar-opts.txt")).Split('|'); sysSaved = sv[0]; jogSaved = sv[1] != "0"; } catch { }
+            string sysSaved = "auto"; bool jogSaved = true, huSaved = true, snapSaved = true;
+            string puSaved = BbWallRebarGen.PierUMax.ToString(CultureInfo.InvariantCulture), c1Saved = "", c2Saved = "";
+            try
+            {
+                string[] sv = File.ReadAllText(Path.Combine(Paths.Root, "wall-rebar-opts.txt")).Split('|');
+                sysSaved = sv[0]; jogSaved = sv[1] != "0";
+                if (sv.Length >= 7) { huSaved = sv[2] != "0"; puSaved = sv[3]; snapSaved = sv[4] != "0"; c1Saved = sv[5]; c2Saved = sv[6]; }
+            }
+            catch { }
             var sysRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
             var sysBox = new ComboBox { Width = 430 };
             sysBox.Items.Add("Автомат — Г, Т, + далд баганыг дайрна, тэгш өнцөгт баганад зоолтоор");
@@ -249,6 +256,28 @@ namespace MglBb.WallRebar
                 IsChecked = jogSaved, Margin = new Thickness(0, 8, 0, 0),
             };
             opts.Children.Add(jog);
+            // Хэрэглэгч 2026-11-23: «саяны нөхцөлүүдийг нэм, илүү чөлөөтэй үүсгэх боломжтой болго» — П саваа, гаргалгаатай уялдуулах, хамгаалалт.
+            var hu = new CheckBox { IsChecked = huSaved, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+            var puBox = new TextBox { Width = 60, Text = puSaved, Padding = new Thickness(3, 2, 3, 2), Margin = new Thickness(4, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
+            var huRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+            huRow.Children.Add(hu);
+            huRow.Children.Add(new TextBlock { Text = "Хэвтээ П саваа: багана ба нээлхийн хоорондох хэсэг ≤", VerticalAlignment = VerticalAlignment.Center });
+            huRow.Children.Add(puBox);
+            huRow.Children.Add(new TextBlock { Text = "мм бол шулуун биш, баганад зоогдсон 1 П саваа; урт бол нээлхийн ирмэгт нэмэлт П саваа", VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+            opts.Children.Add(huRow);
+            var snap = new CheckBox
+            {
+                Content = new TextBlock { Text = "Гаргалгаа / доод давхрын саваатай уялдуулах — босоо саваа түүний байрлал, нүүрээс зайд сууна, хамгаалалтыг түүнээс авна (унтраавал тор өөрийн жигд алхмаар)", TextWrapping = TextWrapping.Wrap },
+                IsChecked = snapSaved, Margin = new Thickness(0, 8, 0, 0),
+            };
+            opts.Children.Add(snap);
+            var covRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+            var c1Box = new TextBox { Width = 50, Text = c1Saved, Padding = new Thickness(3, 2, 3, 2), Margin = new Thickness(0, 0, 6, 0), ToolTip = "Хоосон = гаргалгаа / доод ханын савааных, олдохгүй бол " + BbWallRebarGen.Cover };
+            var c2Box = new TextBox { Width = 50, Text = c2Saved, Padding = new Thickness(3, 2, 3, 2), Margin = new Thickness(0, 0, 6, 0), ToolTip = c1Box.ToolTip };
+            covRow.Children.Add(ql("Хамгаалалтын үе, мм: нүүр 1 (дэлгээсэд харагдах)")); covRow.Children.Add(c1Box);
+            covRow.Children.Add(ql("нүүр 2")); covRow.Children.Add(c2Box);
+            covRow.Children.Add(new TextBlock { Text = "(хоосон = автомат)", Foreground = BbTheme.Muted, VerticalAlignment = VerticalAlignment.Center });
+            opts.Children.Add(covRow);
             opts.Children.Add(new TextBlock
             {
                 Text = "Дүрэм: босоо Ø18 ба дээш — муфтээр (гаргалгааны шатлалаар), Ø16 ба доош — зөрүүлгээр, доод давхрын оройгоос 0 зайтай.  Хэвтээ саваа баганад шулуун "
@@ -270,7 +299,8 @@ namespace MglBb.WallRebar
             var jobs = new List<Job>();
             int tieD = BbWallRebarGen.TieD;
             double tieS = BbWallRebarGen.TieStep;
-            bool go = false, stockCut = false, jogOn = true;
+            bool go = false, stockCut = false, jogOn = true, huOn = true, snapOn = true;
+            double puMm = 0, cov1 = 0, cov2 = 0;
             string sysKey = "auto";
             ok.Click += (s, e) =>
             {
@@ -301,7 +331,12 @@ namespace MglBb.WallRebar
                 { MessageBox.Show(w, "C хомут: Ø 6…16 мм (0 = хомутгүй), алхам 100…1000 мм байна.", Title); return; }
                 stockCut = stock.IsChecked == true;
                 sysKey = sysKeys[Math.Max(0, sysBox.SelectedIndex)]; jogOn = jog.IsChecked == true;
-                try { File.WriteAllText(Path.Combine(Paths.Root, "wall-rebar-opts.txt"), sysKey + "|" + (jogOn ? "1" : "0")); } catch { }
+                huOn = hu.IsChecked == true; snapOn = snap.IsChecked == true;
+                if (huOn && (!Num(puBox.Text, out puMm) || puMm < 300 || puMm > 5000)) { MessageBox.Show(w, "П савааны хэсгийн өргөн 300…5000 мм байна.", Title); return; }
+                cov1 = cov2 = 0;
+                if ((c1Box.Text.Trim().Length > 0 && (!Num(c1Box.Text, out cov1) || cov1 < 15 || cov1 > 100)) || (c2Box.Text.Trim().Length > 0 && (!Num(c2Box.Text, out cov2) || cov2 < 15 || cov2 > 100)))
+                { MessageBox.Show(w, "Хамгаалалтын үе 15…100 мм байна (хоосон = автомат).", Title); return; }
+                try { File.WriteAllText(Path.Combine(Paths.Root, "wall-rebar-opts.txt"), sysKey + "|" + (jogOn ? "1" : "0") + "|" + (huOn ? "1" : "0") + "|" + puBox.Text.Trim() + "|" + (snapOn ? "1" : "0") + "|" + c1Box.Text.Trim() + "|" + c2Box.Text.Trim()); } catch { }
                 go = true;
                 w.Close();
             };
@@ -343,7 +378,7 @@ namespace MglBb.WallRebar
                 Wall x = j.Wall;
                 int d = j.D;
                 double st = j.Step;
-                var o = new BbWallRebarGen.Opts { DAbove = DiaOf(BbWallRebarGen.Above(doc, x)), DBelow = DiaOf(BbWallRebarGen.Below(doc, x)), StockCut = stockCut, DH = j.DH, StepH = j.StepH, ProjA = j.ProjA, ProjB = j.ProjB, LapUpMm = j.Lap, Face1Dir = face1, System = sysKey, Jog = jogOn };
+                var o = new BbWallRebarGen.Opts { DAbove = DiaOf(BbWallRebarGen.Above(doc, x)), DBelow = DiaOf(BbWallRebarGen.Below(doc, x)), StockCut = stockCut, DH = j.DH, StepH = j.StepH, ProjA = j.ProjA, ProjB = j.ProjB, LapUpMm = j.Lap, Face1Dir = face1, System = sysKey, Jog = jogOn, HorizU = huOn, PierU = puMm, SnapProj = snapOn, Cover1 = cov1, Cover2 = cov2 };
                 string tag = (BbGeom.Mark(x).Length > 0 ? BbGeom.Mark(x) : "#" + x.Id.Value) + " " + ((doc.GetElement(x.LevelId) as Level)?.Name ?? "");
                 lines.Add(TaskDrawFlow.Step(doc, "MGL ББ: ханын арматур " + tag, tag, dd => BbWallRebarGen.Generate(dd, x, d, st, tieD, tieS, tieS, null, o), ref made, ref failed, ref kept, notes));
             }

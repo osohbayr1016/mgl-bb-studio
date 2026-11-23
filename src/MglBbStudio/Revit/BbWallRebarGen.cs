@@ -74,6 +74,12 @@ namespace MglBb.RevitSide
             /// ойр байх үед шулуун биш 1 П арматур, урт үед нэмэлт П арматур» (C туршилтын файлын дүрэм).  «П хэрэггүй, багана руу зоо» нь зөвхөн баганаар
             /// дүүрсэн нүхэнд (ColFill) хамаатай байв.  Gate hu=0 = П-гүй.</summary>
             public bool HorizU = true;
+            /// <summary>Багана ба нээлхийн хоорондох хэсэг ийм өргөн (мм) хүртэл бол шулуун саваа биш, баганад зоогдсон 1 П саваа (0 = PierUMax).</summary>
+            public double PierU;
+            /// <summary>Босоо торыг доороос ирсэн саваатай (гаргалгаа / доод хана) уялдуулах: байрлал, нүүрээс зай, хамгаалалт.  false = тор өөрийн жигд алхмаар.</summary>
+            public bool SnapProj = true;
+            /// <summary>Хамгаалалтын үе (хэвтээ савааны ирмэг хүртэл, мм): нүүр 1 (дэлгээсэд харагдах тал) / нүүр 2.  0 = доороос ирсэн савааных, байхгүй бол Cover.</summary>
+            public double Cover1, Cover2;
             /// <summary>
             /// Хэвтээ саваа баганад (хэрэглэгч 2026-11-22: «бүрэн цутгамал барилгад B блок нь зөв, каркас нь зоолтоор», «цонхонд сонголт»):
             /// "auto" = Г / Т / + далд баганыг таньж бүрэн цутгамал гэж үзнэ; "cast" = бүх баганыг дайрна (цаана нь хана үргэлжилсэн бол); "frame" = үргэлж зоолтоор.
@@ -614,6 +620,11 @@ namespace MglBb.RevitSide
             }
             // Нүүр 1 (дэлгээсэд харагдах тал) аль локал нүүр вэ: гадагш чиглэл нь +n-тэй нэг зүгт бол n1 нүүр (индекс 1).
             int face1 = opts.Face1Dir != null && opts.Face1Dir.DotProduct(n) > 0 ? 1 : 0;
+            // Хэрэглэгчийн хамгаалалт (цонх / gate c1, c2) — доороос ирсэн савааныхаас давуу.
+            if (!opts.SnapProj) cov[0] = cov[1] = Cover;
+            if (opts.Cover1 > 0) cov[face1] = opts.Cover1;
+            if (opts.Cover2 > 0) cov[1 - face1] = opts.Cover2;
+            if (!opts.SnapProj) { vAxis[0] = vAxis[1] = double.NaN; vSnap[0] = vSnap[1] = false; }
             if (opts.ProjA > 0) projLen[face1] = opts.ProjA;
             if (opts.ProjB > 0) projLen[1 - face1] = opts.ProjB;
 
@@ -640,7 +651,8 @@ namespace MglBb.RevitSide
             // Нээлхийн зүүн (left) / баруун талын нарийн хэсгийг хаасан багана: ханын төгсгөлд нийлсэн, нээлхийн өндрийг хамарсан, хэсгийн өргөн ≤ PierUMax.
             Func<double[], bool, double[]> PierCol = (rc, left) =>
             {
-                if (left ? rc[0] - tMin > PierUMax : tMax - rc[1] > PierUMax) return null;
+                double pum = opts.PierU > 0 ? opts.PierU : PierUMax;
+                if (left ? rc[0] - tMin > pum : tMax - rc[1] > pum) return null;
                 if (pierRects.Any(po => po != rc && po[2] < rc[3] && po[3] > rc[2] && (left ? po[1] <= rc[0] : po[0] >= rc[1]))) return null;
                 return cols.FirstOrDefault(col => col[2] <= Math.Max(rc[2], 0) + 400 && col[3] >= rc[3] - 400 && (left ? Math.Abs(col[1] - tMin) <= 60 : Math.Abs(col[0] - tMax) <= 60));
             };
