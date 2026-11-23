@@ -430,7 +430,15 @@ namespace MglBb.Gate
             string like = kv.TryGetValue("like", out string lk) ? lk : "";
             var byName = new Dictionary<string, List<ElementId>>(StringComparer.Ordinal);
             int grouped = 0;
-            foreach (FamilyInstance c in BbColumnRebarGen.AllColumns(doc))
+            // walls=1[;marks=ЦХ-1,ЦХ-2] — ханын арматурыг (давхар бүрийн «Бүлэглэл»-ээр) group болгоно (хэрэглэгч 2026-11-23: «ханын арматурыг групп л, давхар тус бүрээр нь»).
+            IEnumerable<Element> hosts = BbColumnRebarGen.AllColumns(doc);
+            if (kv.ContainsKey("walls"))
+            {
+                var wm = kv.TryGetValue("marks", out string wms) ? new HashSet<string>(wms.Split(',').Select(x => x.Trim()), StringComparer.Ordinal) : null;
+                hosts = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>()
+                    .Where(w => !string.IsNullOrEmpty(BbGeom.Mark(w)) && (wm == null || wm.Contains(BbGeom.Mark(w)))).Cast<Element>().ToList();
+            }
+            foreach (Element c in hosts)
                 foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, c))
                 {
                     if (!BbBeamRebarGen.IsOwn(r)) continue;
@@ -440,6 +448,13 @@ namespace MglBb.Gate
                     if (!byName.TryGetValue(g, out List<ElementId> l)) byName[g] = l = new List<ElementId>();
                     l.Add(r.Id);
                 }
+            if (kv.ContainsKey("walls"))
+            {
+                // Давхар тус бүрээр: ижил тэмдэг, ижил ёроолын түвшний («… /-4.50 ÷») хананууд оройгоороо ялгаатай байсан ч нэг group — нэр нь хамгийн олон
+                // арматуртай хувилбарынх.
+                byName = byName.GroupBy(x => { int i = x.Key.IndexOf('÷'); return i > 0 ? x.Key.Substring(0, i) : x.Key; }, StringComparer.Ordinal)
+                    .ToDictionary(g => g.OrderByDescending(x => x.Value.Count).First().Key, g => g.SelectMany(x => x.Value).ToList(), StringComparer.Ordinal);
+            }
             sb.AppendLine("бүлэглэл " + byName.Count + ", арматур " + byName.Values.Sum(v => v.Count) + ", аль хэдийн group-т " + grouped);
             Func<int> annos = () => new FilteredElementCollector(doc).OfClass(typeof(IndependentTag)).GetElementCount()
                 + new FilteredElementCollector(doc).OfClass(typeof(MultiReferenceAnnotation)).GetElementCount()
