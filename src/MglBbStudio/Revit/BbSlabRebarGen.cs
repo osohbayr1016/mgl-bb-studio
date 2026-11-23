@@ -874,6 +874,148 @@ namespace MglBb.RevitSide
         }
 
         /// <summary>Олонлогийг «урт нь хувьсах» болгоно (R27: accessor-ийн шинж; өмнөх хувилбарт Rebar.DistributionType).</summary>
+        /// <summary>
+        /// Дэгээ тавьсны дараа хувьсах олонлогийг сэргээнэ: «хувьсах» горим + тухайн үзүүрийг ташуу (гадагш харсан) нүүрэнд бэхэлж, сүүлийн савааны
+        /// үзүүрийг <paramref name="wl"/> (тэнхлэгийн дагуу, мм) рүү тааруулна.  Эхний / сүүлийн савааны үзүүр w0 / wl-ээс 25 мм дотор бол true.
+        /// </summary>
+        internal static bool Revary(Document doc, Rebar r, int end, double w0, double wl, IList<Element> supports, out string info, double f0Pre = double.NaN, double flPre = double.NaN, bool arc = false, double wm = double.NaN)
+        {
+            info = "";
+            Floor f = doc.GetElement(r.GetHostId()) as Floor;
+            if (f == null) { info = "хост хучилт биш"; return false; }
+            if (!SetVarying(r)) { info = "varying"; return false; }
+            doc.Regenerate();
+            int last = r.NumberOfBarPositions - 1;
+            // Дэгээ тавихад Revit савааны чигийг эргүүлж болно — «MGL 90° хөл» дэгээтэй үзүүрийг жинхэнэ үзүүр гэж авна.
+            for (int q = 0; q < 2; q++)
+            {
+                ElementId hk = ElementId.InvalidElementId;
+                try { hk = r.GetHookTypeId(q); } catch { }
+                if (hk != ElementId.InvalidElementId && (doc.GetElement(hk)?.Name ?? "").StartsWith("MGL 90° хөл", StringComparison.Ordinal) && q != end)
+                {
+                    ElementId hk2 = ElementId.InvalidElementId;
+                    try { hk2 = r.GetHookTypeId(end); } catch { }
+                    if (hk2 == ElementId.InvalidElementId || !(doc.GetElement(hk2)?.Name ?? "").StartsWith("MGL 90° хөл", StringComparison.Ordinal)) end = q;
+                }
+            }
+            int km = Math.Max(1, last / 2);
+            ConstrainToSideFaces(doc, r, f, end == 0, end == 1, supports, double.NaN, double.NaN, 200, null, end == 0 && arc, end == 1 && arc, arc && !double.IsNaN(wm) ? km : last,
+                end == 0 ? (arc && !double.IsNaN(wm) ? wm : wl) : double.NaN, end == 1 ? (arc && !double.IsNaN(wm) ? wm : wl) : double.NaN);
+            doc.Regenerate();
+            var cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+            XYZ dir = (cs[cs.Count - 1].GetEndPoint(1) - cs[0].GetEndPoint(0)).Normalize();
+            RebarHandleType ht = end == 0 ? RebarHandleType.StartOfBar : RebarHandleType.EndOfBar;
+            double o0 = EndOff(r, ht, 0, w0, dir), ol = EndOff(r, ht, last, wl, dir);
+            info = "зөрүү эхний " + o0.ToString("0") + ", сүүлийн " + ol.ToString("0");
+            if (Math.Abs(o0) > 25 || Math.Abs(ol) > 25) return false;
+            // Нөгөө (хөлтэй, тогтмол) үзүүр саваа бүрд шилжсэн бол хөлийнх нь бариулыг саваатай перпендикуляр нүүрэнд бэхэлж эхний савааныхаар тогтооно.
+            int oe = 1 - end;
+            double f0 = EndCoord(r, oe, 0), fl = EndCoord(r, oe, last);
+            // Нөгөө үзүүр анхнаасаа хувьсдаг байсан (хоёр үзүүр ташуу): анхны утгатай таарч байвал болно.
+            if (!double.IsNaN(f0Pre) && Math.Abs(flPre - f0Pre) > 5)
+            {
+                bool okO = Math.Abs(f0 - f0Pre) <= 25 && Math.Abs(fl - flPre) <= 25;
+                if (!okO) info += ", нөгөө ташуу үзүүр зөрөв " + (f0 - f0Pre).ToString("0") + "/" + (fl - flPre).ToString("0");
+                return okO;
+            }
+            if (Math.Abs(fl - f0) > 5)
+            {
+                bool held = HoldFixed(doc, r, f, oe, f0, supports, dir);
+                double g0 = EndCoord(r, oe, 0), gl = EndCoord(r, oe, last);
+                info += ", тогтмол үзүүр " + (fl - f0).ToString("0") + " → " + (gl - g0).ToString("0") + (held ? "" : " (бэхэлгээ олдсонгүй)");
+                if (Math.Abs(gl - g0) > 5 || Math.Abs(g0 - f0) > 25) return false;
+                // Ташуу үзүүрийг дахин шалгана.
+                o0 = EndOff(r, ht, 0, w0, dir); ol = EndOff(r, ht, last, wl, dir);
+                if (Math.Abs(o0) > 25 || Math.Abs(ol) > 25) { info += ", ташуу үзүүр дахин зөрөв " + o0.ToString("0") + "/" + ol.ToString("0"); return false; }
+            }
+            return true;
+        }
+
+        /// <summary>Хөлтэй үзүүрийн (Edge бариул) бэхэлгээг саваатай перпендикуляр хамгийн ойр нүүрэнд тавьж, эхний савааны үзүүрийг <paramref name="want"/> дээр тогтооно.</summary>
+        static bool HoldFixed(Document doc, Rebar r, Floor f, int end, double want, IList<Element> supports, XYZ dir)
+        {
+            RebarConstraintsManager cm = r.GetRebarConstraintsManager();
+            var cs0 = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+            XYZ tip = end == 0 ? cs0[0].GetEndPoint(0) : cs0[cs0.Count - 1].GetEndPoint(1);
+            var hosts = new List<ElementId> { f.Id };
+            foreach (Element oe in supports ?? new List<Element>())
+            {
+                BoundingBoxXYZ ob = oe.get_BoundingBox(null);
+                if (ob != null && tip.X > ob.Min.X - 1.5 && tip.X < ob.Max.X + 1.5 && tip.Y > ob.Min.Y - 1.5 && tip.Y < ob.Max.Y + 1.5) hosts.Add(oe.Id);
+            }
+            dir = new XYZ(dir.X, dir.Y, 0).Normalize();   // хөлийн босоо хэсэг чигт орохгүй (богино саваанд перпендикуляр нүүр шүүгддэг байв)
+            foreach (RebarConstrainedHandle h in cm.GetAllConstrainedHandles())
+            {
+                if (h.GetHandleType() != RebarHandleType.Edge) continue;
+                RebarConstraint best = null; double bestD = Ft(300000);   // зөрүүлгийн үзүүрт ойр нүүр байхгүй — хучилтын эсрэг талын зах ч болно
+                foreach (ElementId hid in hosts)
+                {
+                    IList<RebarConstraint> cands;
+                    try { cands = cm.GetConstraintCandidatesForHandle(h, hid); } catch { continue; }
+                    foreach (RebarConstraint c in cands)
+                    {
+                        try
+                        {
+                            bool cv = false; try { cv = c.IsToCover(); } catch { }
+                            if (cv) continue;
+                            Reference rf = c.GetTargetHostFaceReference(0);
+                            PlanarFace pf = doc.GetElement(rf).GetGeometryObjectFromReference(rf) as PlanarFace;
+                            if (pf == null || Math.Abs(pf.FaceNormal.DotProduct(dir)) < 0.999) continue;
+                            double dist = Math.Abs((tip - pf.Origin).DotProduct(pf.FaceNormal));
+                            if (dist < bestD) { best = c; bestD = dist; }
+                        }
+                        catch { }
+                    }
+                }
+                if (best == null) continue;
+#if REVIT2027 || REVIT2026
+                try { cm.SetPreferredConstraint(best); } catch { continue; }
+#else
+                try { cm.SetPreferredConstraintForHandle(h, best); } catch { continue; }
+#endif
+                doc.Regenerate();
+                // Эхний савааны үзүүрийг want руу зайгаар тааруулна (тэмдгийг туршиж).
+                for (int it = 0; it < 6; it++)
+                {
+                    double off = EndCoord(r, end, 0) - want;
+                    if (Math.Abs(off) <= 2) break;
+                    RebarConstraint cur = cm.GetCurrentConstraintOnHandle(h);
+                    double d0 = cur.GetDistanceToTargetHostFace();
+                    bool improved = false;
+                    foreach (double sg in new[] { 1.0, -1.0 })
+                    {
+                        try { cur.SetDistanceToTargetHostFace(d0 + sg * Ft(off)); }
+                        catch { continue; }
+#if REVIT2027 || REVIT2026
+                        try { cm.SetPreferredConstraint(cur); } catch { }
+#else
+                        try { cm.SetPreferredConstraintForHandle(h, cur); } catch { }
+#endif
+                        doc.Regenerate();
+                        if (Math.Abs(EndCoord(r, end, 0) - want) < Math.Abs(off) - 1) { improved = true; break; }
+                        try { cur.SetDistanceToTargetHostFace(d0); } catch { }
+#if REVIT2027 || REVIT2026
+                        try { cm.SetPreferredConstraint(cur); } catch { }
+#else
+                        try { cm.SetPreferredConstraintForHandle(h, cur); } catch { }
+#endif
+                        doc.Regenerate();
+                    }
+                    if (!improved) break;
+                }
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>Тухайн үзүүрийн тэнхлэгийн дагуух координат (мм; давамгай бүрэлдэхүүн эерэг тэнхлэгээр), саваа k.</summary>
+        internal static double EndCoord(Rebar r, int end, int k)
+        {
+            var cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, k);
+            XYZ dir = (cs[cs.Count - 1].GetEndPoint(1) - cs[0].GetEndPoint(0)).Normalize();
+            return EndOff(r, end == 0 ? RebarHandleType.StartOfBar : RebarHandleType.EndOfBar, k, 0, dir);
+        }
+
         static bool SetVarying(Rebar r)
         {
 #if REVIT2027 || REVIT2026

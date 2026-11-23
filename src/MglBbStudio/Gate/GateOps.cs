@@ -39,6 +39,27 @@ namespace MglBb.Gate
             var sb = new StringBuilder();
             switch (op)
             {
+                case "slabhook":
+                    {
+                        // slabhook:level=<түвшин>|…  эсвэл ids=a|b [;dry=1] — хучилтын дээд үеийн дамнуруу / хананд шулуун зоогдсон үзүүрт 90° хөл (BbSlabEndHooks).
+                        var rbs = new List<Autodesk.Revit.DB.Structure.Rebar>();
+                        if (kv.TryGetValue("ids", out string hids))
+                            rbs.AddRange(hids.Split('|').Select(x => doc.GetElement(new ElementId(long.Parse(x.Trim()))) as Autodesk.Revit.DB.Structure.Rebar).Where(x => x != null));
+                        if (kv.TryGetValue("level", out string hlv))
+                        {
+                            var lvs = new HashSet<string>(hlv.Split('|').Select(x => x.Trim()));
+                            foreach (Floor fl in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>().Where(x => lvs.Contains((doc.GetElement(x.LevelId) as Level)?.Name ?? "")))
+                                rbs.AddRange(BbBeamRebarGen.RebarsOf(doc, fl).OfType<Autodesk.Revit.DB.Structure.Rebar>());
+                        }
+                        using (var t = new Transaction(doc, "MGL ББ: хучилтын дээд үеийн үзүүрт хөл"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            string res = BbSlabEndHooks.Run(doc, rbs, sb);
+                            sb.AppendLine(res + " · " + (kv.ContainsKey("dry") ? t.RollBack() : t.Commit()));
+                        }
+                        break;
+                    }
                 case "batch":
                     {
                         // batch:file=<UTF-8 файл> — мөр бүр «op:args» (жишээ нь wallrebar:ids=…;d=22), дарааллаар; мөр бүрийн «#» / «note Хана» мөрийг буцаана.
@@ -52,7 +73,7 @@ namespace MglBb.Gate
                             catch (Exception ex) { res = "! " + ex.Message; }
                             sb.AppendLine("> " + ln);
                             foreach (string rl in (res ?? "").Split((char)10))
-                                if (rl.StartsWith("#") || rl.Contains("note Хана") || rl.StartsWith("!") || rl.Contains("✓") || rl.Contains("✗")) sb.AppendLine(rl.TrimEnd());
+                                if (kv.ContainsKey("all") || rl.StartsWith("#") || rl.Contains("note Хана") || rl.StartsWith("!") || rl.Contains("✓") || rl.Contains("✗")) sb.AppendLine(rl.TrimEnd());
                         }
                         break;
                     }
@@ -3892,6 +3913,106 @@ namespace MglBb.Gate
                                 sb.AppendLine(sh.SheetNumber + " «" + sh.Name + "»");
                             }
                             if (kv.ContainsKey("dry")) t.RollBack(); else sb.AppendLine("commit " + t.Commit());
+                        }
+                        break;
+                    }
+                case "rebarcurves":
+                    {
+                        // rebarcurves:id=<rebar> — эхний / дунд / сүүлийн савааны бүрэн тэнхлэг (дэгээтэй), хэлбэр.
+                        var rq = doc.GetElement(new ElementId(long.Parse(kv["id"]))) as Autodesk.Revit.DB.Structure.Rebar;
+                        sb.AppendLine("shape «" + doc.GetElement(rq.GetShapeId())?.Name + "» n " + rq.NumberOfBarPositions);
+                        foreach (int kq in new[] { 0, rq.NumberOfBarPositions / 2, rq.NumberOfBarPositions - 1 }.Distinct())
+                        {
+                            var cz = rq.GetTransformedCenterlineCurves(false, false, false, Autodesk.Revit.DB.Structure.MultiplanarOption.IncludeOnlyPlanarCurves, kq);
+                            sb.AppendLine(kq + ": " + string.Join(" → ", cz.SelectMany(c => new[] { c.GetEndPoint(0), c.GetEndPoint(1) }).Select(q => "(" + (q.X * 304.8).ToString("0") + "," + (q.Y * 304.8).ToString("0") + "," + (q.Z * 304.8).ToString("0") + ")").Distinct()));
+                        }
+                        break;
+                    }
+                case "slabhookfix":
+                    {
+                        // slabhookfix:id=<rebar>;end=0|1;w0=<эхний савааны үзүүр, мм>;wl=<сүүлийн>[;dry=1] — дэгээ тавьсны дараа алдагдсан хувьсах уртыг сэргээнэ.
+                        var rq = doc.GetElement(new ElementId(long.Parse(kv["id"]))) as Autodesk.Revit.DB.Structure.Rebar;
+                        var sups = new FilteredElementCollector(doc).WherePasses(new LogicalOrFilter(new ElementCategoryFilter(BuiltInCategory.OST_StructuralFraming), new ElementCategoryFilter(BuiltInCategory.OST_Walls)))
+                            .WhereElementIsNotElementType().Where(e => !BbGeom.IsStairModel(e)).ToList();
+                        using (var t = new Transaction(doc, "MGL ББ: хувьсах урт сэргээх"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            bool okf = BbSlabRebarGen.Revary(doc, rq, int.Parse(kv["end"]), double.Parse(kv["w0"], CultureInfo.InvariantCulture), double.Parse(kv["wl"], CultureInfo.InvariantCulture), sups, out string inf);
+                            sb.AppendLine("#" + rq.Id.Value + " " + (okf ? "OK" : "FAIL") + " " + inf + " · " + (kv.ContainsKey("dry") || !okf ? t.RollBack() : t.Commit()));
+                        }
+                        break;
+                    }
+                case "rebarhandles":
+                    {
+                        // rebarhandles:id=<rebar> — бариул бүрийн төрөл, одоогийн бэхэлгээ, хостын нүүрний нэр дэвшигчид (нормаль).
+                        var rq = doc.GetElement(new ElementId(long.Parse(kv["id"]))) as Autodesk.Revit.DB.Structure.Rebar;
+                        var cmq = rq.GetRebarConstraintsManager();
+                        var hostIds = new List<ElementId> { rq.GetHostId() };
+                        foreach (var hq in cmq.GetAllConstrainedHandles())
+                        {
+                            string cur = "";
+                            try { var cc = cmq.GetCurrentConstraintOnHandle(hq); cur = cc.GetConstraintType() + " d=" + (cc.GetDistanceToTargetHostFace() * 304.8).ToString("0"); } catch (Exception ex) { cur = ex.Message.Split((char)10)[0]; }
+                            var nl = new List<string>();
+                            foreach (ElementId hid in hostIds)
+                                try
+                                {
+                                    foreach (var c in cmq.GetConstraintCandidatesForHandle(hq, hid))
+                                    {
+                                        try { var rf = c.GetTargetHostFaceReference(0); var pf = doc.GetElement(rf).GetGeometryObjectFromReference(rf) as PlanarFace; nl.Add(pf == null ? "nf" : "(" + pf.FaceNormal.X.ToString("0.00") + "," + pf.FaceNormal.Y.ToString("0.00") + "," + pf.FaceNormal.Z.ToString("0.00") + ")"); } catch { nl.Add(c.GetConstraintType().ToString()); }
+                                    }
+                                }
+                                catch (Exception ex) { nl.Add("! " + ex.Message.Split((char)10)[0]); }
+                            sb.AppendLine(hq.GetHandleType() + " cur " + cur + " cands " + string.Join(" ", nl.Distinct()));
+                        }
+                        break;
+                    }
+                case "grouptypetidy":
+                    {
+                        // grouptypetidy:[like=ХУЧИЛТ][;dry=1] — хоосон (instance-гүй) group type-ийг устгаж, «нэр (2)» болсон type-д анхны нэрийг буцаана.
+                        string lk2 = kv.TryGetValue("like", out string lkk) ? lkk : "";
+                        using (var t = new Transaction(doc, "MGL ББ: group type цэгцлэх"))
+                        {
+                            t.Start();
+                            var gts = new FilteredElementCollector(doc).OfClass(typeof(GroupType)).Cast<GroupType>().Where(g => g.Name.IndexOf(lk2, StringComparison.Ordinal) >= 0).ToList();
+                            int del = 0, ren = 0;
+                            foreach (GroupType g in gts.Where(g => g.Groups.Size == 0).ToList()) { try { doc.Delete(g.Id); del++; } catch { } }
+                            var rx2 = new System.Text.RegularExpressions.Regex(@"^(.*) \(\d+\)$");
+                            var names = new HashSet<string>(new FilteredElementCollector(doc).OfClass(typeof(GroupType)).Cast<GroupType>().Select(g => g.Name));
+                            foreach (GroupType g in new FilteredElementCollector(doc).OfClass(typeof(GroupType)).Cast<GroupType>().ToList())
+                            {
+                                var m2 = rx2.Match(g.Name);
+                                if (!m2.Success || g.Name.IndexOf(lk2, StringComparison.Ordinal) < 0 || names.Contains(m2.Groups[1].Value)) continue;
+                                try { names.Remove(g.Name); g.Name = m2.Groups[1].Value; names.Add(g.Name); ren++; } catch { }
+                            }
+                            sb.AppendLine("устгасан хоосон type " + del + ", нэр буцаасан " + ren + " · " + (kv.ContainsKey("dry") ? t.RollBack() : t.Commit()));
+                        }
+                        break;
+                    }
+                case "slabunhook":
+                    {
+                        // slabunhook:ids=a|b[;dry=1] — «MGL 90° хөл» дэгээг авна (BbSlabEndHooks-ийг буцаах), эхний / сүүлийн савааны тэнхлэгийг хэвлэнэ.
+                        using (var t = new Transaction(doc, "MGL ББ: хучилтын хөл буцаах"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            foreach (string sid in kv["ids"].Split('|'))
+                            {
+                                var rq = doc.GetElement(new ElementId(long.Parse(sid.Trim()))) as Autodesk.Revit.DB.Structure.Rebar;
+                                if (rq == null) continue;
+                                for (int e = 0; e < 2; e++)
+                                {
+                                    ElementId hid = rq.GetHookTypeId(e);
+                                    if (hid != ElementId.InvalidElementId && (doc.GetElement(hid)?.Name ?? "").StartsWith("MGL 90° хөл", StringComparison.Ordinal)) rq.SetHookTypeId(e, ElementId.InvalidElementId);
+                                }
+                                doc.Regenerate();
+                                foreach (int kq in new[] { 0, rq.NumberOfBarPositions - 1 }.Distinct())
+                                {
+                                    var cz = rq.GetTransformedCenterlineCurves(false, true, true, Autodesk.Revit.DB.Structure.MultiplanarOption.IncludeOnlyPlanarCurves, kq);
+                                    sb.AppendLine(sid + " " + kq + ": " + string.Join(" → ", cz.SelectMany(c => new[] { c.GetEndPoint(0), c.GetEndPoint(1) }).Select(q => "(" + (q.X * 304.8).ToString("0") + "," + (q.Y * 304.8).ToString("0") + "," + (q.Z * 304.8).ToString("0") + ")").Distinct()));
+                                }
+                            }
+                            sb.AppendLine((kv.ContainsKey("dry") ? t.RollBack() : t.Commit()).ToString());
                         }
                         break;
                     }
