@@ -542,6 +542,11 @@ namespace MglBb.RevitSide
             // Доороос гарч ирсэн босоо саваа: суурийн гаргалгаа (Partition-д «ГАРГАЛГАА») ба доод ханын саваа — энэ хананд ≥ ProjMin орсон.
             var projs = new List<Proj>();
             double sMid = (sm0 + sm1) / 2;
+            // Доороос ирсэн (гаргалгаа / доод хана) ХЭВТЭЭ савааны нүүрээс хүртэлх хамгаалалт, нүүр бүрээр — зоорийн гадна хана гадна талдаа зузаан
+            // хамгаалалттай (хэрэглэгч 2026-11-23, C блок ЦХ-1: гаргалгаа гадна 50 / дотор 30); энэ ханын тор түүнтэй уялдана.
+            var covBelow = new[] { new List<double>(), new List<double>() };
+            // Нүүр багануудаар хэд хэдэн хүрээ болж хуваагдсан байж болно (Loops[0] = хамгийн том нь л) — гарч ирсэн саваа бүх хүрээнээс.
+            double tAll0 = p.Loops.SelectMany(q => q).Min(q => q[0]), tAll1 = p.Loops.SelectMany(q => q).Max(q => q[0]);
             foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
             {
                 bool starter = (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").IndexOf("ГАРГАЛГАА", StringComparison.Ordinal) >= 0;
@@ -553,13 +558,48 @@ namespace MglBb.RevitSide
                 {
                     IList<Curve> cs;
                     try { if (np > 1 && !r.DoesBarExistAtPosition(i)) continue; cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, i); } catch { continue; }
+                    Curve hc = cs.Where(c => c is Line).OrderByDescending(c => c.Length).FirstOrDefault();
+                    if (hc != null && Math.Abs(hc.GetEndPoint(1).Z - hc.GetEndPoint(0).Z) < 0.05 * hc.Length && hc.Length > Ft(600))
+                    {
+                        XYZ hd = (hc.GetEndPoint(1) - hc.GetEndPoint(0)).Normalize();
+                        XYZ hm = (hc.GetEndPoint(0) + hc.GetEndPoint(1)) / 2;
+                        double hs = Mm((hm - a).DotProduct(n)), hz = Mm(hm.Z - z0);
+                        double ht0 = Mm((hc.GetEndPoint(0) - a).DotProduct(u)), ht1 = Mm((hc.GetEndPoint(1) - a).DotProduct(u));
+                        if (Math.Abs(hd.DotProduct(u)) > 0.95 && hz > -3000 && hz < 300 && hs > sm0 && hs < sm1 && Math.Max(ht0, ht1) > tAll0 && Math.Min(ht0, ht1) < tAll1)
+                        {
+                            bool hf = hs > sMid;
+                            double cv = (hf ? sm1 - hs : hs - sm0) - rd / 2.0;
+                            if (cv >= Cover - 5 && cv <= 100) covBelow[hf ? 1 : 0].Add(cv);
+                        }
+                    }
                     Curve vc = cs.Where(c => c is Line).OrderByDescending(c => Math.Abs(c.GetEndPoint(1).Z - c.GetEndPoint(0).Z)).FirstOrDefault();
                     if (vc == null || Math.Abs(vc.GetEndPoint(1).Z - vc.GetEndPoint(0).Z) < 0.9 * vc.Length) continue;
                     XYZ top = vc.GetEndPoint(0).Z > vc.GetEndPoint(1).Z ? vc.GetEndPoint(0) : vc.GetEndPoint(1);
                     double pt = Mm((top - a).DotProduct(u)), ps = Mm((top - a).DotProduct(n)), pz = Mm(top.Z - z0);
-                    if (pz < ProjMin || pz > H - 300 || pt < tMin - 10 || pt > tMax + 10 || ps < sm0 + 15 || ps > sm1 - 15) continue;
+                    if (pz < ProjMin || pz > H - 300 || pt < tAll0 - 10 || pt > tAll1 + 10 || ps < sm0 + 15 || ps > sm1 - 15) continue;
                     projs.Add(new Proj { T = pt, S = ps, Top = pz, Far = ps > sMid, D = rd });
                 }
+            }
+            // Нүүр бүрийн хамгаалалт (хэвтээ савааны ирмэг хүртэл): доороос ирсэн хэвтээ савааных (медиан), олдохгүй бол Cover.
+            double[] cov = { Cover, Cover };
+            for (int f = 0; f < 2; f++)
+                if (covBelow[f].Count > 0) { var cl = covBelow[f].OrderBy(x => x).ToList(); cov[f] = Math.Round(cl[cl.Count / 2]); }
+            Func<bool, double> CV = far => cov[far ? 1 : 0];
+            // Босоо тор (зөрүүлгээр залгах, Ø < 18): доороос ирсэн босоо савааны тэнхлэгт (нүүрээс зай ба дагуу байрлал) — «ханын гаргалгаатай уялдуулж»
+            // (хэрэглэгч 2026-11-23).  Гарч ирсэн савааны алхам торны алхамтай тэнцүү үед л дагуу байрлалыг тааруулна.
+            // Зөрүүлэгт тохирох гарч ирсэн саваа: голч ойролцоо (баганын Ø28 гаргалгаа биш), баганы доторх биш.
+            Func<Proj, bool> LapProj = q => Math.Abs(q.D - d) <= 4 && !cols.Any(c => q.T > c[0] + 10 && q.T < c[1] - 10);
+            double[] vAxis = { double.NaN, double.NaN };
+            bool[] vSnap = { false, false };
+            for (int f = 0; f < 2; f++)
+            {
+                var fp = projs.Where(x => x.Far == (f == 1) && LapProj(x)).ToList();
+                if (fp.Count < 3) continue;
+                var sl = fp.Select(x => x.S).OrderBy(x => x).ToList();
+                vAxis[f] = sl[sl.Count / 2];
+                var ts = fp.Select(x => x.T).Distinct().OrderBy(x => x).ToList();
+                var gaps = ts.Zip(ts.Skip(1), (x, y) => y - x).Where(x => x > 20).OrderBy(x => x).ToList();
+                vSnap[f] = gaps.Count > 0 && Math.Abs(gaps[gaps.Count / 2] - step) <= 5;
             }
             // Гаргалгааны шатлал (нүүр бүрийн гарах урт): гарч ирсэн савааны зонхилох уртаар; олдохгүй бол 2000 / 1000.
             double[] projLen = { 2000, 1000 };
@@ -639,7 +679,15 @@ namespace MglBb.RevitSide
             foreach (BbSlabBarSet s in planH.Sets.Where(x => x.AlongX).Concat(plan.Sets.Where(x => !x.AlongX)))
             {
                 bool far = s.Top, horiz = s.AlongX;
-                double off = horiz ? Cover + dH / 2.0 : Cover + dH + d / 2.0, sN = far ? sm1 - off : sm0 + off;
+                double off = horiz ? CV(far) + dH / 2.0 : CV(far) + dH + d / 2.0;
+                // Босоо: доороос ирсэн савааны тэнхлэгт (хэвтээ саваатай огтлолцохгүй бол).
+                double ax = vAxis[far ? 1 : 0];
+                if (!horiz && !coupler && !double.IsNaN(ax))
+                {
+                    double axOff = far ? sm1 - ax : ax - sm0;
+                    if (axOff >= CV(far) + dH + d / 2.0 - 1 && axOff <= T / 2) off = axOff;
+                }
+                double sN = far ? sm1 - off : sm0 + off;
                 string what = (horiz ? "хэвтээ Ø" + dH : "босоо Ø" + d) + (far ? " дотор нүүр" : " гадна нүүр");
                 // Хувьсах (ташуу / нум ирмэг) олонлогийг саваа саваагаар; бусдыг нэг олонлогоор.
                 int groups = s.Varying ? s.Count : 1;
@@ -775,6 +823,22 @@ namespace MglBb.RevitSide
                 }
                 vb.RemoveAll(x => x.B0 <= 100 && !used.Any(q => q.T == x.T && q.S == x.S && q.Top == x.B0) && used.Any(q => q.Far == x.Far && Math.Abs(q.T - x.T) <= 110));
             }
+            else
+            {
+                // Зөрүүлэг: ёроолд эхэлсэн торны саваа хамгийн ойрын гарч ирсэн савааны дагуу байрлалд шилжинэ (алхам тэнцүү үед), ёроол 0-ээс (гаргалгааны
+                // дээд урт бүтнээрээ зөрүүлэг болно; WallLapFromZero-той ижил санаа).
+                var taken = new HashSet<Proj>();
+                foreach (VBar x in vb.Where(v => v.B0 <= EndCover + 1).OrderBy(v => v.T))
+                {
+                    if (!vSnap[x.Far ? 1 : 0]) continue;
+                    Proj pj = projs.Where(q => q.Far == x.Far && LapProj(q) && !taken.Contains(q) && Math.Abs(q.T - x.T) <= 0.55 * step).OrderBy(q => Math.Abs(q.T - x.T)).FirstOrDefault();
+                    if (pj == null) continue;
+                    taken.Add(pj);
+                    x.T = pj.T;
+                    x.B0 = 0;
+                    onProj++;
+                }
+            }
             // Хучилт руу матах хөлийн чиглэл: өөрийн нүүрний тал руу хучилт үргэлжилж байвал тийш, үгүй бол нөгөө тал, эс бөгөөс дотогш.
             Func<bool, double[], double> SlabDir = (far, sl) =>
             {
@@ -808,7 +872,7 @@ namespace MglBb.RevitSide
                     // Дээд давхарт яг дээр нь нээлхий (хаалга) байна: саваа дээш гарахгүй, ханын оройд (хамгаалалт 25) нөгөө нүүрний савааны тэнхлэг хүртэл
                     // 90° матна — хэрэглэгчийн засвар 2026-11-21 (ЦХ-11 B1: «дамнурууны дээр нүх байгаа арматурыг зассан», (850,-93,-88)→(850,93,-34)).
                     x.B1 = H - (25 + d / 2.0);
-                    x.Leg1 = (x.Far ? -1 : 1) * (sm1 - sm0 - 2 * (Cover + dH + d / 2.0));
+                    x.Leg1 = (x.Far ? -1 : 1) * (sm1 - sm0 - (CV(false) + CV(true) + 2 * (dH + d / 2.0)));
                     hookTop++;
                 }
                 else if (above)
@@ -910,7 +974,7 @@ namespace MglBb.RevitSide
                     double la = Lan(dn), laH = Lan(dnH), second = 100;
                     foreach (bool far in new[] { false, true })
                     {
-                        double sV = far ? sm1 - (Cover + dH + dn / 2.0) : sm0 + (Cover + dH + dn / 2.0), sH = far ? sm1 - (Cover + dnH / 2.0) : sm0 + (Cover + dnH / 2.0);
+                        double sV = far ? sm1 - (CV(far) + dH + dn / 2.0) : sm0 + (CV(far) + dH + dn / 2.0), sH = far ? sm1 - (CV(far) + dnH / 2.0) : sm0 + (CV(far) + dnH / 2.0);
                         // Хажуугийн босоо хос (ирмэгээс 50 ба 100).
                         // Ёроол: доор хана үргэлжилж байвал хүчитгэлийн босоо саваа үндсэн босоо саваатай адил доод давхрын оройн ирмэгээс 0 зайтай эхэлнэ
                         // (хэрэглэгч 2026-11-21: «хүчитгэлийн арматур 40 мм дээр эхлэхгүй, үндсэн ажлын арматуртай адил 0 зайтай байх хэрэгтэй»).
@@ -955,7 +1019,7 @@ namespace MglBb.RevitSide
                     {
                         double legU = Lan(dU), legUH = Lan(dUH);
                         // Хажуугийн ирмэг: хэвтээ хавтгайд, хэвтээ торны мөрүүдийн дунд (алхмын хагасаар зөрүүлж), хэвтээ үед.
-                        double sA = sm0 + Cover + dUH / 2.0, sB = sm1 - (Cover + dUH / 2.0);
+                        double sA = sm0 + CV(false) + dUH / 2.0, sB = sm1 - (CV(true) + dUH / 2.0);
                         double zA = rowPhase + stepH / 2;
                         while (zA < Math.Max(rc[2], 0) + 60) zA += stepH;
                         int zn = (int)Math.Floor((rc[3] - 60 - zA) / stepH) + 1;
@@ -973,7 +1037,7 @@ namespace MglBb.RevitSide
                             if (pc != null)
                             {
                                 double tC = sg < 0 ? (pc[1] - pc[0] - EndCover >= lanH ? pc[1] - lanH : pc[0] + EndCover) : (pc[1] - pc[0] - EndCover >= lanH ? pc[0] + lanH : pc[1] - EndCover);
-                                double sPa = sm0 + Cover + dH / 2.0, sPb = sm1 - (Cover + dH / 2.0);
+                                double sPa = sm0 + CV(false) + dH / 2.0, sPb = sm1 - (CV(true) + dH / 2.0);
                                 Rebar rp = bld.CreatePath(btH, w, XYZ.BasisZ, new List<XYZ> { P(tC, sPa, zA), P(tE, sPa, zA), P(tE, sPb, zA), P(tC, sPb, zA) }, dH, "багана ба нээлхийн хоорондох П саваа Ø" + dH);
                                 if (rp != null) { if (zn > 1) bld.Layout(rp, zn, stepH); uBars += zn; pierU += zn; continue; }
                             }
@@ -982,7 +1046,7 @@ namespace MglBb.RevitSide
                             if (r != null) { if (zn > 1) bld.Layout(r, zn, stepH); uBars += zn; }
                         }
                         // Дээд / доод ирмэг: босоо хавтгайд, босоо торны саваануудын дунд, босоо үед.
-                        double sC = sm0 + Cover + dH + dU / 2.0, sD = sm1 - (Cover + dH + dU / 2.0);
+                        double sC = sm0 + CV(false) + dH + dU / 2.0, sD = sm1 - (CV(true) + dH + dU / 2.0);
                         double tA = colPhase + step / 2;
                         while (tA < rc[0] + 60) tA += step;
                         int tn = (int)Math.Floor((rc[1] - 60 - tA) / step) + 1;
@@ -1008,7 +1072,7 @@ namespace MglBb.RevitSide
             int ties = 0;
             if (tt != null && tieAlong > 0 && tieUp > 0)
             {
-                double e = Cover - tieD / 2.0 - 6;
+                double e0 = CV(false) - tieD / 2.0 - 6, e1 = CV(true) - tieD / 2.0 - 6;
                 for (double z = 300; z <= H - 300 + 1; z += tieUp)
                     foreach (double[] iv in BbSlabMeshPlan.Intervals(p, true, z))
                     {
@@ -1016,7 +1080,7 @@ namespace MglBb.RevitSide
                         if (len < 700) continue;
                         int tn = (int)Math.Floor((len - 600) / tieAlong) + 1;
                         double tFirst = iv[0] + (len - (tn - 1) * tieAlong) / 2;
-                        Rebar r = bld.CreateTie(tt, w, u, BbRebarBuilder.Poly(new List<XYZ> { P(tFirst, sm0 + e, z), P(tFirst, sm1 - e, z) }), "C хомут Ø" + tieD + " z=" + z.ToString("0"));
+                        Rebar r = bld.CreateTie(tt, w, u, BbRebarBuilder.Poly(new List<XYZ> { P(tFirst, sm0 + e0, z), P(tFirst, sm1 - e1, z) }), "C хомут Ø" + tieD + " z=" + z.ToString("0"));
                         if (r == null) continue;
                         if (tn > 1) bld.Layout(r, tn, tieAlong);
                         ties += tn;
@@ -1026,7 +1090,7 @@ namespace MglBb.RevitSide
             NumberWall(doc, part, PosTolMm, o.Notes);
             o.Notes.Add("Хана «" + name + "» #" + w.Id.Value + ": " + L.ToString("0") + "×" + H.ToString("0") + "×" + T.ToString("0") + " мм, нээлхий " + (p.Loops.Count - 1) + " — хэвтээ Ø" + dH + " а" + stepH.ToString("0") + ": " + hSets + " олонлог / " + hBars + " саваа, босоо Ø" + d + " а" + step.ToString("0") + ": " + vSets + " / " + vBars
                 + (above ? (coupler && dAbove >= CouplerMinD ? " (муфт, шатлал " + projLen[0].ToString("0") + " / " + projLen[1].ToString("0") + ")" : " (оройд " + lapUp + " зөрүүлэг)") : "")
-                + ", гарч ирсэн саваан дээр " + onProj + ", баганад зоосон үзүүр " + anch + " (lan " + lanH.ToString("0") + ")" + (through > 0 ? ", далд баганыг дайрсан " + through + " (зөрүүлэг " + lapH.ToString("0") + ")" : "") + (vb.Any(v => v.Jog != 0) ? ", тахир " + vb.Count(v => v.Jog != 0) : "") + ", нээлхий " + openings + " / хүчитгэл " + openBars + " / П саваа " + uBars
+                + ", хамгаалалт " + cov[0].ToString("0") + " / " + cov[1].ToString("0") + ", гарч ирсэн саваан дээр " + onProj + ", баганад зоосон үзүүр " + anch + " (lan " + lanH.ToString("0") + ")" + (through > 0 ? ", далд баганыг дайрсан " + through + " (зөрүүлэг " + lapH.ToString("0") + ")" : "") + (vb.Any(v => v.Jog != 0) ? ", тахир " + vb.Count(v => v.Jog != 0) : "") + ", нээлхий " + openings + " / хүчитгэл " + openBars + " / П саваа " + uBars
                 + (bent > 0 ? ", баганад матсан " + bent : "") + (wallAnch > 0 ? ", хөндлөн хананд матсан " + wallAnch : "") + (jambAnch > 0 ? ", нээлхийн ирмэгийн хөндлөн хананд матаж зоосон " + jambAnch : "") + (pierU > 0 ? ", баганад зоосон П саваа " + pierU : "") + ", хэвтээ мөр ирмэгээс " + HEdge.ToString("0") + (extraTop > 0 ? " (дээд ирмэгийн нэмэлт " + extraTop + ")" : "") + (hookTop > 0 ? ", дээрээ нээлхийтэй — оройд матсан " + hookTop : "") + (beamAnch > 0 ? ", дамнуруунд зоосон " + beamAnch : "")
                 + (slabBend > 0 ? ", хучилт руу матсан " + slabBend : "") + (stockCut > 0 ? ", тайралтаар богиносгосон " + stockCut : "") + ", C хомут " + ties + ".");
             return o;
