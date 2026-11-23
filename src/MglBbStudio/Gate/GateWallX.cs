@@ -17,6 +17,40 @@ namespace MglBb.Gate
         public static string Run(Document doc, Dictionary<string, string> kv)
         {
             var sb = new StringBuilder();
+            if (kv.ContainsKey("inv"))
+            {
+                // wallx:inv=1 — тэмдэгтэй бүх хана: босоо эгнээгээр (доороос дээш), хана бүрийн ББ-ийн торны зонхилох босоо / хэвтээ голч, алхам.
+                // Мөр: INV <тэмдэг> <id> <түвшин> z0 t <босоо d> <босоо s> <хэвтээ d> <хэвтээ s> <саваа тоо>
+                var all = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>()
+                    .Where(x => !string.IsNullOrEmpty(BbGeom.Mark(x))).OrderBy(x => BbGeom.Mark(x)).ThenBy(x => x.get_BoundingBox(null)?.Min.Z ?? 0).ToList();
+                foreach (Wall w in all)
+                {
+                    var bars = BbBeamRebarGen.RebarsOf(doc, w).Where(BbBeamRebarGen.IsOwn).OfType<Rebar>().ToList();
+                    var vert = new Dictionary<string, int>(); var hor = new Dictionary<string, int>();
+                    foreach (Rebar r in bars)
+                    {
+                        try
+                        {
+                            if (r.Quantity < 4 || r.LayoutRule == RebarLayoutRule.Single) continue;
+                            double sp = Math.Round(r.MaxSpacing * 304.8);
+                            if (sp < 100 || sp > 400) continue;
+                            int dia = (int)Math.Round(((doc.GetElement(r.GetTypeId()) as RebarBarType)?.BarModelDiameter ?? 0) * 304.8);
+                            if (dia < 10) continue;
+                            Curve c = r.GetCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, 0).OrderByDescending(x => x.Length).First();
+                            XYZ dv = (c.GetEndPoint(1) - c.GetEndPoint(0)).Normalize();
+                            string key = dia + "@" + sp;
+                            var bag = Math.Abs(dv.Z) > 0.9 ? vert : hor;
+                            bag[key] = (bag.TryGetValue(key, out int q) ? q : 0) + r.Quantity;
+                        }
+                        catch { }
+                    }
+                    Func<Dictionary<string, int>, string> top = d => d.Count == 0 ? "- -" : d.OrderByDescending(kq => kq.Value).First().Key.Replace("@", " ");
+                    BoundingBoxXYZ wb = w.get_BoundingBox(null);
+                    sb.AppendLine("INV " + BbGeom.Mark(w) + " " + w.Id.Value + " «" + (doc.GetElement(w.LevelId) as Level)?.Name + "» " + F(wb.Min.Z) + " " + F(w.Width) + " "
+                        + top(vert) + " " + top(hor) + " " + bars.Count);
+                }
+                return sb.ToString();
+            }
             if (kv.TryGetValue("remark", out string rmk))
             {
                 // wallx:remark=<id>:<тэмдэг>|<id>:<тэмдэг>[;dry=1] — ханын тэмдгийг солиод, тэр ханын өөрийн арматурын Partition ба «Бүлэглэл»-ийг шинэ тэмдгээр
