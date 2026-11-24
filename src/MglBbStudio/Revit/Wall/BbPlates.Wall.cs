@@ -218,6 +218,27 @@ namespace MglBb.RevitSide
                     var cuts = new List<double[]>();        // {s, zLo, zHi}
                     if (!double.IsNaN(sSolid) && st.Top > zj + 1) cuts.Add(new[] { sSolid, Math.Max(st.Bottom, zj - BbGeom.Ft(1500)), Math.Min(st.Top, zj + BbGeom.Ft(2600)) });
                     if (firstOpen != null) cuts.Add(new[] { (firstOpen[0] + firstOpen[1]) / 2, Math.Max(st.Bottom, firstOpen[2] - BbGeom.Ft(900)), Math.Min(st.Top, firstOpen[3] + BbGeom.Ft(1300)) });
+                    // 6) Зузаан өөрчлөгдөх давхрын залгаас (байхгүй бол хамгийн дээд давхрын залгаас) — B блок ЦХ-1 6-1-д 4 огтлол (1-1…4-4), 4-4 нь дээд давхруудад
+                    // (dalai-23 2026-11-24).  Нээлхийгүй газар, доод ханын залгаасын огтлолтой давхцахгүй.
+                    if (ps.WallThicknessSection)
+                    {
+                        var byZ = st.Members.Where(m => m.get_BoundingBox(null) != null).OrderBy(m => m.get_BoundingBox(null).Min.Z).ToList();
+                        double zt = double.NaN;
+                        for (int i = 1; i < byZ.Count && double.IsNaN(zt); i++)
+                            if (Math.Abs(byZ[i].Width - byZ[i - 1].Width) > BbGeom.Ft(10) && byZ[i].get_BoundingBox(null).Min.Z > zj + BbGeom.Ft(1000)) zt = byZ[i].get_BoundingBox(null).Min.Z;
+                        if (double.IsNaN(zt) && byZ.Count > 2) zt = byZ[byZ.Count - 1].get_BoundingBox(null).Min.Z;
+                        if (!double.IsNaN(zt) && zt > zj + BbGeom.Ft(1000))
+                        {
+                            double s4 = double.NaN;
+                            foreach (double fr in new[] { 0.5, 0.35, 0.65, 0.25, 0.75, 0.15, 0.85 })
+                            {
+                                double sx = st.S0 + L * fr;
+                                if (opens.Any(x => sx > x[0] - 1 && sx < x[1] + 1 && x[3] > zt - BbGeom.Ft(1500) && x[2] < zt + BbGeom.Ft(2600))) continue;
+                                s4 = sx; break;
+                            }
+                            if (!double.IsNaN(s4)) cuts.Add(new[] { s4, Math.Max(st.Bottom, zt - BbGeom.Ft(1500)), Math.Min(st.Top, zt + BbGeom.Ft(2600)) });
+                        }
+                    }
                     foreach (double[] ct in cuts)
                     {
                         n++;
@@ -552,6 +573,12 @@ namespace MglBb.RevitSide
                     {
                         int tidy = BbSlabTagTidy.Apply(doc, view, allMras, ps, out int clash);
                         if (tidy > 0) rep.Notes.Add(mark + " «" + view.Name + "»: MRA шошго " + tidy + " цэгцлэв" + (clash > 0 ? " (" + clash + " нь бүрэн чөлөөтэй байр олдоогүй)" : "") + ".");
+                        // Босоо огтлолд шошго ханын хоёр талд ээлжлэн (B блок 6-1; plate.WallSecTagSpread).
+                        if (role == RoleCrossRebar && ps.WallSecTagSpread)
+                        {
+                            int sp2 = BbWallSecTagSpread.Apply(doc, view, hosts, allMras);
+                            if (sp2 > 0) rep.Notes.Add(mark + " «" + view.Name + "»: шошго " + sp2 + " зүүн тал руу (хоёр талд ээлжлэн).");
+                        }
                         // Ханын дэлгээс: шошго цэгцэлсний дараа ч давхцсан жижиг олонлогийн (нээлхийн хүчитгэлийн хос) MRA-г савааны дагуу чөлөөтэй байр руу.
                         if (role == RoleRebar)
                         {

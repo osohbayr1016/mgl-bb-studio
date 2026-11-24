@@ -15,6 +15,8 @@ namespace MglBb.RevitSide
         static double Ft(double mm) { return BbGeom.Ft(mm); }
         static double Mm(double ft) { return BbGeom.ToMm(ft); }
         public static double OffsetPaperMm = 8;
+        /// <summary>Захын хэсэгт цэвэр хамгаалалт (савааны гадаргуу хүртэл) бичих — B блок 6-1 «25».</summary>
+        public static bool ClearCover = true;
 
         public static int Thickness(Document doc, ViewSection view, IList<Element> hosts, DimensionType dt, List<string> notes)
         {
@@ -89,6 +91,27 @@ namespace MglBb.RevitSide
                     double total = Mm(dm.Segments != null && dm.Segments.Size > 0 ? Enumerable.Range(0, dm.Segments.Size).Sum(i => dm.Segments.get_Item(i).Value ?? 0) : dm.Value ?? 0);
                     if (dm == null || Math.Abs(total - (hi - lo)) > 2) { st.RollBack(); notes?.Add("«" + view.Name + "»: зузааны гинжийн утга таарсангүй (" + total.ToString("0") + " ≠ " + (hi - lo).ToString("0") + ")."); return 0; }
                     st.Commit();
+                    // Захын хэсэг = цэвэр хамгаалалт (нүүр ↔ савааны гадаргуу): инженер «25|150|150|25» гэж бичдэг (B блок 6-1; хэмжээс тэнхлэгт «31|238|31»).
+                    // Дунд хэсгүүд нийлбэрээ хадгална (захын d/2-ыг дотор талын хэсэгт нэмнэ).
+                    if (ClearCover && dm.Segments != null && dm.Segments.Size >= 2)
+                    {
+                        try
+                        {
+                            var ds = bars.Values.Select(r => BbGeom.ToMm((doc.GetElement(r.ElementId) as Autodesk.Revit.DB.Structure.Rebar) is Autodesk.Revit.DB.Structure.Rebar rb
+                                ? ((doc.GetElement(rb.GetTypeId()) as Autodesk.Revit.DB.Structure.RebarBarType)?.BarModelDiameter ?? 0) : 0)).ToList();
+                            int nseg = dm.Segments.Size;
+                            var vals = Enumerable.Range(0, nseg).Select(i => Mm(dm.Segments.get_Item(i).Value ?? 0)).ToList();
+                            double h0 = ds.First() / 2, h1 = ds.Last() / 2;
+                            if (h0 > 0 && h1 > 0)
+                            {
+                                vals[0] -= h0; vals[nseg - 1] -= h1;
+                                if (nseg == 2) { }     // ганц саваа: хоёр тал хамгаалалт л
+                                else { vals[1] += h0; vals[nseg - 2] += h1; }
+                                for (int i = 0; i < nseg; i++) dm.Segments.get_Item(i).ValueOverride = Math.Round(vals[i]).ToString("0");
+                            }
+                        }
+                        catch { }
+                    }
                     return 1;
                 }
                 catch (Exception ex) { st.RollBack(); notes?.Add("«" + view.Name + "»: зузааны гинж — " + ex.Message.Split('\n')[0]); return 0; }

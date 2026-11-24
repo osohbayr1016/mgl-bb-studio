@@ -549,6 +549,10 @@ namespace MglBb.Core
         public bool WallRepeatMark = true;
         /// <summary>Ханын огтлолд зузааны гинж «нүүр | савааны төв | нүүр» (B блок 6-1 «25|150|150|25», Мандала «40|170|40»).</summary>
         public bool WallSecThicknessDims = true;
+        /// <summary>Зузаан өөрчлөгдөх (эсвэл хамгийн дээд) давхрын залгаасаар нэмэлт босоо огтлол — B блок ЦХ-1 6-1 «4-4».</summary>
+        public bool WallThicknessSection = true;
+        /// <summary>Ханын босоо огтлолд MRA шошгыг хоёр талд ээлжлэн (B блок ЦХ-1 6-1).</summary>
+        public bool WallSecTagSpread = true;
         public string WallRepeatMarkTextType = "2.5 / text";
         public string WallMraDimType = "Шулуун 2.5 - Ташуу зураас_BIMon";
         public string WallDimType = "Арматур хэмжээ - 2.5 / Алхам";
