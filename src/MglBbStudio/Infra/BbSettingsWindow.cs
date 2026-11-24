@@ -64,7 +64,16 @@ namespace MglBb.Infra
             DockPanel.SetDock(buttons, Dock.Bottom);
             var save = new Button { Content = "Хадгалах", MinWidth = 96, Padding = new Thickness(10, 4, 10, 4), IsDefault = true, Margin = new Thickness(0, 0, 8, 0) };
             var cancel = new Button { Content = "Болих", MinWidth = 96, Padding = new Thickness(10, 4, 10, 4), IsCancel = true };
-            save.Click += (s, e) => { _book.SetActive(_projectKey, SelectedName); Result = _book; _w.DialogResult = true; };
+            var elemBoxes = new Dictionary<string, ComboBox>();
+            save.Click += (s, e) =>
+            {
+                _book.SetActive(_projectKey, SelectedName); Result = _book;
+                // Элемент бүрийн загвар (хэрэглэгч 2026-11-24: стандартыг багана, дамнуруу, хана, хучилтаар салгах).
+                var es = new Dictionary<string, string>();
+                foreach (var kv in elemBoxes) { string v = kv.Value.SelectedItem as string ?? ""; es[kv.Key] = v == BbStore.BaseStyle ? "" : v; }
+                BbStore.ElementStyles = es;
+                _w.DialogResult = true;
+            };
             buttons.Children.Add(save);
             buttons.Children.Add(cancel);
             root.Children.Add(buttons);
@@ -77,6 +86,26 @@ namespace MglBb.Infra
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 10),
             });
+
+            body.Children.Add(Heading("Элемент бүрийн зургийн загвар (стандарт, алтан дүрэм элементээр тусдаа файлд; өөрчлөлт бүр changes\\<элемент>.log-д)"));
+            var eg = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            eg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
+            eg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var styleNames = new List<string> { BbStore.BaseStyle }; styleNames.AddRange(BbStore.StyleNames());
+            var cur = BbStore.ElementStyles;
+            foreach (string el in new[] { BbElements.Column, BbElements.Beam, BbElements.Wall, BbElements.Slab })
+            {
+                int r = eg.RowDefinitions.Count;
+                eg.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var lb = new TextBlock { Text = BbElements.Title(el), FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+                var cb = new ComboBox { Margin = new Thickness(0, 2, 0, 2) };
+                foreach (string n in styleNames) cb.Items.Add(n);
+                cb.SelectedItem = cur.TryGetValue(el, out string sv) && styleNames.Contains(sv) ? sv : BbStore.BaseStyle;
+                Grid.SetRow(lb, r); Grid.SetColumn(lb, 0); Grid.SetRow(cb, r); Grid.SetColumn(cb, 1);
+                eg.Children.Add(lb); eg.Children.Add(cb);
+                elemBoxes[el] = cb;
+            }
+            body.Children.Add(eg);
 
             body.Children.Add(Heading("Энэ төсөлд хэрэглэх option  (" + projectTitle + ")"));
             var optRow = new StackPanel { Orientation = Orientation.Horizontal };

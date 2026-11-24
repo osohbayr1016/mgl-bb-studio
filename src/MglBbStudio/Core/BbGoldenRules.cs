@@ -196,7 +196,14 @@ namespace MglBb.Core
             var saved = new Dictionary<string, BbGoldenRule>(StringComparer.Ordinal);
             try
             {
-                if (File.Exists(path) && BbJson.Parse(File.ReadAllText(path)) is List<object> arr)
+                // Элемент бүрийн файл (golden-rules\<элемент>.json) байвал түүнээс, эс бөгөөс нэгдсэн golden-rules.json-оос.
+                var arr = new List<object>();
+                string dir = SplitDir(path);
+                if (Directory.Exists(dir) && Directory.GetFiles(dir, "*.json").Length > 0)
+                {
+                    foreach (string f in Directory.GetFiles(dir, "*.json")) if (BbJson.Parse(File.ReadAllText(f)) is List<object> part) arr.AddRange(part);
+                }
+                else if (File.Exists(path) && BbJson.Parse(File.ReadAllText(path)) is List<object> whole) arr = whole;
                     foreach (var o in arr.OfType<Dictionary<string, object>>())
                     {
                         var r = new BbGoldenRule
@@ -223,14 +230,34 @@ namespace MglBb.Core
             return res;
         }
 
+        /// <summary>Элемент бүрийн алтан дүрмийн хавтас (<c>golden-rules\&lt;элемент&gt;.json</c>).</summary>
+        public static string SplitDir(string path)
+        {
+            string n = Path.GetFileNameWithoutExtension(path) ?? "golden-rules";
+            return Path.Combine(Path.GetDirectoryName(path) ?? "", n == "golden-rules" ? n : n + ".elements");
+        }
+
         public static void Save(string path, IEnumerable<BbGoldenRule> rules)
         {
-            var arr = rules.Where(r => r.Approved).Select(r => (object)new Dictionary<string, object>
-            {
-                ["key"] = r.Key, ["value"] = r.Value, ["approved"] = true, ["approvedAt"] = r.ApprovedAt,
-            }).ToList();
+            var approved = rules.Where(r => r.Approved).ToList();
+            // Өмнөхтэй харьцуулж элемент бүрийн бүртгэлд (changes\<элемент>.log).
+            var before = new Dictionary<string, string>(StringComparer.Ordinal);
+            try { foreach (BbGoldenRule r in Load(path, new BbStandard()).Where(x => x.Approved)) before[r.Key] = r.Value; } catch { }
+            Func<BbGoldenRule, object> J = r => new Dictionary<string, object> { ["key"] = r.Key, ["value"] = r.Value, ["approved"] = true, ["approvedAt"] = r.ApprovedAt };
             Directory.CreateDirectory(Path.GetDirectoryName(path));
-            File.WriteAllText(path, BbJson.Write(arr));
+            File.WriteAllText(path, BbJson.Write(approved.Select(J).ToList()));      // нэгдсэн (өмнөх хувилбаруудад)
+            string dir = SplitDir(path);
+            Directory.CreateDirectory(dir);
+            string logDir = Path.Combine(Path.GetDirectoryName(path), "changes");
+            foreach (string e in BbElements.All)
+            {
+                var mine = approved.Where(r => BbElements.RouteKey(r.Key) == e).ToList();
+                File.WriteAllText(Path.Combine(dir, e + ".json"), BbJson.Write(mine.Select(J).ToList()));
+                var lines = new List<string>();
+                foreach (BbGoldenRule r in mine) if (!before.TryGetValue(r.Key, out string ov) || ov != r.Value) lines.Add(r.Key + ": " + (ov ?? "—") + " → " + r.Value);
+                foreach (var kv in before) if (BbElements.RouteKey(kv.Key) == e && !mine.Any(r => r.Key == kv.Key)) lines.Add(kv.Key + ": " + kv.Value + " → (баталгаа цуцалсан)");
+                if (lines.Count > 0) BbElements.Log(logDir, e, "алтан дүрэм", lines);
+            }
         }
 
         /// <summary>Баталсан дүрмийг стандартад давхарлана (сурсан утгыг дарна).  Бичигдсэн тоо.</summary>

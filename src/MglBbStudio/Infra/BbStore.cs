@@ -16,6 +16,81 @@ namespace MglBb.Infra
     {
         public static string StandardPath { get { return Path.Combine(Paths.Root, "standard.json"); } }
 
+        // ── Элемент бүрээр (хэрэглэгч 2026-11-24) ──────────────────────
+        // standard\<элемент>.json (багана, дамнуруу, хана, хучилт, нийтлэг) — сурсан стандартын эх; standard.json нь нэгдсэн хуулбар (өмнөх хувилбарт).
+        // Өөрчлөлт бүр changes\<элемент>.log-д.  element-styles.txt: «элемент=загвар» — тухайн элементийн хэсгийг тэр загвараас (холих).
+
+        public static string StandardDir { get { return Path.Combine(Paths.Root, "standard"); } }
+        public static string ChangesDir { get { return Path.Combine(Paths.Root, "changes"); } }
+        static string ElementStylesPath { get { return Path.Combine(Paths.Root, "element-styles.txt"); } }
+
+        /// <summary>Элемент бүрийн загвар (хоосон = үндсэн).</summary>
+        public static Dictionary<string, string> ElementStyles
+        {
+            get
+            {
+                var d = new Dictionary<string, string>(StringComparer.Ordinal);
+                try
+                {
+                    if (File.Exists(ElementStylesPath))
+                        foreach (string l in File.ReadAllLines(ElementStylesPath))
+                        {
+                            int i = l.IndexOf('=');
+                            if (i > 0 && l.Substring(i + 1).Trim().Length > 0) d[l.Substring(0, i).Trim()] = l.Substring(i + 1).Trim();
+                        }
+                }
+                catch { }
+                return d;
+            }
+            set
+            {
+                try
+                {
+                    var prev = ElementStyles;
+                    File.WriteAllLines(ElementStylesPath, (value ?? new Dictionary<string, string>()).Where(k => !string.IsNullOrWhiteSpace(k.Value)).Select(k => k.Key + "=" + k.Value), new System.Text.UTF8Encoding(false));
+                    foreach (string e in BbElements.All)
+                    {
+                        prev.TryGetValue(e, out string a); string b = null; value?.TryGetValue(e, out b);
+                        if ((a ?? "") != (b ?? "")) BbElements.Log(ChangesDir, e, "загвар сонголт", new[] { "загвар: " + (a ?? BaseStyle) + " → " + (string.IsNullOrEmpty(b) ? BaseStyle : b) });
+                    }
+                }
+                catch { }
+            }
+        }
+
+        /// <summary>Элемент бүрийн сонгосон загвараар тухайн хэсгийг орлуулна.</summary>
+        static Dictionary<string, object> ComposeElements(Dictionary<string, object> json, List<string> used)
+        {
+            foreach (var kv in ElementStyles)
+            {
+                string p = Path.Combine(StylesDir, kv.Value + ".json");
+                if (!File.Exists(p) || Array.IndexOf(BbElements.All, kv.Key) < 0) continue;
+                try
+                {
+                    if (BbJson.Parse(File.ReadAllText(p)) is Dictionary<string, object> st) { json = BbElements.ReplaceElement(json, st, kv.Key); used?.Add(BbElements.Title(kv.Key) + " «" + kv.Value + "»"); }
+                }
+                catch { }
+            }
+            return json;
+        }
+
+        /// <summary>Сурсан стандартын JSON: standard\ хавтаснаас (байвал), эс бөгөөс standard.json.  Аль нь ч алга бол null.</summary>
+        public static Dictionary<string, object> ReadLearnedJson()
+        {
+            Dictionary<string, object> d = BbElements.ReadDir(StandardDir);
+            if (d != null) return d;
+            return File.Exists(StandardPath) ? BbJson.Parse(File.ReadAllText(StandardPath)) as Dictionary<string, object> : null;
+        }
+
+        /// <summary>JSON → стандарт (+ элементийн загвар + компанийн дүрэм + алтан дүрэм).</summary>
+        static BbStandard Build(Dictionary<string, object> json, ref string source)
+        {
+            var used = new List<string>();
+            json = ComposeElements(json, used);
+            if (used.Count > 0) source += "; элементээр: " + string.Join(", ", used);
+            return Golden(BbCompanyRules.Apply(BbStandard.FromJson(json)));
+        }
+
         public const string EmbeddedName = "MglBb.standard-default.json";
 
         /// <param name="source">«хэрэглэгчийн» / «ЖИШЭЭ-1 (өгөгдмөл)» / «кодын өгөгдмөл».</param>
@@ -24,6 +99,8 @@ namespace MglBb.Infra
 
         public static BbStandard Golden(BbStandard std)
         {
+            // Анх: нэгдсэн golden-rules.json-ийг элемент бүрийн файл болгон хуваана (утга өөрчлөгдөхгүй, бүртгэлд юу ч бичигдэхгүй).
+            try { if (File.Exists(GoldenPath) && !Directory.Exists(BbGoldenRules.SplitDir(GoldenPath))) BbGoldenRules.Save(GoldenPath, BbGoldenRules.Load(GoldenPath, std)); } catch { }
             try { BbGoldenRules.ApplyFile(std, GoldenPath); } catch { }
             return std;
         }
@@ -115,9 +192,8 @@ namespace MglBb.Infra
                 try
                 {
                     string p = Path.Combine(StylesDir, gs + ".json");
-                    BbStandard s = Golden(BbCompanyRules.Apply(BbStandard.Load(p)));
                     source = "алтан загвар «" + gs + "» (" + p + ")";
-                    return s;
+                    return Build(BbJson.Parse(File.ReadAllText(p)) as Dictionary<string, object>, ref source);
                 }
                 catch { }
             }
@@ -129,10 +205,13 @@ namespace MglBb.Infra
         {
             try
             {
-                if (File.Exists(StandardPath))
+                Dictionary<string, object> lj = ReadLearnedJson();
+                // Анх: нэгдсэн standard.json-ийг элемент бүрийн файл болгон хуваана.
+                if (lj != null && !Directory.Exists(StandardDir)) { try { BbElements.WriteDir(StandardDir, lj, lj, ChangesDir, "эхний хуваалт"); } catch { } }
+                if (lj != null)
                 {
-                    source = "сурсан стандарт (" + StandardPath + ")";
-                    return Golden(BbCompanyRules.Apply(BbStandard.Load(StandardPath)));
+                    source = "сурсан стандарт (" + (Directory.Exists(StandardDir) ? StandardDir : StandardPath) + ")";
+                    return Build(lj, ref source);
                 }
             }
             catch (Exception ex)
@@ -198,13 +277,16 @@ namespace MglBb.Infra
             return std;
         }
 
-        public static void SaveStandard(BbStandard std)
+        public static void SaveStandard(BbStandard std, string what = "стандарт сурах")
         {
+            Dictionary<string, object> prev = null;
+            try { prev = ReadLearnedJson(); } catch { }
             if (File.Exists(StandardPath))
             {
                 try { File.Copy(StandardPath, Path.Combine(Paths.Root, "standard.prev.json"), true); } catch { }
             }
-            std.Save(StandardPath);
+            std.Save(StandardPath);      // нэгдсэн хуулбар (өмнөх хувилбарууд уншина)
+            try { BbElements.WriteDir(StandardDir, std.ToJson(), prev, ChangesDir, what); } catch { }
         }
 
         /// <summary>Батлагдсан дамнурууны үеийн хэв маягууд (хэрэглэгч 2026-11-10 баталсан).</summary>
