@@ -292,7 +292,14 @@ namespace MglBb.RevitSide
                     BoundingBoxXYZ rb = r.get_BoundingBox(null);
                     if (rb != null && rb.Max.Z - rb.Min.Z > BbGeom.Ft(1000)) starts.Add(rb.Min.Z);
                 }
-                if (starts.Count == 0) continue;   // давтагдах (арматургүй) давхар
+                if (starts.Count == 0)
+                {
+                    // Зөвхөн хомуттой давхар (дээр / доор талын давхрын босоо саваа энэ давхрыг дайрна — B блок ДБ-6 /67.40 ÷ 70.70/, инженерийн «ОГТЛОЛ 6-6»):
+                    // огтлол давхрын дунд.  Огт арматургүй (давтагдах) давхар хэвээр алгасна.
+                    // Зөвхөн далд баганад (тэгш өнцөгт баганын урсгалыг хөндөхгүй).
+                    if (BbGeom.RebarCount(m) > 0 && BbHiddenColRebarGen.Analyze(doc, m) != null) res.Add((b.Min.Z + b.Max.Z) / 2);
+                    continue;
+                }
                 double lo = starts.Max() + BbGeom.Ft(300), hi = b.Max.Z - BbGeom.Ft(1000);
                 double z = lo <= hi ? Math.Min(hi, lo + BbGeom.Ft(200)) : (starts.Max() + b.Max.Z) / 2;
                 // Гаргалгааны огтлол: хамгийн доод элемент, саваанууд ёроолоос 0.6 м-ээс дээш эхэлдэг бол (доор нь суурийн гаргалгаа).

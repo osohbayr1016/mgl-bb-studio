@@ -129,7 +129,11 @@ namespace MglBb.RevitSide
             if (!ms.ElevEndSymbols || string.IsNullOrWhiteSpace(ms.ElevEndSymbolType) || hosts == null || hosts.Count == 0) return 0;
             // БАГАНА: Жишээ-1 4-1 (Б-1) — залгаас бүрт арматурын тэнхлэгийн дагуу гурвалжин сум (суурь нь үзүүрт, орой нь тэр арматур руу).
             // 45° зураасыг ашиглахад төгсгөл-төгсгөлөөр залгасан (750 мм) хоёр арматурын тэмдэг нэг цэгт давхцаж «<» болдог байв (2026-11-11).
-            if (hosts.Any(h => h.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns))
+            // Далд багана (Г / Т / +) давхцуулж залгадаг, муфтгүй (B блок p.53–54: стерженийн үзүүрт ташуу богино зураас) — муфтын сум биш,
+            // дамнурууных шиг төгсгөлийн тэмдэг.
+            bool hiddenCol = hosts.Any(h => h is FamilyInstance hf && h.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns && BbHiddenColRebarGen.Analyze(doc, hf) != null);
+            log.AppendLine("hidden column " + hiddenCol);
+            if (!hiddenCol && hosts.Any(h => h.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralColumns))
                 return ColumnArrows(doc, view, hosts, rep, mark, log);
             FamilySymbol fs = EndSymbolService.Resolve(EndSymbolService.ListSymbols(doc), null, null, ms.ElevEndSymbolType);
             log.AppendLine("symbol " + (fs == null ? "NOT FOUND" : fs.Id.Value.ToString()));

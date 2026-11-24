@@ -768,6 +768,9 @@ namespace MglBb.Generate
                 bool keepSide = ms.SecRightSide;
                 bool colSide = smp.Kind == BbMemberKind.Column && !ms.SecTagLong && !string.IsNullOrEmpty(ms.SecTagSide);
                 if (colSide) ms.SecRightSide = !string.Equals(ms.SecTagSide, "right", StringComparison.OrdinalIgnoreCase);
+                // Далд багана (Г / Т / +): инженерийн B блок хэв (p.53–64) — шошго зүүн талд нэг баганад, хэмжээс дээд ба БАРУУН талд.
+                bool hidden = smp.Kind == BbMemberKind.Column && BbHiddenColRebarGen.Analyze(doc, smp.Host as FamilyInstance) != null;
+                if (hidden) ms.SecRightSide = true;
                 try { BbAnnotate.Section(doc, v, smp.Host, ms, rep, smp.Mark); }
                 finally { ms.SecRightSide = keepSide; }
                 if (beam)
@@ -777,7 +780,7 @@ namespace MglBb.Generate
                 }
                 // Баганын огтлол: хөдөлгүүрийн ширхэг бүрийн шошгоны оронд цэгцтэй олон хөлтэй шошго (GATEWAY A; хэрэглэгч 2026-11-09).
                 else if (smp.Kind == BbMemberKind.Column && !ms.SecTagLong)
-                    BbColSecTags.Apply(doc, v, smp.Host, ms, rep, smp.Mark);
+                    BbColSecTags.Apply(doc, v, smp.Host, ms, rep, smp.Mark, hidden);
             }
             else
             {

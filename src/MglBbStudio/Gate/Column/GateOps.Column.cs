@@ -19,6 +19,49 @@ namespace MglBb.Gate
         {
             switch (op)
             {
+                case "hcsec":
+                    {
+                        // hcsec:view=<нэр>[;keep=1] — далд баганын огтлолын хэмжээсийг (BbHiddenColSecDims) тэмдэглэлтэй дахин тавина; keep-гүй бол БУЦААНА.
+                        View hv = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => !x.IsTemplate && x.Name == (kv.TryGetValue("view", out string hvn) ? hvn : ""));
+                        if (hv == null) { sb.AppendLine("view not found"); break; }
+                        FamilyInstance hhost = new FilteredElementCollector(doc, hv.Id).OfCategory(BuiltInCategory.OST_StructuralColumns).WhereElementIsNotElementType().OfType<FamilyInstance>()
+                            .FirstOrDefault(c => BbHiddenColRebarGen.Analyze(doc, c) != null);
+                        if (hhost == null) { sb.AppendLine("no hidden column in view"); break; }
+                        using (var t = new Transaction(doc, "gate hcsec"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            HashSet<long> own = BbAnnoStore.Owned(doc, hv);
+                            var del = new FilteredElementCollector(doc, hv.Id).OfClass(typeof(Dimension)).Select(d => d.Id).Where(id => own.Contains(id.Value)).ToList();
+                            if (kv.ContainsKey("tags")) del.AddRange(new FilteredElementCollector(doc, hv.Id).OfClass(typeof(IndependentTag)).Select(d => d.Id).Where(id => own.Contains(id.Value)));
+                            if (del.Count > 0) doc.Delete(del);
+                            var hn = new List<string>();
+                            int made = BbHiddenColSecDims.Apply(doc, hv, hhost, kv.TryGetValue("dt", out string hdt) ? hdt : "Арматур хэмжээ - 2.5 / Алхам", hn, kv.ContainsKey("right") ? (bool?)(kv["right"] == "1") : null);
+                            sb.AppendLine("host " + hhost.Id.Value + " deleted " + del.Count + " made " + made);
+                            foreach (string n in hn) sb.AppendLine("  " + n);
+                            if (kv.ContainsKey("keep") || kv.ContainsKey("tags")) t.Commit(); else t.RollBack();
+                        }
+                        if (kv.ContainsKey("tags") && hv is ViewSection hvs)
+                        {
+                            BbStandard hstd = LoadStd(kv, outDir);
+                            var hrep = new BbAnnoReport();
+                            BbColSecTags.HiddenDiag = kv.ContainsKey("diag") ? new List<string>() : null;
+                            BbSwallowWarnings.LastErrors.Clear();
+                            int ht = BbColSecTags.Apply(doc, hvs, hhost, hstd.For(BbMemberKind.Column), hrep, BbGeom.Mark(hhost), true);
+                            foreach (string n in BbColSecTags.HiddenDiag ?? new List<string>()) sb.AppendLine("  " + n);
+                            BbColSecTags.HiddenDiag = null;
+                            sb.AppendLine("tags " + ht);
+                            foreach (string e in BbSwallowWarnings.LastErrors) sb.AppendLine("  ERR " + e);
+                            if (kv.ContainsKey("diag"))
+                                foreach (IndependentTag it in new FilteredElementCollector(doc, hv.Id).OfClass(typeof(IndependentTag)).Cast<IndependentTag>())
+                                {
+                                    string txt = ""; try { txt = it.TagText; } catch { }
+                                    sb.AppendLine("  T " + it.Id.Value + " type " + doc.GetElement(it.GetTypeId())?.Name + " hidden " + it.IsHidden(hv) + " text «" + txt + "» refs " + string.Join(",", it.GetTaggedLocalElementIds().Select(x => x.Value)));
+                                }
+                            foreach (string n in hrep.Notes) sb.AppendLine("  " + n);
+                        }
+                        break;
+                    }
                 case "colkeep":
                     {
                         // Багана: нэг гишүүнийг хоёр удаа үүсгэж, хоёр дахь нь юу ч солихгүй эсэх.  БУЦААНА.

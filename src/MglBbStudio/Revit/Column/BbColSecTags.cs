@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Autodesk.Revit.DB;
@@ -17,8 +17,10 @@ namespace MglBb.RevitSide
     internal static class BbColSecTags
     {
         private const double Mm = 1 / 304.8;
+        /// <summary>Gate-ийн оношлогоо (hcsec) — null бол бичихгүй.</summary>
+        internal static List<string> HiddenDiag;
 
-        public static int Apply(Document doc, ViewSection view, Element host, BbMemberStandard ms, BbAnnoReport rep, string mark)
+        public static int Apply(Document doc, ViewSection view, Element host, BbMemberStandard ms, BbAnnoReport rep, string mark, bool hidden = false)
         {
             if (view == null || host == null || ms == null) return 0;
             RfSectionContext ctx;
@@ -69,6 +71,79 @@ namespace MglBb.RevitSide
                 stR.Add(new BbColStirrup { Id = s.Id, Key = sk, R = maxR, U = rgt.Count > 0 ? (rgt.Min(p => p.Y) + rgt.Max(p => p.Y)) / 2 : (u0 + u1) / 2 });
             }
 
+            // Далд багана: хөдөлгүүр Г / Т / + огтлолын хомутыг бүрэн олдоггүй (S1-д 0) — харагдацад буй энэ гишүүний хомут / холбоосыг шууд цуглуулна:
+            // ижил хэлбэр, ижил тойм нэг шошготой, хөл нь хомутын ЗҮҮН хөлийн дунд (холбоосны зүүн үзүүр).
+            double uLoH = bars.Min(x => x.U), uHiH = bars.Max(x => x.U);
+            var barIndex = new Dictionary<long, int>();
+            var barCands = new Dictionary<long, List<int>>();   // далд баганын хомут: харагдах магадлалтай ширхгүүд (гүнээр)   // шошгонд холбох ширхгийн дугаар (огтлолын гүнд харагдах)
+            if (hidden)
+            {
+                HiddenDiag?.Add("  engine st: " + string.Join(",", stL.Select(x => x.Id + "@" + (x.R / paper).ToString("0.0") + "/" + (x.U / paper).ToString("0.0"))));
+                stL.Clear(); stR.Clear();
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                var ties = new Dictionary<string, BbColStirrup>(StringComparer.Ordinal);
+                XYZ into = -view.ViewDirection, vo = view.Origin;
+                foreach (Rebar rb in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Rebar)).Cast<Rebar>())
+                {
+                    try
+                    {
+                        if (rb.GetHostId() != host.Id) continue;
+                        if (!(doc.GetElement(rb.GetShapeId()) is RebarShape shp) || shp.RebarStyle != RebarStyle.StirrupTie) continue;
+                        // Огтлолын хавтгайн ЦААНА хамгийн ойр ширхэг — 0-р ширхэг харагдацын гүнээс гадна байвал шошго нь үл харагдана (S1-ийн хомут).
+                        int best = -1; double bestDepth = double.MaxValue;
+                        int nb = rb.NumberOfBarPositions;
+                        XYZ p0 = null;
+                        var depths = new List<KeyValuePair<int, double>>();
+                        RebarPresentationMode pm = RebarPresentationMode.All;
+                        try { pm = rb.GetPresentationMode(view); } catch { }
+                        HiddenDiag?.Add("  pm " + rb.Id.Value + " " + pm + " n " + nb);
+                        for (int i = 0; i < nb; i++)
+                        {
+                            // Харагдацын дүрслэл («эхний / сүүлийн», «дунд») харуулаагүй ширхэгт холбосон шошго харагдахгүй (S1-ийн хомут).
+                            bool shown = pm == RebarPresentationMode.FirstLast ? (i == 0 || i == nb - 1)
+                                : pm == RebarPresentationMode.Middle ? i == nb / 2
+                                : !rb.IsBarHidden(view, i);
+                            if (!shown) continue;
+                            // GetCenterlineCurves(…, i) нь ширхэг бүрт ижил (0-р ширхгийн) байрлал буцаадаг — байрлалын хувиргалтаар.
+                            if (p0 == null) { IList<Curve> c0 = rb.GetCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, 0); if (c0.Count == 0) break; p0 = c0[0].GetEndPoint(0); }
+                            Transform tf = Transform.Identity;
+                            try { if (rb.IsRebarShapeDriven()) tf = rb.GetShapeDrivenAccessor().GetBarPositionTransform(i); } catch { }
+                            double dep = (tf.OfPoint(p0) - vo).DotProduct(into);
+                            if (dep >= -BbGeom.Ft(5) && dep < bestDepth) { bestDepth = dep; best = i; }
+                            depths.Add(new KeyValuePair<int, double>(i, dep));
+                        }
+                        HiddenDiag?.Add("  depths " + rb.Id.Value + ": " + string.Join(" ", depths.Select(x => x.Key + ":" + BbGeom.ToMm(x.Value).ToString("0"))) + " viewDir " + view.ViewDirection.Z.ToString("0.0"));
+                        barCands[rb.Id.Value] = depths.OrderBy(x => Math.Abs(x.Value)).Select(x => x.Key).ToList();
+                        if (best < 0) continue;
+                        var pts = new List<XYZ>();
+                        foreach (Curve c in rb.GetCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, 0))
+                            foreach (XYZ q in c.Tessellate()) pts.Add(loc(q));   // хэлбэр ширхэг бүрт ижил — R, U-д нөлөөгүй
+                        HiddenDiag?.Add("  pick " + rb.Id.Value + " idx " + best + " depth " + BbGeom.ToMm(bestDepth).ToString("0"));
+                        if (pts.Count < 2) continue;
+                        double minR = pts.Min(q => q.X), maxR = pts.Max(q => q.X), u0 = pts.Min(q => q.Y), u1 = pts.Max(q => q.Y);
+                        string sk = PosKey(rb);
+                        string sig = sk + "|" + Math.Round(minR / paper) + "|" + Math.Round(maxR / paper) + "|" + Math.Round(u0 / paper) + "|" + Math.Round(u1 / paper);
+                        if (!seen.Add(sig)) continue;
+                        var left = pts.Where(q => q.X <= minR + paper).ToList();
+                        double lu = left.Count > 0 ? (left.Min(q => q.Y) + left.Max(q => q.Y)) / 2 : (u0 + u1) / 2;
+                        var st = new BbColStirrup { Id = rb.Id.Value, Key = "", R = minR, U = lu };
+                        barIndex[rb.Id.Value] = best;
+                        // Холбоос (нимгэн — нэг хэмжээ нь ≤ 3 мм цаас): позиц бүрт НЭГ шошго (инженер «⑳ ø8x400» нэг удаа) — огтлолын төвд хамгийн ойрынх.
+                        bool tie = Math.Min(maxR - minR, u1 - u0) <= 3 * paper;
+                        if (tie)
+                        {
+                            string tk = string.IsNullOrEmpty(sk) ? "tie|" + rb.GetTypeId().Value : sk;
+                            if (!ties.TryGetValue(tk, out BbColStirrup old)) ties[tk] = st;
+                            else ties[tk] = new[] { old, st }.OrderBy(x => Math.Abs(x.U - (uLoH + uHiH) / 2)).First();
+                            continue;
+                        }
+                        stL.Add(st);
+                    }
+                    catch (Exception ex) { HiddenDiag?.Add("  ex " + rb.Id.Value + " " + ex.Message.Split((char)10)[0]); }
+                }
+                stL.AddRange(ties.Values);
+                foreach (BbColStirrup st in stL) HiddenDiag?.Add("  st " + st.Id + " idx " + barIndex[st.Id] + " R " + (st.R / paper).ToString("0.0") + " U " + (st.U / paper).ToString("0.0"));
+            }
             BoundingBoxXYZ hb = host.get_BoundingBox(null);
             if (hb == null) return 0;
             f.Extent(hb, out XYZ ha, out XYZ hz);
@@ -88,10 +163,34 @@ namespace MglBb.RevitSide
             }
             catch { }
             // «Багтах» = шошгоны багана огтлолын доод нүүрээс (доорх хэвтээ хэмжээс рүү) 3 мм-ээс илүү буухгүй.
-            List<BbColTag> plan = ms.SecTagBands
+            // Далд багана (B блок p.53–64): бүх шошго ЗҮҮН талд нэг баганад — эгнээ / позиц бүрт нэг шошго, гар бүрийн хомут ба холбоос өөрийн шошготой
+            // (инженер «⑲ ø10x100», «⑳ ø8x400»).  Дээд / доод бүсийн (тэгш өнцөгт баганын алтан дүрэм) хэв Г / Т / + огтлолд тохирохгүй.
+            List<BbColTag> plan = hidden
+                ? BbColTagLayout.PlanSides(bars, stL, stR, paper, false, false, double.MinValue, 5.5, false, gridU)
+                : ms.SecTagBands
                 ? BbColTagLayout.PlanBands(bars, stL, stR, paper, r0, r1, uLo, uHi, right, ms.SecStirrupOtherSideIfTight, gridU, ms.SecTagOncePerPosition, ms.SecTagAdjacentOnly)
                 : BbColTagLayout.PlanSides(bars, right ? stR : stL, right ? stL : stR, paper, right,
                     ms.SecStirrupOtherSideIfTight, ha.Y - 3 * paper, 5.5, ms.SecTagMergePositions, gridU);
+            // Далд багана: шошгоны баганыг огтлолын өндрийн голд төвлөрүүлнэ (инженер: дээд ирмэгээс дээш эхэлж доод ирмэг орчимд дуусна) —
+            // зөвхөн доош түлхэгдэж огтлолоос хол доош сунадаг байв.
+            if (hidden && plan.Count > 1)
+            {
+                double mid = (plan.Max(t => t.HeadU) + plan.Min(t => t.HeadU)) / 2, want = (uLo + uHi) / 2;
+                // Дээд шошго огтлолын дээд нүүрээс 2 мм-ээс дээш гарахгүй — дээрх хэмжээсийн гинжтэй давхцдаг байв (S4).
+                double shift = Math.Min(want - mid, uHi + 2 * paper - plan.Max(t => t.HeadU));
+                foreach (BbColTag t in plan) t.HeadU += shift;
+                // Хэвтээ тэнхлэг (шугам, зүүн талын дугуй тэмдэг) дээр шошго буухгүй: тэр шошгоос доошхийг бүгдийг доош түлхэнэ.
+                var ordered = plan.OrderByDescending(t => t.HeadU).ToList();
+                foreach (double g in gridU.OrderByDescending(x => x))
+                    for (int i = 0; i < ordered.Count; i++)
+                    {
+                        double dd = ordered[i].HeadU - g;
+                        if (Math.Abs(dd) >= 3.5 * paper) continue;
+                        double push = dd + 3.5 * paper;   // доош 3.5 мм-ээр тэнхлэгийн доор
+                        for (int j = i; j < ordered.Count; j++) ordered[j].HeadU -= push;
+                        break;
+                    }
+            }
             // Доод бүсийн шошгоны овооны гүн — доорх хэвтээ хэмжээсийг түүний ДООР болгоно.
             double bandDepth = plan.Where(t => !double.IsNaN(t.AlignR) && t.HeadU < uLo).Select(t => uLo - t.HeadU).DefaultIfEmpty(0).Max();
             // Зүүн талын хэмжээсүүдийн (350 | 620 …) цаана — шошго хэмжээстэй давхцдаг байв (v10, 2026-11-09).
@@ -156,7 +255,15 @@ namespace MglBb.RevitSide
                     foreach (BbColTagLeader l in t.Leaders)
                     {
                         if (!(doc.GetElement(new ElementId(l.Id)) is Rebar rb)) continue;
-                        foreach (Reference rf in RfRebarRefs.TagReferences(rb, 0, true))
+                        // Далд баганын хомут: Revit заримд шошгыг үүсгээд харагдацад үзүүлдэггүй (S1, ширхгийн дүрслэл) — элемент, дараа нь
+                        // огтлолд ойр ширхгүүдээр оролдож, харагдацын цуглуулгад орсныг л үлдээнэ.
+                        bool probe = hidden && t.Stirrup && tag == null;
+                        IEnumerable<Reference> refsTry = probe
+                            ? new[] { new Reference(rb) }.Concat((barCands.TryGetValue(rb.Id.Value, out List<int> bc) ? bc : new List<int>())
+                                .Select(k => { try { return Reference.ParseFromStableRepresentation(doc, rb.UniqueId + ":" + (2000000 + k) + ":SUBELEMENT"); } catch { return null; } })
+                                .Where(r => r != null))
+                            : RfRebarRefs.TagReferences(rb, barIndex.TryGetValue(rb.Id.Value, out int bix) ? bix : 0, true);
+                        foreach (Reference rf in refsTry)
                         {
                             using (var st = new SubTransaction(doc))
                             {
@@ -167,6 +274,16 @@ namespace MglBb.RevitSide
                                     {
                                         tag = IndependentTag.Create(doc, t.Stirrup ? stType : mainType, view.Id, rf, true, TagOrientation.Horizontal, f.World(l.EndR, l.EndU, 0));
                                         if (tag == null) { st.RollBack(); continue; }
+                                        if (probe)
+                                        {
+                                            doc.Regenerate();
+                                            ElementId tid = tag.Id;
+                                            if (!new FilteredElementCollector(doc, view.Id).OfClass(typeof(IndependentTag)).ToElementIds().Contains(tid))
+                                            {
+                                                HiddenDiag?.Add("  invisible " + rb.Id.Value + " " + rf.ConvertToStableRepresentation(doc).Split(':').Skip(1).FirstOrDefault());
+                                                st.RollBack(); tag = null; continue;
+                                            }
+                                        }
                                     }
                                     else tag.AddReferences(new List<Reference> { rf });
                                     st.Commit();
@@ -176,7 +293,7 @@ namespace MglBb.RevitSide
                             }
                         }
                     }
-                    if (tag == null) { if (why.Length > 0) rep?.Notes.Add(view.Name + ": баганын шошго үүссэнгүй — " + why); continue; }
+                    if (tag == null) { HiddenDiag?.Add("  notag " + string.Join(",", t.Leaders.Select(l => l.Id)) + " " + why); if (why.Length > 0) rep?.Notes.Add(view.Name + ": баганын шошго үүссэнгүй — " + why); continue; }
                     try
                     {
                         tag.LeaderEndCondition = LeaderEndCondition.Free;
@@ -184,10 +301,12 @@ namespace MglBb.RevitSide
                     }
                     catch { }
                     created.Add(new KeyValuePair<IndependentTag, BbColTag>(tag, t));
+                    HiddenDiag?.Add("  tag " + tag.Id.Value + (t.Stirrup ? " st" : "") + " U " + (t.HeadU / paper).ToString("0.0") + " -> " + string.Join(",", tag.GetTaggedLocalElementIds().Select(x => x.Value)) + " want " + string.Join(",", t.Leaders.Select(l => l.Id)));
                 }
                 // Текстийн өргөнийг ХӨЛГҮЙГЭЭР хэмжинэ (хөлтэй bbox нь баганыг хамардаг тул текст огтлол дээр буудаг байв).
                 foreach (var kv in created) { try { kv.Key.HasLeader = false; } catch { } }
                 doc.Regenerate();
+                HiddenDiag?.Add("  after regen: " + string.Join(",", created.Select(kv => kv.Key.Id.Value + (doc.GetElement(kv.Key.Id) == null ? "X" : ""))));
                 var rightOff = new Dictionary<long, double>();
                 var leftOff = new Dictionary<long, double>();
                 foreach (var kv in created)
@@ -201,6 +320,27 @@ namespace MglBb.RevitSide
                         leftOff[kv.Key.Id.Value] = ta.X - loc(kv.Key.TagHeadPosition).X;
                     }
                     catch { }
+                }
+                // Далд баганын хомутын шошгоны bbox нь хомут хүртэл сунадаг (хөлгүй ч) — тэмдэгтийн өргөнөөр бусад шошгоос тооцно.
+                if (hidden)
+                {
+                    var perChar = new List<double>();
+                    foreach (var kv in created)
+                    {
+                        string tx = ""; try { tx = kv.Key.TagText ?? ""; } catch { }
+                        if (!kv.Value.Stirrup && tx.Length > 0 && rightOff.TryGetValue(kv.Key.Id.Value, out double ro) && ro > 0) perChar.Add(ro / tx.Length);
+                    }
+                    if (perChar.Count > 0)
+                    {
+                        double pc = perChar.OrderBy(x => x).ElementAt(perChar.Count / 2);
+                        foreach (var kv in created.Where(kv => kv.Value.Stirrup))
+                        {
+                            string tx = ""; try { tx = kv.Key.TagText ?? ""; } catch { }
+                            if (tx.Length == 0) continue;
+                            double est = pc * tx.Length;
+                            if (!rightOff.TryGetValue(kv.Key.Id.Value, out double ro) || ro > est * 1.5 || ro < est * 0.5) rightOff[kv.Key.Id.Value] = est;
+                        }
+                    }
                 }
                 foreach (var kv in created)
                 {
@@ -228,6 +368,7 @@ namespace MglBb.RevitSide
                 }
                 BbAnnoStore.Append(view, created.Select(kv => (Element)kv.Key));
                 if (tr.Commit() != TransactionStatus.Committed) return 0;
+                HiddenDiag?.Add("  after commit: " + string.Join(",", created.Select(kv => kv.Key.Id.Value + (doc.GetElement(kv.Key.Id) == null ? "X" : ""))));
             }
             if (rep != null) rep.SecTags += made;
             return made;
