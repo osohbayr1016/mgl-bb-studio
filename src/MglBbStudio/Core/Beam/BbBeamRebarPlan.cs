@@ -216,7 +216,9 @@ namespace MglBb.Core
             return new BbBeamPreset
             {
                 StirrupD = 8, S1 = 100, S2 = 200, Zones = 3, ZoneFrac = 0.25, ExampleZones = true, EndStep = 50, EndRoundNearest = true, FirstStirrup = 50,
-                Top = new BbBarSpec(n, 16), Bottom = new BbBarSpec(n, 16), SupportTop = true, SupportTopFrac = 1.0 / 3, SpanTop = new BbBarSpec(n, 12),
+                // Тулгуурын дээд нүүрээс 0.3l (MODERN LIFE C инженерийн 62 тулгуур, 2026-11-24: медиан 0.299, 50-ийн ойрын үржвэрээр дундаж зөрүү
+                // 90 мм; ЖИШЭЭ-4-ийн ⅓l-ээр 177 мм).
+                Top = new BbBarSpec(n, 16), Bottom = new BbBarSpec(n, 16), SupportTop = true, SupportTopFrac = 0.3, SpanTop = new BbBarSpec(n, 12),
                 // Хажуугийн арматур h ≥ 550 (MODERN LIFE C: h 500-д байхгүй, h 600-д голд 2Ø12 — 2026-11-24; ЖИШЭЭ-4-ийн 500-г сольсон).
                 SpanTopLap = 500, SpanTopLapInside = true, Legs = 4, SideD = 12, SideMinH = 550, SidePitch = 300,
                 TipHookClear = 30, CantileverBottomTipHook = true, TieAtCover = true, BottomThroughSupport = 100,

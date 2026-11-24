@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System;
 using System.Linq;
 using MglBb.Core;
@@ -103,18 +103,19 @@ namespace MglBb.Tests
         [Test]
         public static void Example4SupportTopAndHangerLap()
         {
-            // ЖИШЭЭ-4 ДН-4 400×600: тулгуурын дээд нүүрээс ⅓·6450 = 2150, голын 4Ø12 түүнтэй 500 давхцана (1650…4800).
+            // Тулгуурын дээд нүүрээс 0.3l (MODERN LIFE C, 2026-11-24; ЖИШЭЭ-4 ДН-4 ⅓l = 2150 байв): 0.3·6450 = 1935 → 1950, голын 4Ø12 түүнтэй
+            // 500 давхцана (1450…5000).
             BbBeamRebar r = BbBeamRebarPlan.Plan(Span(6450, 600, 500, 600), BbBeamPreset.Ordinary(400));
             List<BbBarRun> top = r.Bars.Where(b => b.Role == BbRunRole.Top).OrderBy(b => b.X0).ToList();
             Assert.Eq(2, top.Count);
-            Assert.Near(2150, top[0].X1, 1e-6);
-            Assert.Near(6450 - 2150, top[1].X0, 1e-6);
+            Assert.Near(1950, top[0].X1, 1e-6);
+            Assert.Near(6450 - 1950, top[1].X0, 1e-6);
             BbBarRun span = r.Bars.Single(b => b.Role == BbRunRole.SpanTop);
-            Assert.Near(1650, span.X0, 1e-6);
-            Assert.Near(4800, span.X1, 1e-6);
+            Assert.Near(1450, span.X0, 1e-6);
+            Assert.Near(5000, span.X1, 1e-6);
             Assert.Eq(4, span.N);
-            // 6500 / 3 = 2166.7 → 2150 (ДН-7: 50-ийн ойрын үржвэр).
-            Assert.Near(2150, BbBeamRebarPlan.Plan(Span(6500, 500, 500, 500), BbBeamPreset.Ordinary(400)).Bars.Where(b => b.Role == BbRunRole.Top).Min(b => b.X1), 1e-6);
+            // 0.3 · 6500 = 1950 (50-ийн ойрын үржвэр).
+            Assert.Near(1950, BbBeamRebarPlan.Plan(Span(6500, 500, 500, 500), BbBeamPreset.Ordinary(400)).Bars.Where(b => b.Role == BbRunRole.Top).Min(b => b.X1), 1e-6);
         }
 
         [Test]
@@ -214,13 +215,13 @@ namespace MglBb.Tests
         [Test]
         public static void TopContinuesAcrossHeightChange()
         {
-            // ЖИШЭЭ-4 ДН-4: 400×600 (цэвэр 6450) → багана 600 → 400×500 (цэвэр 5800): 400×600-ийн дээд нь 400×500-д ⅓·5800 ≈ 1950 хүртэл, хөлгүй;
+            // ЖИШЭЭ-4 ДН-4: 400×600 (цэвэр 6450) → багана 600 → 400×500 (цэвэр 5800): 400×600-ийн дээд нь 400×500-д 0.3·5800 = 1740 → 1750 хүртэл (2026-11-24: ⅓l → 0.3l), хөлгүй;
             // 400×500 тэр баганад өөрөө тавихгүй.
             BbBeamInput a = Span(6450, 600, 500, 600);
             a.ContinueTopEnd = 5800;
             BbBeamRebar ra = BbBeamRebarPlan.Plan(a, BbBeamPreset.Ordinary(400));
             BbBarRun last = ra.Bars.Where(b => b.Role == BbRunRole.Top).OrderBy(b => b.X1).Last();
-            Assert.Near(6450 + 600 + 1950, last.X1, 1e-6);
+            Assert.Near(6450 + 600 + 1750, last.X1, 1e-6);
             Assert.Near(0, last.HookEnd, 1e-6);
 
             BbBeamInput b2 = Span(5800, 500, 600, 600);

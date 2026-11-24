@@ -82,10 +82,14 @@ namespace MglBb.Core
         }
 
         /// <summary>Өгсөн огтлолд хамгийн ойр сурсан мөр (ижил нам/өндөр бүсийг илүүд үзнэ).  Сураагүй бол null.</summary>
+        public const double MaxWidthGap = 50;
+
         public BbBarLayoutRow For(double b, double h)
         {
             bool low = h <= LowH;
-            return Rows.OrderBy(r => r.Low == low ? 0 : 1).ThenBy(r => Math.Abs(r.B - b)).FirstOrDefault(r => Math.Abs(r.B - b) <= 100);
+            // ≤ 50 мм (өргөн 50-ийн алхамтай): 300 өргөнд 400-ийн мөр (4 ширхэг) хэрэглэгдэж, энгийн рамын ТДН 300 инженерийн 3 биш 4 болж байв
+            // (MODERN LIFE C, 2026-11-24) — хэмжээгүй өргөнд preset-ийн тоо (Ordinary: b < 350 → 3).
+            return Rows.OrderBy(r => r.Low == low ? 0 : 1).ThenBy(r => Math.Abs(r.B - b)).FirstOrDefault(r => Math.Abs(r.B - b) <= MaxWidthGap);
         }
 
         // ───────── батлагдсан хэв маягууд (хэрэглэгч 2026-11-10 баталсан) — %APPDATA%\MGL\BbStudio\bar-layout-approved.json-оос BbStore ачаална.
