@@ -279,8 +279,8 @@ namespace MglBb.BeamRebar
             var root = new DockPanel { Margin = new Thickness(14) };
             var opts = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
             DockPanel.SetDock(opts, Dock.Top);
-            _company = new RadioButton { Content = "Раман холбоост систем (муфт, ЖИШЭЭ-1)", IsChecked = book.Company, Margin = new Thickness(0, 4, 14, 4) };
-            var code = new RadioButton { Content = "Энгийн рам (давхцал, MODERN LIFE)", IsChecked = !book.Company, Margin = new Thickness(0, 4, 18, 4) };
+            _company = new RadioButton { Content = "Раман холбоост систем (муфт)", IsChecked = book.Company, Margin = new Thickness(0, 4, 14, 4) };
+            var code = new RadioButton { Content = "Энгийн рам (давхцал)", IsChecked = !book.Company, Margin = new Thickness(0, 4, 18, 4) };
             _company.Checked += (s, e) => { _book.Company = true; Title = ColumnRebarFlow.Title + " — раман холбоост"; _grid?.Items.Refresh(); };
             code.Checked += (s, e) => { _book.Company = false; Title = ColumnRebarFlow.Title + " — энгийн рам"; _grid?.Items.Refresh(); Preview(); };
             opts.Children.Add(_company);

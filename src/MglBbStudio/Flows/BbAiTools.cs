@@ -749,10 +749,10 @@ namespace MglBb.Ai
         {
             string s = Str(a, "style");
             if (string.IsNullOrWhiteSpace(s)) return null;
-            BbBarLayoutStyle.Find(null);
-            if (!BbBarLayoutStyle.Approved.ContainsKey(s.Trim()))
+            BbBarLayoutStyle hit = BbBarLayoutStyle.FindExact(s);
+            if (hit == null)
                 return "Хэв маяг «" + s + "» алга — батлагдсан: " + string.Join(", ", BbBarLayoutStyle.Approved.Keys) + ".";
-            book.BarStyle = s.Trim();
+            book.BarStyle = hit.Name;
             return null;
         }
 

@@ -91,7 +91,30 @@ namespace MglBb.Core
         // ───────── батлагдсан хэв маягууд (хэрэглэгч 2026-11-10 баталсан) — %APPDATA%\MGL\BbStudio\bar-layout-approved.json-оос BbStore ачаална.
 
         /// <summary>Анхдагч хэв маяг — GATEWAY A СУРАЛЦ үндсэн стандарт (2026-11-09).</summary>
-        public const string DefaultName = "GATEWAY A";
+        /// <summary>Анхдагч (раман холбоост) — нэр барилгын системээр (хэрэглэгч 2026-11-24 «төслийн нэр байх нь зохимжгүй»; өмнө «GATEWAY A»).</summary>
+        public const string DefaultName = "Раман холбоост";
+
+        /// <summary>Хуучин (төслийн) нэр → шинэ; батлагдсан файл, төслийн дэвтэр дэх хуучин нэр ч ажиллана.</summary>
+        public static readonly Dictionary<string, string> Renamed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "GATEWAY A", DefaultName }, { "Энгийн каркас", SimpleName },
+        };
+
+        public static string Resolve(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return name;
+            return Renamed.TryGetValue(name.Trim(), out string n) ? n : name.Trim();
+        }
+
+        /// <summary>Шинэ эсвэл хуучин нэрээр бүртгэгдсэн батлагдсан хэв маяг.</summary>
+        static BbBarLayoutStyle Get(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return null;
+            string n = Resolve(name);
+            if (Approved.TryGetValue(n, out BbBarLayoutStyle s)) return s;
+            foreach (var kv in Renamed) if (kv.Value == n && Approved.TryGetValue(kv.Key, out s)) return s;
+            return null;
+        }
         public static readonly Dictionary<string, BbBarLayoutStyle> Approved = new Dictionary<string, BbBarLayoutStyle>(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Батлагдсан файлыг ачаалах (Infra-аас App/Gate эхлэхэд онооно; IO нь анх хэрэг болоход л, нэг удаа).</summary>
@@ -99,20 +122,19 @@ namespace MglBb.Core
         static bool _loaded;
 
         /// <summary>Энгийн рамын батлагдсан хэв маягийн нэр.</summary>
-        public const string SimpleName = "Энгийн каркас";
+        public const string SimpleName = "Энгийн рам";
 
         /// <summary>Яг энэ нэртэй батлагдсан хэв маяг (анхдагч руу буцахгүй); байхгүй бол null.</summary>
         public static BbBarLayoutStyle FindExact(string name)
         {
             if (!_loaded && Loader != null) { _loaded = true; try { Loader(); } catch { } }
-            return !string.IsNullOrWhiteSpace(name) && Approved.TryGetValue(name.Trim(), out BbBarLayoutStyle s) ? s : null;
+            return Get(name);
         }
 
         public static BbBarLayoutStyle Find(string name)
         {
             if (!_loaded && Loader != null) { _loaded = true; try { Loader(); } catch { } }
-            if (!string.IsNullOrWhiteSpace(name) && Approved.TryGetValue(name.Trim(), out BbBarLayoutStyle s)) return s;
-            return Approved.TryGetValue(DefaultName, out BbBarLayoutStyle d) ? d : null;
+            return Get(name) ?? Get(DefaultName);
         }
 
         /// <summary>
@@ -141,6 +163,7 @@ namespace MglBb.Core
             foreach (object s in BbJson.Arr(json, "styles") ?? new List<object>())
             {
                 BbBarLayoutStyle st = FromJson(s);
+                st.Name = Resolve(st.Name);
                 if (!string.IsNullOrWhiteSpace(st.Name)) Approved[st.Name] = st;
             }
         }
