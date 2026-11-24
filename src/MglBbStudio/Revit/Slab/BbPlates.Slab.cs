@@ -613,6 +613,11 @@ namespace MglBb.RevitSide
                     }
                     catch (Exception ex) { rep.Notes.Add(mark + " «" + view.Name + "»: шошго цэгцлэх — " + ex.Message.Split('\n')[0]); }
                 }
+                if (rebar && ps.SlabSpacingChains && allMras.Count > 0)
+                {
+                    try { made += BbSlabSpacingChains.Apply(doc, view, hosts, dimType, rep.Notes); }
+                    catch (Exception ex) { rep.Notes.Add(mark + " «" + view.Name + "»: алхмын гинж — " + ex.Message.Split('\n')[0]); }
+                }
                 if (frame) ClampGrids(doc, view, 4);
                 if (grids)
                 {

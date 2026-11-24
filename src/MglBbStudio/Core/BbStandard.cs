@@ -539,6 +539,10 @@ namespace MglBb.Core
         public bool WallBarEndMarks = false;
         /// <summary>Торны алхмын гинж «150x14=2100» дээд, доод (босоо саваа), зүүн (хэвтээ саваа) — Мандала «Хана ББ» 3.4.  B блокийн инженерийн хуудсанд байхгүй (зөвхөн давхрын өндөр, нээлхий / зөрүүлгийн хэмжээс).</summary>
         public bool WallSpacingChains = false;
+
+        /// <summary>Хучилтын доод / дээд үеийн төлөвлөгөөнд торны алхмын гинж «150x24=3600» (доор — босоо саваа, зүүн — хэвтээ саваа), алгасал бүрд нэг —
+        /// B блокийн инженерийн 7-2 / 7-3 (p.154, p.155).  Хэв маягийн утга («Бүрэн цутгамал»-д асаалттай); ЖИШЭЭ / GATEWAY-д байхгүй.</summary>
+        public bool SlabSpacingChains = false;
         public string WallMraDimType = "Шулуун 2.5 - Ташуу зураас_BIMon";
         public string WallDimType = "Арматур хэмжээ - 2.5 / Алхам";
 
