@@ -30,6 +30,7 @@ namespace MglBb.Infra
             get
             {
                 var d = new Dictionary<string, string>(StringComparer.Ordinal);
+                MigrateStyleNames();
                 try
                 {
                     if (File.Exists(ElementStylesPath))
@@ -116,8 +117,63 @@ namespace MglBb.Infra
 
         static string LastStyleFile { get { return Path.Combine(Paths.Root, "gen-style.txt"); } }
 
+        /// <summary>
+        /// Загварын нэр төслийн нэр биш, барилгын системээр (хэрэглэгч 2026-11-24 «төслийн нэр байх нь зохимжгүй»).  Хуучин нэр → шинэ.
+        /// </summary>
+        public static readonly Dictionary<string, string> RenamedStyles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "GATEWAY A", "Раман холбоост" }, { "ЭНГИЙН КАРКАС", "Энгийн рам" }, { "B БЛОК", "Бүрэн цутгамал" },
+        };
+
+        /// <summary>Хуучин нэрийг шинэ рүү (бусдыг хэвээр).</summary>
+        public static string ResolveStyle(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return name;
+            return RenamedStyles.TryGetValue(name.Trim(), out string n) ? n : name.Trim();
+        }
+
+        static bool _stylesMigrated;
+
+        /// <summary>
+        /// Нэг удаа: styles\ дэх хуучин нэртэй файлыг шинэ нэрээр (шинэ нь байхгүй бол; хуучны хуулбарыг styles\renamed\-д), golden-style.txt,
+        /// gen-style.txt, element-styles.txt дахь нэрийг шинэчилнэ.
+        /// </summary>
+        public static void MigrateStyleNames()
+        {
+            if (_stylesMigrated) return;
+            _stylesMigrated = true;
+            try
+            {
+                if (Directory.Exists(StylesDir))
+                    foreach (var kv in RenamedStyles)
+                    {
+                        string o = Path.Combine(StylesDir, kv.Key + ".json"), n = Path.Combine(StylesDir, kv.Value + ".json");
+                        if (!File.Exists(o)) continue;
+                        string bak = Path.Combine(StylesDir, "renamed");
+                        Directory.CreateDirectory(bak);
+                        File.Copy(o, Path.Combine(bak, kv.Key + ".json"), true);
+                        if (!File.Exists(n)) File.Move(o, n); else File.Delete(o);
+                    }
+                foreach (string f in new[] { GoldenStylePath, LastStyleFile })
+                {
+                    if (!File.Exists(f)) continue;
+                    string s = File.ReadAllText(f).Trim().Trim('﻿');
+                    string r = ResolveStyle(s);
+                    if (r != s) File.WriteAllText(f, r, new System.Text.UTF8Encoding(false));
+                }
+                if (File.Exists(ElementStylesPath))
+                {
+                    string[] lines = File.ReadAllLines(ElementStylesPath);
+                    string[] fixedLines = lines.Select(l => { int i = l.IndexOf('='); return i > 0 ? l.Substring(0, i + 1) + ResolveStyle(l.Substring(i + 1)) : l; }).ToArray();
+                    if (!lines.SequenceEqual(fixedLines)) File.WriteAllLines(ElementStylesPath, fixedLines, new System.Text.UTF8Encoding(false));
+                }
+            }
+            catch { }
+        }
+
         public static List<string> StyleNames()
         {
+            MigrateStyleNames();
             var names = new List<string>();
             try
             {
@@ -134,6 +190,7 @@ namespace MglBb.Infra
         {
             get
             {
+                MigrateStyleNames();
                 try
                 {
                     string s = File.Exists(LastStyleFile) ? File.ReadAllText(LastStyleFile).Trim() : "";
@@ -147,6 +204,8 @@ namespace MglBb.Infra
         /// <summary>Загварын стандарт (+ компанийн дүрэм + алтан дүрэм); үндсэн / олдоогүй / уншигдаагүй бол <see cref="LoadStandard"/>.</summary>
         public static BbStandard LoadStyle(string style, out string source)
         {
+            MigrateStyleNames();
+            style = ResolveStyle(style);
             if (!string.IsNullOrWhiteSpace(style) && style != BaseStyle)
             {
                 string p = Path.Combine(StylesDir, style.Trim() + ".json");
@@ -175,6 +234,7 @@ namespace MglBb.Infra
         {
             get
             {
+                MigrateStyleNames();
                 try
                 {
                     string s = File.Exists(GoldenStylePath) ? File.ReadAllText(GoldenStylePath).Trim().Trim('﻿') : "";
