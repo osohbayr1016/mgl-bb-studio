@@ -140,6 +140,50 @@ namespace MglBb.RevitSide
         /// (ЖИШЭЭ-4 ДН-7 «400 x 500»: bbox 1550, solid ба төрлийн h = 500) өндрийг solid-оос.  Хэвтээ чиглэлд bbox хэвээр: solid нь баганын нүүрээр
         /// огтлогдсон тул алгаслын хуваалт өөрчлөгдөж ЖИШЭЭ 3-ын таарц 276 → 229 болж байв.
         /// </summary>
+        /// <summary>
+        /// Гишүүний хөндлөн огтлолын хэлбэр: solid-ын тэнхлэгтэй зэрэгцээ, гишүүний уртын ≥ 30 % ирмэгүүдийн (хөндлөн, өндөр) цэгүүдээр
+        /// (<see cref="BbBeamProfile.Classify"/>).  Solid алга бол Unknown.
+        /// </summary>
+        internal static BbBeamProfileKind Profile(FamilyInstance m, BbFrame fr)
+        {
+            try
+            {
+                // Нийлэлт / огтлолтоос (багана, хучилт, хөрш дамнуруу) өмнөх анхны геометр — эс бөгөөс ирмэгүүд хуваагдаж, огтлогдсон тэгш өнцөгт
+                // L / трапец мэт гарч байв (ЖИШЭЭ-1 ДН-13 600×800, MODERN LIFE A ДН-2; 2026-11-24).
+                var solids = new List<Solid>();
+                GeometryElement ge = m.GetOriginalGeometry(new Options { DetailLevel = ViewDetailLevel.Fine });
+                if (ge == null) return BbBeamProfileKind.Unknown;
+                Transform tr = m.GetTransform();
+                foreach (GeometryObject o in ge)
+                {
+                    if (o is Solid s && s.Volume > 1e-6) solids.Add(SolidUtils.CreateTransformed(s, tr));
+                    else if (o is GeometryInstance gi) foreach (GeometryObject io in gi.GetInstanceGeometry()) if (io is Solid s2 && s2.Volume > 1e-6) solids.Add(SolidUtils.CreateTransformed(s2, tr));
+                }
+                if (solids.Count == 0) return BbBeamProfileKind.Unknown;
+                double len = 0;
+                var edges = new List<XYZ[]>();
+                foreach (Solid so in solids)
+                    foreach (Edge e in so.Edges)
+                    {
+                        Curve c = e.AsCurve();
+                        if (!(c is Line)) continue;
+                        XYZ a = fr.Local(c.GetEndPoint(0)), b = fr.Local(c.GetEndPoint(1));
+                        len = Math.Max(len, Math.Abs(b.X - a.X));
+                        edges.Add(new[] { a, b });
+                    }
+                var pts = new List<double[]>();
+                foreach (XYZ[] ab in edges)
+                {
+                    XYZ a = ab[0], b = ab[1];
+                    double dx = Math.Abs(b.X - a.X);
+                    if (dx < 0.3 * len || Math.Abs(b.Y - a.Y) > Ft(2) || Math.Abs(b.Z - a.Z) > Ft(2)) continue;   // тэнхлэгтэй зэрэгцээ урт ирмэг
+                    pts.Add(new[] { Mm(a.Z), Mm(a.Y) });
+                }
+                return BbBeamProfile.Classify(pts);
+            }
+            catch { return BbBeamProfileKind.Unknown; }
+        }
+
         internal static void TrueExtent(Element e, BoundingBoxXYZ bb, BbFrame fr, out XYZ mn, out XYZ mx)
         {
             fr.Extent(bb, out mn, out mx);
@@ -283,6 +327,12 @@ namespace MglBb.RevitSide
                 var mb = new MemberBox { M = m };
                 if (!BbGeom.LineOf(m, out XYZ p0, out XYZ p1)) skip = "муруй тэнхлэг";
                 else if (Math.Abs(p0.Z - p1.Z) > Ft(5)) skip = "налуу дамнуруу";
+                else
+                {
+                    // Огтлолын хэлбэр (ModPlus шиг): T / L / I / трапец — BB тэгш өнцөгт огтлол л арматурлана (гараар).
+                    BbBeamProfileKind pk = Profile(m, fr);
+                    if (BbBeamProfile.Unsupported(pk)) skip = "огтлол " + BbBeamProfile.Name(pk) + " — BB зөвхөн тэгш өнцөгт огтлолыг арматурлана, гараар";
+                }
                 BoundingBoxXYZ bb = m.get_BoundingBox(null);
                 if (bb == null) continue;
                 TrueExtent(m, bb, fr, out XYZ mn, out XYZ mx);

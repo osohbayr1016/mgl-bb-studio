@@ -51,6 +51,8 @@ namespace MglBb.Gate
                     {
                         // Бетон framing-ийн хөндлөн огтлол тэгш өнцөгт эсэх: эзэлхүүн / (урт × bbox өргөн × өндөр) < 0.92 = T / L / бусад.  Төрөл бүрээр.
                         var groups = new Dictionary<string, List<string>>();
+                        var prof = new Dictionary<BbBeamProfileKind, int>();
+                        var profEx = new List<string>();
                         int all = 0;
                         foreach (FamilyInstance fi in BbBeamRebarGen.AllBeams(doc))
                         {
@@ -79,12 +81,18 @@ namespace MglBb.Gate
                                 }
                             double box = (s1 - s0) * (w1 - w0) * (z1 - z0);
                             double ratio = box > 1e-9 ? so.Volume / box : 1;
+                            var fr2 = new BbFrame { O = p0, R = ax, U = XYZ.BasisZ, V = v };
+                            BbBeamProfileKind pk0 = BbBeamRebarGen.Profile(fi, fr2);
+                            prof[pk0] = prof.TryGetValue(pk0, out int pc) ? pc + 1 : 1;
+                            if (BbBeamProfile.Unsupported(pk0) && profEx.Count < 15) profEx.Add(pk0 + " " + BbGeom.Mark(fi) + "#" + fi.Id.Value + " «" + fi.Symbol.FamilyName + " : " + fi.Symbol.Name + "»");
                             if (ratio > 0.92) continue;
-                            string key = fi.Symbol.FamilyName + " : " + fi.Symbol.Name;
+                            string key = fi.Symbol.FamilyName + " : " + fi.Symbol.Name + " [" + pk0 + "]";
                             if (!groups.TryGetValue(key, out List<string> l)) groups[key] = l = new List<string>();
                             l.Add(BbGeom.Mark(fi) + "#" + fi.Id.Value + " r" + ratio.ToString("0.00", CultureInfo.InvariantCulture) + " " + Math.Round(BbGeom.ToMm(w1 - w0)) + "×" + Math.Round(BbGeom.ToMm(z1 - z0)));
                         }
                         sb.AppendLine("concrete framing " + all + ", non-rectangular " + groups.Values.Sum(g => g.Count));
+                        sb.AppendLine("PROFILES " + string.Join(", ", prof.OrderByDescending(q => q.Value).Select(q => q.Key + " " + q.Value)));
+                        foreach (string pe in profEx) sb.AppendLine("  UNSUPPORTED " + pe);
                         foreach (var g in groups.OrderByDescending(g => g.Value.Count))
                             sb.AppendLine("TYPE «" + g.Key + "» " + g.Value.Count + ": " + string.Join(", ", g.Value.Take(6)));
                         break;
