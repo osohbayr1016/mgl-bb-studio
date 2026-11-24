@@ -1269,7 +1269,10 @@ namespace MglBb.RevitSide
         /// дарааллаар, нэг позицод хамгийн урт ба богино савааны зөрүү ≤ tolMm.  «Арматур поз» ба «Schedule Mark»-д бичнэ (ханын түүврийн «Позиц» багана
         /// Schedule Mark-аар) — өмнө нь урт бүр (10 мм) өөр позиц болж 380+ дугаар, «varies» гардаг байв (2026-11-19).
         /// </summary>
-        public static int NumberWall(Document doc, string part, double tolMm, List<string> notes)
+        public static int NumberWall(Document doc, string part, double tolMm, List<string> notes) { return NumberWall(doc, part, tolMm, notes, false, out int _); }
+
+        /// <param name="verticalFirst">Мандала «Хана ББ» 6.1: босоо позиц эхэлж (1…k), хэвтээ үргэлжилнэ (k+1…) — босоо / хэвтээ түүврийг позицын мужаар шүүхэд.  <paramref name="lastVertical"/> = k (0 = босоо алга).</param>
+        public static int NumberWall(Document doc, string part, double tolMm, List<string> notes, bool verticalFirst, out int lastVertical)
         {
             var items = new List<Tuple<Rebar, double, double, string>>();
             foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
@@ -1292,9 +1295,14 @@ namespace MglBb.RevitSide
                 double dia = (doc.GetElement(r.GetTypeId()) as RebarBarType)?.BarModelDiameter ?? 0;
                 items.Add(Tuple.Create(r, lo * 304.8, hi * 304.8, Math.Round(dia * 304.8).ToString("0") + "|" + (doc.GetElement(r.GetShapeId())?.Name ?? "")));
             }
+            lastVertical = 0;
             if (items.Count == 0) return 0;
             int next = 1, set = 0;
-            foreach (var g in items.GroupBy(x => x.Item4).OrderByDescending(x => double.Parse(x.Key.Split('|')[0])).ThenBy(x => x.Key, StringComparer.Ordinal))
+            // Чиглэл: хамгийн урт хэрчим босоо (> 0.7) = босоо (0), бусад = хэвтээ (1) — зөвхөн verticalFirst үед түлхүүрийн эхэнд.
+            Func<Rebar, int> Dir = r => { try { Curve c = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0).OrderByDescending(x => x.Length).FirstOrDefault(); return c != null && Math.Abs(c.GetEndPoint(1).Z - c.GetEndPoint(0).Z) > 0.7 * c.Length ? 0 : 1; } catch { return 1; } };
+            if (verticalFirst) items = items.Select(x => Tuple.Create(x.Item1, x.Item2, x.Item3, Dir(x.Item1) + "#" + x.Item4)).ToList();
+            Func<string, double> DiaOf = k => double.Parse(k.Substring(k.IndexOf('#') + 1).Split('|')[0]);
+            foreach (var g in items.GroupBy(x => x.Item4).OrderBy(x => verticalFirst ? x.Key.Substring(0, 1) : "", StringComparer.Ordinal).ThenByDescending(x => DiaOf(x.Key)).ThenBy(x => x.Key, StringComparer.Ordinal))
             {
                 double binHi = double.NaN;
                 foreach (var it in g.OrderByDescending(x => x.Item3).ThenByDescending(x => x.Item2))
@@ -1315,6 +1323,7 @@ namespace MglBb.RevitSide
                         catch { }
                     }
                 }
+                if (verticalFirst && g.Key.StartsWith("0#", StringComparison.Ordinal)) lastVertical = next;
                 next++;
             }
             notes?.Add(part + ": позиц " + (next - 1) + " (олонлог " + items.Count + ")");

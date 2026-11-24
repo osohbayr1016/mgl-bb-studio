@@ -1482,6 +1482,7 @@ namespace MglBb.Gate
                     {
                         // «Ажлын зураг үүсгэх»-ийн цонхгүй бүтэн урсгал: сонголт (тэмдгээр) → TransactionGroup → үүсгэх → тэмдэглэх → хуудас → Excel (outDir).
                         BbStandard std = LoadStd(kv, outDir);
+                        if (kv.ContainsKey("mandala")) new BbOption { Name = "gate", WallMandala = kv["mandala"] != "0" }.ApplyTo(std);
                         var picked = new List<Element>();
                         foreach (string mark in (kv.TryGetValue("marks", out string ms6) ? ms6 : "").Split(',').Select(x => x.Trim()).Where(x => x.Length > 0))
                         {
@@ -2855,7 +2856,7 @@ namespace MglBb.Gate
                         // Хана/хучилтын инженерийн харагдацыг (тэмдэглэгээгүй) хуулбарлаж плагинаар тэмдэглээд MRA-г хэмжинэ.  nf=1 — ханын N / F асаана.
                         BbStandard std = LoadStd(kv, outDir);
                         if (kv.ContainsKey("nf")) std.Plate.WallFaceMarks = true;
-                        if (kv.ContainsKey("mandala")) { std.Plate.WallFarFaceDashed = std.Plate.WallBarEndMarks = std.Plate.WallSpacingChains = kv["mandala"] != "0"; std.Plate.WallTagOncePerStorey = kv["mandala"] == "0"; }
+                        if (kv.ContainsKey("mandala")) { std.Plate.WallFarFaceDashed = std.Plate.WallBarEndMarks = std.Plate.WallSpacingChains = kv["mandala"] != "0"; std.Plate.WallTagOncePerStorey = kv["mandala"] == "0"; std.Plate.WallScheduleSplit = kv["mandala"] != "0"; }
                         var dups = new List<string>();
                         foreach (string vname in (kv.TryGetValue("views", out string pv) ? pv : "").Split('|').Where(x => x.Length > 0))
                         {

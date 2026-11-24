@@ -553,6 +553,10 @@ namespace MglBb.Core
         public bool WallThicknessSection = true;
         /// <summary>Ханын босоо огтлолд MRA шошгыг хоёр талд ээлжлэн (B блок ЦХ-1 6-1).</summary>
         public bool WallSecTagSpread = true;
+        /// <summary>Ханын арматурын түүврийн доор муфтын тоо «⌀25 - ⌀25 муфт — 162 ш» (Мандала «Хана ББ» 6.1; хэрэглэгч 2026-11-24).</summary>
+        public bool WallCouplerCount = true;
+        /// <summary>Босоо, хэвтээ арматурыг тусдаа түүвэрт (позиц босоо эхэлнэ) — Мандала хэв маяг (option «Ханын зураг — Мандала хэв маяг» асаана).</summary>
+        public bool WallScheduleSplit = false;
         public string WallRepeatMarkTextType = "2.5 / text";
         public string WallMraDimType = "Шулуун 2.5 - Ташуу зураас_BIMon";
         public string WallDimType = "Арматур хэмжээ - 2.5 / Алхам";
