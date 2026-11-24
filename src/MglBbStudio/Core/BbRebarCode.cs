@@ -44,6 +44,12 @@ namespace MglBb.Core
         /// <summary>Гулзайлтын элементийн суналтын арматурын хамгийн бага коэффициент μmin (8.3.4).</summary>
         public const double MinRatio = 0.001;
 
+        /// <summary>
+        /// Дамнурууны огтлол дахь нийт уртааш арматурын дээд хязгаар (холбоосоос гадна): EN 1992-1-1 9.2.1.1(3) As,max = 0.04·Ac.  ModPlus 5 %-иас их
+        /// бол «зөвлөхгүй» гэдэг — бид 4 %-д анхааруулна (2026-11-24).
+        /// </summary>
+        public const double MaxRatioBeam = 0.04;
+
         public const double Round = 10;
 
         public static double Area(int d) { return Math.PI * d * d / 4; }

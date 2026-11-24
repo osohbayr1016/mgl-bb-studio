@@ -169,6 +169,17 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void WarnsWhenLongitudinalRatioOver4Percent()
+        {
+            // 300×600 = 1800 см²; тулгуурын нүүрэнд дээд 3Ø32 + нэмэлт 3Ø32 + доод 3Ø32 = 72.4 см² = 4.02 % > 4 %.
+            var p = new BbBeamPreset { Top = new BbBarSpec(3, 32), Bottom = new BbBarSpec(3, 32), AddTop = new BbBarSpec(3, 32) };
+            BbBeamRebar r = BbBeamRebarPlan.Plan(TwoSpans(), p);
+            Assert.True(r.Warnings.Any(w => w.Contains("μ =") && w.Contains("> 4 %")), string.Join("; ", r.Warnings));
+            BbBeamRebar ok = BbBeamRebarPlan.Plan(TwoSpans(), new BbBeamPreset());
+            Assert.True(!ok.Warnings.Any(w => w.Contains("μ =")), "энгийнд анхааруулгагүй");
+        }
+
+        [Test]
         public static void SimpleFrameAuxBeamHasUniformStirrups150()
         {
             var book = new BbRebarBook { System = BbFrameSystem.Simple, LearnStyle = false };

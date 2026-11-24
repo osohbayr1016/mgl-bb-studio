@@ -712,6 +712,23 @@ namespace MglBb.Core
 
             if (p.Bottom.Any && (p.Bottom.Area) / (beam.B * r.H0) < BbRebarCode.MinRatio)
                 r.Warnings.Add("Доод арматур μ < " + (BbRebarCode.MinRatio * 100).ToString(CultureInfo.InvariantCulture) + " %.");
+            // Огтлолын нийт уртааш арматур (хажуугийнхаас бусад) ≤ 4 % (EN 1992-1-1 9.2.1.1(3)) — тулгуурын нүүр ба алгаслын голд, давхцлын бүсийг алгасна.
+            {
+                double worst = 0, wx = 0;
+                foreach (BbSupport s in r.Spans)
+                    foreach (double x in new[] { s.Lo + 50, (s.Lo + s.Hi) / 2, s.Hi - 50 })
+                    {
+                        var at = r.Bars.Where(b => b.Role != BbRunRole.Side && b.X0 <= x && b.X1 >= x).ToList();
+                        // Нэг үүргийн хоёр хэсэг давхцсан бол (холбоос) — тооцохгүй.
+                        if (at.GroupBy(b => new { b.Role, b.Layer, b.Z }).Any(g => g.Count() > 1)) continue;
+                        double a = at.Sum(b => b.N * Math.PI * b.D * b.D / 4.0);
+                        if (a > worst) { worst = a; wx = x; }
+                    }
+                double mu = worst / (beam.B * beam.H);
+                if (mu > BbRebarCode.MaxRatioBeam + 1e-9)
+                    r.Warnings.Add("Уртааш арматур μ = " + (mu * 100).ToString("0.0", CultureInfo.InvariantCulture) + " % > " + (BbRebarCode.MaxRatioBeam * 100).ToString("0", CultureInfo.InvariantCulture) +
+                                   " % (x ≈ " + Math.Round(wx) + ") — огтлол эсвэл бетоны ангийг томруулна уу (EN 1992-1-1 9.2.1.1).");
+            }
             return r;
         }
 
