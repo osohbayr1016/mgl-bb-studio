@@ -64,6 +64,16 @@ namespace MglBb.Core
         public double S, SDense;
         /// <summary>Доод / дээд нягт бүсийн урт (0 = max(H, B, цэвэр өндрийн ⅙, 450) — сейсмийн хэв маяг); &lt; 0 = нягт бүсгүй.</summary>
         public double DenseLen;
+        /// <summary>
+        /// Нягт бүсийн урт = давхрын өндрийн энэ хувь − 50, 100-аар доош (0 = <see cref="DenseLen"/>-ээр).  Энгийн рам (MODERN LIFE C Б-1-1,
+        /// 2026-11-24): H 4500 → 1400, H 3900 → 1200, гол @200.
+        /// </summary>
+        public double DenseFrac;
+        /// <summary>
+        /// Давхцалтай залгаасыг (муфтгүй) хоёр бүлэгт ээлжлэх: бүлэг 1 (булангийн) саваа шалнаас давхцлын уртаар дээш эхэлж, дээд давхрын шалнаас
+        /// 2 × давхцал хүртэл; бүлэг 0 шалнаас — дээд шалнаас давхцал хүртэл (MODERN LIFE C Б-1-1: Ø18, 0 → 5900, 1400 → 7300).
+        /// </summary>
+        public bool LapStagger;
         public double FirstTie = 50;
         /// <summary>Сүүлийн хомут дээд нүүрээс доош (0 = <see cref="TiesInJoint"/> / зангилаагаар).</summary>
         public double LastTieFromTop;
@@ -109,6 +119,23 @@ namespace MglBb.Core
         public static int PerSide(double side, double cc, double pitch)
         {
             return Math.Max(2, (int)Math.Ceiling((side - 2 * cc) / pitch - 1e-9) + 1);
+        }
+
+        /// <summary>
+        /// Энгийн рам (хэрэглэгч 2026-11-24 «энгийн рамд багана ч өөрчлөгдөнө»; MODERN LIFE C инженерийн Б-1, Б-1-1, Б-2-оос хэмжсэн): саваа
+        /// нүүрээс 40, тал бүр ≤ 200 алхам (500 ба 600-д 4), Ø20 (≥ 600 — Ø22); муфтгүй, давхцалтай, хоёр бүлэг ээлжилнэ; хомут Ø8 — давхрын
+        /// доод ба дээд ≈ H/3 @100, гол @200, шалнаас 50, оройгоос 200; хосын дотоод битүү; орой −30, дотогш 290 хөл.
+        /// </summary>
+        public static BbColumnPreset Simple(double b, double h)
+        {
+            var p = new BbColumnPreset
+            {
+                Cover = 22, BarInset = 40, D = Math.Min(b, h) >= 600 ? 22 : 20, TieD = 8, S = 200, SDense = 100, DenseFrac = 1.0 / 3, FirstTie = 50,
+                LastTieFromTop = 200, Couplers = false, LapStagger = true, PairTies = true, TieEveryBar = false, TopEndDrop = 30, TopLeg = 290,
+            };
+            p.Nb = PerSide(b, p.BarInset, 200);
+            p.Nh = PerSide(h, p.BarInset, 200);
+            return p;
         }
 
         /// <summary>Норм: Ø20, тал бүр ≤ 200 алхам, хамгаалах 25, хомут нормоор, давхцалтай.</summary>
@@ -386,11 +413,13 @@ namespace MglBb.Core
             double zFloor = p.Couplers ? BbColumnPresets.StaggerZ(c.Height, p.StaggerByH) : 0;
             double zUp = p.Couplers ? BbColumnPresets.StaggerZ(c.AboveHeight > 0 ? c.AboveHeight : c.Height, p.StaggerByH) : 0;
             double embed = p.EmbedD > 0 ? p.EmbedD * p.D : lan;
+            // Ээлжилсэн давхцал: бүлэг 1 давхцлын уртаар дээш (хоёр давхцал 2·lap < өндөр байх үед).
+            Func<int, double> stag = g => p.LapStagger && !p.Couplers && g == 1 && 2 * r.Lap < c.Height - 100 ? r.Lap : 0;
             bool anyStop = false, anyCrank = false;
 
             // Залгаасын бүлэг (хэрэглэгч 2026-11-11: «захын арматур нь өндөр байгаад бусад шаардлага нь адил»): БУЛАНГИЙН ширхэг дээд бүлэгт
             // (1 — шалнаас 2×), тэндээс тал дагуу ээлжилнэ (булангаас зай тэгш → 1, сондгой → 0).  Тал дээр тэгш тоотой бол дунд хоёр нь ижил бүлэгт.
-            int[] grp = RingGroups(nb, nh, p.Couplers);
+            int[] grp = RingGroups(nb, nh, p.Couplers || p.LapStagger);
 
             // Давхар хоорондын шилжилт (хэрэглэгч 2026-11-11, ЖИШЭЭ-1 Б-5 4-25…4-28): хөрш давхрын тор мэдэгдэж байвал ширхэг ширхгээр
             // тааруулна — таарсан саваа (шаардлагатай бол зангилаанд тахийж) дээд давхрын залгаасын өндөр хүртэл үргэлжилнэ; илүүдсэн доод
@@ -427,7 +456,7 @@ namespace MglBb.Core
                     Corner = (Math.Abs(ring0[k][0] - x0) < 1e-6 || Math.Abs(ring0[k][0] - x1) < 1e-6) && (Math.Abs(ring0[k][1] - y0) < 1e-6 || Math.Abs(ring0[k][1] - y1) < 1e-6),
                 };
                 // Доод төгсгөл.
-                double zs = c.Below == BbBelow.Different ? -embed : c.Below == BbBelow.Cranked || !p.Couplers ? 0 : ZS(c, zFloor, g);
+                double zs = c.Below == BbBelow.Different ? -embed : c.Below == BbBelow.Cranked || !p.Couplers ? stag(g) : ZS(c, zFloor, g);
                 if (fromBelow != null)
                 {
                     zs = fromBelow[k] ? ZS(c, zFloor, g) : -embed;
@@ -481,9 +510,9 @@ namespace MglBb.Core
                     anyCrank = true;
                     bar.Path.Add(new[] { x, y, c.Height - p.CrankLen });
                     bar.Path.Add(new[] { ux, uy, c.Height });
-                    if (!p.Couplers) bar.Path.Add(new[] { ux, uy, c.Height + r.Lap });
+                    if (!p.Couplers) bar.Path.Add(new[] { ux, uy, c.Height + r.Lap + stag(g) });
                 }
-                else bar.Path.Add(new[] { x, y, c.Height + (p.Couplers ? ZE(c, zUp, g) : r.Lap) });
+                else bar.Path.Add(new[] { x, y, c.Height + (p.Couplers ? ZE(c, zUp, g) : r.Lap + stag(g)) });
                 r.Bars.Add(bar);
             }
             BbColumnBar b0 = r.Bars[0];
@@ -512,7 +541,8 @@ namespace MglBb.Core
             double top = p.LastTieFromTop > 0 ? c.Height - p.LastTieFromTop : (p.TiesInJoint ? c.Height : c.Height - c.Joint) - p.FirstTie;
             double bot = p.FirstTie;
             double clearH = c.Height - c.Joint;
-            double dense = p.DenseLen < 0 ? 0 : p.DenseLen > 0 ? p.DenseLen : BbRebarCode.CeilTo(Math.Max(Math.Max(c.H, c.B), Math.Max(clearH / 6, 450)), p.SpacingStep);
+            double dense = p.DenseLen < 0 ? 0 : p.DenseFrac > 0 ? Math.Max(0, BbRebarCode.FloorTo(c.Height * p.DenseFrac - 50, 100))
+                : p.DenseLen > 0 ? p.DenseLen : BbRebarCode.CeilTo(Math.Max(Math.Max(c.H, c.B), Math.Max(clearH / 6, 450)), p.SpacingStep);
             // Доод нягт бүс ≥ давхцал (доод давхрын арматуртай холбогдох бүс).
             double denseBot = dense > 0 ? Math.Max(dense, c.OnFoundation ? 0 : r.Lap) : 0;
             r.Ties = Zones(bot, top, denseBot, dense, r.SDense, r.S);

@@ -21,6 +21,11 @@ namespace MglBb.RevitSide
         public double Cover;
         /// <summary>Босоо мөрийн доод / дээд хөрш (давхар хоорондын шилжилтийг тааруулахад).</summary>
         public BbColumnGenItem BelowItem, AboveItem;
+        /// <summary>
+        /// Олон давхар дамжсан НЭГ элемент (MODERN LIFE C Б-1-1: −3.90 … 9.00, 2026-11-24) — давхар бүрийн хэсэг (Z0, Input нь хэсгийнх; Column
+        /// нийтлэг).  null = нэг давхар.  Бүх хэсгийг нэг гүйлгээнд үүсгэнэ (элементийн арматурыг нэг удаа устгана).
+        /// </summary>
+        public List<BbColumnGenItem> Segments;
         public string Size { get { return Math.Round(Input.B) + "×" + Math.Round(Input.H); } }
     }
 
@@ -65,6 +70,25 @@ namespace MglBb.RevitSide
                 }
                 return Math.Max(best, 200);
             }
+
+            /// <summary>
+            /// Баганын дунд (доод / дээд нүүрээс ≥ 1000) тулсан дамнуруу / хучилтын дээд нүүрүүд (300 мм дотрыг нэгтгэнэ) — олон давхар дамжсан
+            /// элементийн давхрын хил; тус бүрийн зангилааны гүн (200…1500).
+            /// </summary>
+            public List<double[]> Mids(BoundingBoxXYZ bb)
+            {
+                var tops = new List<double[]>();
+                foreach (BoundingBoxXYZ e in boxes)
+                {
+                    if (e.Max.Z < bb.Min.Z + Ft(1000) || e.Max.Z > bb.Max.Z - Ft(1000)) continue;
+                    if (e.Max.X < bb.Min.X - Ft(10) || e.Min.X > bb.Max.X + Ft(10) || e.Max.Y < bb.Min.Y - Ft(10) || e.Min.Y > bb.Max.Y + Ft(10)) continue;
+                    double z = e.Max.Z, d = Math.Min(1500, Math.Max(200, Mm(e.Max.Z - e.Min.Z)));
+                    double[] t = tops.FirstOrDefault(q => Math.Abs(q[0] - z) < Ft(300));
+                    if (t == null) tops.Add(new[] { z, d });
+                    else { t[0] = Math.Max(t[0], z); t[1] = Math.Max(t[1], d); }
+                }
+                return tops.OrderBy(q => q[0]).ToList();
+            }
         }
 
         public static List<BbColumnGenItem> Collect(Document doc, IEnumerable<FamilyInstance> columns)
@@ -92,6 +116,7 @@ namespace MglBb.RevitSide
                     FamilyInstance m = st.Members[i];
                     if (!seen.Add(m.Id.Value)) continue;
                     BbColumnGenItem it = Analyze(doc, m, i > 0 ? st.Members[i - 1] : null, i + 1 < st.Members.Count ? st.Members[i + 1] : null, st.R, joints);
+                    if (it.Skip == null) Split(doc, it, joints);
                     res.Add(it);
                     byId[m.Id.Value] = it;
                 }
@@ -103,6 +128,57 @@ namespace MglBb.RevitSide
                     }
             }
             return res.OrderBy(x => x.Mark, StringComparer.CurrentCulture).ThenBy(x => x.Z0).ToList();
+        }
+
+        /// <summary>
+        /// Олон давхар дамжсан элементийг давхрын хилээр (<see cref="JointIndex.Mids"/>) хэсэглэнэ: хэсэг бүр өөрийн өндөр, зангилаатай; доод нь
+        /// элементийн доод нөхцөл (суурь, гаргалгаа), дээд нь элементийн дээд нөхцөл, хооронд «ижил» — давхар бүрд залгаас, хомутын нягт бүс.
+        /// </summary>
+        static void Split(Document doc, BbColumnGenItem it, JointIndex joints)
+        {
+            BoundingBoxXYZ bb = it.Column.get_BoundingBox(null);
+            if (bb == null) return;
+            // Зөвхөн түвшний (Level ±300) зангилаа — шатны завсрын тавцан / дамнуруу давхрын хил биш (MODERN LIFE C Б-1-1: 3.0 м-т).
+            List<double> lv = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().Select(l => l.Elevation).ToList();
+            List<double[]> mids = joints.Mids(bb).Where(m => lv.Any(z => Math.Abs(z - m[0]) <= Ft(300))).ToList();
+            if (mids.Count == 0) return;
+            var cuts = new List<double> { 0 };
+            var depth = new Dictionary<int, double>();
+            foreach (double[] m in mids)
+            {
+                double z = Mm(m[0] - it.Z0);
+                if (z > cuts[cuts.Count - 1] + 1000 && z < it.Input.Height - 1000) { cuts.Add(z); depth[cuts.Count - 1] = m[1]; }
+            }
+            if (cuts.Count < 2) return;
+            cuts.Add(it.Input.Height);
+            BbColumnInput src = it.Input;
+            var segs = new List<BbColumnGenItem>();
+            for (int k = 0; k + 1 < cuts.Count; k++)
+            {
+                bool first = k == 0, last = k + 2 == cuts.Count;
+                var c = new BbColumnInput
+                {
+                    B = src.B, H = src.H, Height = cuts[k + 1] - cuts[k],
+                    Joint = last ? src.Joint : (depth.TryGetValue(k + 1, out double dj) ? dj : 200),
+                    Below = first ? src.Below : BbBelow.Same, Starters = first ? src.Starters : null,
+                };
+                if (last)
+                {
+                    c.ContinuesAbove = src.ContinuesAbove; c.AboveB = src.AboveB; c.AboveH = src.AboveH; c.AboveX0 = src.AboveX0; c.AboveY0 = src.AboveY0; c.AboveHeight = src.AboveHeight;
+                }
+                else { c.ContinuesAbove = true; c.AboveHeight = cuts[k + 2] - cuts[k + 1]; }
+                segs.Add(new BbColumnGenItem
+                {
+                    Column = it.Column, Input = c, Frame = it.Frame, X0 = it.X0, Y0 = it.Y0, Z0 = it.Z0 + Ft(cuts[k]), Mark = it.Mark, Level = it.Level, Cover = it.Cover,
+                    Foreign = it.Foreign, Own = it.Own,
+                });
+            }
+            for (int k = 0; k < segs.Count; k++)
+            {
+                segs[k].BelowItem = k > 0 ? segs[k - 1] : null;
+                segs[k].AboveItem = k + 1 < segs.Count ? segs[k + 1] : null;
+            }
+            it.Segments = segs;
         }
 
         static BbFrame FrameOf(XYZ r)
@@ -249,16 +325,43 @@ namespace MglBb.RevitSide
             return BbBeamRebarGen.RebarsOf(doc, it.Column).Where(r => replaceForeign || BbBeamRebarGen.IsOwn(r)).Select(r => r.Id).ToList();
         }
 
+        /// <summary>Олон давхар дамжсан элемент: хэсэг бүрийн preset-ийг (хөрш хэсгийн тортой) <paramref name="presetOf"/>-оор, нэг гүйлгээнд.</summary>
+        public static BbBeamRebarGen.Outcome Generate(Document doc, BbColumnGenItem it, Func<BbColumnGenItem, BbColumnPreset> presetOf, bool replaceForeign)
+        {
+            if (it.Segments == null || it.Segments.Count == 0) return Generate(doc, it, presetOf(it), replaceForeign);
+            // Элементийн хөрш давхрын тор (PresetFor бөглөсөн) — доод хэсэгт доод, дээд хэсэгт дээд.
+            BbColumnInput pi = it.Input, f0 = it.Segments[0].Input, fl = it.Segments[it.Segments.Count - 1].Input;
+            f0.BelowNb = pi.BelowNb; f0.BelowNh = pi.BelowNh; f0.BelowCc = pi.BelowCc; f0.BelowB = pi.BelowB; f0.BelowH = pi.BelowH; f0.BelowX0 = pi.BelowX0; f0.BelowY0 = pi.BelowY0;
+            fl.AboveNb = pi.AboveNb; fl.AboveNh = pi.AboveNh; fl.AboveCc = pi.AboveCc;
+            // Гаргалгааг (BbColumnRules.Prepare хэсэглэсний дараа элементэд онооно) доод хэсэгт.
+            f0.Starters = pi.Starters;
+            var o = new BbBeamRebarGen.Outcome();
+            var plans = it.Segments.Select(sg => Tuple.Create(sg, BbColumnRebarPlan.Plan(sg.Input, presetOf(sg)))).ToList();
+            foreach (var sp in plans) o.Notes.AddRange(sp.Item2.Warnings);
+            o.Notes.Add(it.Mark + ": " + it.Segments.Count + " давхар дамжсан нэг элемент — давхар бүрээр арматурлав.");
+            var keep = new BbRebarKeep(doc, new List<Element> { it.Column }, DeleteSet(doc, it, replaceForeign));
+            string grp = GroupName(doc, it);
+            keep.Build(o, () => { foreach (var sp in plans) Build(doc, o, sp.Item1, sp.Item2, grp); });
+            BbRebarPosApply.Apply(doc, Partition(it), o.Notes);
+            return o;
+        }
+
         public static BbBeamRebarGen.Outcome Generate(Document doc, BbColumnGenItem it, BbColumnPreset p, bool replaceForeign)
         {
+            if (it.Segments != null && it.Segments.Count > 0) return Generate(doc, it, sg => p, replaceForeign);
             var o = new BbBeamRebarGen.Outcome();
             BbColumnRebar plan = BbColumnRebarPlan.Plan(it.Input, p);
             o.Notes.AddRange(plan.Warnings);
             var keep = new BbRebarKeep(doc, new List<Element> { it.Column }, DeleteSet(doc, it, replaceForeign));
+            keep.Build(o, () => Build(doc, o, it, plan, GroupName(doc, it)));
+            BbRebarPosApply.Apply(doc, Partition(it), o.Notes);
+            return o;
+        }
 
-            keep.Build(o, () =>
+        static void Build(Document doc, BbBeamRebarGen.Outcome o, BbColumnGenItem it, BbColumnRebar plan, string group)
+        {
             {
-                var bld = new BbRebarBuilder(doc, o, Partition(it)) { Group = GroupName(doc, it) };
+                var bld = new BbRebarBuilder(doc, o, Partition(it)) { Group = group };
                 BbFrame fr = it.Frame;
                 Func<double, double, double, XYZ> P = (x, y, z) => fr.World(it.X0 + Ft(x), it.Y0 + Ft(y), it.Z0 + Ft(z));
                 RebarBarType bt = bld.BarType(plan.D, "main");
@@ -298,9 +401,7 @@ namespace MglBb.RevitSide
                             bld.Layout(r, set.Count, set.Spacing);
                         }
                 }
-            });
-            BbRebarPosApply.Apply(doc, Partition(it), o.Notes);
-            return o;
+            }
         }
     }
 }

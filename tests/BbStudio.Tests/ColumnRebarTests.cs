@@ -297,5 +297,33 @@ namespace MglBb.Tests
             }
             finally { BbRebarRules.Current.ColumnMinRatio = old; }
         }
+
+        /// <summary>
+        /// Энгийн рамын багана (MODERN LIFE C Б-1-1 500×500, 2026-11-24): тал бүрд 4, нүүрээс 40, муфтгүй; булангийн бүлэг давхцлын уртаар дээш
+        /// эхэлж 2 × давхцлаар дээш гарна; хомут — доод / дээд нягт бүс @100 (H 4500 → 1400), гол @200.  Раман систем — компанийн (муфттай).
+        /// </summary>
+        [Test]
+        public static void SimpleFrameColumnStaggersLapsAndZonesTies()
+        {
+            var book = new BbRebarBook { System = BbFrameSystem.Simple };
+            BbColumnPreset p = book.ColumnPreset(null, 500, 500);
+            Assert.True(!p.Couplers && p.LapStagger);
+            Assert.Eq(4, p.Nb);
+            var c = new BbColumnInput { B = 500, H = 500, Height = 4500, Joint = 500, Below = BbBelow.Same, ContinuesAbove = true, AboveHeight = 4500 };
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
+            Assert.True(r.Lap > 0);
+            var corner = r.Bars.First(b => b.Corner);
+            var mid = r.Bars.First(b => !b.Corner);
+            Assert.Near(r.Lap, corner.Path[0][2], 1);                         // булан — шалнаас давхцлаар дээш
+            Assert.Near(4500 + 2 * r.Lap, corner.Path[corner.Path.Count - 1][2], 1);
+            Assert.Near(0, mid.Path[0][2], 1);
+            Assert.Near(4500 + r.Lap, mid.Path[mid.Path.Count - 1][2], 1);
+            Assert.Near(40, r.Bars.Min(b => b.X), 1);
+            Assert.Eq(3, r.Ties.Count);
+            Assert.Near(100, r.Ties[0].Spacing, 1);
+            Assert.Near(1400, (r.Ties[0].Count - 1) * r.Ties[0].Spacing, 1);
+            Assert.True(r.Ties[1].Spacing > 150, "голын алхам ≈ 200: " + r.Ties[1].Spacing);
+            Assert.True(book.System == BbFrameSystem.Simple && new BbRebarBook { System = BbFrameSystem.Moment }.ColumnPreset(null, 500, 500).Couplers);
+        }
     }
 }

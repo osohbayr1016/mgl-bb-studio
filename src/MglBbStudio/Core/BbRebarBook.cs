@@ -95,7 +95,8 @@ namespace MglBb.Core
         /// <param name="level">Элементийн түвшний нэр — <see cref="BbColumnRow.ByLevel"/>-д (мөрийн «Ажлын арматур» хоосон үед).</param>
         public BbColumnPreset ColumnPreset(BbColumnRow row, double b, double h, List<string> errors = null, string level = null)
         {
-            BbColumnPreset p = Company ? BbColumnPresets.Company(b, h) : BbColumnPresets.Code(b, h);
+            // Каркасын систем: раман — компанийн (ЖИШЭЭ-1), энгийн рам — MODERN LIFE C-ээс хэмжсэн (2026-11-24; өмнө нь нормын ерөнхий бэлдэц).
+            BbColumnPreset p = Company ? BbColumnPresets.Company(b, h) : BbColumnPresets.Simple(b, h);
             if (LearnStyle && ColStyle != null) ColStyle.Apply(p);
             p.Concrete = Concrete;
             p.Steel = Steel;

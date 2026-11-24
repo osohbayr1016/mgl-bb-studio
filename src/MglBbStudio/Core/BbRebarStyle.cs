@@ -253,7 +253,8 @@ namespace MglBb.Core
             if (Cover > 0) p.Cover = Cover;
             if (BarInset > 0) p.BarInset = BarInset;
             if (TieD > 0) p.TieD = TieD;
-            if (S > 0) { p.S = S; p.SDense = S; }
+            // Нягт бүстэй бэлдэцэд (энгийн рам, DenseFrac) сурсан алхам зөвхөн нягт бүсэд — голын @200-г дарахгүй (MODERN LIFE C, 2026-11-24).
+            if (S > 0) { p.SDense = S; if (p.DenseFrac <= 0) p.S = S; }
             if (FirstTie > 0) p.FirstTie = FirstTie;
             if (LastTieFromTop > 0) p.LastTieFromTop = LastTieFromTop;
             foreach (var kv in StaggerByH) p.StaggerByH[kv.Key] = kv.Value;
