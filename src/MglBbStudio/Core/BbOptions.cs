@@ -69,6 +69,8 @@ namespace MglBb.Core
         public string WallMraType = "", SlabMraType = "";
         /// <summary>Ханын шошгонд N / F (null = сурсан / стандартын утга).</summary>
         public bool? WallFaceMarks;
+        /// <summary>Ханын зургийн Мандала «Хана ББ» хэв маяг: цаад нүүр тасархай, савааны үзүүрийн «×» / «o», алхмын гинж (null = загварын утга).</summary>
+        public bool? WallMandala;
         public BbTagLayout SecTags = new BbTagLayout();
 
         public BbTagSet For(BbMemberKind k)
@@ -108,6 +110,7 @@ namespace MglBb.Core
                 if (!string.IsNullOrWhiteSpace(WallMraType)) std.Plate.WallMraType = WallMraType;
                 if (!string.IsNullOrWhiteSpace(SlabMraType)) std.Plate.SlabMraType = SlabMraType;
                 if (WallFaceMarks.HasValue) std.Plate.WallFaceMarks = WallFaceMarks.Value;
+                if (WallMandala.HasValue) std.Plate.WallFarFaceDashed = std.Plate.WallBarEndMarks = std.Plate.WallSpacingChains = WallMandala.Value;
             }
             return std;
         }
@@ -123,6 +126,7 @@ namespace MglBb.Core
                 ["wallMraType"] = WallMraType,
                 ["slabMraType"] = SlabMraType,
                 ["wallFaceMarks"] = WallFaceMarks.HasValue ? (object)WallFaceMarks.Value : null,
+                ["wallMandala"] = WallMandala.HasValue ? (object)WallMandala.Value : null,
                 ["secTags"] = BbFieldJson.ToJson(SecTags ?? new BbTagLayout()),
             };
         }
@@ -138,6 +142,7 @@ namespace MglBb.Core
                 WallMraType = BbJson.Str(o, "wallMraType", ""),
                 SlabMraType = BbJson.Str(o, "slabMraType", ""),
                 WallFaceMarks = o is Dictionary<string, object> od && od.TryGetValue("wallFaceMarks", out object wfv) && wfv is bool wf ? wf : (bool?)null,
+                WallMandala = o is Dictionary<string, object> om && om.TryGetValue("wallMandala", out object wmv) && wmv is bool wm ? wm : (bool?)null,
                 SecTags = BbFieldJson.FromJson(BbJson.Obj(o, "secTags"), new BbTagLayout()),
             };
         }

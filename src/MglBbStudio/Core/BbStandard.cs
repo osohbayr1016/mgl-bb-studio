@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -531,12 +531,14 @@ namespace MglBb.Core
         public bool WallFaceMarks = false;
         /// <summary>
         /// Ханын арматурын дэлгээст цаад нүүрний (харагчаас холын) саваа ТАСАРХАЙ шугамаар, наад нүүрнийх тасралтгүй — Мандала «Хана ББ» (хэрэглэгч 2026-11-20:
-        /// «өгсөн загвартай адил болох хүртэл»).  <see cref="WallFarFaceLinePattern"/> хоосон = төслийн «Dash» / «Hidden» / «Тасархай» загвар.
+        /// «өгсөн загвартай адил болох хүртэл»).  Загварын утга — анхдагч унтраалттай («Бүрэн цутгамал» B блокийн хуудсанд байхгүй, dalai-23 2026-11-24); «Тохиргоо»-ны «Мандала хэв маяг» асаана.  <see cref="WallFarFaceLinePattern"/> хоосон = төслийн «Dash» / «Hidden» / «Тасархай» загвар.
         /// </summary>
-        public bool WallFarFaceDashed = true;
+        public bool WallFarFaceDashed = false;
         public string WallFarFaceLinePattern = "";
         /// <summary>Төлөөлөх савааны чөлөөт үзүүрт наад нүүрнийх «×», цаад нүүрнийх «o» (Мандала «Хана ББ» 3.2); залгаасын үзүүрт тавихгүй.</summary>
-        public bool WallBarEndMarks = true;
+        public bool WallBarEndMarks = false;
+        /// <summary>Торны алхмын гинж «150x14=2100» дээд, доод (босоо саваа), зүүн (хэвтээ саваа) — Мандала «Хана ББ» 3.4.  B блокийн инженерийн хуудсанд байхгүй (зөвхөн давхрын өндөр, нээлхий / зөрүүлгийн хэмжээс).</summary>
+        public bool WallSpacingChains = false;
         public string WallMraDimType = "Шулуун 2.5 - Ташуу зураас_BIMon";
         public string WallDimType = "Арматур хэмжээ - 2.5 / Алхам";
 

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -2825,6 +2825,7 @@ namespace MglBb.Gate
                         // Хана/хучилтын инженерийн харагдацыг (тэмдэглэгээгүй) хуулбарлаж плагинаар тэмдэглээд MRA-г хэмжинэ.  nf=1 — ханын N / F асаана.
                         BbStandard std = LoadStd(kv, outDir);
                         if (kv.ContainsKey("nf")) std.Plate.WallFaceMarks = true;
+                        if (kv.ContainsKey("mandala")) std.Plate.WallFarFaceDashed = std.Plate.WallBarEndMarks = std.Plate.WallSpacingChains = kv["mandala"] != "0";
                         var dups = new List<string>();
                         foreach (string vname in (kv.TryGetValue("views", out string pv) ? pv : "").Split('|').Where(x => x.Length > 0))
                         {
