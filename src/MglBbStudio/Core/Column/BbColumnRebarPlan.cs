@@ -161,6 +161,8 @@ namespace MglBb.Core
                 Cover = 22, BarInset = 40, D = Math.Min(b, h) >= 600 ? 22 : 20, TieD = 8, S = 200, SDense = 100, DenseFrac = 1.0 / 3, FirstTie = 50,
                 LastTieFromTop = 200, Couplers = false, LapStagger = true, PairTies = true, TieEveryBar = false, TopEndDrop = 30, TopLeg = 290,
             };
+            // Ø22 (≥ 600) үед 22 + 8 + 11 = 41 — 40 бол саваа хомутын гадна гарна (2026-11-24).
+            p.BarInset = Math.Max(p.BarInset, p.Cover + p.TieD + p.D / 2.0);
             p.Nb = PerSide(b, p.BarInset, 200);
             p.Nh = PerSide(h, p.BarInset, 200);
             return p;
@@ -402,7 +404,13 @@ namespace MglBb.Core
             p = p.Clone();
             p.Cover = cover;
             int nb = Math.Max(2, p.Nb), nh = Math.Max(2, p.Nh);
-            double cc = p.BarInset > 0 ? p.BarInset : p.Cover + td + p.D / 2.0;   // нүүрээс ажлын арматурын төв
+            // Нүүрээс ажлын арматурын төв: өгсөн (сурсан) утга хомутын дотор ≤ 5 мм дутвал хомутын дотор шахна (сурсан 40, Ø22 → 41).
+            Func<double> inset = () =>
+            {
+                double need = p.Cover + td + p.D / 2.0;
+                return p.BarInset <= 0 ? need : p.BarInset < need && need - p.BarInset <= 5 + 1e-6 ? need : p.BarInset;
+            };
+            double cc = inset();
             // Ажлын арматурын төв хоорондын алхам ≤ 400 (СП 52-101) — хэтэрвэл ширхэг нэмнэ.
             int nb0 = nb, nh0 = nh;
             if (p.EnforceCode)
@@ -421,7 +429,7 @@ namespace MglBb.Core
                 double ratio0 = ratioOf(nb, nh, p.D);
                 for (int guard = 0; guard < 60 && ratioOf(nb, nh, p.D) < minRatio - 1e-9; guard++)
                 {
-                    double ccd = p.BarInset > 0 ? p.BarInset : p.Cover + td + p.D / 2.0;
+                    double ccd = inset();
                     double clr = BbRebarCode.MinClearInLayer(p.D, false);
                     Func<double, int, bool> canAdd = (len, n) => (len - 2 * ccd) / n >= 100 - 1e-6 && (len - 2 * ccd) / n - p.D >= clr - 1e-6;
                     double sb = (c.B - 2 * ccd) / (nb - 1), sh = (c.H - 2 * ccd) / (nh - 1);
@@ -439,7 +447,7 @@ namespace MglBb.Core
                 if (nb != nbR || nh != nhR || p.D != dR)
                 {
                     r.D = p.D; r.TieD = td;
-                    cc = p.BarInset > 0 ? p.BarInset : p.Cover + td + p.D / 2.0;
+                    cc = inset();
                     r.Warnings.Add("μ = " + (ratio0 * 100).ToString("0.00") + " % < " + (minRatio * 100).ToString("0.#") + " % (алтан дүрэм) — " + nbR + "×" + nhR + "Ø" + dR +
                                    " → " + nb + "×" + nh + "Ø" + p.D + " (μ = " + (ratioOf(nb, nh, p.D) * 100).ToString("0.00") + " %).");
                 }

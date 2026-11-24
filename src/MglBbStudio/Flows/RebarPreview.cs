@@ -227,7 +227,7 @@ namespace MglBb.BeamRebar
             Label(title + " — " + Math.Round(c.B) + "×" + Math.Round(c.H) + ", " + (r.Bars.Count - nExtra) + "Ø" + r.D
                 + (nExtra > 0 ? " + " + string.Join(" + ", r.Bars.Where(b => b.Extra).GroupBy(b => b.D).Select(g => g.Count() + "Ø" + g.Key)) + " нэмсэн" : "")
                 + ", хомут Ø" + r.TieD + " @" + r.S + (r.Warnings.Count > 0 ? "   ⚠ " + r.Warnings.Count : ""), 8, 4, null, 12);
-            double k = Math.Min((W * 0.4 - 30) / c.B, (H - 50 - (hint != null ? 16 : 0)) / c.H);
+            double k = Math.Min((W * 0.56 - 30) / c.B, (H - 50 - (hint != null ? 34 : 0)) / c.H);
             double ox = 20, oy = 30;
             _cOx = ox; _cOy = oy; _cK = k;
             Box(ox, oy, ox + c.B * k, oy + c.H * k, Concrete, Brushes.Gray);
@@ -249,11 +249,12 @@ namespace MglBb.BeamRebar
             }
             _ghost = new WEllipse { Fill = new SolidColorBrush(Color.FromArgb(120, 0xFF, 0x8C, 0x00)), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
             Children.Add(_ghost);
-            if (hint != null) Label(hint, 8, oy + c.H * k + 4, Brushes.DimGray, 11);
+            if (hint != null)
+                Add(new TextBlock { Text = hint, FontSize = 11, Foreground = Brushes.DimGray, TextWrapping = TextWrapping.Wrap, MaxWidth = Math.Max(160, W * 0.58 - 8) }, 8, oy + c.H * k + 4);
 
             // Босоо: 0…Height + дээш; бүлэг тус бүрийн нэг ширхэг.
             double zmin = Math.Min(0, r.Bars.Min(b => b.Path.Min(q => q[2]))), zmax = Math.Max(c.Height, r.Bars.Max(b => b.Path.Max(q => q[2])));
-            double left = W * 0.45, kz = (H - 40) / (zmax - zmin), kxy = Math.Min(kz, (W * 0.5) / Math.Max(c.B, c.H));
+            double left = W * 0.64, kz = (H - 40) / (zmax - zmin), kxy = Math.Min(kz, (W * 0.3) / Math.Max(c.B, c.H));
             Func<double, double> Zp = z => 26 + (zmax - z) * kz;
             Box(left, Zp(c.Height), left + c.B * kxy, Zp(0), Concrete, Brushes.Gray);
             Line(left - 20, Zp(0), left + c.B * kxy + 20, Zp(0), Brushes.Gray, 1);
