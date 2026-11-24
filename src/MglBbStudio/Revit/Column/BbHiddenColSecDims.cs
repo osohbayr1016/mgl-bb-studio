@@ -184,5 +184,73 @@ namespace MglBb.RevitSide
             if (created.Count > 0) BbAnnoStore.Append(view, created);
             return made;
         }
+
+        /// <summary>
+        /// Далд баганын дэлгээсийн ДООД талд өргөний гинж: харагдацын хавтгайд перпендикуляр захын хоёр нүүр + тэдгээрийн хооронд харагдацад буй
+        /// тэнхлэг (B блок p.53–54 «450 | 450»).  Харагдацын доод crop-оос 5 мм (цаас) доор.  Нээлттэй Transaction дотор.
+        /// </summary>
+        public static int ElevWidth(Document doc, View view, IList<Element> hosts, string dimTypeName, List<string> notes)
+        {
+            if (!(view is ViewSection) || hosts == null || hosts.Count == 0 || Math.Abs(view.ViewDirection.Z) > 0.1) return 0;
+            DimensionType dt = new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>()
+                .FirstOrDefault(x => x.Name == dimTypeName && x.StyleType == DimensionStyleType.Linear)
+                ?? new FilteredElementCollector(doc).OfClass(typeof(DimensionType)).Cast<DimensionType>().FirstOrDefault(x => x.StyleType == DimensionStyleType.Linear);
+            XYZ R = view.RightDirection, U = view.UpDirection, O = view.Origin;
+            BoundingBoxXYZ crop = view.CropBox;
+            if (crop == null) return 0;
+            double cropBotU = crop.Min.Y, cropTopU = crop.Max.Y;   // харагдацын координатад
+            double sc = Math.Max(1, view.Scale);
+            // Доод талын гишүүн (харагдацын доод хэсэгт байгаа) — нүүрийг түүнээс.
+            Element host = hosts.OfType<FamilyInstance>().OrderBy(h => { BoundingBoxXYZ b = h.get_BoundingBox(null); return b == null ? double.MaxValue : Math.Abs((b.Min - O).DotProduct(U) - cropBotU); }).FirstOrDefault();
+            if (host == null) return 0;
+            var cand = new SortedDictionary<double, string>();
+            GeometryElement g = host.get_Geometry(new Options { ComputeReferences = true, View = view });
+            if (g == null) return 0;
+            Action<GeometryElement> walk = null;
+            walk = ge =>
+            {
+                foreach (GeometryObject go in ge)
+                {
+                    if (go is GeometryInstance gi) walk(gi.GetInstanceGeometry());
+                    else if (go is Solid so && so.Volume > 1e-6)
+                        foreach (Face fc in so.Faces)
+                            if (fc is PlanarFace pf && Math.Abs(Math.Abs(pf.FaceNormal.DotProduct(R)) - 1) < 0.01 && pf.Reference != null)
+                            {
+                                double pos = Math.Round(Mm((pf.Origin - O).DotProduct(R)), 1);
+                                if (!cand.Keys.Any(k => Math.Abs(k - pos) < 1)) { string st = Stab(doc, pf.Reference); if (st != null) cand[pos] = st; }
+                            }
+                }
+            };
+            walk(g);
+            if (cand.Count < 2) return 0;
+            double lo = cand.Keys.First(), hi = cand.Keys.Last();
+            var pts = new List<KeyValuePair<double, Reference>>
+            {
+                new KeyValuePair<double, Reference>(lo, Reference.ParseFromStableRepresentation(doc, cand[lo])),
+                new KeyValuePair<double, Reference>(hi, Reference.ParseFromStableRepresentation(doc, cand[hi])),
+            };
+            foreach (Grid gr in new FilteredElementCollector(doc, view.Id).OfClass(typeof(Grid)).Cast<Grid>())
+            {
+                if (!(gr.Curve is Line gl) || Math.Abs(gl.Direction.Z) > 0.01 || Math.Abs(gl.Direction.DotProduct(R)) > 0.01) continue;
+                double pos = Math.Round(Mm((gl.Origin - O).DotProduct(R)), 1);
+                if (pos > lo + 1 && pos < hi - 1) pts.Add(new KeyValuePair<double, Reference>(pos, new Reference(gr)));
+            }
+            pts = pts.OrderBy(p => p.Key).ToList();
+            var ra = new ReferenceArray();
+            foreach (var p in pts) ra.Append(p.Value);
+            // Баганын ДООР (crop-ын доод ирмэг ба тэнхлэгийн дугуйн хооронд — инженер p.53): crop дотор бол залгаасны огтлолын тэмдэг (A-A) дээр буудаг байв.
+            double u = cropBotU - Ft(5 * sc);
+            XYZ a = O + R * Ft(lo) + U * u, b = O + R * Ft(hi) + U * u;
+            using (var st = new SubTransaction(doc))
+            {
+                st.Start();
+                Dimension dm = null;
+                try { dm = doc.Create.NewDimension(view, Line.CreateBound(a, b), ra, dt); } catch (Exception ex) { notes?.Add("«" + view.Name + "»: өргөний хэмжээс — " + ex.Message.Split((char)10)[0]); }
+                if (dm == null) { st.RollBack(); return 0; }
+                st.Commit();
+                BbAnnoStore.Append(view, new List<Element> { dm });
+            }
+            return 1;
+        }
     }
 }

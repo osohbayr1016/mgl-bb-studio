@@ -788,6 +788,16 @@ namespace MglBb.Generate
                 BbAnnotate.Elevation(doc, v, eh, ms, rep, smp.Mark);
                 // Баганын дэлгээс: позиц бүрт нэг шошго баруун талд (Жишээ-1; хэрэглэгч 2026-11-10).
                 if (smp.Kind == BbMemberKind.Column && ms.ElevPosTags) BbColElevTags.Apply(doc, v, eh, ms, rep, smp.Mark);
+                // Далд баганын дэлгээс: доор баганын өргөний гинж «450 | 450» (ирмэг | тэнхлэг | ирмэг, B блок p.53–54).
+                if (smp.Kind == BbMemberKind.Column && smp.Host is FamilyInstance hfi && BbHiddenColRebarGen.Analyze(doc, hfi) != null)
+                    using (var t = new Transaction(doc, "MGL ББ: далд баганын өргөний хэмжээс"))
+                    {
+                        t.Start();
+                        FlowCommon.Swallow(t);
+                        int wd = BbHiddenColSecDims.ElevWidth(doc, v, eh, string.IsNullOrEmpty(ms.DimType) ? "Арматур хэмжээ - 2.5 / Алхам" : ms.DimType, rep.Notes);
+                        rep.SecDims += wd;
+                        t.Commit();
+                    }
                 // Хэрэглэгчийн Б-1 гар засвар (2026-11-21): хэмжээсийн зай, түвшний шугам, давхардсан / ард далдлагдсан муфт.
                 if (smp.Kind == BbMemberKind.Column && ms.ElevPosTagGroups)
                     using (var t = new Transaction(doc, "MGL ББ: баганын дэлгээс цэгцлэх"))

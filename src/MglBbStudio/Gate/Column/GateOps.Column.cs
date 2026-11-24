@@ -19,6 +19,25 @@ namespace MglBb.Gate
         {
             switch (op)
             {
+                case "hcelev":
+                    {
+                        // hcelev:view=<нэр>[;keep=1] — далд баганын дэлгээсийн доод өргөний гинж (BbHiddenColSecDims.ElevWidth); keep-гүй бол БУЦААНА.
+                        View ev = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => !x.IsTemplate && x.Name == (kv.TryGetValue("view", out string evn) ? evn : ""));
+                        if (ev == null) { sb.AppendLine("view not found"); break; }
+                        var ehs = new FilteredElementCollector(doc, ev.Id).OfCategory(BuiltInCategory.OST_StructuralColumns).WhereElementIsNotElementType().OfType<FamilyInstance>()
+                            .Where(c => BbHiddenColRebarGen.Analyze(doc, c) != null).Cast<Element>().ToList();
+                        using (var t = new Transaction(doc, "gate hcelev"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            var en = new List<string>();
+                            int m = BbHiddenColSecDims.ElevWidth(doc, ev, ehs, "Арматур хэмжээ - 2.5 / Алхам", en);
+                            sb.AppendLine("hosts " + ehs.Count + " made " + m);
+                            foreach (string n in en) sb.AppendLine("  " + n);
+                            if (kv.ContainsKey("keep")) t.Commit(); else t.RollBack();
+                        }
+                        break;
+                    }
                 case "hcsec":
                     {
                         // hcsec:view=<нэр>[;keep=1] — далд баганын огтлолын хэмжээсийг (BbHiddenColSecDims) тэмдэглэлтэй дахин тавина; keep-гүй бол БУЦААНА.
