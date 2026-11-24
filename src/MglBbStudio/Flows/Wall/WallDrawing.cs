@@ -29,6 +29,24 @@ namespace MglBb.Generate
             base.Tidy(c, it, r, all);
         }
 
+        protected override void Sheets(DrawCtx c, GenerateFlow.Item it, BbGenResult r)
+        {
+            // Давтагдах давхрын «a=3.3м» тэмдгийг crop-оор тайрсан (BbDatums.Trim — Tidy-гийн ДАРАА) түвшний толгой руу (B блок ЦХ-1 6-58).
+            try
+            {
+                using (var t = new Transaction(c.Doc, "MGL ББ: давтагдах давхрын тэмдэг " + it.Mark))
+                {
+                    t.Start();
+                    FlowCommon.Swallow(t);
+                    int n = 0;
+                    foreach (View v in r.Elevations.Cast<View>()) n += BbWallRepeatMark.Align(c.Doc, v, c.Std.Plate);
+                    if (n > 0) t.Commit(); else t.RollBack();
+                }
+            }
+            catch { }
+            base.Sheets(c, it, r);
+        }
+
         protected override ViewSheet SchedulesHome(Document doc, List<ViewSheet> sh) { return sh.Count > 1 ? BbSheets.RoomiestSheet(doc, sh) : sh[sh.Count - 1]; }
     }
 }

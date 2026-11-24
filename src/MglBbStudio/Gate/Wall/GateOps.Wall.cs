@@ -127,6 +127,57 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "wallfindanno":
+                    {
+                        // wallfindanno:like=a=3[;view=<нэрийн хэсэг>] — харагдацын тэмдэглэгээнээс (TextNote, тэмдгийн / шошгоны family-ийн параметр) текст хайх
+                        // («a=3.3м» давтагдах давхрын түвшний тэмдэг аль family вэ).
+                        string like = kv.TryGetValue("like", out string fl2) ? fl2 : "a=";
+                        string vlike = kv.TryGetValue("view", out string vl2) ? vl2 : "";
+                        int shown = 0;
+                        foreach (Element e in new FilteredElementCollector(doc).WhereElementIsNotElementType().Where(x => x.OwnerViewId != ElementId.InvalidElementId))
+                        {
+                            if (shown > 60) break;
+                            View ov = doc.GetElement(e.OwnerViewId) as View;
+                            if (ov == null || (vlike.Length > 0 && (ov.Name ?? "").IndexOf(vlike, StringComparison.Ordinal) < 0)) continue;
+                            string hit = null;
+                            if (e is TextNote tn && (tn.Text ?? "").Contains(like)) hit = "text «" + tn.Text.Replace("\r", " | ") + "»";
+                            else
+                                foreach (Parameter p in e.Parameters)
+                                {
+                                    string v = p.StorageType == StorageType.String ? p.AsString() : null;
+                                    if (v != null && v.Contains(like)) { hit = p.Definition.Name + " = «" + v + "»"; break; }
+                                }
+                            if (hit == null) continue;
+                            ElementType et = doc.GetElement(e.GetTypeId()) as ElementType;
+                            sb.AppendLine("#" + e.Id.Value + " " + e.GetType().Name + " cat «" + e.Category?.Name + "» family «" + (et as FamilySymbol)?.FamilyName + "» type «" + et?.Name + "» view «" + ov.Name + "» " + hit);
+                            if (e is FamilyInstance fi)
+                            {
+                                foreach (Parameter p in fi.Parameters) sb.AppendLine("     param «" + p.Definition.Name + "» " + p.StorageType + (p.IsReadOnly ? " ro" : "") + " = " + (p.AsString() ?? p.AsValueString()));
+                                if (fi.Location is LocationCurve lcv) { XYZ q0 = lcv.Curve.GetEndPoint(0), q1 = lcv.Curve.GetEndPoint(1); sb.AppendLine("     curve " + Math.Round((q0 - ov.Origin).DotProduct(ov.RightDirection) * 304.8) + "," + Math.Round(q0.Z * 304.8) + " → " + Math.Round((q1 - ov.Origin).DotProduct(ov.RightDirection) * 304.8) + "," + Math.Round(q1.Z * 304.8)); }
+                                foreach (Level lv in new FilteredElementCollector(doc, ov.Id).OfClass(typeof(Level)).Cast<Level>()) { try { Curve gc = lv.GetCurvesInView(DatumExtentType.ViewSpecific, ov).FirstOrDefault(); if (gc != null) sb.AppendLine("     level «" + lv.Name + "» line " + Math.Round((gc.GetEndPoint(0) - ov.Origin).DotProduct(ov.RightDirection) * 304.8) + " → " + Math.Round((gc.GetEndPoint(1) - ov.Origin).DotProduct(ov.RightDirection) * 304.8) + " bubble0 " + lv.IsBubbleVisibleInView(DatumEnds.End0, ov) + " bubble1 " + lv.IsBubbleVisibleInView(DatumEnds.End1, ov)); } catch { } }
+                                if (fi.Location is LocationPoint lp) sb.AppendLine("     at " + Math.Round(lp.Point.X * 304.8) + "," + Math.Round(lp.Point.Y * 304.8) + "," + Math.Round(lp.Point.Z * 304.8) + " rot " + Math.Round(lp.Rotation * 180 / Math.PI));
+                                foreach (Level lv in new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>()) if (lv.IsHidden(ov)) sb.AppendLine("     hidden level «" + lv.Name + "» " + Math.Round(lv.Elevation * 304.8));
+                                foreach (Level lv in new FilteredElementCollector(doc, ov.Id).OfClass(typeof(Level)).Cast<Level>()) sb.AppendLine("     visible level «" + lv.Name + "» " + Math.Round(lv.Elevation * 304.8));
+                            }
+                            shown++;
+                        }
+                        sb.AppendLine("found " + shown);
+                        break;
+                    }
+                case "wallrepeatalign":
+                    {
+                        // wallrepeatalign:like=<нэрийн хэсэг> — давтагдах давхрын тэмдгийг түвшний толгой руу (BbWallRepeatMark.Align).
+                        string like3 = kv.TryGetValue("like", out string l3) ? l3 : "ДАВТАГДАХ";
+                        BbPlateStandard rps = LoadStd(kv, outDir).Plate;
+                        using (var t = new Transaction(doc, "MGL ББ: давтагдах давхрын тэмдэг"))
+                        {
+                            t.Start();
+                            foreach (ViewSection v in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>().Where(x => !x.IsTemplate && (x.Name ?? "").Contains(like3)))
+                                sb.AppendLine("«" + v.Name + "» moved " + BbWallRepeatMark.Align(doc, v, rps));
+                            sb.AppendLine(t.Commit().ToString());
+                        }
+                        break;
+                    }
                 case "wallendmarks":
                     {
                         // wallendmarks:view=<нэр> — оношлогоо: үзүүрийн тэмдгийг (буцаах transaction-д) тавьж арматур / байрлал, crop-ын муж (rt, up, мм) хэвлэнэ.

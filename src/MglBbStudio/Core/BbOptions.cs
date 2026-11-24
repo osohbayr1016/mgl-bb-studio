@@ -110,7 +110,7 @@ namespace MglBb.Core
                 if (!string.IsNullOrWhiteSpace(WallMraType)) std.Plate.WallMraType = WallMraType;
                 if (!string.IsNullOrWhiteSpace(SlabMraType)) std.Plate.SlabMraType = SlabMraType;
                 if (WallFaceMarks.HasValue) std.Plate.WallFaceMarks = WallFaceMarks.Value;
-                if (WallMandala.HasValue) std.Plate.WallFarFaceDashed = std.Plate.WallBarEndMarks = std.Plate.WallSpacingChains = WallMandala.Value;
+                if (WallMandala.HasValue) { std.Plate.WallFarFaceDashed = std.Plate.WallBarEndMarks = std.Plate.WallSpacingChains = WallMandala.Value; std.Plate.WallTagOncePerStorey = !WallMandala.Value; }
             }
             return std;
         }

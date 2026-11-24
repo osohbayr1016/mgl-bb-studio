@@ -474,8 +474,23 @@ namespace MglBb.RevitSide
                 if (role == RoleRebar)
                     try { int em = BbWallEndMarks.Apply(doc, view, hosts, ps); if (em > 0) { made += em; rep.Notes.Add(mark + " «" + view.Name + "»: савааны үзүүрийн тэмдэг " + em + "."); } }
                     catch (Exception ex) { rep.Notes.Add(mark + " «" + view.Name + "»: үзүүрийн тэмдэг — " + ex.Message.Split('\n')[0]); }
+                // Харагдацын crop-ын босоо муж (загварын Z): зэргэлдээ давхрын хана хүрээнд хэсэгчлэн орж ирдэг — түүний MRA хүрээнээс гадна (ханын дээгүүр)
+                // цухуйж шошготой овоордог байв (B блок ЦХ-1 6-46 «⑰ Ø12-200» ×3, dalai-23 2026-11-24).  Өндрийнхөө ≥ 50 % хүрээнд орсон хананд л MRA.
+                double cropZ0 = double.MinValue, cropZ1 = double.MaxValue;
+                try
+                {
+                    if (view.CropBoxActive && Math.Abs(view.UpDirection.Z) > 0.99)
+                    {
+                        BoundingBoxXYZ cb = view.CropBox;
+                        var zs = new[] { cb.Min, cb.Max }.Select(q => cb.Transform.OfPoint(q).Z).ToList();
+                        cropZ0 = zs.Min(); cropZ1 = zs.Max();
+                    }
+                }
+                catch { }
                 foreach (Element h in rebar ? hosts : new List<Element>())
                 {
+                    if (role == RoleRebar && cropZ1 < double.MaxValue && h.get_BoundingBox(null) is BoundingBoxXYZ hb && hb.Max.Z > hb.Min.Z
+                        && (Math.Min(hb.Max.Z, cropZ1) - Math.Max(hb.Min.Z, cropZ0)) < 0.5 * (hb.Max.Z - hb.Min.Z)) continue;
                     try
                     {
                         RfSetMraContext ctx = RfSetMraService.Analyze(doc, view, h);
@@ -486,6 +501,8 @@ namespace MglBb.RevitSide
                         // Ханын огтлол (хэвтээ / босоо): хоёр нүүрний ижил олонлогт нэг шошго (хэрэглэгч 2026-11-20 «хийж цэгцэл»).
                         bool wallSec = (role == RoleCutRebar || role == RoleCrossRebar) && BbRebarRules.Current.WallMraTidy;
                         if ((wallTidy || wallSec) && r.Made > 0) { int dd = BbWallMraDedupe.Run(doc, view, r.Created, wallSec); if (dd > 0) { r.Made -= dd; rep.Notes.Add(mark + " «" + view.Name + "»: хоёр нүүрний давхцсан MRA " + dd + " хасав."); } }
+                        // Позиц бүрт давхарт нэг шошго (B блок инженерийн хуудас; Мандала хэв маягт хэсэг бүрийнх хэвээр) — plate.WallTagOncePerStorey.
+                        if (wallTidy && ps.WallTagOncePerStorey && r.Made > 0) { int op = BbWallMraDedupe.OncePerPosition(doc, view, r.Created); if (op > 0) { r.Made -= op; rep.Notes.Add(mark + " «" + view.Name + "»: ижил позицын давхар MRA " + op + " хасав (позиц бүрт давхарт нэг)."); } }
                         // Ханын N / F (Mandala «Хана ББ»): босоо олонлогийн шошгоны тоо = хоёр нүүрийн нийлбэр; хэвтээ шошго тоогүй.
                         if (role == RoleRebar && ps.WallFaceMarks && r.Made > 0)
                         {
@@ -523,6 +540,12 @@ namespace MglBb.RevitSide
                     }
                     catch (Exception ex) { rep.Notes.Add(mark + " «" + view.Name + "»: нээлхийн хэмжээс — " + ex.Message.Split('\n')[0]); }
                 }
+                // Огтлолын зузааны гинж «нүүр | савааны төв | нүүр» (B блок 6-1; plate.WallSecThicknessDims).
+                if ((role == RoleCutRebar || role == RoleCrossRebar) && ps.WallSecThicknessDims && view is ViewSection tsv)
+                {
+                    try { int td = BbWallSecDims.Thickness(doc, tsv, hosts, dimType, rep.Notes); if (td > 0) { made += td; rep.Notes.Add(mark + " «" + view.Name + "»: зузааны гинж " + td + "."); } }
+                    catch (Exception ex) { rep.Notes.Add(mark + " «" + view.Name + "»: зузааны гинж — " + ex.Message.Split('\n')[0]); }
+                }
                 if ((role == RoleRebar || role == RoleCutRebar || role == RoleCrossRebar) && BbRebarRules.Current.WallMraTidy && rebar && allMras.Count > 0)
                 {
                     try
@@ -532,6 +555,8 @@ namespace MglBb.RevitSide
                         // Ханын дэлгээс: шошго цэгцэлсний дараа ч давхцсан жижиг олонлогийн (нээлхийн хүчитгэлийн хос) MRA-г савааны дагуу чөлөөтэй байр руу.
                         if (role == RoleRebar)
                         {
+                            int cl = BbWallMraLayout.ClampToCrop(doc, view, allMras, ps.WallMraRowBelowTopMm);
+                            if (cl > 0) rep.Notes.Add(mark + " «" + view.Name + "»: хүрээнээс гарсан MRA " + cl + " давхрын дотор зөөв.");
                             int dc = BbWallMraLayout.Declutter(doc, view, allMras, string.Equals(ps.WallMraPlace, "near", StringComparison.OrdinalIgnoreCase) ? int.MaxValue : BbWallMraLayout.SmallSet);
                             rep.Notes.Add(mark + " «" + view.Name + "»: давхцсан шошготой олонлогийн MRA " + dc + " зөөв [" + BbWallMraLayout.LastDiag + "].");
                         }
@@ -543,6 +568,9 @@ namespace MglBb.RevitSide
                     int g = BbGridDims.WallElevation(doc, view, hosts, gridType, rep.Notes);
                     rep.ElevSpans += g;
                     made += g;
+                    // Давтагдах давхрын «27.80 / a=3.3м» тэмдэг (B блок ЦХ-1 6-1).
+                    try { made += BbWallRepeatMark.Apply(doc, view, ps, rep.Notes); }
+                    catch (Exception ex) { rep.Notes.Add(mark + " «" + view.Name + "»: давтагдах давхрын тэмдэг — " + ex.Message.Split('\n')[0]); }
                 }
                 if (made > 0)
                 {

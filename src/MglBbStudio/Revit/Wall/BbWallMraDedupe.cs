@@ -74,5 +74,35 @@ namespace MglBb.RevitSide
             if (del > 0) doc.Regenerate();
             return del;
         }
+
+        /// <summary>
+        /// Нэг давхрын ханын (<paramref name="mraIds"/> = нэг хостынх) MRA-аас позиц бүрт (тархалтын чиглэлээр) НЭГ л шошго — хамгийн олон саваатай олонлогийнх
+        /// (B блок ЦХ-1, инженерийн 6-1: позиц бүр давхрын хэсэгт нэг удаа; бид ㉖Ø12-200-г давхарт ~12 удаа тэмдэглэдэг байв, dalai-23 2026-11-24).
+        /// ⚠️ Нээлттэй Transaction ДОТОР.  Устгасан тоо.
+        /// </summary>
+        public static int OncePerPosition(Document doc, View view, List<ElementId> mraIds)
+        {
+            var items = new List<Tuple<ElementId, string, int>>();
+            foreach (ElementId id in mraIds)
+            {
+                try
+                {
+                    if (!(doc.GetElement(id) is MultiReferenceAnnotation m) || !(doc.GetElement(m.DimensionId) is Dimension d) || !(d.Curve is Line dl)) continue;
+                    Rebar rb = d.References.Cast<Reference>().Select(r => doc.GetElement(r.ElementId)).OfType<Rebar>().FirstOrDefault();
+                    if (rb == null) continue;
+                    string pos = rb.get_Parameter(BuiltInParameter.REBAR_ELEM_SCHEDULE_MARK)?.AsString() ?? "";
+                    if (pos.Length == 0) continue;
+                    string dir = Math.Abs(dl.Direction.DotProduct(view.RightDirection)) > 0.7 ? "H" : "V";
+                    items.Add(Tuple.Create(id, dir + "|" + pos, rb.Quantity));
+                }
+                catch { }
+            }
+            int del = 0;
+            foreach (var g in items.GroupBy(x => x.Item2).Where(g => g.Count() > 1))
+                foreach (var it in g.OrderByDescending(x => x.Item3).Skip(1))
+                    try { doc.Delete(it.Item1); mraIds.Remove(it.Item1); del++; } catch { }
+            if (del > 0) doc.Regenerate();
+            return del;
+        }
     }
 }

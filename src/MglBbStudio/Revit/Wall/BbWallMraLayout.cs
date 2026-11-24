@@ -159,6 +159,53 @@ namespace MglBb.RevitSide
         }
 
         /// <summary>
+        /// Харагдацын crop-оос (дээш / доош) гарсан MRA-г савааныхаа ханын давхрын дотор зөөнө: дээд давхар руу зөрүүлгээр гарсан босоо олонлогийн MRA савааны
+        /// оройд — ханын дээгүүр, хүрээнээс гадна тавигддаг байв («near» горим, B блок ЦХ-1 6-52 «⑩ Ø10-200» ×3; dalai-23 2026-11-24).
+        /// Шинэ байрлал = хостын (ханын) оройгоос <paramref name="belowTopMm"/> доор (хүрээнд багтаана).  ⚠️ Нээлттэй Transaction ДОТОР.  Зөөсөн тоо.
+        /// </summary>
+        public static int ClampToCrop(Document doc, View view, IEnumerable<ElementId> mraIds, double belowTopMm)
+        {
+            if (!view.CropBoxActive) return 0;
+            XYZ up = view.UpDirection, o = view.Origin;
+            double sc = Math.Max(1, view.Scale), margin = BbGeom.Ft(4 * sc);
+            double cropT = double.MinValue, cropB = double.MaxValue;
+            try
+            {
+                BoundingBoxXYZ cb = view.CropBox;
+                foreach (XYZ q in new[] { cb.Min, cb.Max }) { double v = (cb.Transform.OfPoint(q) - o).DotProduct(up); cropT = Math.Max(cropT, v); cropB = Math.Min(cropB, v); }
+            }
+            catch { return 0; }
+            int moved = 0;
+            foreach (ElementId id in mraIds.ToList())
+            {
+                try
+                {
+                    if (!(doc.GetElement(id) is MultiReferenceAnnotation m) || !(doc.GetElement(m.DimensionId) is Dimension d) || !(d.Curve is Line dl)) continue;
+                    if (Math.Abs(dl.Direction.DotProduct(view.RightDirection)) < 0.9) continue;       // зөвхөн хэвтээ шугам (босоо олонлог)
+                    double v = (dl.Origin - o).DotProduct(up);      // шугам хэвтээ: дурын цэг (олон хэсэгтэй хэмжээсэд Dimension.Origin алдаа өгдөг)
+                    if (v <= cropT - margin && v >= cropB + margin) continue;
+                    Rebar rb = d.References.Cast<Reference>().Select(r => doc.GetElement(r.ElementId)).OfType<Rebar>().FirstOrDefault();
+                    BoundingBoxXYZ hb = rb == null ? null : doc.GetElement(rb.GetHostId())?.get_BoundingBox(null);
+                    if (hb == null) continue;
+                    double hTop = (new XYZ(hb.Min.X, hb.Min.Y, hb.Max.Z) - o).DotProduct(up), hBot = (new XYZ(hb.Min.X, hb.Min.Y, hb.Min.Z) - o).DotProduct(up);
+                    double target = Math.Min(hTop - BbGeom.Ft(belowTopMm), cropT - margin);
+                    target = Math.Max(target, Math.Max(hBot + BbGeom.Ft(300), cropB + margin));
+                    XYZ by = up * (target - v);
+                    if (by.GetLength() < BbGeom.Ft(1)) continue;
+                    using (var st = new SubTransaction(doc))
+                    {
+                        st.Start();
+                        try { ElementTransformUtils.MoveElement(doc, id, by); st.Commit(); moved++; }
+                        catch { st.RollBack(); }
+                    }
+                }
+                catch { }
+            }
+            if (moved > 0) doc.Regenerate();
+            return moved;
+        }
+
+        /// <summary>
         /// Жижиг олонлогийн (нээлхийн хүчитгэлийн хос — хэвтээ ч, босоо ч) шошго өөр шошготой давхцвал MRA-г савааны дагуу хамгийн ойрын
         /// чөлөөтэй байрлал руу зөөнө — ЦХ-10 6-93: нээлхийн дээрх «1 Ø18x50» нь босоо торны мөрийн «4 Ø16x200»-тай давхцаж байв (2026-11-20).
         /// ⚠️ Нээлттэй Transaction ДОТОР, шошго цэгцэлсний (BbSlabTagTidy) ДАРАА.  Зөөсөн тоо.

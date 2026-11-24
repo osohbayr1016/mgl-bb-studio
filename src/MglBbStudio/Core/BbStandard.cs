@@ -543,6 +543,13 @@ namespace MglBb.Core
         /// <summary>Хучилтын доод / дээд үеийн төлөвлөгөөнд торны алхмын гинж «150x24=3600» (доор — босоо саваа, зүүн — хэвтээ саваа), алгасал бүрд нэг —
         /// B блокийн инженерийн 7-2 / 7-3 (p.154, p.155).  Хэв маягийн утга («Бүрэн цутгамал»-д асаалттай); ЖИШЭЭ / GATEWAY-д байхгүй.</summary>
         public bool SlabSpacingChains = false;
+        /// <summary>Ханын дэлгээс: позиц бүрт давхарт НЭГ MRA шошго (B блок ЦХ-1 инженерийн 6-1).  Мандала хэв маягийн option унтраана (хэсэг бүрийн тархалтын шугам тагтай).</summary>
+        public bool WallTagOncePerStorey = true;
+        /// <summary>Давтагдах давхрын дэлгээсэд «27.80 / a=3.3м» тэмдэг доод түвшний толгойн дээр (B блок 6-1): текстийн төрөл (family нь crop-оор тайрагддаг).</summary>
+        public bool WallRepeatMark = true;
+        /// <summary>Ханын огтлолд зузааны гинж «нүүр | савааны төв | нүүр» (B блок 6-1 «25|150|150|25», Мандала «40|170|40»).</summary>
+        public bool WallSecThicknessDims = true;
+        public string WallRepeatMarkTextType = "2.5 / text";
         public string WallMraDimType = "Шулуун 2.5 - Ташуу зураас_BIMon";
         public string WallDimType = "Арматур хэмжээ - 2.5 / Алхам";
 
