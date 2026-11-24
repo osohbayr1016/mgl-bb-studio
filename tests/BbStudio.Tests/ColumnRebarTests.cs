@@ -325,5 +325,31 @@ namespace MglBb.Tests
             Assert.True(r.Ties[1].Spacing > 150, "голын алхам ≈ 200: " + r.Ties[1].Spacing);
             Assert.True(book.System == BbFrameSystem.Simple && new BbRebarBook { System = BbFrameSystem.Moment }.ColumnPreset(null, 500, 500).Couplers);
         }
+
+        /// <summary>
+        /// Энгийн рам — багана шилжихэд раманы адил (хэрэглэгч 2026-11-24): саваа саваагаар тааруулж, 1:6 налуугаар (≤ 133) доод баганын дээд
+        /// 800-д тахийлгана, дээд давхарт давхцлаар (ээлжилсэн) үргэлжилнэ; таараагүй нь оройд хөлтэй.
+        /// </summary>
+        [Test]
+        public static void SimpleFrameColumnCranksIntoSmallerColumnAbove()
+        {
+            var book = new BbRebarBook { System = BbFrameSystem.Simple };
+            BbColumnPreset p = book.ColumnPreset(null, 500, 500);
+            var c = new BbColumnInput
+            {
+                B = 500, H = 500, Height = 4500, Joint = 500, Below = BbBelow.Same, ContinuesAbove = true, AboveHeight = 4500,
+                AboveB = 400, AboveH = 400, AboveX0 = 50, AboveY0 = 50, AboveNb = 3, AboveNh = 3, AboveCc = 40,
+            };
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
+            var cranked = r.Bars.Where(b => b.Path.Count >= 4 && Math.Abs(b.Path[b.Path.Count - 1][0] - b.Path[0][0]) + Math.Abs(b.Path[b.Path.Count - 1][1] - b.Path[0][1]) > 1).ToList();
+            Assert.True(cranked.Count >= 4, "тахир саваа: " + cranked.Count);
+            foreach (var b in cranked)
+            {
+                Assert.Near(4500 - p.CrankLen, b.Path[1][2], 1);
+                double top = b.Path[b.Path.Count - 1][2];
+                Assert.True(Math.Abs(top - (4500 + r.Lap)) < 1 || Math.Abs(top - (4500 + 2 * r.Lap)) < 1, "дээд давхарт давхцлаар: " + top);
+            }
+            Assert.True(r.Bars.Any(b => b.Path.Count == 3 && Math.Abs(b.Path[1][2] - b.Path[2][2]) < 1), "таараагүй саваа оройд хөлтэй");
+        }
     }
 }

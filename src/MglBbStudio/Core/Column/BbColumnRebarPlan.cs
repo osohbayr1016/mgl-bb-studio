@@ -425,7 +425,10 @@ namespace MglBb.Core
             // тааруулна — таарсан саваа (шаардлагатай бол зангилаанд тахийж) дээд давхрын залгаасын өндөр хүртэл үргэлжилнэ; илүүдсэн доод
             // саваа оройд зогсоно; дээд давхрын шинэ саваа доош суулгана.  Өмнө нь огтлол / тоо өөрчлөгдөхөд доод саваа хуучин байрлалаараа
             // дээш гарч, дээд баганын саваатай давхардаж байв.
-            bool match = p.Couplers && BbRebarRules.Current.ColTransitionMatch;
+            // Энгийн рам (давхцалтай, ээлжилсэн) ч ижил — саваа саваагаар тааруулж 1:6 налуугаар тахийлгана (хэрэглэгч 2026-11-24 «адилхан»).
+            bool match = (p.Couplers || p.LapStagger) && BbRebarRules.Current.ColTransitionMatch;
+            double aboveH = c.AboveHeight > 0 ? c.AboveHeight : c.Height;
+            Func<int, double> stagUp = g => p.LapStagger && !p.Couplers && g == 1 && 2 * r.Lap < aboveH - 100 ? r.Lap : 0;
             double maxOff = p.CrankLen / Math.Max(1, BbRebarRules.Current.ColCrankSlope);
             int[] up = null, upGrp = null;
             List<double[]> upRing = null;
@@ -459,7 +462,7 @@ namespace MglBb.Core
                 double zs = c.Below == BbBelow.Different ? -embed : c.Below == BbBelow.Cranked || !p.Couplers ? stag(g) : ZS(c, zFloor, g);
                 if (fromBelow != null)
                 {
-                    zs = fromBelow[k] ? ZS(c, zFloor, g) : -embed;
+                    zs = fromBelow[k] ? (p.Couplers ? ZS(c, zFloor, g) : stag(g)) : -embed;
                     if (!fromBelow[k]) unmatchedDown++;
                 }
                 if (starterZ[k] > 0) zs = starterZ[k];
@@ -478,7 +481,7 @@ namespace MglBb.Core
                         bar.Path.Add(new[] { ux, uy, c.Height });
                     }
                     else { ux = x; uy = y; }
-                    bar.Path.Add(new[] { ux, uy, c.Height + ZE(c, zUp, upGrp[u]) });
+                    bar.Path.Add(new[] { ux, uy, c.Height + (p.Couplers ? ZE(c, zUp, upGrp[u]) : r.Lap + stagUp(upGrp[u])) });
                     r.Bars.Add(bar);
                     continue;
                 }
