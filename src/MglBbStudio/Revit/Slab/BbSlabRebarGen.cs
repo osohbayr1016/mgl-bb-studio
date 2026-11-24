@@ -60,7 +60,8 @@ namespace MglBb.RevitSide
 
         public static List<ElementId> DeleteSet(Document doc, Floor f, bool replaceForeign)
         {
-            return BbBeamRebarGen.RebarsOf(doc, f).Where(r => replaceForeign || BbBeamRebarGen.IsOwn(r)).Select(r => r.Id).ToList();
+            // Нээлхийн хүчитгэл («… НҮХ», хуучин «… ХҮЧИТГЭЛ») тусдаа хэрэгслийнх — торыг дахин үүсгэхэд устгахгүй (хэрэглэгч 2026-11-24 «Нүхний хүчитгэл»).
+            return BbBeamRebarGen.RebarsOf(doc, f).Where(r => replaceForeign || (BbBeamRebarGen.IsOwn(r) && !BbSlabOpeningFrameGen.IsOpeningPartition(r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString()))).Select(r => r.Id).ToList();
         }
 
         /// <summary>Хучилтын оролт: хүрээ (sketch), зузаан, cover, тулгуур.  null = тохирохгүй (шалтгаан <paramref name="why"/>).</summary>

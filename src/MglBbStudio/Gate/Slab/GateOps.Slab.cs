@@ -104,6 +104,97 @@ namespace MglBb.Gate
                         sb.AppendLine("png " + kv["png"]);
                         break;
                     }
+                case "slabframe":
+                    {
+                        // slabframe:ids=<хучилт>|…[;only=0,2][;dry=1][;cfg=<тохиргооны файл>] — нүхний хүчитгэл (BbSlabOpeningFrameGen): нээлхий, төлөвлөгөө, үүсгэх.
+                        var st = kv.TryGetValue("cfg", out string cfg) && File.Exists(cfg) ? BbOpeningFrameSettings.Load(File.ReadAllText(cfg)) : new BbOpeningFrameSettings();
+                        foreach (string fid in kv["ids"].Split('|'))
+                        {
+                            if (!(doc.GetElement(new ElementId(long.Parse(fid.Trim()))) is Floor fl)) continue;
+                            var sw = System.Diagnostics.Stopwatch.StartNew();
+                            var sl = BbSlabOpeningFrameGen.Read(doc, fl);
+                            sb.AppendLine("SLAB «" + sl.Name + "» #" + fid + " t " + sl.Thickness + " bottom " + sl.BottomElev.ToString("0") + " outers " + sl.Outers.Count + " holes " + sl.Holes.Count + " mainD " + sl.MainDBottom + "/" + sl.MainDTop
+                                + " mains " + string.Join(",", sl.Mains.Select(m => m.Key + ":" + m.Value.Count)) + (sl.Why != null ? " WHY " + sl.Why : "") + " · read " + sw.ElapsedMilliseconds + " ms");
+                            for (int i = 0; i < sl.Holes.Count; i++)
+                            {
+                                var w = new List<string>();
+                                var pl = sl.Plan(sl.Holes[i], st, w);
+                                sb.AppendLine("  [" + i + "] " + sl.Holes[i].Name + " at " + sl.Holes[i].X0.ToString("0") + "," + sl.Holes[i].Y0.ToString("0") + " bars " + pl.Count(b => !b.U) + " U " + pl.Count(b => b.U) + (w.Count > 0 ? " ! " + string.Join("; ", w.Distinct()) : ""));
+                                foreach (var b in pl.Take(kv.ContainsKey("bars") ? 100 : 0)) sb.AppendLine("      " + (b.U ? "U" : "S") + (b.AlongX ? "X" : "Y") + (b.Top ? "T" : "B") + " Ø" + b.D + " a " + b.A0 + ".." + b.A1 + " c " + b.C + " n " + b.Count);
+                            }
+                            var pick = kv.TryGetValue("only", out string on) ? on.Split(',').Select(x => sl.Holes[int.Parse(x)]).ToList() : sl.Holes;
+                            using (var t = new Transaction(doc, "MGL ББ: нүхний хүчитгэл"))
+                            {
+                                t.Start();
+                                MglBb.Flows.FlowCommon.Swallow(t);
+                                var o = BbSlabOpeningFrameGen.Generate(doc, sl, pick, st);
+                                sb.AppendLine("  created " + o.Created + " kept " + o.Kept + " deleted " + o.Deleted + " failed " + o.Failed + " · " + (kv.ContainsKey("dry") ? t.RollBack() : t.Commit()) + " · " + sw.ElapsedMilliseconds + " ms");
+                                foreach (string n in o.Notes.Distinct().Take(30)) sb.AppendLine("   note " + n);
+                            }
+                        }
+                        break;
+                    }
+                case "slabframeui":
+                    {
+                        // slabframeui:ids=<хучилт>|…;png=<файл>[;hole=<i>] — «Нүхний хүчитгэл» цонхыг PNG болгоно.
+                        var sls = kv["ids"].Split('|').Select(x => doc.GetElement(new ElementId(long.Parse(x.Trim())))).OfType<Floor>().Select(f => BbSlabOpeningFrameGen.Read(doc, f)).ToList();
+                        MglBb.Flows.SlabOpeningFlow.Snapshot(sls, new BbOpeningFrameSettings(), kv["png"], kv.TryGetValue("hole", out string hs) ? int.Parse(hs) : 0);
+                        sb.AppendLine("png " + kv["png"]);
+                        break;
+                    }
+                case "slabframeimg":
+                    {
+                        // slabframeimg:id=<хучилт>[;only=1] — хучилт ба түүний арматурын 3D зураг (only=1: зөвхөн нүхний хүчитгэл) — шалгахад, буцаахгүй.
+                        Floor fl = (Floor)doc.GetElement(new ElementId(long.Parse(kv["id"])));
+                        var rs = BbBeamRebarGen.RebarsOf(doc, fl).OfType<Autodesk.Revit.DB.Structure.Rebar>().Where(r => !kv.ContainsKey("only") || BbSlabOpeningFrameGen.IsOpeningPartition(r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString())).ToList();
+                        View3D v3;
+                        using (var t = new Transaction(doc, "slabframeimg"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            ViewFamilyType vft = new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>().First(x => x.ViewFamily == ViewFamily.ThreeDimensional);
+                            v3 = View3D.CreateIsometric(doc, vft.Id);
+                            v3.ViewTemplateId = ElementId.InvalidElementId;
+                            v3.DetailLevel = ViewDetailLevel.Fine;
+                            v3.DisplayStyle = DisplayStyle.ShadingWithEdges;
+                            BoundingBoxXYZ fb = fl.get_BoundingBox(null);
+                            v3.SetSectionBox(new BoundingBoxXYZ { Min = fb.Min - new XYZ(1, 1, 1), Max = fb.Max + new XYZ(1, 1, 1) });
+                            v3.SetOrientation(new ViewOrientation3D(new XYZ((fb.Min.X + fb.Max.X) / 2, (fb.Min.Y + fb.Max.Y) / 2 - 60, fb.Max.Z + 60), new XYZ(0, 1, -1).Normalize().CrossProduct(XYZ.BasisX).Negate().Normalize(), new XYZ(0, 1, -1).Normalize()));
+                            var ids = new List<ElementId> { fl.Id };
+                            ids.AddRange(rs.Select(r => r.Id));
+                            v3.IsolateElementsTemporary(ids);
+                            v3.ConvertTemporaryHideIsolateToPermanent();
+                            foreach (var r in rs) try { r.SetUnobscuredInView(v3, true); } catch { }
+                            OverrideGraphicSettings og = new OverrideGraphicSettings().SetSurfaceTransparency(70);
+                            v3.SetElementOverrides(fl.Id, og);
+                            t.Commit();
+                        }
+                        sb.AppendLine("img " + ExportImage(doc, v3, outDir) + " rebar " + rs.Count);
+                        break;
+                    }
+                case "mkholeslab":
+                    {
+                        // mkholeslab:level=<түвшин>;x=<мм>;y=<мм> — туршилтын 10×8 м хавтан: 1200×1700 тэгш өнцөгт, D1400 ба D600 дугуй нүхтэй (ОРӨ-ийн жишээ шиг).
+                        Level lv = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().First(l => l.Name == kv["level"]);
+                        double X0 = double.Parse(kv["x"], CultureInfo.InvariantCulture), Y0 = double.Parse(kv["y"], CultureInfo.InvariantCulture);
+                        Func<double, double, XYZ> Pt = (x, y) => new XYZ(BbGeom.Ft(X0 + x), BbGeom.Ft(Y0 + y), lv.Elevation);
+                        Func<double, double, double, double, CurveLoop> rect = (a, b, c, d) => CurveLoop.Create(new List<Curve> { Line.CreateBound(Pt(a, b), Pt(c, b)), Line.CreateBound(Pt(c, b), Pt(c, d)), Line.CreateBound(Pt(c, d), Pt(a, d)), Line.CreateBound(Pt(a, d), Pt(a, b)) });
+                        Func<double, double, double, CurveLoop> circ = (cx, cy, r) => CurveLoop.Create(new List<Curve> { Arc.Create(Pt(cx, cy), BbGeom.Ft(r), 0, Math.PI, XYZ.BasisX, XYZ.BasisY), Arc.Create(Pt(cx, cy), BbGeom.Ft(r), Math.PI, 2 * Math.PI, XYZ.BasisX, XYZ.BasisY) });
+                        ElementId ft = new FilteredElementCollector(doc).OfClass(typeof(FloorType)).Cast<FloorType>().First(t => t.IsFoundationSlab == false && (t.Name.Contains("200") || t.Name.Contains("160"))).Id;
+                        using (var t = new Transaction(doc, "mkholeslab"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            if (kv.TryGetValue("del", out string del)) doc.Delete(new ElementId(long.Parse(del)));
+                            Floor nf = Floor.Create(doc, new List<CurveLoop> { rect(0, 0, 10000, 8000), rect(2000, 3000, 3200, 4700), circ(7000, 5600, 700), circ(7500, 2000, 300) }, ft, lv.Id);
+                            nf.get_Parameter(BuiltInParameter.FLOOR_PARAM_IS_STRUCTURAL)?.Set(1);
+                            nf.LookupParameter("Mark")?.Set("НҮХ ТЕСТ");
+                            nf.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.Set("НҮХ ТЕСТ");
+                            t.Commit();
+                            sb.AppendLine("floor #" + nf.Id.Value + " type «" + doc.GetElement(ft).Name + "»");
+                        }
+                        break;
+                    }
                 case "slabbars":
                     {
                         // slabbars — тэмдэгтэй хучилт бүрийн загвар дахь арматур: олонлог, нийт саваа (Quantity) — төлөвлөгөөтэй (slabmesh dry) тулгахад.

@@ -457,6 +457,18 @@ namespace MglBb.Commands
         }
     }
 
+    /// <summary>«Нүхний хүчитгэл (хучилт)»: хучилтын нээлхийг танин хүрээлэх шулуун ба П саваа (хэрэглэгч 2026-11-24).</summary>
+    [Transaction(TransactionMode.Manual)]
+    public sealed class SlabOpeningCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return Flows.SlabOpeningFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Нүхний хүчитгэл (хучилт)", ex); }
+        }
+    }
+
     [Transaction(TransactionMode.Manual)]
     public sealed class HostFixCommand : IExternalCommand
     {

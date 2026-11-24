@@ -68,7 +68,8 @@ namespace MglBb.RevitSide
         public static List<ElementId> DeleteSet(Document doc, Floor f)
         {
             string part = Partition(f);
-            return BbBeamRebarGen.RebarsOf(doc, f).Where(r => BbBeamRebarGen.IsOwn(r) && (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") == part).Select(r => r.Id).ToList();
+            // «Нүхний хүчитгэл» хэрэгслийн «… НҮХ» олонлогийг ч солино — хоёулаа нэг нээлхийд давхардахгүй.
+            return BbBeamRebarGen.RebarsOf(doc, f).Where(r => BbBeamRebarGen.IsOwn(r) && BbSlabOpeningFrameGen.IsOpeningPartition(r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString())).Select(r => r.Id).ToList();
         }
 
         /// <param name="bottomD">Доод торны диаметр — хүчитгэлийн саваа доод торны хоёр үеийн дээр сууна.</param>

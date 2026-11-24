@@ -307,6 +307,14 @@ namespace MglBb.Infra
                 p.Rect(p.Dash, 0.0, 0.0, 1.0, 1.0);
                 foreach (double y in new[] { 0.3, 0.5, 0.7 }) p.Line(p.Accent, 0.18, y, 0.82, y);
             },
+            ["slabopen"] = p =>
+            {
+                // Хавтан, нээлхий, түүнийг хүрээлэх саваа.
+                p.Rect(p.Pen, 0.0, 0.0, 1.0, 1.0);
+                p.Rect(p.Pen, 0.34, 0.34, 0.32, 0.32, Brushes.White);
+                p.Line(p.Accent, 0.12, 0.26, 0.88, 0.26); p.Line(p.Accent, 0.12, 0.74, 0.88, 0.74);
+                p.Line(p.Accent, 0.26, 0.12, 0.26, 0.88); p.Line(p.Accent, 0.74, 0.12, 0.74, 0.88);
+            },
             ["stagger"] = p =>
             {
                 // Ташуу ирмэг (тасархай) ба түүний доор шаталсан урттай саваанууд.
