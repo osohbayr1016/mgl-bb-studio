@@ -176,6 +176,14 @@ namespace MglBb.Tests
             BbBeamRebar r = BbBeamRebarPlan.Plan(TwoSpans(), aux);
             Assert.True(r.Stirrups.All(s => s.Spacing <= 150 + 1e-6 && s.Spacing > 140), string.Join(",", r.Stirrups.Select(s => s.Spacing)));
             Assert.Eq(2, r.Stirrups.Count);   // алгасал бүрд нэг бүс
+            // Огтлолцох туслахтай ч жигд @150, муруйгүй (MODERN LIFE C); раман ТДН-д 3@50 бүлэгтэй, муруйгүй (ЖИШЭЭ-1).
+            BbBeamInput withLp = TwoSpans();
+            withLp.LoadPoints = new List<BbLoadPoint> { new BbLoadPoint(3000, 3300, 400) };
+            BbBeamRebar rl = BbBeamRebarPlan.Plan(withLp, aux);
+            Assert.True(rl.Stirrups.All(s => s.Spacing > 140) && rl.Bent.Count == 0, "энгийн ТДН огтлолцолд жигд");
+            var moment = new BbRebarBook { System = BbFrameSystem.Moment, LearnStyle = false };
+            BbBeamRebar rm = BbBeamRebarPlan.Plan(withLp, moment.Preset(new BbRebarRow { Mark = "ТДН-1" }, 300, null, 0, 0, 500, 0, true));
+            Assert.True(rm.Bent.Count == 0 && rm.Stirrups.Any(s => Math.Abs(s.Spacing - 50) < 1e-6), "раман ТДН: 3@50, муруйгүй");
             // Үндсэн дамнуруу (aux = false) — 3 бүс хэвээр; раман системд туслах ч хэвээр.
             Assert.Eq(3, book.Preset(new BbRebarRow { Mark = "ДН-1" }, 300, null, 0, 0, 500, 0, false).Zones);
             book.System = BbFrameSystem.Moment;

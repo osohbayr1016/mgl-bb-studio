@@ -184,6 +184,7 @@ namespace MglBb.Gate
                 // Жишээ: хомутын байрлал (станц), ажлын арматурын хэрчмүүд (s0, s1, z).
                 var stir = new List<double>();
                 var bars = new List<double[]>();
+                int exBent = 0;
                 foreach (FamilyInstance mm in it.Members)
                     foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, mm).Where(x => !BbBeamRebarGen.IsOwn(x)))
                     {
@@ -203,6 +204,8 @@ namespace MglBb.Gate
                                 if (cs.Count >= 3) stir.Add(st(c0));
                                 continue;
                             }
+                            // Муруй (налуу хэрчимтэй) арматур — туслахын доор (ЖИШЭЭ-1 / 3).
+                            if (cs.Any(c => Math.Abs(c.GetEndPoint(0).Z - c.GetEndPoint(1).Z) > BbGeom.Ft(100) && Math.Abs(st(c.GetEndPoint(0)) - st(c.GetEndPoint(1))) > 50)) exBent++;
                             foreach (Curve c in cs)
                             {
                                 XYZ a = c.GetEndPoint(0), b = c.GetEndPoint(1);
@@ -220,7 +223,8 @@ namespace MglBb.Gate
                 catch (Exception ex) { sb.AppendLine("  " + it.Key + " plan error " + ex.Message); continue; }
                 var ours = plan.Stirrups.SelectMany(s => Enumerable.Range(0, s.Count).Select(k => s.X0 + k * s.Spacing)).OrderBy(x => x).ToList();
                 double H = it.Input.H;
-                var line = new StringBuilder("CMP " + it.Key + " " + it.Size + " spans " + BbBeamRebarPlan.SpanCount(it.Input));
+                var line = new StringBuilder("CMP " + it.Key + " " + it.Size + " spans " + BbBeamRebarPlan.SpanCount(it.Input)
+                    + " lp " + it.Input.LoadPoints.Count + " bent " + exBent + "/" + plan.Bent.Sum(b => b.Y.Length));
                 foreach (BbSupport sp in BbBeamRebarPlan.InteriorSpans(it.Input))
                 {
                     List<double> e = stir.Where(x => x > sp.Lo && x < sp.Hi).ToList(), o = ours.Where(x => x > sp.Lo && x < sp.Hi).ToList();

@@ -101,6 +101,8 @@ namespace MglBb.Core
         /// завсар 75); false = завсар ≤ s2 болмогц зогсоно (ЖИШЭЭ-4: 150).  Төслөөс сурна (<see cref="BbRebarStyle.MaxMid"/>).
         /// </summary>
         public bool ExampleMaxMid;
+        /// <summary>Огтлолцох туслахыг (ачааны цэг) хомутад тооцохгүй — энгийн рамын ТДН жигд @150 (MODERN LIFE C).</summary>
+        public bool IgnoreLoadPoints;
         /// <summary>Дээд / голын арматурын төгсгөлийг тулгуурын нүүрээс энэ алхмаар бүхэлдэнэ (0 = үгүй; компани 50).</summary>
         public double EndStep;
         /// <summary>Туслах дамнурууны 3@50 бүлгийн хажууд s1-ийн зурвас (мм; ЖИШЭЭ-1 ≈ 700, ЖИШЭЭ 3 — 0).</summary>
@@ -243,9 +245,12 @@ namespace MglBb.Core
         /// </summary>
         public static void ApplyAux(BbBeamPreset p, BbFrameSystem system)
         {
+            // Туслахад огтлолцох туслахын доор муруй арматур тавьдаггүй (ЖИШЭЭ-1 ТДН 82 гинж: 0 муруй; 2026-11-24).
+            p.Bent = new BbBarSpec(0, 0);
             if (system != BbFrameSystem.Simple) return;
             p.Zones = 1;
             p.S1 = p.S2 = AuxSimplePitch;
+            p.IgnoreLoadPoints = true;   // MODERN LIFE C ТДН: огтлолцолд ч жигд @150
         }
 
         public static BbBeamPreset Company(double b)
@@ -624,7 +629,8 @@ namespace MglBb.Core
                 double x0 = s.Lo + (cantL && i == 0 ? p.Cover : p.FirstStirrup);
                 double x1 = s.Hi - (cantR && i == r.Spans.Count - 1 ? p.Cover : p.FirstStirrup);
                 if (x1 - x0 < Tol) { r.Warnings.Add("Алгасал " + (i + 1) + " хомут багтахгүй."); continue; }
-                List<BbLoadPoint> lps = (beam.LoadPoints ?? new List<BbLoadPoint>())
+                List<BbLoadPoint> lps = (p.IgnoreLoadPoints ? null : beam.LoadPoints ?? new List<BbLoadPoint>()) ?? new List<BbLoadPoint>();
+                lps = lps
                     .Where(lp => lp.Lo > x0 && lp.Hi < x1).OrderBy(lp => lp.Lo).ToList();
                 // Алгаслын дугаар (тулгуур хоорондын, консолгүй) — алгасал бүрийн алхам.
                 int si = i - spanOffset;

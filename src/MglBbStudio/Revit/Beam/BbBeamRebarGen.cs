@@ -304,7 +304,8 @@ namespace MglBb.RevitSide
 
             double s0c = Mm(ch.S0);
             List<BbSupport> supChain = ch.Supports.Select(s => new BbSupport(s.A - s0c, s.B - s0c)).ToList();
-            List<BbLoadPoint> lpChain = ch.Aux ? new List<BbLoadPoint>() : LoadPoints(index, ch, fr, s0c, supChain);
+            // Туслах гинжид ч огтлолцох туслах / нимгэн дамнуруу = ачааны цэг (ЖИШЭЭ-1 ТДН-11, -30, -59: хоёр талд 3@50; 2026-11-24).
+            List<BbLoadPoint> lpChain = LoadPoints(index, ch, fr, s0c, supChain);
             var res = new List<BbBeamGenItem>();
             for (int k = 0; k < parts.Count; k++)
             {
@@ -531,6 +532,9 @@ namespace MglBb.RevitSide
             if (book.UseHostCover) ApplyHostCover(it, p);
             // Алтан дүрэм (эмээлний арматур г.м.) — хэрэглэгчийн баталсан утга хамгийн сүүлд.
             try { BbGoldenRules.ApplyPresetFile(p, MglBb.Infra.BbStore.GoldenPath); } catch { }
+            // Эмээлний арматурын алтан дүрэм = гол дамнуруунд туслах тулсан цэг.  ТДН-д огтлолцол зөвхөн хомутад (3@50) — өмнө нь ТДН-д ачааны
+            // цэг огт тооцогддоггүй тул муруй гардаггүй байсныг хэвээр (ЖИШЭЭ-1 ТДН 82 гинж: 0 муруй; 2026-11-24).
+            if (it.Aux) p.Bent = new BbBarSpec(0, 0);
             return p;
         }
 
