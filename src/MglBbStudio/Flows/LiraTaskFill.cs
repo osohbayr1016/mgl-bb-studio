@@ -46,6 +46,7 @@ namespace MglBb.BeamRebar
             int fromTask = 0, asOnly = 0, none = 0, cells = 0, asCells = 0;
             // Энэ ажиллуулалтад As-аас бөглөсөн нүд — ижил мөрийн (давтагдах давхрын) дараагийн гинж их бол солино (GATEWAY C ДДН-2: 92 см²).
             var ours = new HashSet<Tuple<BbSpanRow, int>>();
+            var warns = new List<string>();
             foreach (var kv in rows)
             {
                 BbLiraBeamFill f = link.Beam(kv.Key);
@@ -60,6 +61,7 @@ namespace MglBb.BeamRebar
                     BbBeamPreset p = BbBeamRebarGen.PresetFor(book, kv.Key, null);
                     double w = kv.Key.Input.B - 2 * (p.Cover + p.StirrupD);
                     BbLiraTask.AddFromAs(f, p.Top, p.Bottom, w);
+                    foreach (string wr in f.Warnings) warns.Add(kv.Key.Key + " " + wr);
                     int before = cells;
                     FillAdds(kv.Key, r, f, ref cells, ours);
                     asCells += cells - before;
@@ -73,7 +75,9 @@ namespace MglBb.BeamRebar
             }
             return Summary(task, link) + Environment.NewLine +
                    "Дамнуруу: даалгавраас " + fromTask + ", зөвхөн LIRA-ийн As " + asOnly + (book != null && asOnly > 0 ? " (As-аас нэмэлт " + asCells + " нүд)" : "") +
-                   ", LIRA-д тааруулж чадаагүй " + none + " · бөглөсөн нүд " + cells + " (бичсэн утга хөндөгдөөгүй).";
+                   ", LIRA-д тааруулж чадаагүй " + none + " · бөглөсөн нүд " + cells + " (бичсэн утга хөндөгдөөгүй)." +
+                   (warns.Count == 0 ? "" : Environment.NewLine + "АНХААР — нэмэлт багтахгүй (" + warns.Distinct().Count() + "):" + Environment.NewLine + "  " +
+                       string.Join(Environment.NewLine + "  ", warns.Distinct().Take(12)) + (warns.Distinct().Count() > 12 ? Environment.NewLine + "  …" : ""));
         }
 
         /// <summary>Алгасал бүрийн нэмэлт доод, тулгуурын нэмэлт дээд — хоосон нүдэнд л.</summary>

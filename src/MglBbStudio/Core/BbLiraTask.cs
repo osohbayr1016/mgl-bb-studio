@@ -62,6 +62,8 @@ namespace MglBb.Core
         /// <summary>LIRA-ийн As (мм²) алгасал бүрийн голын доод ба тулгуур бүрийн дээд (0..spans) — даалгаваргүй үед нэмэлтийг үүнээс (<see cref="BbLiraTask.AddFromAs"/>).</summary>
         public readonly Dictionary<int, double> AsBottomBySpan = new Dictionary<int, double>();
         public readonly Dictionary<int, double> AsTopBySupport = new Dictionary<int, double>();
+        /// <summary>As-аас санал болгосон нэмэлт нэг эгнээнд багтахгүй гэх мэт — инженерт харуулна.</summary>
+        public readonly List<string> Warnings = new List<string>();
         public bool FromTask;
         public int Hits;
     }
@@ -384,36 +386,38 @@ namespace MglBb.Core
         /// </summary>
         public static void AddFromAs(BbLiraBeamFill f, BbBarSpec mainTop, BbBarSpec mainBottom, double w)
         {
-            Func<double, BbBarSpec, bool, string> add = (asReq, main, top) =>
+            Func<double, BbBarSpec, bool, string, string> add = (asReq, main, top, where) =>
             {
                 double deficit = asReq - (main.Any ? main.Area : 0);
                 if (deficit <= 1e-6) return "";
-                // Үндсэний Ø-ээс (≥ 16) дээш хамгийн жижиг Ø, тоо ≤ үндсэний тоо (инженерийн зуршил: 4Ø20 дээр 4Ø28, 3Ø32 биш); үгүй бол тоог нэмнэ.
+                int d0 = Math.Max(16, main.Any ? main.D : 16);
+                var ds = BbRebarCode.Diameters.Where(x => x >= d0 && x <= 32).ToList();
+                // 1) Үндсэний Ø-ээс дээш хамгийн жижиг Ø, тоо ≤ үндсэний тоо, нэмэлтийн эгнээнд (2-р) багтана (4Ø20 дээр 4Ø28, 3Ø32 биш).
                 int maxN = Math.Max(2, main.Any ? main.N : 4);
                 BbBarSpec s = new BbBarSpec(0, 0);
-                foreach (int d in BbRebarCode.Diameters.Where(x => x >= Math.Max(16, main.Any ? main.D : 16) && x <= 32))
-                {
-                    s = BbRebarCode.PickBars(deficit, w, top, d, d, 2, maxN);
-                    if (s.Any) break;
-                }
-                // Нэг эгнээнд багтахгүй их шаардлага (GATEWAY C ДДН-2: 92 см² ← 6Ø25) — чимээгүй алгасахгүй: 2-р / 3-р эгнээгээр (тоо ≤ 2 × үндсэний),
-                // эцэст нь Ø32-оор хэдэн ч ширхэг; багтахгүйг төлөвлөгөө анхааруулна.
-                foreach (int d in BbRebarCode.Diameters.Where(x => x >= Math.Max(16, main.Any ? main.D : 16) && x <= 32))
-                {
-                    if (s.Any) break;
-                    s = BbRebarCode.PickBars(deficit, double.MaxValue, top, d, d, 2, 2 * maxN);
-                }
+                foreach (int d in ds) { s = BbRebarCode.PickBars(deficit, w, top, d, d, 2, maxN); if (s.Any) break; }
+                // 2) Тоо хязгааргүй ч нэг эгнээнд багтах (том Ø руу шилжинэ).
+                if (!s.Any) foreach (int d in ds) { s = BbRebarCode.PickBars(deficit, w, top, d, d, 2); if (s.Any) break; }
+                if (s.Any) return s.ToString();
+                // 3) Нэг эгнээнд ч багтахгүй (GATEWAY C ДДН-2: 92 см² ← 6Ø25, b500) — шаардлагыг чимээгүй алгасахгүй: тоо ≤ 2 × үндсэний хамгийн жижиг Ø
+                //    (эсвэл Ø32), гэхдээ инженерт анхааруулна — 3 эгнээ зохиохгүй, огтлол / Ø-ийг инженер шийднэ (Плэн «2-р эгнээнд ч багтахгүй» гэнэ).
+                foreach (int d in ds) { s = BbRebarCode.PickBars(deficit, double.MaxValue, top, d, d, 2, 2 * maxN); if (s.Any) break; }
                 if (!s.Any) s = BbRebarCode.PickBars(deficit, double.MaxValue, top, 32, 32, 2);
-                return s.Any ? s.ToString() : "";
+                if (!s.Any) return "";
+                int fit = 1;
+                while (BbRebarCode.Fits(fit + 1, s.D, w, top)) fit++;
+                f.Warnings.Add(where + ": LIRA As " + (asReq / 100).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " см² — үндсэн " + main + " дээр +" + s +
+                               " нэмэлтийн эгнээнд багтахгүй (Ø" + s.D + " нэг эгнээнд ≤ " + fit + ").  Огтлол эсвэл үндсэн Ø-ийг инженер шийднэ.");
+                return s.ToString();
             };
             foreach (var kv in f.AsBottomBySpan)
             {
-                string a = add(kv.Value, mainBottom, false);
+                string a = add(kv.Value, mainBottom, false, "алгасал " + (kv.Key + 1) + " доод");
                 if (a.Length > 0) f.AddBottom[kv.Key] = a;
             }
             foreach (var kv in f.AsTopBySupport)
             {
-                string a = add(kv.Value, mainTop, true);
+                string a = add(kv.Value, mainTop, true, "тулгуур " + (kv.Key + 1) + " дээд");
                 if (a.Length > 0) f.AddTopAtSupport[kv.Key] = a;
             }
         }

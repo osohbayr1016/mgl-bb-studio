@@ -75,6 +75,14 @@ namespace MglBb.Tests
             g.AsTopBySupport[1] = 9210;
             BbLiraTask.AddFromAs(g, new BbBarSpec(6, 25), new BbBarSpec(6, 25), 500 - 2 * 40);
             Assert.Eq("11Ø28", g.AddTopAtSupport[1]);
+            Assert.True(g.Warnings.Count == 1 && g.Warnings[0].Contains("багтахгүй"), string.Join("; ", g.Warnings));
+            Assert.True(f.Warnings.Count == 0, "багтах нэмэлтэд анхааруулгагүй: " + string.Join("; ", f.Warnings));
+            // Төлөвлөгөө ч анхааруулна (2-р эгнээнд 11Ø28 багтахгүй).
+            var beam = new BbBeamInput { Length = 12600, B = 500, H = 600, Supports = new List<BbSupport> { new BbSupport(0, 600), new BbSupport(6000, 6600), new BbSupport(12000, 12600) } };
+            BbBeamPreset p = BbBeamPreset.Company(500);
+            p.AddTopBySupport = new BbBarSpec?[] { null, new BbBarSpec(11, 28), null };
+            BbBeamRebar r = BbBeamRebarPlan.Plan(beam, p);
+            Assert.True(r.Warnings.Any(x => x.Contains("11Ø28") && x.Contains("багтахгүй")), string.Join("; ", r.Warnings));
         }
 
         [Test]
