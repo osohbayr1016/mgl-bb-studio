@@ -164,6 +164,23 @@ namespace MglBb.Gate
                         sb.AppendLine("found " + shown);
                         break;
                     }
+                case "wallschedsheets":
+                    {
+                        // wallschedsheets:mark=ЦХ-11 — тэмдгийн түүврүүд хаана (хуудас, цэг, хүрээ, мм), муфтын бичвэр.
+                        string mk = kv.TryGetValue("mark", out string m4) ? m4 : "";
+                        foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+                        {
+                            ViewSchedule vs = doc.GetElement(si.ScheduleId) as ViewSchedule;
+                            if (vs == null || BbNames.IndexOfMark(vs.Name ?? "", mk) < 0) continue;
+                            ViewSheet sh = doc.GetElement(si.OwnerViewId) as ViewSheet;
+                            BoundingBoxXYZ b = si.get_BoundingBox(sh);
+                            sb.AppendLine((sh?.SheetNumber ?? "?") + " «" + vs.Name + "» seg " + si.SegmentIndex + " at " + Math.Round(si.Point.X * 304.8) + "," + Math.Round(si.Point.Y * 304.8)
+                                          + (b != null ? " box " + Math.Round(b.Min.X * 304.8) + "," + Math.Round(b.Min.Y * 304.8) + " .. " + Math.Round(b.Max.X * 304.8) + "," + Math.Round(b.Max.Y * 304.8) : " box null"));
+                        }
+                        foreach (TextNote tn in new FilteredElementCollector(doc).OfClass(typeof(TextNote)).Cast<TextNote>().Where(x => (x.Text ?? "").StartsWith("МУФТ", StringComparison.Ordinal)))
+                            sb.AppendLine("text on " + ((doc.GetElement(tn.OwnerViewId) as ViewSheet)?.SheetNumber ?? doc.GetElement(tn.OwnerViewId)?.Name) + " at " + Math.Round(tn.Coord.X * 304.8) + "," + Math.Round(tn.Coord.Y * 304.8) + " «" + tn.Text.Replace("\r", " | ") + "»");
+                        break;
+                    }
                 case "wallrepeatalign":
                     {
                         // wallrepeatalign:like=<нэрийн хэсэг> — давтагдах давхрын тэмдгийг түвшний толгой руу (BbWallRepeatMark.Align).

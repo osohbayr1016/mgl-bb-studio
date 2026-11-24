@@ -50,6 +50,21 @@ namespace MglBb.Generate
             }
             catch { }
             base.Sheets(c, it, r);
+            // Ханын түүвэр (хэрэглэгч 2026-11-24 «аль алийг нь»): Мандала хэв маягт босоо / хэвтээ тусдаа; муфтын тоо түүврийн доор.
+            BbPlateStandard ps = c.Std.Plate;
+            if (!ps.WallScheduleSplit && !ps.WallCouplerCount) return;
+            try
+            {
+                using (var t = new Transaction(c.Doc, "MGL ББ: ханын түүвэр " + it.Mark))
+                {
+                    t.Start();
+                    FlowCommon.Swallow(t);
+                    ViewSchedule hor = ps.WallScheduleSplit ? BbWallSchedules.SplitVerticalHorizontal(c.Doc, it.Mark, c.Notes) : null;
+                    BbWallSchedules.Place(c.Doc, it.Mark, hor, ps.WallCouplerCount, c.Notes);
+                    t.Commit();
+                }
+            }
+            catch (Exception ex) { c.Notes.Add(it.Mark + ": ханын түүвэр — " + ex.Message.Split('\n')[0]); }
         }
 
         protected override ViewSheet SchedulesHome(Document doc, List<ViewSheet> sh) { return sh.Count > 1 ? BbSheets.RoomiestSheet(doc, sh) : sh[sh.Count - 1]; }
