@@ -346,9 +346,15 @@ namespace MglBb.Core
         /// (<paramref name="lim"/> = нүүрээс савааны төв хүртэлх хамгийн бага зай) хавчина.  Бусад саваатай (<paramref name="bars"/> = {x, y, Ø})
         /// цэвэр зай ≥ <paramref name="minClear"/> бол true.
         /// </summary>
+        /// <remarks>
+        /// Хэрэглэгч 2026-11-25: «дурын зайд тавьж болохгүй байна … зайг тооцохгүй байж болно» — цонх <paramref name="minClear"/> = 0 өгнө (зөвхөн
+        /// биет давхцлыг хориглоно; нормын цэвэр зай хүрэхгүйг төлөвлөгөөний анхааруулга мэдэгдэнэ).  Тэнхлэгт наалдуулснаас давхцал үүсвэл (хөрш
+        /// саваанд ойр дарахад хоёр тэнхлэгээрээ тэр саваан дээр буудаг байв) наалдуулалгүй дарсан цэгт.
+        /// </remarks>
         public static bool Snap(double x, double y, int d, IEnumerable<double[]> bars, double b, double h, double lim, double minClear, out double sx, out double sy)
         {
             var l = (bars ?? new double[0][]).ToList();
+            double rx = Math.Max(lim, Math.Min(b - lim, Math.Round(x / 5) * 5)), ry = Math.Max(lim, Math.Min(h - lim, Math.Round(y / 5) * 5));
             sx = Math.Round(x / 5) * 5; sy = Math.Round(y / 5) * 5;
             double bx = 25, by = 25;
             foreach (double[] q in l)
@@ -358,9 +364,14 @@ namespace MglBb.Core
             }
             sx = Math.Max(lim, Math.Min(b - lim, sx));
             sy = Math.Max(lim, Math.Min(h - lim, sy));
-            foreach (double[] q in l)
-                if (Math.Sqrt(Math.Pow(q[0] - sx, 2) + Math.Pow(q[1] - sy, 2)) - (q[2] + d) / 2.0 < minClear - 1e-6) return false;
-            return true;
+            double fx = sx, fy = sy;
+            Func<double, double, bool> ok = (px, py) => l.All(q => Math.Sqrt(Math.Pow(q[0] - px, 2) + Math.Pow(q[1] - py, 2)) - (q[2] + d) / 2.0 >= minClear - 1e-6);
+            if (ok(fx, fy)) return true;
+            // Наалдуулсан цэг тохирохгүй — нэг тэнхлэгээр л, эсвэл дарсан цэгт.
+            foreach (double[] c in new[] { new[] { fx, ry }, new[] { rx, fy }, new[] { rx, ry } })
+                if (ok(c[0], c[1])) { sx = c[0]; sy = c[1]; return true; }
+            sx = rx; sy = ry;
+            return false;
         }
 
         /// <summary>(x, y)-ээс <paramref name="tol"/> дотор савааны индекс, үгүй бол −1.</summary>

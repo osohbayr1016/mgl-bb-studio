@@ -687,7 +687,7 @@ namespace MglBb.BeamRebar
                 List<string> w = _preview.ColumnPlan?.Warnings ?? new List<string>();
                 foreach (string s in w)
                 {
-                    bool bad = s.StartsWith(BbColumnRebarPlan.StarterMismatch, StringComparison.Ordinal) || s.Contains("багтахгүй") || s.Contains("хэт ойр");
+                    bool bad = s.StartsWith(BbColumnRebarPlan.StarterMismatch, StringComparison.Ordinal) || s.Contains("багтахгүй");
                     _warnList.Children.Add(new TextBlock { Text = "•  " + s, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 1), FontSize = 12,
                         Foreground = bad ? Brushes.Firebrick : BbTheme.Text });
                 }
@@ -745,7 +745,8 @@ namespace MglBb.BeamRebar
                 int d = (int)_clip[2];
                 double lim = (plan.Shapes.Count > 0 ? plan.Shapes[0].X0 : 30) + plan.TieD + d / 2.0;
                 var others = plan.Bars.Select(b => new[] { b.X, b.Y, (double)(b.D > 0 ? b.D : plan.D) });
-                if (!BbColumnExtra.Snap(x, y, d, others, r.Item.Input.B, r.Item.Input.H, lim, BbRebarCode.MinClearInLayer(Math.Max(d, plan.D), false), out double sx, out double sy))
+                // Дурын зайд (хэрэглэгч 2026-11-25) — зөвхөн биет давхцлыг хориглоно; нормын цэвэр зай хүрэхгүйг анхааруулга мэдэгдэнэ.
+                if (!BbColumnExtra.Snap(x, y, d, others, r.Item.Input.B, r.Item.Input.H, lim, 0, out double sx, out double sy))
                 {
                     System.Media.SystemSounds.Beep.Play();
                     return;
