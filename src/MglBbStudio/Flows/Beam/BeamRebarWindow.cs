@@ -418,7 +418,7 @@ namespace MglBb.BeamRebar
             {
                 Autodesk.Revit.DB.Document doc = _rows.Count > 0 ? _rows[0].Item.Members[0].Document : null;
                 if (doc == null) return;
-                msg = LiraTaskFill.FillBeams(doc, t, _rows.Select(r => new KeyValuePair<BbBeamGenItem, BbRebarRow>(r.Item, r.Row)).ToList());
+                msg = LiraTaskFill.FillBeams(doc, t, _rows.Select(r => new KeyValuePair<BbBeamGenItem, BbRebarRow>(r.Item, r.Row)).ToList(), _book);
             }
             catch (Exception ex) { MessageBox.Show(this, "Тооцооны даалгавар: " + ex.Message, Title); return; }
             _grid.Items.Refresh();

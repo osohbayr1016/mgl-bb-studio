@@ -50,6 +50,34 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void AsOnlyGivesSpanAndSupportAddsOverMain()
+        {
+            // Даалгаваргүй 2 алгасал: 1-р алгаслын голд As доод 25 см², дунд тулгуурт дээд 36 см²; үндсэн 4Ø20 (12.57 см²), w = 400 − 2·(32 + 8).
+            var hits = new List<BbLiraBeamHit>();
+            for (double x = 0; x < 12400; x += 1000)
+            {
+                bool midSpan1 = x >= 2000 && x < 4000, midSupport = x >= 5000 && x < 7000;
+                hits.Add(H(x, x + 1000, "", "", midSpan1 ? 25 : 8, midSupport ? 36 : 6));
+            }
+            var sup = new List<double[]> { new double[] { 0, 400 }, new double[] { 6000, 6400 }, new double[] { 12000, 12400 } };
+            BbLiraBeamFill f = BbLiraTask.FillBeam(hits, sup, 12400, default(BbBarSpec), default(BbBarSpec));
+            Assert.True(!f.FromTask);
+            Assert.Near(2500, f.AsBottomBySpan[0], 1e-6);
+            Assert.Near(3600, f.AsTopBySupport[1], 1e-6);
+            BbLiraTask.AddFromAs(f, new BbBarSpec(4, 20), new BbBarSpec(4, 20), 400 - 2 * 40);
+            // 25 − 12.57 = 12.43 → 4Ø20 (12.57); 36 − 12.57 = 23.43 → 4Ø20 хүрэлцэхгүй → Ø16…32-оос ≤ 4: 4Ø28 (24.63).
+            Assert.Eq("4Ø20", f.AddBottom[0]);
+            Assert.True(!f.AddBottom.ContainsKey(1), "2-р алгасалд 8 см² < үндсэн");
+            Assert.Eq("4Ø28", f.AddTopAtSupport[1]);
+            Assert.True(!f.AddTopAtSupport.ContainsKey(0) && !f.AddTopAtSupport.ContainsKey(2));
+            // Нэг эгнээнд багтахгүй их шаардлага (GATEWAY C ДДН-2: 92 см², үндсэн 6Ø25 = 29.45) — алгасахгүй: 63 см² → тоо ≤ 2·6 хамгийн жижиг Ø = 11Ø28 (67.7).
+            var g = new BbLiraBeamFill();
+            g.AsTopBySupport[1] = 9210;
+            BbLiraTask.AddFromAs(g, new BbBarSpec(6, 25), new BbBarSpec(6, 25), 500 - 2 * 40);
+            Assert.Eq("11Ø28", g.AddTopAtSupport[1]);
+        }
+
+        [Test]
         public static void AddDifferentDiameterAndColumnSplit()
         {
             Assert.Eq("3Ø28", BbLiraTask.Add(new BbBarSpec(4, 28), new BbBarSpec(2, 25)));   // 24.6 − 9.8 = 14.8 см²; 2Ø28 = 12.3 хүрэлцэхгүй

@@ -201,7 +201,7 @@ namespace MglBb.Ai
             string styleErr = ApplyStyleArg(a, book);
             if (styleErr != null) return BbAiHttp.Error(styleErr);
             var summary = new List<object>();
-            if (beams.Count > 0) summary.Add(LiraTaskFill.FillBeams(doc, task, beams.Select(b => new KeyValuePair<BbBeamGenItem, BbRebarRow>(b, book.Row(b.Key))).ToList()));
+            if (beams.Count > 0) summary.Add(LiraTaskFill.FillBeams(doc, task, beams.Select(b => new KeyValuePair<BbBeamGenItem, BbRebarRow>(b, book.Row(b.Key))).ToList(), book));
             if (cols.Count > 0) summary.Add(LiraTaskFill.FillColumns(doc, task, cols.Select(c => new KeyValuePair<BbColumnGenItem, BbColumnRow>(c, book.Col(c.Mark))).ToList(), book));
             bool save = Bool(a, "save", false);
             if (save) book.Save(path);
@@ -248,7 +248,7 @@ namespace MglBb.Ai
                 {
                     var bs = beams.Where(x => x.Skip == null).ToList();
                     var cs = cols.Where(x => x.Skip == null).ToList();
-                    if (bs.Count > 0) summary.Add(LiraTaskFill.FillBeams(doc, task, bs.Select(b => new KeyValuePair<BbBeamGenItem, BbRebarRow>(b, book.Row(b.Key))).ToList()));
+                    if (bs.Count > 0) summary.Add(LiraTaskFill.FillBeams(doc, task, bs.Select(b => new KeyValuePair<BbBeamGenItem, BbRebarRow>(b, book.Row(b.Key))).ToList(), book));
                     if (cs.Count > 0) summary.Add(LiraTaskFill.FillColumns(doc, task, cs.Select(c => new KeyValuePair<BbColumnGenItem, BbColumnRow>(c, book.Col(c.Mark))).ToList(), book));
                     summary.Add("даалгавар: " + dir);
                 }

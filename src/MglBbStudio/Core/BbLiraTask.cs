@@ -59,6 +59,9 @@ namespace MglBb.Core
         public readonly Dictionary<int, string> AddBottom = new Dictionary<int, string>();
         public readonly Dictionary<int, string> AddTopAtSupport = new Dictionary<int, string>();   // тулгуурын дугаар (0..spans)
         public double AsTopMm2, AsBottomMm2;
+        /// <summary>LIRA-ийн As (мм²) алгасал бүрийн голын доод ба тулгуур бүрийн дээд (0..spans) — даалгаваргүй үед нэмэлтийг үүнээс (<see cref="BbLiraTask.AddFromAs"/>).</summary>
+        public readonly Dictionary<int, double> AsBottomBySpan = new Dictionary<int, double>();
+        public readonly Dictionary<int, double> AsTopBySupport = new Dictionary<int, double>();
         public bool FromTask;
         public int Hits;
     }
@@ -337,12 +340,20 @@ namespace MglBb.Core
             for (int k = 0; k < spans; k++)
             {
                 double a = sup[k][1], b = sup[k + 1][0], L = Math.Max(1, b - a);
-                foreach (BbLiraBeamHit h in within(a + 0.2 * L, b - 0.2 * L)) f.AsBottomMm2 = Math.Max(f.AsBottomMm2, h.AsBottom * 100);
+                foreach (BbLiraBeamHit h in within(a + 0.2 * L, b - 0.2 * L))
+                {
+                    f.AsBottomMm2 = Math.Max(f.AsBottomMm2, h.AsBottom * 100);
+                    f.AsBottomBySpan[k] = Math.Max(f.AsBottomBySpan.TryGetValue(k, out double v) ? v : 0, h.AsBottom * 100);
+                }
             }
             for (int k = 0; k <= spans; k++)
             {
                 double prev = k > 0 ? sup[k][0] - sup[k - 1][1] : 0, next = k < spans ? sup[k + 1][0] - sup[k][1] : 0;
-                foreach (BbLiraBeamHit h in within(sup[k][0] - prev / 3, sup[k][1] + next / 3)) f.AsTopMm2 = Math.Max(f.AsTopMm2, h.AsTop * 100);
+                foreach (BbLiraBeamHit h in within(sup[k][0] - prev / 3, sup[k][1] + next / 3))
+                {
+                    f.AsTopMm2 = Math.Max(f.AsTopMm2, h.AsTop * 100);
+                    f.AsTopBySupport[k] = Math.Max(f.AsTopBySupport.TryGetValue(k, out double v) ? v : 0, h.AsTop * 100);
+                }
             }
             if (!f.FromTask) return f;
             // Тасралтгүй
@@ -364,6 +375,47 @@ namespace MglBb.Core
                 if (add.Length > 0) f.AddTopAtSupport[k] = add;
             }
             return f;
+        }
+
+        /// <summary>
+        /// Даалгаваргүй (зөвхөн LIRA-ийн As) дүүргэлт: тасралтгүй үндсэн <paramref name="mainTop"/> / <paramref name="mainBottom"/>-оос давсан As-ыг тулгуур бүрийн
+        /// нэмэлт дээд, алгасал бүрийн нэмэлт доод болгоно — хамгийн бага талбайтай n×Ø (Ø16…32, n 2…үндсэний тоо, <paramref name="w"/> хомут доторх
+        /// цэвэр өргөнд багтах; багтахгүй бол тоог нэмнэ).  Бичвэр нь <see cref="BbLiraBeamFill.AddBottom"/> / <see cref="BbLiraBeamFill.AddTopAtSupport"/>-д.
+        /// </summary>
+        public static void AddFromAs(BbLiraBeamFill f, BbBarSpec mainTop, BbBarSpec mainBottom, double w)
+        {
+            Func<double, BbBarSpec, bool, string> add = (asReq, main, top) =>
+            {
+                double deficit = asReq - (main.Any ? main.Area : 0);
+                if (deficit <= 1e-6) return "";
+                // Үндсэний Ø-ээс (≥ 16) дээш хамгийн жижиг Ø, тоо ≤ үндсэний тоо (инженерийн зуршил: 4Ø20 дээр 4Ø28, 3Ø32 биш); үгүй бол тоог нэмнэ.
+                int maxN = Math.Max(2, main.Any ? main.N : 4);
+                BbBarSpec s = new BbBarSpec(0, 0);
+                foreach (int d in BbRebarCode.Diameters.Where(x => x >= Math.Max(16, main.Any ? main.D : 16) && x <= 32))
+                {
+                    s = BbRebarCode.PickBars(deficit, w, top, d, d, 2, maxN);
+                    if (s.Any) break;
+                }
+                // Нэг эгнээнд багтахгүй их шаардлага (GATEWAY C ДДН-2: 92 см² ← 6Ø25) — чимээгүй алгасахгүй: 2-р / 3-р эгнээгээр (тоо ≤ 2 × үндсэний),
+                // эцэст нь Ø32-оор хэдэн ч ширхэг; багтахгүйг төлөвлөгөө анхааруулна.
+                foreach (int d in BbRebarCode.Diameters.Where(x => x >= Math.Max(16, main.Any ? main.D : 16) && x <= 32))
+                {
+                    if (s.Any) break;
+                    s = BbRebarCode.PickBars(deficit, double.MaxValue, top, d, d, 2, 2 * maxN);
+                }
+                if (!s.Any) s = BbRebarCode.PickBars(deficit, double.MaxValue, top, 32, 32, 2);
+                return s.Any ? s.ToString() : "";
+            };
+            foreach (var kv in f.AsBottomBySpan)
+            {
+                string a = add(kv.Value, mainBottom, false);
+                if (a.Length > 0) f.AddBottom[kv.Key] = a;
+            }
+            foreach (var kv in f.AsTopBySupport)
+            {
+                string a = add(kv.Value, mainTop, true);
+                if (a.Length > 0) f.AddTopAtSupport[kv.Key] = a;
+            }
         }
 
         private static BbBarSpec MaxSpec(IEnumerable<BbBarSpec> s) { return s.Where(x => x.Any).OrderByDescending(x => x.Area).FirstOrDefault(); }

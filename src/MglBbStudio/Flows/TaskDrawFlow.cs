@@ -48,7 +48,7 @@ namespace MglBb.BeamRebar
             if (beams.Count + cols.Count == 0) { TaskDialog.Show(Title, "Төмөр бетон дамнуруу, багана олдсонгүй."); return Result.Cancelled; }
             BbRebarBook book = PrepareBook(doc, beams, cols, out string path);
             var lines = new List<string>();
-            if (beams.Count > 0) lines.Add(LiraTaskFill.FillBeams(doc, task, beams.Select(b => new KeyValuePair<BbBeamGenItem, BbRebarRow>(b, book.Row(b.Key))).ToList()));
+            if (beams.Count > 0) lines.Add(LiraTaskFill.FillBeams(doc, task, beams.Select(b => new KeyValuePair<BbBeamGenItem, BbRebarRow>(b, book.Row(b.Key))).ToList(), book));
             if (cols.Count > 0) lines.Add(LiraTaskFill.FillColumns(doc, task, cols.Select(c => new KeyValuePair<BbColumnGenItem, BbColumnRow>(c, book.Col(c.Mark))).ToList(), book));
             var preview = new List<string>();
             foreach (BbBeamGenItem b in beams.Where(x => x.Skip == null))

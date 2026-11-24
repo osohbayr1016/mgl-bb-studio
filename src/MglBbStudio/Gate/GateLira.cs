@@ -411,7 +411,7 @@ namespace MglBb.Gate
                               " · LIRA columns " + task.Columns.Count() + " beams " + task.Beams.Count() + " sheets with content " + task.Sheets.Count(s => s.HasContent));
             }
             var book = new BbRebarBook { ReplaceForeign = true };
-            sb.AppendLine(LiraTaskFill.FillBeams(doc, task, beams.Select(b => new KeyValuePair<BbBeamGenItem, BbRebarRow>(b, book.Row(b.Key))).ToList()));
+            sb.AppendLine(LiraTaskFill.FillBeams(doc, task, beams.Select(b => new KeyValuePair<BbBeamGenItem, BbRebarRow>(b, book.Row(b.Key))).ToList(), book));
             sb.AppendLine(LiraTaskFill.FillColumns(doc, task, cols.Select(c => new KeyValuePair<BbColumnGenItem, BbColumnRow>(c, book.Col(c.Mark))).ToList(), book));
             foreach (BbBeamGenItem b in beams.Take(8))
             {
