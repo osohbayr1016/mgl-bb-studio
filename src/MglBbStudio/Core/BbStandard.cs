@@ -529,6 +529,12 @@ namespace MglBb.Core
         /// true = MRA «(Поз)Нийт Тоо/ш-⌀Диаметр-Алхам-N/F» + арматурт «N2,F2» … ; false = өнөөдрийн шошго.
         /// </summary>
         public bool WallFaceMarks = false;
+        /// <summary>
+        /// Ханын арматурын дэлгээст цаад нүүрний (харагчаас холын) саваа ТАСАРХАЙ шугамаар, наад нүүрнийх тасралтгүй — Мандала «Хана ББ» (хэрэглэгч 2026-11-20:
+        /// «өгсөн загвартай адил болох хүртэл»).  <see cref="WallFarFaceLinePattern"/> хоосон = төслийн «Dash» / «Hidden» / «Тасархай» загвар.
+        /// </summary>
+        public bool WallFarFaceDashed = true;
+        public string WallFarFaceLinePattern = "";
         public string WallMraDimType = "Шулуун 2.5 - Ташуу зураас_BIMon";
         public string WallDimType = "Арматур хэмжээ - 2.5 / Алхам";
 

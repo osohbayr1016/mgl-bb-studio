@@ -466,6 +466,10 @@ namespace MglBb.RevitSide
                 int made = 0;
                 if (hideForeign && (role == RoleRebar || role == RoleCutRebar || role == RoleCrossRebar)) HideForeignSlabBars(doc, view, hosts, mark, rep.Notes);
                 if (role == RoleRebar) made += MiddlePresentation(doc, view, hosts, neighbourMiddle);
+                // Мандала «Хана ББ»: цаад нүүрний саваа тасархай (сонголт plate.WallFarFaceDashed).
+                if (role == RoleRebar)
+                    try { int fd = BbWallFaceStyle.Apply(doc, view, hosts, ps, rep.Notes); if (fd > 0) rep.Notes.Add(mark + " «" + view.Name + "»: цаад нүүрний " + fd + " олонлог тасархай."); }
+                    catch (Exception ex) { rep.Notes.Add(mark + " «" + view.Name + "»: цаад нүүр — " + ex.Message.Split('\n')[0]); }
                 foreach (Element h in rebar ? hosts : new List<Element>())
                 {
                     try
