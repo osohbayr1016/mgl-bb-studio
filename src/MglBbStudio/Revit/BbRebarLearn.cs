@@ -17,6 +17,13 @@ namespace MglBb.RevitSide
 
         public static BbRebarStyle FromModel(Document doc, IEnumerable<BbBeamGenItem> items, int maxChains = 400)
         {
+            _exCache = new Dictionary<BbBeamGenItem, List<double>>();
+            try { return FromModelCore(doc, items as IList<BbBeamGenItem> ?? items.ToList(), maxChains); }
+            finally { _exCache = null; }
+        }
+
+        static BbRebarStyle FromModelCore(Document doc, IList<BbBeamGenItem> items, int maxChains)
+        {
             var smp = new BbRebarStyleSamples();
             int n = 0;
             foreach (BbBeamGenItem it in items)
@@ -131,8 +138,22 @@ namespace MglBb.RevitSide
             return st;
         }
 
-        /// <summary>Гинжийн гар хомутын станцууд (мм, хэсгийн эхнээс; хос хомутыг 30 мм дотор нэг).</summary>
+        /// <summary>
+        /// Нэг <see cref="FromModel"/> дуудлагын дотор гинж бүрийн гар хомутыг нэг л удаа уншина — шилжилт / нягт бүс / голын хомутын шат бүр дахин
+        /// уншиж ЖИШЭЭ-1-д сурах 53 → 184 с болсон (2026-11-24).
+        /// </summary>
+        [ThreadStatic] static Dictionary<BbBeamGenItem, List<double>> _exCache;
+
         static List<double> ExampleStirrups(Document doc, BbBeamGenItem it)
+        {
+            if (_exCache != null && _exCache.TryGetValue(it, out List<double> hit)) return hit;
+            List<double> res = ExampleStirrupsRaw(doc, it);
+            if (_exCache != null) _exCache[it] = res;
+            return res;
+        }
+
+        /// <summary>Гинжийн гар хомутын станцууд (мм, хэсгийн эхнээс; хос хомутыг 30 мм дотор нэг).</summary>
+        static List<double> ExampleStirrupsRaw(Document doc, BbBeamGenItem it)
         {
             BbBeamChain ch = it.Chain;
             var fr = new BbFrame { O = ch.Origin, R = ch.Axis, U = XYZ.BasisZ, V = ch.Axis.CrossProduct(XYZ.BasisZ).Normalize() };
@@ -188,6 +209,9 @@ namespace MglBb.RevitSide
                     try { cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0); }
                     catch { continue; }
                     if (cs.Count == 0) continue;
+                    // Илүүд үзэх хэлбэр (ModPlus «Preferred Rebar Shapes»): хэв маяг + дэгээгүй хэрчмийн тоо → энэ арматурын хэлбэрийн нэр.
+                    if (doc.GetElement(r.GetShapeId()) is RebarShape rs0)
+                        smp.Shape(BbRebarStyle.ShapeKey(rs0.RebarStyle == RebarStyle.StirrupTie, cs.Count), rs0.Name);
                     var segs = cs.Where(c => c is Line).Select(c => new[] { loc(c.GetEndPoint(0)), loc(c.GetEndPoint(1)) }).ToList();
                     if (segs.Count == 0) continue;
                     double xSpan = segs.Max(s => Math.Max(s[0][0], s[1][0])) - segs.Min(s => Math.Min(s[0][0], s[1][0]));

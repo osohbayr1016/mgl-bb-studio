@@ -684,7 +684,7 @@ namespace MglBb.RevitSide
             {
                 this.doc = doc; this.it = it; this.p = p; this.o = o;
                 this.dx = dx;
-                b = new BbRebarBuilder(doc, o, Partition(it), tag);
+                b = new BbRebarBuilder(doc, o, Partition(it), tag) { Shapes = p.ShapeNames.Count > 0 ? p.ShapeNames : null };
                 fr = Frame(it.Chain);
                 foreach (FamilyInstance m in it.Members)
                 {
@@ -1041,9 +1041,49 @@ namespace MglBb.RevitSide
             return Create(RebarStyle.Standard, bt, hs, hs, host, norm, curves, what);
         }
 
+        /// <summary>
+        /// Илүүд үзэх хэлбэр (<see cref="BbRebarStyle.ShapeKey"/> → нэр; ModPlus «Preferred Rebar Shapes»): байвал эхлээд тэр хэлбэрээр
+        /// (<c>CreateFromCurvesAndShape</c>), бүтэхгүй бол Revit өөрөө сонгоно.  null = үргэлж Revit.
+        /// </summary>
+        public IDictionary<string, string> Shapes;
+        readonly Dictionary<string, RebarShape> shapeCache = new Dictionary<string, RebarShape>();
+        /// <summary>Илүүд үзэх хэлбэрээр үүссэн / бүтэлгүйтсэн тоо (gate-ийн тайланд).</summary>
+        public static int ShapeHits, ShapeMisses;
+
+        RebarShape Preferred(RebarStyle style, int segments)
+        {
+            if (Shapes == null || !Shapes.TryGetValue(BbRebarStyle.ShapeKey(style == RebarStyle.StirrupTie, segments), out string name)) return null;
+            if (!shapeCache.TryGetValue(name, out RebarShape s))
+                shapeCache[name] = s = new FilteredElementCollector(doc).OfClass(typeof(RebarShape)).Cast<RebarShape>().FirstOrDefault(x => x.Name == name);
+            return s != null && s.RebarStyle == style ? s : null;
+        }
+
         /// <summary>Revit 2027-оос дэгээ <c>BarTerminationsData</c>-аар (RebarHookOrientation устсан).</summary>
         Rebar CreateRaw(RebarStyle style, RebarBarType bt, RebarHookType h0, RebarHookType h1, Element host, XYZ norm, IList<Curve> curves, bool left0, bool left1)
         {
+            RebarShape pref = Preferred(style, curves.Count);
+            if (pref != null)
+            {
+                try
+                {
+#if REVIT2027
+                    var tdp = new BarTerminationsData(doc)
+                    {
+                        HookTypeIdAtStart = h0 != null ? h0.Id : ElementId.InvalidElementId,
+                        HookTypeIdAtEnd = h1 != null ? h1.Id : ElementId.InvalidElementId,
+                        TerminationOrientationAtStart = left0 ? RebarTerminationOrientation.Left : RebarTerminationOrientation.Right,
+                        TerminationOrientationAtEnd = left1 ? RebarTerminationOrientation.Left : RebarTerminationOrientation.Right,
+                    };
+                    Rebar rp = Rebar.CreateFromCurvesAndShape(doc, pref, bt, host, norm, curves, tdp);
+#else
+                    Rebar rp = Rebar.CreateFromCurvesAndShape(doc, pref, bt, h0, h1, host, norm, curves,
+                        left0 ? RebarHookOrientation.Left : RebarHookOrientation.Right, left1 ? RebarHookOrientation.Left : RebarHookOrientation.Right);
+#endif
+                    if (rp != null) { ShapeHits++; return rp; }
+                }
+                catch { }
+                ShapeMisses++;
+            }
 #if REVIT2027
             var td = new BarTerminationsData(doc)
             {

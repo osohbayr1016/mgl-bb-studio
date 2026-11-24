@@ -36,6 +36,11 @@ namespace MglBb.Core
         public bool? AuxBent;
         /// <summary>«stirrup:10» / «main:25» / «minor:12» / «bent:16» / «tie:8» → bar type-ийн нэр.</summary>
         public readonly Dictionary<string, string> TypeNames = new Dictionary<string, string>();
+        /// <summary>Илүүд үзэх хэлбэр: <see cref="ShapeKey"/> → RebarShape-ийн нэр (гар арматурын моод).</summary>
+        public readonly Dictionary<string, string> ShapeNames = new Dictionary<string, string>();
+
+        /// <summary>Хэлбэрийн түлхүүр: хомутын хэв маяг «T» / энгийн «S» + дэгээгүй хэрчмийн тоо (шулуун S1, L S2, U S3, битүү хомут T4…T5, C-хомут T1).</summary>
+        public static string ShapeKey(bool stirrupTie, int segments) { return (stirrupTie ? "T" : "S") + segments; }
         /// <summary>
         /// Тулгуурын дээд арматур нүүрээс алгаслын хувиар (0 = сураагүй) ба бүхэлчлэх арга (50-аар: true = ойрын, false = дээш) — инженер бүр өөр
         /// (MODERN LIFE A: ⌈l/3⌉, C: 0.3l ойрын; 2026-11-24).  Сурсан бол голын дээд нь түүнтэй дотогшоо <see cref="SpanTopLap"/>-аар давхцана.
@@ -84,6 +89,7 @@ namespace MglBb.Core
                 else if (BentD > 0) p.Bent = new BbBarSpec(p.Bent.N, BentD);
             }
             foreach (var kv in TypeNames) p.TypeNames[kv.Key] = kv.Value;
+            foreach (var kv in ShapeNames) p.ShapeNames[kv.Key] = kv.Value;
             if (SideRowsByH.TryGetValue((int)(Math.Round(h / 50) * 50), out int rows))
             {
                 // Тухайн өндөрт инженерийн эгнээ (h > 700-д нормын ≤ 400 алхам BbBeamRebarPlan өөрөө хангана).
@@ -149,6 +155,7 @@ namespace MglBb.Core
                 { "coverTopByDir", CoverTopByDir.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv => (object)kv.Value) },
                 { "bentByWidth", BentNByWidth.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv => (object)kv.Value) },
                 { "types", TypeNames.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
+                { "shapes", ShapeNames.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "supTopFrac", SupportTopFrac }, { "supTopNearest", SupportTopNearest }, { "spanTopLap", SpanTopLap },
                 { "sideRowsByH", SideRowsByH.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv => (object)kv.Value) },
             };
@@ -181,6 +188,7 @@ namespace MglBb.Core
             foreach (var kv in BbJson.Obj(o, "bentByWidth") ?? new Dictionary<string, object>())
                 s.BentNByWidth[int.Parse(kv.Key, CultureInfo.InvariantCulture)] = (int)Convert.ToDouble(kv.Value, CultureInfo.InvariantCulture);
             foreach (var kv in BbJson.Obj(o, "types") ?? new Dictionary<string, object>()) if (kv.Value is string) s.TypeNames[kv.Key] = (string)kv.Value;
+            foreach (var kv in BbJson.Obj(o, "shapes") ?? new Dictionary<string, object>()) if (kv.Value is string) s.ShapeNames[kv.Key] = (string)kv.Value;
             s.SupportTopFrac = BbJson.Num(o, "supTopFrac", 0);
             foreach (double f in SupportTopFracs) if (Math.Abs(s.SupportTopFrac - f) < 1e-4) s.SupportTopFrac = f;   // JSON 6 оронтой (1/3)
             s.SupportTopNearest = BbJson.Bool(o, "supTopNearest", false);
@@ -230,6 +238,10 @@ namespace MglBb.Core
         /// <summary>Огтлолцолтой туслах гинж: инженер муруй арматур тавьсан эсэх.</summary>
         public void AuxBentChain(bool hasBent) { auxBent[hasBent ? 1 : 0]++; }
         readonly Dictionary<string, List<string>> types = new Dictionary<string, List<string>>();
+        readonly Dictionary<string, List<string>> shapes = new Dictionary<string, List<string>>();
+
+        /// <summary>Гар арматурын хэлбэр: <see cref="BbRebarStyle.ShapeKey"/> → нэр.</summary>
+        public void Shape(string key, string name) { if (!string.IsNullOrEmpty(key) && !string.IsNullOrEmpty(name)) Add(shapes, key, name); }
         readonly HashSet<string> chains = new HashSet<string>();
 
         static void Add<TK, TV>(Dictionary<TK, List<TV>> d, TK k, TV v)
@@ -334,6 +346,7 @@ namespace MglBb.Core
             if (zoneScore[0] + zoneScore[1] > 0) s.ZoneFrac = zoneScore[1] > zoneScore[0] ? 1.0 / 3 : 0.25;
             if (auxBent[0] + auxBent[1] > 0) s.AuxBent = auxBent[1] > auxBent[0];
             foreach (var kv in types) s.TypeNames[kv.Key] = Mode(kv.Value);
+            foreach (var kv in shapes) if (kv.Value.Count >= 2) s.ShapeNames[kv.Key] = Mode(kv.Value);
             BuildSupportTop(s);
             foreach (var kv in sideRows) if (kv.Value.Count >= 2) s.SideRowsByH[kv.Key] = Mode(kv.Value);
             return s;

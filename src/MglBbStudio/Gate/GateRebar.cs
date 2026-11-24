@@ -151,6 +151,21 @@ namespace MglBb.Gate
                 if (dump) Dump(doc, it, sb);
             }
             sb.AppendLine("TOTAL created " + created + " failed " + failed + " skipped " + skipped + " in " + (DateTime.Now - t0).TotalSeconds.ToString("0.0") + " s");
+            if (kv.ContainsKey("shapes"))
+            {
+                // Илүүд үзэх хэлбэр: сурсан, ашигласан / бүтэлгүйтсэн, үүссэн арматурын хэлбэрүүд (шинэ хэлбэр үүссэн эсэх).
+                sb.AppendLine("SHAPES learned " + (style == null ? "-" : string.Join(", ", style.ShapeNames.OrderBy(q => q.Key).Select(q => q.Key + "=" + q.Value)))
+                              + " · preferred hits " + BbRebarBuilder.ShapeHits + " misses " + BbRebarBuilder.ShapeMisses);
+                var hist = new Dictionary<string, int>();
+                foreach (BbBeamGenItem it in items)
+                    foreach (FamilyInstance mm in it.Members)
+                        foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, mm).Where(BbBeamRebarGen.IsOwn))
+                        {
+                            string n = (doc.GetElement(r.GetShapeId()) as RebarShape)?.Name ?? "?";
+                            hist[n] = hist.TryGetValue(n, out int c) ? c + 1 : 1;
+                        }
+                sb.AppendLine("OWN SHAPES " + string.Join(", ", hist.OrderByDescending(q => q.Value).Select(q => q.Key + " " + q.Value)));
+            }
             return sb.ToString();
         }
 

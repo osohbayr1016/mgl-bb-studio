@@ -174,6 +174,11 @@ namespace MglBb.Core
         public double TieInset;
         /// <summary>Загвараас сурсан bar type-ийн нэр («stirrup:10» → «⌀10_A240»; <see cref="BbRebarStyle"/>), Revit тал эхэлж үүнийг хайна.</summary>
         public Dictionary<string, string> TypeNames = new Dictionary<string, string>();
+        /// <summary>
+        /// Илүүд үзэх арматурын хэлбэр (ModPlus «Preferred Rebar Shapes»): түлхүүр <see cref="BbRebarStyle.ShapeKey"/> («S1» шулуун, «S2» L, «S3» U, «T5» битүү
+        /// хомут, «T1» C-хомут …) → RebarShape-ийн нэр, төслийн гар арматураас сурсан.  Тэр хэлбэрээр бүтэхгүй бол Revit өөрөө сонгоно.
+        /// </summary>
+        public Dictionary<string, string> ShapeNames = new Dictionary<string, string>();
         public double SideMinH = 500, SidePitch = 250;
         /// <summary>C-хомутын алхам = <see cref="TieFactor"/>·s2.</summary>
         public double TieFactor = 2;
