@@ -21,6 +21,19 @@ namespace MglBb.RevitSide
             if (!Extent(f, hosts, out double r0, out double r1, out double u0, out double u1)) return 0;
             double sc = Math.Max(1, view.Scale);
             double off1 = 12 * Paper * sc, off2 = 20 * Paper * sc;
+            // Тэнхлэгийн гинж харагдацын доод crop-оос доош (ханын доор суурь зурагдсан бол суурийн дотор байв) — ханын алхмын доод гинж 5 мм-т (2026-11-24).
+            try
+            {
+                if (view.CropBoxActive)
+                {
+                    BoundingBoxXYZ cb = view.CropBox;
+                    double lo = double.MaxValue;
+                    foreach (double x in new[] { cb.Min.X, cb.Max.X }) foreach (double y in new[] { cb.Min.Y, cb.Max.Y })
+                        lo = Math.Min(lo, f.Local(cb.Transform.OfPoint(new XYZ(x, y, cb.Min.Z))).Y);
+                    u0 = Math.Min(u0, lo);
+                }
+            }
+            catch { }
             int made = 0;
 
             // Тэнхлэг: харагдацад БОСОО (ханад перпендикуляр) — r байрлал.

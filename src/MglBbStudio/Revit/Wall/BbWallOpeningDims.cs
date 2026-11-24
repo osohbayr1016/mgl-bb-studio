@@ -271,9 +271,9 @@ namespace MglBb.RevitSide
         /// <summary>Торны алхмын гинж («150x14=2100») — «Хана ББ» (Мандала) жишээ зургийн дагуу (хэрэглэгч 2026-11-20 «өгсөн загвартай адил болох хүртэл»).</summary>
         internal static bool SpacingChains = true;
         /// <summary>Гинжийн шугам ханын ирмэгээс, цаасан мм; дараагийн эгнээ хүртэл.</summary>
-        internal static double ChainTopPaperMm = 9, ChainLeftPaperMm = 18, ChainLanePaperMm = 6;
+        internal static double ChainTopPaperMm = 9, ChainLeftPaperMm = 18, ChainLanePaperMm = 6, ChainBottomPaperMm = 5;
 
-        private sealed class Chain { public Rebar Rb; public bool Vert; public int I0, I1; public double Lo, Hi, Base; }
+        private sealed class Chain { public Rebar Rb; public bool Vert, Bottom; public int I0, I1; public double Lo, Hi, Base; }
 
         /// <summary>
         /// Дэлгээсэд торны олонлог бүрд эхний ↔ сүүлийн савааны хоорондох нэг хэмжээс, бичвэр нь «алхам x завсрын тоо = нийт»: босоо саваа — харагдацын хамгийн
@@ -284,8 +284,8 @@ namespace MglBb.RevitSide
             XYZ rt = view.RightDirection, up = view.UpDirection, o = view.Origin;
             double sc = Math.Max(1, view.Scale);
             var walls = hosts.OfType<Wall>().ToList();
-            double left = double.MaxValue, top = double.MinValue;
-            Wall topWall = null;
+            double left = double.MaxValue, top = double.MinValue, bottom = double.MaxValue;
+            Wall topWall = null, bottomWall = null;
             foreach (Wall w in walls)
             {
                 BoundingBoxXYZ b = w.get_BoundingBox(null);
@@ -294,8 +294,14 @@ namespace MglBb.RevitSide
                     left = Math.Min(left, (new XYZ(x, y, b.Min.Z) - o).DotProduct(rt));
                 double t = (new XYZ(b.Min.X, b.Min.Y, b.Max.Z) - o).DotProduct(up);
                 if (t > top) { top = t; topWall = w; }
+                double bt = (new XYZ(b.Min.X, b.Min.Y, b.Min.Z) - o).DotProduct(up);
+                if (bt < bottom) { bottom = bt; bottomWall = w; }
             }
             if (topWall == null) return 0;
+            // Доод гинж харагдацын доод хүрээний (crop) ГАДНА — Мандала «доод таслах шугамаас 5.1 мм доор»; ханын ёроолоос доош суурь зурагдсан бол
+            // гинж суурийн дотор тэнхлэгийн гинжтэй давхцдаг байв (ЦХ-11 B2, 2026-11-24).
+            double cropBottom = CropBottom(view);
+            if (!double.IsNaN(cropBottom)) bottom = Math.Min(bottom, cropBottom);
             var seen = new HashSet<string>();
             var list = new List<Chain>();
             foreach (Wall w in walls)
@@ -315,14 +321,16 @@ namespace MglBb.RevitSide
                         if (c0.Count != 1 || c1.Count != 1 || !(c0[0] is Line l0) || !(c1[0] is Line l1)) continue;
                         bool vert = Math.Abs(l0.Direction.DotProduct(up)) > 0.99, horiz = Math.Abs(l0.Direction.DotProduct(rt)) > 0.99;
                         if (!vert && !horiz) continue;
-                        if (vert && w.Id != topWall.Id) continue;
+                        // Босоо: дээд давхрынх дээд гинжинд, доод давхрынх (дээдээс өөр хана бол) доод гинжинд — Мандала «Хана ББ» 3.4 «дээд ба доод».
+                        bool atTop = vert && w.Id == topWall.Id, atBottom = vert && bottomWall != null && w.Id == bottomWall.Id && bottomWall.Id != topWall.Id;
+                        if (vert && !atTop && !atBottom) continue;
                         XYZ ax = vert ? rt : up;
                         double a0 = (l0.Evaluate(0.5, true) - o).DotProduct(ax), a1 = (l1.Evaluate(0.5, true) - o).DotProduct(ax);
                         double lo = Math.Min(a0, a1), hi = Math.Max(a0, a1);
                         if (hi - lo < BbGeom.Ft(250)) continue;
-                        string key = (vert ? "V" : "H") + "|" + Math.Round(lo * 304.8 / 30) + "|" + Math.Round(hi * 304.8 / 30);
+                        string key = (vert ? (atBottom ? "B" : "V") : "H") + "|" + Math.Round(lo * 304.8 / 30) + "|" + Math.Round(hi * 304.8 / 30);
                         if (!seen.Add(key)) continue;
-                        list.Add(new Chain { Rb = rb, Vert = vert, I0 = i0, I1 = i1, Lo = lo, Hi = hi });
+                        list.Add(new Chain { Rb = rb, Vert = vert, Bottom = atBottom, I0 = i0, I1 = i1, Lo = lo, Hi = hi });
                     }
                     catch { }
                 }
@@ -341,15 +349,19 @@ namespace MglBb.RevitSide
                 catch { }
             }
             int made = 0;
-            foreach (bool vert in new[] { true, false })
+            // 0 = дээд (босоо саваа), 1 = доод (босоо саваа; тэнхлэгийн гинж 12 мм-т тул нэг эгнээ), 2 = зүүн (хэвтээ саваа).
+            foreach (int grp in new[] { 0, 1, 2 })
             {
+                bool vert = grp < 2;
                 var lanes = new List<double>();
-                foreach (Chain c in list.Where(x => x.Vert == vert).OrderBy(x => x.Lo).ThenByDescending(x => x.Hi))
+                foreach (Chain c in list.Where(x => x.Vert == vert && x.Bottom == (grp == 1)).OrderBy(x => x.Lo).ThenByDescending(x => x.Hi))
                 {
                     int lane = lanes.FindIndex(e => c.Lo >= e + BbGeom.Ft(20));
                     if (lane < 0) { lane = lanes.Count; lanes.Add(0); }
-                    if (lane > 2) continue;
-                    double at = vert ? top + BbGeom.Ft((ChainTopPaperMm + lane * ChainLanePaperMm) * sc) : left - BbGeom.Ft((ChainLeftPaperMm + lane * ChainLanePaperMm) * sc);
+                    if (lane > (grp == 1 ? 0 : 2)) continue;
+                    double at = grp == 0 ? top + BbGeom.Ft((ChainTopPaperMm + lane * ChainLanePaperMm) * sc)
+                              : grp == 1 ? bottom - BbGeom.Ft(ChainBottomPaperMm * sc)
+                              : left - BbGeom.Ft((ChainLeftPaperMm + lane * ChainLanePaperMm) * sc);
                     XYZ p0 = vert ? o + rt * c.Lo + up * at : o + rt * at + up * c.Lo, p1 = vert ? o + rt * c.Hi + up * at : o + rt * at + up * c.Hi;
                     // Лавлагаа: савааны хэрчим (шугам); болохгүй бол савааны эхлэл / төгсгөлийн цэг.
                     Dimension d = null;
@@ -387,6 +399,21 @@ namespace MglBb.RevitSide
             ChainStat[3] += list.Count;
             return made;
         }
+        /// <summary>Харагдацын crop-ын доод ирмэг (view.Origin-оос UpDirection чигт, фут); crop идэвхгүй бол NaN.</summary>
+        internal static double CropBottom(View view)
+        {
+            try
+            {
+                if (!view.CropBoxActive) return double.NaN;
+                BoundingBoxXYZ cb = view.CropBox;
+                double lo = double.MaxValue;
+                foreach (double x in new[] { cb.Min.X, cb.Max.X }) foreach (double y in new[] { cb.Min.Y, cb.Max.Y })
+                    lo = Math.Min(lo, (cb.Transform.OfPoint(new XYZ(x, y, cb.Min.Z)) - view.Origin).DotProduct(view.UpDirection));
+                return lo;
+            }
+            catch { return double.NaN; }
+        }
+
         /// <summary>Оношлогоо: лавлагаа олдоогүй, хэмжээс үүсээгүй, утга таараагүй, нэр дэвшигч.</summary>
         internal static readonly int[] ChainStat = new int[4];
         internal static string ChainDbg = "", ChainOk = "";
