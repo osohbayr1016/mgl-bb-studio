@@ -309,6 +309,17 @@ namespace MglBb.Commands
     }
 
     [Transaction(TransactionMode.Manual)]
+    public sealed class WallOpeningCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return WallRebar.WallOpeningFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Нүхний арматур", ex); }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
     public sealed class HiddenColRebarCommand : IExternalCommand
     {
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
