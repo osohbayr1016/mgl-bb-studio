@@ -277,6 +277,39 @@ namespace MglBb.Core
             return s.Any ? s.ToString() : "";
         }
 
+        /// <summary>
+        /// Төсөл хооронд зөөх хэв маяг (ModPlus-ийн «тохиргоог XML-д хадгалах / ачаалах» шиг; ROADMAP «нэрлэсэн preset файл»): каркасын систем, бетон, ган,
+        /// орчин, C-хомутын дэгээ, үеийн хэв маяг, гар арматураас СУРСАН хэв маяг (дамнуруу, багана).  Маркийн мөрүүд (төслийн өөрийн) орохгүй.
+        /// </summary>
+        public Dictionary<string, object> PresetJson(string name)
+        {
+            return new Dictionary<string, object>
+            {
+                { "kind", "bb-rebar-preset" }, { "name", name ?? "" }, { "saved", DateTime.Now.ToString("yyyy-MM-dd HH:mm", global::System.Globalization.CultureInfo.InvariantCulture) },
+                { "company", Company }, { "concrete", Concrete }, { "steel", Steel.ToString() }, { "exposure", Exposure.ToString() }, { "tieHook", (double)TieHookDeg },
+                { "learn", LearnStyle }, { "barStyle", BarStyle }, { "style", Style?.ToJson() }, { "colStyle", ColStyle?.ToJson() },
+            };
+        }
+
+        /// <summary>Preset-ийг энэ дэвтэрт: тохиргоо + сурсан хэв маяг (маркийн мөр хөндөгдөхгүй).  Буруу файл бол false.</summary>
+        public bool ApplyPreset(object o, out string name)
+        {
+            name = BbJson.Str(o, "name", "");
+            if (BbJson.Str(o, "kind", "") != "bb-rebar-preset") return false;
+            Company = BbJson.Bool(o, "company", Company);
+            Concrete = BbJson.Str(o, "concrete", Concrete);
+            if (Enum.TryParse(BbJson.Str(o, "steel", Steel.ToString()), out BbSteel st)) Steel = st;
+            if (Enum.TryParse(BbJson.Str(o, "exposure", Exposure.ToString()), out BbExposure ex)) Exposure = ex;
+            TieHookDeg = (int)BbJson.Num(o, "tieHook", TieHookDeg);
+            LearnStyle = BbJson.Bool(o, "learn", LearnStyle);
+            BarStyle = BbJson.Str(o, "barStyle", BarStyle);
+            Dictionary<string, object> s = BbJson.Obj(o, "style");
+            if (s != null) Style = BbRebarStyle.FromJson(s);
+            Dictionary<string, object> cs = BbJson.Obj(o, "colStyle");
+            if (cs != null) ColStyle = BbColumnStyle.FromJson(cs);
+            return true;
+        }
+
         public Dictionary<string, object> ToJson()
         {
             return new Dictionary<string, object>

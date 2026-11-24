@@ -169,6 +169,22 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void PresetCarriesSettingsAndLearnedStyleButNotRows()
+        {
+            var a = new BbRebarBook { System = BbFrameSystem.Simple, Concrete = "B30", BarStyle = "Энгийн рам" };
+            a.Style = new BbRebarStyle { Chains = 24, StirrupD = 10, SupportTopFrac = 1.0 / 3, SpanTopLap = 500, MaxMid = true };
+            a.Row("ДН-1").Top = "4Ø25";
+            object j = BbJson.Parse(BbJson.Write(a.PresetJson("MODERN LIFE A")));
+            var b = new BbRebarBook();
+            Assert.True(b.ApplyPreset(j, out string name) && name == "MODERN LIFE A");
+            Assert.True(b.System == BbFrameSystem.Simple && b.Concrete == "B30" && b.BarStyle == "Энгийн рам");
+            Assert.True(b.Style != null && b.Style.Chains == 24 && b.Style.StirrupD == 10 && b.Style.MaxMid == true);
+            Assert.Near(1.0 / 3, b.Style.SupportTopFrac, 1e-9);
+            Assert.Eq(0, b.Rows.Count);
+            Assert.False(new BbRebarBook().ApplyPreset(BbJson.Parse("{\"x\":1}"), out _), "буруу файл");
+        }
+
+        [Test]
         public static void WarnsWhenLongitudinalRatioOver4Percent()
         {
             // 300×600 = 1800 см²; тулгуурын нүүрэнд дээд 3Ø32 + нэмэлт 3Ø32 + доод 3Ø32 = 72.4 см² = 4.02 % > 4 %.

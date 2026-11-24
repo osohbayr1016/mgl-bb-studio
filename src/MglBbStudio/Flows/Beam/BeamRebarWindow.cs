@@ -258,7 +258,13 @@ namespace MglBb.BeamRebar
             var album = new Button { Content = "Албом", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 8, 0),
                 ToolTip = "Г1.000-1Г албомын арматурчлалын дүрэм (анкерлах, давхцал, хомут, бөөр …)." };
             album.Click += (s, e) => MglBb.Album.AlbumWindow.Show(new System.Windows.Interop.WindowInteropHelper(this).Handle, "дамнуруу хомут анкер давхцал");
-            foreach (Button b in new[] { task, album, lira, apply, copy }) { DockPanel.SetDock(b, Dock.Left); buttons.Children.Add(b); }
+            var presetSave = new Button { Content = "Хэв маяг хадгалах…", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 8, 0),
+                ToolTip = "Каркасын систем, бетон, ган, гар арматураас сурсан хэв маягийг файлд — өөр төсөлд (гар арматургүй) «Хэв маяг ачаалах»-аар авна." };
+            presetSave.Click += (s, e) => SavePreset();
+            var presetLoad = new Button { Content = "Хэв маяг ачаалах…", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 8, 0),
+                ToolTip = "Өмнөх төслийн хадгалсан хэв маяг.  Маркийн мөрүүд (бичсэн утга) хөндөгдөхгүй." };
+            presetLoad.Click += (s, e) => LoadPreset();
+            foreach (Button b in new[] { task, album, lira, apply, copy, presetSave, presetLoad }) { DockPanel.SetDock(b, Dock.Left); buttons.Children.Add(b); }
             var right = MglBb.DimLines.DimLineWindow.Buttons("Үүсгэх", Go, 0);
             right.HorizontalAlignment = HorizontalAlignment.Right;
             buttons.Children.Add(right);
@@ -386,6 +392,42 @@ namespace MglBb.BeamRebar
             }
             _grid.Items.Refresh();
             MessageBox.Show(this, src.Size + " огтлолтой " + n + " мөрөнд хууллаа (алгаслын засварыг хуулахгүй).", Title);
+        }
+
+        /// <summary>Хэв маягийн файлын хавтас: %APPDATA%\MGL\BbStudio\presets.</summary>
+        static string PresetDir()
+        {
+            string d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MGL", "BbStudio", "presets");
+            Directory.CreateDirectory(d);
+            return d;
+        }
+
+        void SavePreset()
+        {
+            var dlg = new Microsoft.Win32.SaveFileDialog { InitialDirectory = PresetDir(), Filter = "BB хэв маяг (*.json)|*.json", FileName = "хэв маяг.json", Title = "Арматурчлалын хэв маяг хадгалах" };
+            if (dlg.ShowDialog(this) != true) return;
+            try
+            {
+                string name = Path.GetFileNameWithoutExtension(dlg.FileName);
+                File.WriteAllText(dlg.FileName, BbJson.Write(_book.PresetJson(name)), new UTF8Encoding(false));
+                MessageBox.Show(this, "«" + name + "» хадгаллаа." + (_book.Style == null || _book.Style.Empty ? "  (Сурсан хэв маяг алга — зөвхөн тохиргоо.)" : ""), Title);
+            }
+            catch (Exception ex) { MessageBox.Show(this, "Хадгалж чадсангүй: " + ex.Message, Title); }
+        }
+
+        void LoadPreset()
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog { InitialDirectory = PresetDir(), Filter = "BB хэв маяг (*.json)|*.json", Title = "Арматурчлалын хэв маяг ачаалах" };
+            if (dlg.ShowDialog(this) != true) return;
+            try
+            {
+                if (!_book.ApplyPreset(BbJson.Parse(File.ReadAllText(dlg.FileName, Encoding.UTF8)), out string name))
+                { MessageBox.Show(this, "Энэ файл BB-ийн хэв маяг биш.", Title); return; }
+                Preview();
+                MessageBox.Show(this, "«" + name + "» ачааллаа: " + (_book.Style != null ? _book.Style.Describe() : "тохиргоо") +
+                                Environment.NewLine + "Цонхыг дахин нээхэд тохиргооны сонголтууд шинэчлэгдэнэ.", Title);
+            }
+            catch (Exception ex) { MessageBox.Show(this, "Ачаалж чадсангүй: " + ex.Message, Title); }
         }
 
         void LoadLira()
