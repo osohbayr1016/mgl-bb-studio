@@ -22,7 +22,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="..\..\src\MglBbStudio\Core\*.cs" />
+    <Compile Include="..\..\src\MglBbStudio\Core\**\*.cs" />
     <Compile Include="*.cs" />
   </ItemGroup>
 
