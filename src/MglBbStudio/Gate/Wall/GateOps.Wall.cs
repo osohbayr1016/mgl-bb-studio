@@ -1,0 +1,294 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
+using MglBb.Core;
+using MglBb.RevitSide;
+
+namespace MglBb.Gate
+{
+    /// <summary>Gate-ийн ханын үйлдлүүд — элементээр салгасан (хэрэглэгч 2026-11-24).  <see cref="GateOps.Run"/>-аас дуудна.</summary>
+    internal static partial class GateOps
+    {
+        /// <summary>Энэ элементийн үйлдэл биш бол <see cref="NotMine"/>; дууссан бол null (Run үргэлжилнэ); эрт буцаах бол тэр мөр.</summary>
+        static string RunWall(UIApplication app, Document doc, string op, string rest, string outDir, Dictionary<string, string> kv, StringBuilder sb)
+        {
+            switch (op)
+            {
+                case "wallrebar":
+                    {
+                        // wallrebar:mark=ЦХ-1[;ids=1|2][;d=16;s=200;tie=8;ta=800;tu=400][;dh=хэвтээ Ø;sh=хэвтээ алхам (d, s = босоо)][;da=дээд ханын Ø;db=доод ханын Ø][;pa=муфтын гарах урт n0 нүүр;pb=n1 нүүр;lap=зөрүүлгийн урт][;stock=1][;dry=1] — ханын хоёр нүүрний тор + C хомут (BbWallRebarGen, A блокийн ЦХ-1 хэв маяг).
+                        Func<string, double, double> WN = (k, dflt) => kv.TryGetValue(k, out string v) ? double.Parse(v, System.Globalization.CultureInfo.InvariantCulture) : dflt;
+                        var ws = new List<Wall>();
+                        if (kv.TryGetValue("ids", out string wid)) ws.AddRange(wid.Split('|').Select(x => doc.GetElement(new ElementId(long.Parse(x.Trim()))) as Wall).Where(x => x != null));
+                        else if (kv.TryGetValue("mark", out string wmk)) ws.AddRange(new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>().Where(x => BbGeom.Mark(x) == wmk));
+                        // setmark=<тэмдэг>: ids-ээр өгсөн хануудад эхлээд Mark бичнэ (тэмдэггүй өндөр ханын босоо бүлэг — туршилтын файлд).
+                        if (kv.TryGetValue("setmark", out string smk) && ws.Count > 0)
+                            using (var t = new Transaction(doc, "MGL ББ: ханын тэмдэг " + smk))
+                            {
+                                t.Start();
+                                MglBb.Flows.FlowCommon.Swallow(t);   // «Elements have duplicate Mark values» анхааруулга цонх гаргаж гүүрийг түгждэг
+                                int nm = 0;
+                                foreach (Wall ww in ws) { Parameter mp = ww.get_Parameter(BuiltInParameter.ALL_MODEL_MARK); if (mp != null && !mp.IsReadOnly) { mp.Set(smk); nm++; } }
+                                sb.AppendLine("mark «" + smk + "» → " + nm + " хана " + t.Commit());
+                            }
+                        foreach (Wall ww in ws)
+                        {
+                            var sw = System.Diagnostics.Stopwatch.StartNew();
+                            using (var t = new Transaction(doc, "MGL ББ: ханын арматур " + BbGeom.Mark(ww)))
+                            {
+                                t.Start();
+                                MglBb.Flows.FlowCommon.Swallow(t);
+                                BbBeamRebarGen.Outcome wo = BbWallRebarGen.Generate(doc, ww, (int)WN("d", 16), WN("s", 200), (int)WN("tie", 8), WN("ta", BbWallRebarGen.TieStep), WN("tu", BbWallRebarGen.TieStep), kv.TryGetValue("group", out string wg) ? wg : null,
+                                    new BbWallRebarGen.Opts { DAbove = (int)WN("da", 0), DBelow = (int)WN("db", 0), StockCut = kv.ContainsKey("stock"), HorizU = !(kv.TryGetValue("hu", out string whu) && whu == "0"), PierU = WN("pu", 0), SnapProj = !(kv.TryGetValue("snap", out string wsn) && wsn == "0"), Cover1 = WN("c1", 0), Cover2 = WN("c2", 0), System = kv.TryGetValue("sys", out string wsys) ? wsys : "auto", Jog = !(kv.TryGetValue("jog", out string wjog) && wjog == "0"), DH = (int)WN("dh", 0), StepH = WN("sh", 0), ProjA = WN("pa", 0), ProjB = WN("pb", 0), LapUpMm = WN("lap", 0), Face1Dir = kv.ContainsKey("f1") ? BbWallRebarGen.ViewerDir(doc, ww) : null });
+                                // Үүссэн савааны хэлбэрийн тойм (dry-д ч): Ø | хэлбэр → олонлог / саваа.
+                                string shapes = string.Join(", ", BbBeamRebarGen.RebarsOf(doc, ww).Where(BbBeamRebarGen.IsOwn)
+                                    .GroupBy(r => "Ø" + Math.Round(((doc.GetElement(r.GetTypeId()) as Autodesk.Revit.DB.Structure.RebarBarType)?.BarModelDiameter ?? 0) * 304.8) + " «" + doc.GetElement(r.GetShapeId())?.Name + "»")
+                                    .OrderBy(g => g.Key).Select(g => g.Key + " " + g.Count() + "/" + g.Sum(r => r.Quantity)));
+                                // Босоо савааны оройн гаралт нүүрээр (dry-д ч): «нүүр 1» = дэлгээсэд харагдах тал (ViewerDir).
+                                string tops = "";
+                                try
+                                {
+                                    XYZ f1 = BbWallRebarGen.ViewerDir(doc, ww);
+                                    BoundingBoxXYZ wbb = ww.get_BoundingBox(null);
+                                    XYZ wmid = (wbb.Min + wbb.Max) / 2;
+                                    tops = string.Join(", ", BbBeamRebarGen.RebarsOf(doc, ww).Where(BbBeamRebarGen.IsOwn).Select(r =>
+                                    {
+                                        IList<Curve> cs = r.GetTransformedCenterlineCurves(false, true, true, Autodesk.Revit.DB.Structure.MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                                        Curve c = cs.OrderByDescending(x => x.Length).FirstOrDefault();
+                                        if (c == null || Math.Abs(c.GetEndPoint(1).Z - c.GetEndPoint(0).Z) < 0.9 * c.Length || r.Quantity < 5) return null;
+                                        double top = Math.Max(c.GetEndPoint(0).Z, c.GetEndPoint(1).Z) - wbb.Max.Z;
+                                        bool face1 = f1 != null && (c.GetEndPoint(0) - wmid).DotProduct(f1) > 0;
+                                        return (face1 ? "нүүр1 " : "нүүр2 ") + Math.Round(top * 304.8);
+                                    }).Where(x => x != null).GroupBy(x => x).OrderBy(x => x.Key).Select(x => x.Key + " ×" + x.Count()));
+                                }
+                                catch (Exception ex) { tops = ex.Message; }
+                                TransactionStatus st = kv.ContainsKey("dry") ? t.RollBack() : t.Commit();
+                                sb.AppendLine("   shapes " + shapes);
+                                sb.AppendLine("   tops " + tops);
+                                sb.AppendLine("#" + ww.Id.Value + " «" + BbGeom.Mark(ww) + "»: " + st + " created " + wo.Created + " deleted " + wo.Deleted + " failed " + wo.Failed + " · " + sw.ElapsedMilliseconds + " ms");
+                                foreach (string nn in wo.Notes.Distinct().Take(20)) sb.AppendLine("   note " + nn);
+                            }
+                        }
+                        break;
+                    }
+                case "wallsplit":
+                    {
+                        // wallsplit:mark=ЦХ-2[;sig=1] — ханын давхрууд ба дэлгээсийн хэсэглэл (юу ч үүсгэхгүй).
+                        var wsb = new System.Text.StringBuilder();
+                        string wm = kv.TryGetValue("mark", out string wm0) ? wm0 : "";
+                        BbStandard wstd = LoadStd(kv, outDir);
+                        Wall seed = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>().FirstOrDefault(w => BbGeom.Mark(w) == wm);
+                        if (seed != null)
+                        {
+                            BbWallStack ws = BbPlates.WallStack(doc, seed);
+                            var sts = BbPlates.Storeys(doc, ws);
+                            using (var wt = new Transaction(doc, "wallsplit"))
+                            {
+                                wt.Start();
+                                foreach (int sc in new[] { 50, 100 })
+                                {
+                                    var sg = BbPlates.WallSegments(doc, ws, wstd, sc, sts);
+                                    wsb.AppendLine("1:" + sc + " segments " + sg.Count + ": " + string.Join(" | ", sg.Select(x => BbPlates.SegText(sts, x) + " [" + x.From + ".." + x.To + "]")));
+                                }
+                                wt.RollBack();
+                            }
+                            for (int i = 0; i < sts.Count; i++)
+                                wsb.AppendLine(i + " z " + BbGeom.ToMm(sts[i].Z0).ToString("0") + ".." + BbGeom.ToMm(sts[i].Z1).ToString("0") + " walls " + sts[i].Members.Count + " sig#" + (sts[i].Sig.GetHashCode() & 0xffff).ToString("x4") + " len " + sts[i].Sig.Length + (kv.ContainsKey("sig") ? " " + sts[i].Sig : ""));
+                        }
+                        sb.Append(wsb.ToString());
+                        break;
+                    }
+                case "wallmarkcore":
+                    {
+                        // wallmarkcore:x0=;x1=;y0=;y1=[;prefix=ЦХ-;start=3][;dry=1] — мужид (мм) байгаа ханануудыг нэг шугам дээрхээр нь бүлэглэж тэмдэг өгнө: шугам дээр
+                        // аль хэдийн тэмдэгтэй хана байвал тэр тэмдгийг, үгүй бол prefix + дараагийн дугаар.  Туршилтын файлд цөмийн ханыг тэмдэглэхэд.
+                        Func<string, double, double> CN = (k, dflt) => kv.TryGetValue(k, out string v) ? double.Parse(v, System.Globalization.CultureInfo.InvariantCulture) : dflt;
+                        double cx0 = CN("x0", -1e9), cx1 = CN("x1", 1e9), cy0 = CN("y0", -1e9), cy1 = CN("y1", 1e9);
+                        string pre = kv.TryGetValue("prefix", out string pr0) ? pr0 : "ЦХ-";
+                        int next = (int)CN("start", 2);
+                        var cw = new List<Wall>();
+                        foreach (Wall ww in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>())
+                        {
+                            Line ln = (ww.Location as LocationCurve)?.Curve as Line;
+                            if (ln == null || ln.Length < 1) continue;
+                            XYZ m = (ln.GetEndPoint(0) + ln.GetEndPoint(1)) / 2;
+                            double mx = m.X * 304.8, my = m.Y * 304.8;
+                            if (mx < cx0 || mx > cx1 || my < cy0 || my > cy1) continue;
+                            cw.Add(ww);
+                        }
+                        Func<Wall, string> lineKey = ww =>
+                        {
+                            Line ln = (Line)(ww.Location as LocationCurve).Curve;
+                            XYZ dd = (ln.GetEndPoint(1) - ln.GetEndPoint(0)); dd = new XYZ(dd.X, dd.Y, 0).Normalize();
+                            if (dd.X < -1e-6 || (Math.Abs(dd.X) < 1e-6 && dd.Y < 0)) dd = dd.Negate();
+                            XYZ nn = new XYZ(-dd.Y, dd.X, 0);
+                            return Math.Round(Math.Atan2(dd.Y, dd.X) * 180 / Math.PI / 3) + "|" + Math.Round(ln.GetEndPoint(0).DotProduct(nn) * 304.8 / 250);
+                        };
+                        using (var t = new Transaction(doc, "MGL ББ: цөмийн ханын тэмдэг"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            foreach (var g in cw.GroupBy(lineKey).OrderByDescending(g => g.Count()))
+                            {
+                                string mk = g.Select(x => BbGeom.Mark(x)).FirstOrDefault(x => x.Length > 0);
+                                if (mk == null) { while (new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>().Any(x => BbGeom.Mark(x) == pre + next)) next++; mk = pre + next; next++; }
+                                int nm = 0;
+                                foreach (Wall ww in g) if (BbGeom.Mark(ww) != mk) { Parameter mp = ww.get_Parameter(BuiltInParameter.ALL_MODEL_MARK); if (mp != null && !mp.IsReadOnly) { mp.Set(mk); nm++; } }
+                                sb.AppendLine(mk + ": " + g.Count() + " хана (шинээр " + nm + "), z " + (g.Min(x => x.get_BoundingBox(null).Min.Z) * 304.8).ToString("0") + ".." + (g.Max(x => x.get_BoundingBox(null).Max.Z) * 304.8).ToString("0")
+                                    + " t [" + string.Join(",", g.Select(x => (x.Width * 304.8).ToString("0")).Distinct()) + "] нээлхий " + g.Sum(x => x.FindInserts(true, true, true, true).Count));
+                            }
+                            sb.AppendLine(kv.ContainsKey("dry") ? "dry " + t.RollBack() : "commit " + t.Commit());
+                        }
+                        break;
+                    }
+                case "walldump":
+                    sb.Append(GateSlab.WallDump(doc, kv));
+                    break;
+                case "wallmradump":
+                    sb.Append(GateWallMra.Dump(doc, kv));
+                    break;
+                case "wallnf":
+                    {
+                        // wallnf:mark=ЦХ-11[;clear=1][;dry=1] — ханын арматурт N / F байрлалын код.
+                        using (var t = new Transaction(doc, "MGL ББ: ханын N / F"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            var r = BbWallFaceMarks.Apply(doc, kv.TryGetValue("mark", out string wm) ? wm : "", kv.ContainsKey("clear"));
+                            sb.AppendLine("walls " + r.Walls + " bars " + r.Bars + " written " + r.Written + (r.Notes.Count > 0 ? " | " + string.Join("; ", r.Notes) : ""));
+                            BbSwallowWarnings.LastErrors.Clear();
+                            sb.AppendLine((kv.ContainsKey("dry") ? t.RollBack() : t.Commit()).ToString() + " " + string.Join("; ", BbSwallowWarnings.LastErrors));
+                        }
+                        break;
+                    }
+                case "wallmratype":
+                    {
+                        // wallmratype:like=<харагдацын нэрийн хэсэг>;type=<MRA төрлийн нэр>[;dry=1] — тэр харагдацуудын MRA-г өөр төрөлд.
+                        string lk = kv.TryGetValue("like", out string wl) ? wl : "", tn = kv.TryGetValue("type", out string wt) ? wt : "";
+                        using (var t = new Transaction(doc, "MGL ББ: MRA төрөл"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            var notes = new List<string>();
+                            MultiReferenceAnnotationType mt = tn == "nf" ? BbWallFaceMarks.EnsureNfMra(doc, notes)
+                                : new FilteredElementCollector(doc).OfClass(typeof(MultiReferenceAnnotationType)).Cast<MultiReferenceAnnotationType>().FirstOrDefault(x => x.Name == tn);
+                            if (mt == null) { sb.AppendLine("MRA type not found " + string.Join("; ", notes)); t.RollBack(); break; }
+                            int n = 0;
+                            foreach (View v in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(x => !x.IsTemplate && x.Name.IndexOf(lk, StringComparison.Ordinal) >= 0).ToList())
+                                foreach (MultiReferenceAnnotation m in new FilteredElementCollector(doc, v.Id).OfClass(typeof(MultiReferenceAnnotation)).Cast<MultiReferenceAnnotation>().ToList())
+                                    if (m.GetTypeId() != mt.Id) { try { m.ChangeTypeId(mt.Id); n++; } catch { } }
+                            sb.AppendLine("changed " + n + " " + (kv.ContainsKey("dry") ? t.RollBack() : t.Commit()));
+                        }
+                        break;
+                    }
+                case "wallnfsum":
+                    {
+                        // wallnfsum:like=<харагдац>[;dry=1] — туршилт: ханын MRA-ийн шошгонд нөгөө нүүрийн ижил позицийн олонлогийг нэмж тоо нийлэх эсэх.
+                        string lk = kv.TryGetValue("like", out string wl2) ? wl2 : "";
+                        using (var t = new Transaction(doc, "MGL ББ: N/F нийлбэр"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            foreach (View v in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(x => !x.IsTemplate && x.Name.IndexOf(lk, StringComparison.Ordinal) >= 0).ToList())
+                            {
+                                var r = BbWallFaceMarks.SumFaces(doc, v);
+                                var hn = new List<string>();
+                                int hz = BbWallFaceMarks.HorizNoCount(doc, v, null, hn);
+                                sb.AppendLine(v.Name + " | босоо MRA " + r.Mras + " нийлүүлэв " + r.Summed + " алдаа " + r.Failed + " | хэвтээ тоогүй " + hz + (r.Notes.Count + hn.Count > 0 ? " | " + string.Join("; ", r.Notes.Concat(hn)) : ""));
+                            }
+                            sb.AppendLine((kv.ContainsKey("dry") ? t.RollBack() : t.Commit()).ToString());
+                        }
+                        break;
+                    }
+                case "wallplancut":
+                    {
+                        // wallplancut:level=<түвшин>;marks=ЦХ-2,ЦХ-3[;cut=мм түвшнээс][;name=] — тэр түвшинд хэвтээ огтлол (план), тэмдэгтэй хануудын хүрээгээр тайрч, арматур харагдана.
+                        Level lvq = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().First(x => x.Name == kv["level"]);
+                        var mks = new HashSet<string>(kv["marks"].Split(',').Select(x => x.Trim()));
+                        var wls = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>().Where(w => mks.Contains(BbGeom.Mark(w)) && w.LevelId == lvq.Id).ToList();
+                        double cutMm = kv.TryGetValue("cut", out string cq) ? double.Parse(cq, CultureInfo.InvariantCulture) : 1500;
+                        string vname = kv.TryGetValue("name", out string vn) ? vn : "ХАНЫН ХЭВТЭЭ ОГТЛОЛ " + kv["marks"] + " " + lvq.Name;
+                        using (var t = new Transaction(doc, "MGL ББ: ханын хэвтээ огтлол"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            ViewFamilyType vft = new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>().First(x => x.ViewFamily == ViewFamily.StructuralPlan || x.ViewFamily == ViewFamily.FloorPlan);
+                            ViewPlan vp = ViewPlan.Create(doc, vft.Id, lvq.Id);
+                            try { vp.ViewTemplateId = ElementId.InvalidElementId; } catch { }
+                            for (int i = 2; ; i++) { try { vp.Name = i == 2 ? vname : vname + " (" + i + ")"; break; } catch { if (i > 20) break; } }
+                            PlanViewRange vr = vp.GetViewRange();
+                            vr.SetOffset(PlanViewPlane.CutPlane, cutMm / 304.8);
+                            vr.SetOffset(PlanViewPlane.TopClipPlane, (cutMm + 300) / 304.8);
+                            vr.SetOffset(PlanViewPlane.BottomClipPlane, (cutMm - 600) / 304.8);
+                            vr.SetOffset(PlanViewPlane.ViewDepthPlane, (cutMm - 600) / 304.8);
+                            vp.SetViewRange(vr);
+                            vp.DetailLevel = ViewDetailLevel.Fine;
+                            vp.Scale = 50;
+                            try { vp.SetCategoryHidden(new ElementId(BuiltInCategory.OST_Rebar), false); } catch { }
+                            double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+                            foreach (Wall w in wls) { var bb = w.get_BoundingBox(null); x0 = Math.Min(x0, bb.Min.X); y0 = Math.Min(y0, bb.Min.Y); x1 = Math.Max(x1, bb.Max.X); y1 = Math.Max(y1, bb.Max.Y); }
+                            double m = 1000 / 304.8;
+                            var cb = new BoundingBoxXYZ { Min = new XYZ(x0 - m, y0 - m, -1000), Max = new XYZ(x1 + m, y1 + m, 1000) };
+                            vp.CropBox = cb; vp.CropBoxActive = true; vp.CropBoxVisible = false;
+                            sb.AppendLine("view " + vp.Id.Value + " «" + vp.Name + "» walls " + wls.Count + " · " + t.Commit());
+                        }
+                        break;
+                    }
+                case "wallnum":
+                    {
+                        // wallnum:marks=ЦХ-3|ЦХ-4 — ханын позицыг дахин дугаарлаж, түүврийг позицоор бүлэглэнэ (өмнө үүсгэсэн хананд).
+                        using (var t = new Transaction(doc, "MGL ББ: ханын позиц"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            var wn = new List<string>();
+                            foreach (string mk in (kv.TryGetValue("marks", out string wm) ? wm : "").Split('|').Where(x => x.Trim().Length > 0))
+                            {
+                                string part = BbWallRebarGen.Partition(mk.Trim());
+                                int c = BbWallRebarGen.NumberWall(doc, part, BbWallRebarGen.PosTolMm, wn);
+                                foreach (ViewSchedule vs in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().Where(v => !v.IsTemplate && v.Definition.CategoryId.Value == (long)BuiltInCategory.OST_Rebar))
+                                {
+                                    ScheduleDefinition d = vs.Definition;
+                                    bool mine = false;
+                                    for (int i = 0; i < d.GetFilterCount(); i++) { ScheduleFilter f = d.GetFilter(i); if (f.IsStringValue && f.GetStringValue() == part) mine = true; }
+                                    if (mine && (vs.Name ?? "").IndexOf("ХЭСГИЙН", StringComparison.OrdinalIgnoreCase) < 0) { BbSlabSchedules.SortByPosition(doc, vs, sb); sb.AppendLine("  sorted «" + vs.Name + "»"); }
+                                }
+                                sb.AppendLine(mk + ": params set " + c);
+                            }
+                            foreach (string x in wn) sb.AppendLine("  " + x);
+                            sb.AppendLine(t.Commit().ToString());
+                        }
+                        break;
+                    }
+                case "wallproj":
+                    {
+                        // wallproj:view=<харагдац>[;dry=1] — дээш гарах уртын хэмжээсийн оношлогоо (BbWallOpeningDims.ProjDebug).
+                        View pv = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => !x.IsTemplate && x.Name == kv["view"]);
+                        if (pv == null) { sb.AppendLine("view алга"); break; }
+                        using (var t = new Transaction(doc, "MGL ББ: дээш гарах уртын хэмжээс"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            sb.AppendLine(BbWallOpeningDims.ProjDebug(doc, pv));
+                            sb.AppendLine(kv.ContainsKey("dry") ? "" + t.RollBack() : "" + t.Commit());
+                        }
+                        break;
+                    }
+                case "wallx":
+                    sb.Append(GateWallX.Run(doc, kv));
+                    break;
+                case "wallbars":
+                    sb.Append(GateSlab.WallBars(doc, kv));
+                    break;
+                default:
+                    return NotMine;
+            }
+            return null;
+        }
+    }
+}
