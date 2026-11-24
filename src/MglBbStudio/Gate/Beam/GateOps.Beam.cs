@@ -89,6 +89,25 @@ namespace MglBb.Gate
                             sb.AppendLine("TYPE «" + g.Key + "» " + g.Value.Count + ": " + string.Join(", ", g.Value.Take(6)));
                         break;
                     }
+                case "beammra":
+                    {
+                        // beammra:view=<нэр> — харагдацын MRA бүр: төрөл, шошгоны төрөл, бичвэр, толгой (харагдацын R/U, мм), харагдах эсэх.
+                        View v = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => !x.IsTemplate && x.Name == kv["view"]);
+                        if (v == null) { sb.AppendLine("view алга"); break; }
+                        var vis = new HashSet<long>(new FilteredElementCollector(doc, v.Id).WhereElementIsNotElementType().ToElementIds().Select(i => i.Value));
+                        foreach (MultiReferenceAnnotation m in new FilteredElementCollector(doc).OfClass(typeof(MultiReferenceAnnotation)).Cast<MultiReferenceAnnotation>().Where(m => m.OwnerViewId == v.Id))
+                        {
+                            var tag = doc.GetElement(m.TagId) as IndependentTag;
+                            var dm = doc.GetElement(m.DimensionId) as Dimension;
+                            string txt = "";
+                            try { txt = tag?.TagText ?? ""; } catch { }
+                            XYZ h = tag?.TagHeadPosition;
+                            sb.AppendLine("MRA " + m.Id.Value + " «" + doc.GetElement(m.GetTypeId())?.Name + "» tag " + (tag == null ? "-" : tag.Id.Value + " «" + doc.GetElement(tag.GetTypeId())?.Name + "» text «" + txt + "» vis " + vis.Contains(tag.Id.Value) + " hidden " + tag.IsHidden(v)
+                                          + " head " + (h == null ? "-" : Math.Round(BbGeom.ToMm(h.DotProduct(v.RightDirection))) + "," + Math.Round(BbGeom.ToMm(h.DotProduct(v.UpDirection)))))
+                                          + " dim " + (dm == null ? "-" : dm.Id.Value + " «" + dm.Name + "» vis " + vis.Contains(dm.Id.Value) + " val " + Math.Round(BbGeom.ToMm(dm.Value ?? 0))));
+                        }
+                        break;
+                    }
                 case "barlayout":
                     sb.AppendLine(GateBarLayout.Run(doc, kv, outDir));
                     break;

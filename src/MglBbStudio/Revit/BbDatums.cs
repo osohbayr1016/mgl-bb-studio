@@ -21,6 +21,15 @@ namespace MglBb.RevitSide
         private static readonly Dictionary<long, double> LevelHeadR = new Dictionary<long, double>();
 
         /// <summary>
+        /// Харагдац бүрийн ТЭНХЛЭГИЙН доод (бөмбөлөгтэй) үзүүрийн хүссэн байрлал — харагдацын дээш чиглэл дэх координат (p · UpDirection).
+        /// Дамнурууны дэлгээсэд хэмжээсийн гинж crop-оос доош гардаг тул бөмбөлөг гинжүүдийн дунд унаж давхцаж байв (B блок ТДН-1, 2026-11-24);
+        /// инженерийн 5-1 дээр бөмбөлөг хамгийн доод гинжийн доор.  Зөвхөн доошлуулна; бүртгээгүй харагдацад <see cref="Trim"/> хуучнаараа.
+        /// </summary>
+        private static readonly Dictionary<long, double> GridFootUp = new Dictionary<long, double>();
+
+        public static void SetGridFoot(View v, double footUp) { GridFootUp[v.Id.Value] = footUp; }
+
+        /// <summary>
         /// Түвшний толгойг <paramref name="targetR"/>-д.  Шугам аль хэдийн энэ харагдацын (view-specific) бол шууд зөөнө; загварын хэмжээтэй
         /// бол зөвхөн тэмдэглэж, дараа нь <see cref="Trim"/> (хэрэглэгчийн «түвшин, тэнхлэгийг тайрах» сонголт) хэрэглэнэ.  Нээлттэй Transaction дотор.
         /// </summary>
@@ -94,6 +103,23 @@ namespace MglBb.RevitSide
                         else qb = inv.OfPoint(wb + rt * (headR - wb.DotProduct(rt)));
                         na = horiz ? qa.X : qa.Y; nb = horiz ? qb.X : qb.Y;
                     }
+                    // Тэнхлэгийн доод бөмбөлгийг хэмжээсийн гинжүүдийн доор (бүртгэсэн харагдацад л, зөвхөн доошлуулна).
+                    if (vert && d is Grid && GridFootUp.TryGetValue(v.Id.Value, out double footUp))
+                    {
+                        XYZ up = v.UpDirection;
+                        bool aLower = t.OfPoint(qa).DotProduct(up) < t.OfPoint(qb).DotProduct(up);
+                        if (aLower ? b0 : b1)
+                        {
+                            XYZ w = t.OfPoint(aLower ? qa : qb);
+                            double cur = w.DotProduct(up);
+                            if (footUp < cur)
+                            {
+                                XYZ q = inv.OfPoint(w + up * (footUp - cur));
+                                if (aLower) qa = q; else qb = q;
+                                na = qa.Y; nb = qb.Y;
+                            }
+                        }
+                    }
                     if (Math.Abs(na - pa) < 1e-4 && Math.Abs(nb - pb) < 1e-4) continue;
                     d.SetDatumExtentType(DatumEnds.End0, v, DatumExtentType.ViewSpecific);
                     d.SetDatumExtentType(DatumEnds.End1, v, DatumExtentType.ViewSpecific);
@@ -103,6 +129,7 @@ namespace MglBb.RevitSide
                 catch { }
             }
             LevelHeadR.Remove(v.Id.Value);
+            GridFootUp.Remove(v.Id.Value);
             return n;
         }
 
