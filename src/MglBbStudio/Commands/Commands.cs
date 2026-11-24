@@ -60,6 +60,47 @@ namespace MglBb.Commands
         }
     }
 
+    /// <summary>Ribbon-ы «Дамнуруу ▸ раман / энгийн рам» (2026-11-24): системийг дэвтэрт тавиад дамнурууны цонхыг нээнэ.</summary>
+    [Transaction(TransactionMode.Manual)]
+    public sealed class BeamRebarMomentCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            Core.BbRebarBook.PendingSystem = Core.BbFrameSystem.Moment;
+            try { return new BeamRebarCommand().Execute(commandData, ref message, elements); } finally { Core.BbRebarBook.PendingSystem = null; }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public sealed class BeamRebarSimpleCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            Core.BbRebarBook.PendingSystem = Core.BbFrameSystem.Simple;
+            try { return new BeamRebarCommand().Execute(commandData, ref message, elements); } finally { Core.BbRebarBook.PendingSystem = null; }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public sealed class ColumnRebarMomentCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            Core.BbRebarBook.PendingSystem = Core.BbFrameSystem.Moment;
+            try { return new ColumnRebarCommand().Execute(commandData, ref message, elements); } finally { Core.BbRebarBook.PendingSystem = null; }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public sealed class ColumnRebarSimpleCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            Core.BbRebarBook.PendingSystem = Core.BbFrameSystem.Simple;
+            try { return new ColumnRebarCommand().Execute(commandData, ref message, elements); } finally { Core.BbRebarBook.PendingSystem = null; }
+        }
+    }
+
     [Transaction(TransactionMode.Manual)]
     public sealed class ColumnRebarCommand : IExternalCommand
     {

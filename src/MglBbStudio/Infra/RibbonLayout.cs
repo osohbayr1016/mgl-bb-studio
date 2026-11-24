@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows.Media;
 
 namespace MglBb.Infra
@@ -17,6 +18,9 @@ namespace MglBb.Infra
         internal sealed class Item
         {
             public Btn[] Buttons;               // 1 = том товч, 2–3 = жижиг давхар
+            /// <summary>Том доош нээгддэг товч (SplitButton): <see cref="Buttons"/> = сонголтууд, сүүлд сонгосон нь харагдана.</summary>
+            public bool Split;
+            public string SplitName, SplitText;
             public bool Large => Buttons.Length == 1;
         }
 
@@ -33,9 +37,17 @@ namespace MglBb.Infra
         private static Panel P(string title, Color c, params Btn[][] items)
         {
             var p = new Panel { Title = title, Color = c };
-            foreach (Btn[] b in items) p.Items.Add(new Item { Buttons = b });
+            foreach (Btn[] b in items)
+                p.Items.Add(b.Length > 0 && b[0].Name.StartsWith(SplitMark) ? new Item { Split = true, SplitName = b[0].Name.Substring(SplitMark.Length), SplitText = b[0].Text, Buttons = b.Skip(1).ToArray() }
+                    : new Item { Buttons = b });
             return p;
         }
+
+        const string SplitMark = "split:";
+
+        /// <summary>Том SplitButton: <paramref name="name"/> — контейнерын нэр, дараа нь сонголтууд.</summary>
+        private static Btn[] SP(string name, string text, params Btn[] options) =>
+            new[] { new Btn { Name = SplitMark + name, Text = text } }.Concat(options).ToArray();
 
         private static Btn[] L(Btn b) => new[] { b };
         private static Btn[] S(params Btn[] b) => b;
@@ -70,12 +82,21 @@ namespace MglBb.Infra
                     "даалгавраар бөглөж, арматур үүсгээд «Ажлын зураг үүсгэх»-ийг тэдгээр гишүүдээр нээнэ.  Revit ба LIRA-ийн загварыг баганын байрлалаар тааруулна."))),
 
             P("Арматур", Icons.Rebar,
-                L(B("MglBbBeamRebar", "Дамнуруу", "BeamRebarCommand", "beam", "Д",
-                    "Төмөр бетон дамнуруунд (олон алгаслын, туслах дамнуруутай) арматур үүсгэнэ: компанийн хэв маяг (ЖИШЭЭ-1) эсвэл СП 52-101, LIRA-ийн As-аас санал.  " +
-                    "Дахин ажиллуулахад өмнө үүсгэсэн арматурыг солино; гараар тавьсныг хөндөхгүй (сонголтоор солино).")),
-                L(B("MglBbColumnRebar", "Багана", "ColumnRebarCommand", "column", "Б",
-                    "Төмөр бетон баганад (давхар бүрийн элемент) арматур үүсгэнэ: ажлын арматур периметрээр (дээд давхартай давхцал эсвэл зангилаанд L), " +
-                    "гадна битүү хомут + C-хомут, доод / дээд нягт бүс.  Өмнө үүсгэснийг солино; гараар тавьсныг хөндөхгүй.")),
+                // Каркасын систем ribbon дээр (хэрэглэгч 2026-11-24 «Ribbon дээр салсан нь харагдахгүй байна»): раман холбоост / энгийн рам тусдаа.
+                SP("MglBbBeamRebarSplit", "Дамнуруу",
+                  B("MglBbBeamRebar", "Дамнуруу\nраман", "BeamRebarMomentCommand", "beam", "Д",
+                    "РАМАН ХОЛБООСТ систем: төмөр бетон дамнуруунд (олон алгаслын, туслах дамнуруутай) арматур — GATEWAY A / ЖИШЭЭ-1 хэв маяг, LIRA-ийн As-аас санал.  " +
+                    "Сонголт төсөлд хадгалагдана (дамнуруу ба багана).  Дахин ажиллуулахад өмнө үүсгэсэн арматурыг солино; гараар тавьсныг хөндөхгүй."),
+                  B("MglBbBeamRebarSimple", "Дамнуруу\nэнгийн рам", "BeamRebarSimpleCommand", "beam", "Дэ",
+                    "ЭНГИЙН РАМ: дээд арматур зөвхөн тулгуурын дээр (⅓l), голд Ø12 500 давхцалтай; доод алгасал бүрт, баганын алс нүүрээс 100; захын L хөл бүтэн өндрөөр; " +
+                    "хажуугийн Ø12 h ≥ 550 (ЖИШЭЭ-4, MODERN LIFE).  Сонголт төсөлд хадгалагдана (дамнуруу ба багана).")),
+                SP("MglBbColumnRebarSplit", "Багана",
+                  B("MglBbColumnRebar", "Багана\nраман", "ColumnRebarMomentCommand", "column", "Б",
+                    "РАМАН ХОЛБООСТ систем: баганад арматур — муфттай хоёр бүлэг залгаас, хомут Ø10 @100, хосын дотоод хомут (ЖИШЭЭ-1); давхар шилжихэд саваа саваагаар тахир.  " +
+                    "Өмнө үүсгэснийг солино; гараар тавьсныг хөндөхгүй."),
+                  B("MglBbColumnRebarSimple", "Багана\nэнгийн рам", "ColumnRebarSimpleCommand", "column", "Бэ",
+                    "ЭНГИЙН РАМ: муфтгүй, давхцалтай хоёр бүлэг ээлжилсэн залгаас; хомут Ø8 — давхрын доод / дээд ≈ H/3 @100, гол @200; олон давхар дамжсан элементийг давхраар " +
+                    "(MODERN LIFE); давхар шилжихэд саваа саваагаар тахир.  Сонголт төсөлд хадгалагдана.")),
                 L(B("MglBbHiddenColRebar", "Далд\nбагана", "HiddenColRebarCommand", "hiddencol", "ДБ",
                     "Цутгамал ханын уулзвар дахь Г, Т, + хэлбэрийн далд баганад (ДБ-…) арматур үүсгэнэ: гар бүрд нэг битүү хомут (төгсгөлд 100, дунд 200), " +
                     "булангийн ба завсрын саваа, C хомут; зөрүүлэг албомоор.  «Баганын арматур»-аас тусдаа хэрэгсэл.  Өмнө үүсгэснийг солино; гараар тавьсныг хөндөхгүй (сонголтоор солино).")),

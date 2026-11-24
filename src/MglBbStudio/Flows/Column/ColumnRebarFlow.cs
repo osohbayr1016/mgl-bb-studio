@@ -58,6 +58,7 @@ namespace MglBb.BeamRebar
             BbRebarBook book;
             try { book = BbRebarBook.Load(path); }
             catch { book = new BbRebarBook(); }
+            book.TakePending();
             BbColumnStyle learned = BbRebarLearn.FromColumns(doc, items);
             if (!learned.Empty && (book.ColStyle == null || learned.Columns >= book.ColStyle.Columns)) book.ColStyle = learned;
             var win = new ColumnRebarWindow(book, items);
@@ -267,7 +268,7 @@ namespace MglBb.BeamRebar
         {
             _book = book;
             _rows = items.Select(it => new ColumnRebarRowVm { Item = it, Row = book.Col(it.Mark), Book = book }).ToList();
-            Title = ColumnRebarFlow.Title;
+            Title = ColumnRebarFlow.Title + (book.System == BbFrameSystem.Simple ? " — энгийн рам" : " — раман холбоост");
             Width = 980;
             Height = 600;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -278,10 +279,10 @@ namespace MglBb.BeamRebar
             var root = new DockPanel { Margin = new Thickness(14) };
             var opts = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
             DockPanel.SetDock(opts, Dock.Top);
-            _company = new RadioButton { Content = "Рамын холбоост систем (strong column, ЖИШЭЭ-1/3)", IsChecked = book.Company, Margin = new Thickness(0, 4, 14, 4) };
-            var code = new RadioButton { Content = "Энгийн каркас (СП 52-101, ЖИШЭЭ-4)", IsChecked = !book.Company, Margin = new Thickness(0, 4, 18, 4) };
-            _company.Checked += (s, e) => { _book.Company = true; _grid?.Items.Refresh(); };
-            code.Checked += (s, e) => { _book.Company = false; _grid?.Items.Refresh(); Preview(); };
+            _company = new RadioButton { Content = "Раман холбоост систем (муфт, ЖИШЭЭ-1)", IsChecked = book.Company, Margin = new Thickness(0, 4, 14, 4) };
+            var code = new RadioButton { Content = "Энгийн рам (давхцал, MODERN LIFE)", IsChecked = !book.Company, Margin = new Thickness(0, 4, 18, 4) };
+            _company.Checked += (s, e) => { _book.Company = true; Title = ColumnRebarFlow.Title + " — раман холбоост"; _grid?.Items.Refresh(); };
+            code.Checked += (s, e) => { _book.Company = false; Title = ColumnRebarFlow.Title + " — энгийн рам"; _grid?.Items.Refresh(); Preview(); };
             opts.Children.Add(_company);
             opts.Children.Add(code);
             opts.Children.Add(new TextBlock { Text = "Бетон:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });

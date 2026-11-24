@@ -36,7 +36,13 @@ namespace MglBb
                     {
                         try
                         {
-                            if (it.Large) panel.AddItem(Data(it.Buttons[0], p, false));
+                            if (it.Split)
+                            {
+                                var sb = (SplitButton)panel.AddItem(new SplitButtonData(it.SplitName, it.SplitText));
+                                sb.IsSynchronizedWithCurrentItem = true;   // сүүлд сонгосон систем товч дээр харагдана
+                                foreach (RibbonLayout.Btn b in it.Buttons) sb.AddPushButton(Data(b, p, false));
+                            }
+                            else if (it.Large) panel.AddItem(Data(it.Buttons[0], p, false));
                             else if (it.Buttons.Length == 2) panel.AddStackedItems(Data(it.Buttons[0], p, true), Data(it.Buttons[1], p, true));
                             else panel.AddStackedItems(Data(it.Buttons[0], p, true), Data(it.Buttons[1], p, true), Data(it.Buttons[2], p, true));
                         }

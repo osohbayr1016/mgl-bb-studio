@@ -68,6 +68,7 @@ namespace MglBb.BeamRebar
             BbRebarBook book;
             try { book = BbRebarBook.Load(path); }
             catch { try { File.Copy(path, path + ".broken", true); } catch { } book = new BbRebarBook(); }
+            book.TakePending();
 
             // Загварын гар арматураас төслийн хэв маяг (сонгосон гинжүүдээс; хадгалсныхаас цөөн гинжээс сурсан бол хуучныг үлдээнэ).
             BbRebarStyle learned = BbRebarLearn.FromModel(doc, items);

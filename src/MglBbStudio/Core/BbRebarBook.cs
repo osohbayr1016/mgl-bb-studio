@@ -183,6 +183,16 @@ namespace MglBb.Core
         /// <see cref="BbFrameSystem.Simple"/> = энгийн рам (<see cref="BbBeamPreset.Ordinary"/> + «Энгийн каркас» хэв маяг; раман хэв маягийг
         /// ХЭЗЭЭ Ч давхарлахгүй).  <see cref="Company"/> туг (цонхны радио) = Moment.
         /// </summary>
+        /// <summary>Ribbon-ы систем товч (нэг удаа): дараагийн ачаалсан дэвтэрт <see cref="TakePending"/>-ээр тавина.</summary>
+        public static BbFrameSystem? PendingSystem;
+
+        /// <summary>Ribbon-оос сонгосон системийг (байвал) энэ дэвтэрт тавьж арилгана.</summary>
+        public void TakePending()
+        {
+            if (PendingSystem.HasValue) System = PendingSystem.Value;
+            PendingSystem = null;
+        }
+
         public BbFrameSystem System
         {
             get { return Company ? BbFrameSystem.Moment : BbFrameSystem.Simple; }
