@@ -1082,6 +1082,9 @@ namespace MglBb.Gate
                 case "colschedfix":
                     sb.Append(GateCols.ColSchedFix(doc, kv));
                     break;
+                case "colreg":
+                    sb.Append(GateColReg.Run(doc, kv));
+                    break;
                 case "colgen":
                     sb.Append(GateCols.ColGen(doc, kv));
                     break;

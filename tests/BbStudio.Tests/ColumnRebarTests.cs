@@ -392,6 +392,12 @@ namespace MglBb.Tests
             Assert.True(BbColumnExtra.Snap(5, 300, 20, bars, 500, 500, 41, 25, out sx, out sy));
             Assert.Near(41, sx, 1e-9);
             Assert.False(BbColumnExtra.Snap(170, 60, 20, bars, 500, 500, 41, 25, out sx, out sy));
+            // Хэрэглэгч 2026-11-25: зай тооцохгүй (minClear 0) — булангийн саваанд ойр дарахад хоёр тэнхлэгээр тэр саваан дээр наалдаж татгалзагддаг
+            // байв; одоо давхцалгүй цэгт тавигдана.
+            Assert.True(BbColumnExtra.Snap(62, 64, 20, bars, 500, 500, 41, 0, out sx, out sy));
+            Assert.True(bars.All(q => Math.Sqrt(Math.Pow(q[0] - sx, 2) + Math.Pow(q[1] - sy, 2)) >= (q[2] + 20) / 2.0 - 1e-6), sx + "," + sy);
+            // Яг саваан дээр (биет давхцал) — татгалзана.
+            Assert.False(BbColumnExtra.Snap(43, 43, 20, bars, 500, 500, 41, 0, out sx, out sy));
         }
 
         [Test]
