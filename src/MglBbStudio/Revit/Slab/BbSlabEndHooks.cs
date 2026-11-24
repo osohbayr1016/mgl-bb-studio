@@ -18,8 +18,13 @@ namespace MglBb.RevitSide
         static double Mm(double ft) => ft * 304.8;
         static double Ft(double mm) => mm / 304.8;
 
-        public static string Run(Document doc, IEnumerable<Rebar> rebars, StringBuilder log)
+        /// <summary>false = өмнө тавьсан «MGL 90° хөл»-ийг хөндөхгүй (эргүүлэх / уртыг тааруулах нь савааны төрлийн дэгээний уртыг өөрчилж бүх загварыг
+        /// дахин тооцуулдаг — Шатлах хэрэгсэлд дэгээ хуулагдсан тул хэрэггүй).</summary>
+        [ThreadStatic] static bool fixExisting;
+
+        public static string Run(Document doc, IEnumerable<Rebar> rebars, StringBuilder log, bool fixExistingHooks = true)
         {
+            fixExisting = fixExistingHooks;
             int done = 0, skip = 0, fail = 0, ends = 0;
             var supports = new FilteredElementCollector(doc).WherePasses(new LogicalOrFilter(new ElementCategoryFilter(BuiltInCategory.OST_StructuralFraming), new ElementCategoryFilter(BuiltInCategory.OST_Walls)))
                 .WhereElementIsNotElementType().Where(e => !BbGeom.IsStairModel(e)).Select(e => new { E = e, B = e.get_BoundingBox(null) }).Where(x => x.B != null).ToList();
@@ -101,7 +106,7 @@ namespace MglBb.RevitSide
                     try { hk = r.GetHookTypeId(e); } catch { }
                     if (hk != ElementId.InvalidElementId)
                     {
-                        if (!(doc.GetElement(hk)?.Name ?? "").StartsWith("MGL 90° хөл", StringComparison.Ordinal)) continue;
+                        if (!(doc.GetElement(hk)?.Name ?? "").StartsWith("MGL 90° хөл", StringComparison.Ordinal) || !fixExisting) continue;
                         // Өмнө тавьсан «MGL 90° хөл»: дээш харсан бол эргүүлнэ (савааны чиг эргэхэд шалгалт хөлтэй үзүүрийг шалгаж байв); уртыг хөлтэй тэнцүүлнэ.
                         if (!TipDown(r, e, 0) || !TipDown(r, e, lastK)) { want.Add(e); flip.Add(e); }
                         else if (legOther > 50) FixLength(doc, r, e, legOther, hk, log);
@@ -204,6 +209,8 @@ namespace MglBb.RevitSide
             return h0 == h1 ? fallback : (h0 ? 0 : 1);
         }
 
+        const double FixTol = 25;
+
         static readonly HashSet<string> fixedLen = new HashSet<string>();
 
         /// <summary>Дэгээний босоо уналтыг (тэнхлэгээр) хөлийн урттай тэнцүүлнэ: голчийн дэгээний уртыг зөрүүгээр засна (тухайн голч × дэгээний төрлийн бүх саваанд).</summary>
@@ -220,7 +227,9 @@ namespace MglBb.RevitSide
                     XYZ tip = e == 0 ? full[0].GetEndPoint(0) : full[full.Count - 1].GetEndPoint(1);
                     Curve mainSeg = full.OrderByDescending(c => c.Length).First();
                     double drop = Mm(mainSeg.GetEndPoint(0).Z - tip.Z), diff = legMm - drop;
-                    if (Math.Abs(diff) <= 3) break;
+                    // Савааны төрлийн дэгээний урт өөрчлөгдөхөд тэр голчийн бүх дэгээтэй саваа (бүх загвар) дахин тооцогдоно (GATEWAY C: ~100 с) — нугалааны
+                    // геометрээс болж саваа бүр хэдэн мм зөрдөг тул (+4 / −16) жижиг зөрүүнд хүрэхгүй; хэлбэлзэхгүй.
+                    if (Math.Abs(diff) <= (it == 0 ? FixTol : 3)) break;
                     bt.SetHookLength(hookId, bt.GetHookLength(hookId) + Ft(diff));
                     doc.Regenerate();
                     if (it == 0) log.AppendLine("  дэгээний урт засав: Ø" + Math.Round(Mm(bt.BarModelDiameter)) + " «" + doc.GetElement(hookId)?.Name + "» " + (diff > 0 ? "+" : "") + diff.ToString("0") + " мм");

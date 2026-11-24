@@ -51,6 +51,59 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "stagger":
+                    {
+                        // stagger:ids=a|b[;n=5][;diff=100][;last=1][;end=1][;len=start|end|short][;dry=1] — урт нь хувьсах олонлогийг тогтмол урттай хэсгүүдээр (BbRebarStaggerGen).
+                        var o = new BbStaggerOptions();
+                        if (kv.TryGetValue("n", out string sn)) { o.ByNumber = true; o.Number = int.Parse(sn); }
+                        if (kv.TryGetValue("diff", out string sd)) o.MaxDiff = double.Parse(sd, CultureInfo.InvariantCulture);
+                        o.FromLast = kv.ContainsKey("last");
+                        if (kv.TryGetValue("len", out string sl)) { o.Shortest = sl == "short"; o.AtEnd = sl == "end"; }
+                        var rbs = kv["ids"].Split('|').Select(x => doc.GetElement(new ElementId(long.Parse(x.Trim()))) as Autodesk.Revit.DB.Structure.Rebar).Where(x => x != null).ToList();
+                        foreach (var r in rbs)
+                        {
+                            var b = BbRebarStaggerGen.Read(r);
+                            if (b.Why != null) { sb.AppendLine("#" + r.Id.Value + ": " + b.Why); continue; }
+                            var segs = BbRebarStagger.Segments(b.S, b.E, o);
+                            double[] loss = BbRebarStagger.Loss(b.S, b.E, segs);
+                            sb.AppendLine("#" + r.Id.Value + " n=" + b.S.Length + " step " + b.Step.ToString("0") + " → " + string.Join(", ", segs.Select(g => g.First + "+" + g.Count + " L=" + (g.E - g.S).ToString("0"))) + " · богиносолт max " + loss[1].ToString("0") + ", уртсалт max " + loss[2].ToString("0"));
+                        }
+                        using (var t = new Transaction(doc, "MGL ББ: шатлах"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            var notes = new List<string>();
+                            var made = new List<ElementId>();
+                            BbRebarStaggerGen.Timing = "";
+                            var swS = System.Diagnostics.Stopwatch.StartNew();
+                            sb.AppendLine(BbRebarStaggerGen.Run(doc, rbs, o, notes, made));
+                            sb.AppendLine("time " + swS.ElapsedMilliseconds + " ms: " + BbRebarStaggerGen.Timing);
+                            foreach (string n in notes) sb.AppendLine("  ! " + n);
+                            foreach (ElementId id in made)
+                            {
+                                var nr = doc.GetElement(id) as Autodesk.Revit.DB.Structure.Rebar;
+                                if (nr == null) continue;
+                                var cz = nr.GetTransformedCenterlineCurves(false, false, false, Autodesk.Revit.DB.Structure.MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                                sb.AppendLine("  new #" + id.Value + " n=" + nr.NumberOfBarPositions + " varying=" + BbSlabRebarGen.IsVarying(nr) + " pos «" + nr.LookupParameter(BbRebarPos.Param)?.AsString() + "» part «" + nr.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() + "» "
+                                    + string.Join(" → ", cz.SelectMany(c => new[] { c.GetEndPoint(0), c.GetEndPoint(1) }).Select(q => "(" + (q.X * 304.8).ToString("0") + "," + (q.Y * 304.8).ToString("0") + "," + (q.Z * 304.8).ToString("0") + ")").Distinct()));
+                            }
+                            sb.AppendLine((kv.ContainsKey("dry") ? t.RollBack() : t.Commit()).ToString());
+                        }
+                        break;
+                    }
+                case "staggerui":
+                    {
+                        // staggerui:ids=a|b[;n=..][;diff=..][;last=1][;len=..];png=<файл> — «Шатлах» цонхыг PNG болгоно.
+                        var o = new BbStaggerOptions();
+                        if (kv.TryGetValue("n", out string sn)) { o.ByNumber = true; o.Number = int.Parse(sn); }
+                        if (kv.TryGetValue("diff", out string sd)) o.MaxDiff = double.Parse(sd, CultureInfo.InvariantCulture);
+                        o.FromLast = kv.ContainsKey("last");
+                        if (kv.TryGetValue("len", out string sl)) { o.Shortest = sl == "short"; o.AtEnd = sl == "end"; }
+                        var sets = kv["ids"].Split('|').Select(x => doc.GetElement(new ElementId(long.Parse(x.Trim()))) as Autodesk.Revit.DB.Structure.Rebar).Where(x => x != null).Select(BbRebarStaggerGen.Read).Where(b => b.Why == null).ToList();
+                        MglBb.Flows.StaggerFlow.Snapshot(sets, o, kv["png"]);
+                        sb.AppendLine("png " + kv["png"]);
+                        break;
+                    }
                 case "hookprobe":
                     {
                         // hookprobe:id=<rebar>[;hook=<нэр>] — үзүүр бүрт дэгээг Left / Right тавиад эхний савааны тэнхлэгийг хэвлэнэ (буцаана).
