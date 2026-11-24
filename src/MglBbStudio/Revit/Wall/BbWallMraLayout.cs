@@ -28,8 +28,10 @@ namespace MglBb.RevitSide
         /// </summary>
         public const double HorizAlongFrac = 0.56;
 
-        public static int Apply(Document doc, View view, IEnumerable<ElementId> mraIds, Element host, IList<Element> allHosts)
+        public static int Apply(Document doc, View view, IEnumerable<ElementId> mraIds, Element host, IList<Element> allHosts, BbPlateStandard ps = null)
         {
+            double rowBelowTop = ps?.WallMraRowBelowTopMm ?? RowBelowTopMm, rowGapPaper = ps?.WallMraRowGapPaperMm ?? RowGapPaperMm, colGapPaper = ps?.WallMraColGapPaperMm ?? ColGapPaperMm,
+                horizFrac = ps?.WallMraHorizAlongFrac ?? HorizAlongFrac, colRight = ps?.WallMraColumnRightPaperMm ?? ColumnRightPaperMm;
             XYZ vd = view.ViewDirection, rt = view.RightDirection, up = view.UpDirection, o = view.Origin;
             double sc = Math.Max(1, view.Scale);
             BoundingBoxXYZ hb = host.get_BoundingBox(null);
@@ -44,7 +46,7 @@ namespace MglBb.RevitSide
                     right = Math.Max(right, (new XYZ(x, y, b.Min.Z) - o).DotProduct(rt));
             }
             foreach (double z in new[] { hb.Min.Z, hb.Max.Z }) top = Math.Max(top, (new XYZ(hb.Min.X, hb.Min.Y, z) - o).DotProduct(up));
-            double colAt = right + BbGeom.Ft(ColumnRightPaperMm * sc), rowAt = top - BbGeom.Ft(RowBelowTopMm);
+            double colAt = right + BbGeom.Ft(colRight * sc), rowAt = top - BbGeom.Ft(rowBelowTop);
             // Эгнээ дэлгээсийн хүрээнээс (crop) / давхраас гарахгүй — B блок ЦХ-1 6-45: мөр бүр 9 мм доошилсоор шошго, дагалдах шугам давхар, хүрээнээс доош гарч байв (2026-11-22).
             double bottom = double.MaxValue;
             foreach (double z in new[] { hb.Min.Z, hb.Max.Z }) bottom = Math.Min(bottom, (new XYZ(hb.Min.X, hb.Min.Y, z) - o).DotProduct(up));
@@ -64,7 +66,7 @@ namespace MglBb.RevitSide
                 }
             }
             catch { }
-            double rowGap = BbGeom.Ft(RowGapPaperMm * sc), colGap = BbGeom.Ft(ColGapPaperMm * sc);
+            double rowGap = BbGeom.Ft(rowGapPaper * sc), colGap = BbGeom.Ft(colGapPaper * sc);
             double rowMin = Math.Max(bottom + BbGeom.Ft(300), cropB + BbGeom.Ft(6 * sc));
             int maxRows = Math.Max(1, (int)Math.Floor((rowAt - rowMin) / rowGap) + 1);
             int maxCols = cropR == double.MaxValue ? int.MaxValue : Math.Max(1, (int)Math.Floor((cropR - BbGeom.Ft(18 * sc) - colAt) / colGap) + 1);
@@ -121,7 +123,7 @@ namespace MglBb.RevitSide
                     foreach (var it in items.Where(x => x.Item2 && barU.ContainsKey(x.Item1)).OrderBy(x => barU[x.Item1][0]).ThenBy(x => x.Item3))
                     {
                         double[] bu = barU[it.Item1];
-                        double target = bu[0] + HorizAlongFrac * (bu[1] - bu[0]);
+                        double target = bu[0] + horizFrac * (bu[1] - bu[0]);
                         for (int g = 0; g < 6 && placed.Any(pq => Math.Abs(pq[0] - target) < colGap && pq[1] < it.Item4 && pq[2] > it.Item3); g++) target += colGap;
                         placed.Add(new[] { target, it.Item3, it.Item4 });
                         XYZ by = rt * (target - (it.Item5 - o).DotProduct(rt));

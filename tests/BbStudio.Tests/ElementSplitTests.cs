@@ -83,5 +83,18 @@ namespace MglBb.Tests
             Assert.True(!File.ReadAllText(Path.Combine(dir, "wall.json")).Contains("column.ElevScale"));
             Assert.Eq(2, BbGoldenRules.Load(path, new BbStandard()).Count(r => r.Approved));
         }
+
+        [Test]
+        public static void WallNumericRulesInCatalog()
+        {
+            var std = new BbStandard();
+            var rules = BbGoldenRules.Load(Path.Combine(Path.GetTempPath(), "mglbb-tests", "none.json"), std);
+            Assert.Eq("1400", rules.First(r => r.Key == "rebarRule.WallPierUMax").Value);
+            Assert.Eq("1350", rules.First(r => r.Key == "plate.WallMraRowBelowTopMm").Value);
+            Assert.Eq(BbElements.Wall, BbElements.RouteKey("rebarRule.WallPierUMax"));
+            Assert.Eq(BbElements.Wall, BbElements.RouteKey("plate.WallMraHorizAlongFrac"));
+            Assert.True(BbGoldenRules.Set(std, "plate.WallMraHorizAlongFrac", "0.5"));
+            Assert.Near(0.5, std.Plate.WallMraHorizAlongFrac, 1e-9);
+        }
     }
 }

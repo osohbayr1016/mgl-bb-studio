@@ -504,6 +504,9 @@ namespace MglBb.Core
         /// «near» — хөдөлгүүрийн тавьсан байрандаа, саваатайгаа ойр, богино заагчтай (B блок 6-1: «㉑ 27⌀12-100» төлөөлөх савааны дэргэд).
         /// </summary>
         public string WallMraPlace = "column";
+        /// <summary>Ханын дэлгээсийн MRA-ийн байрлал (хэрэглэгчийн засвараас 2026-11-23; кодын тогтмолоос стандарт руу 2026-11-24): босоо торны мөр давхрын
+        /// оройгоос (загварын мм), мөр / багана хоорондын зай (цаасан мм), хэвтээ торны MRA савааны уртын хэсэгт, хананы баруун ирмэгээс (цаасан мм).</summary>
+        public double WallMraRowBelowTopMm = 1350, WallMraRowGapPaperMm = 5, WallMraColGapPaperMm = 24, WallMraHorizAlongFrac = 0.56, WallMraColumnRightPaperMm = 7;
         public int WallElevScaleLong = 100;
         public int WallElevScaleShort = 50;
         /// <summary>Дэлгээсийг богино масштабаар (1:50) зурах цаасны дээд урт; давбал 1:100 (ЦХ-7 7.9 м → 1:50, ЦХ-4 28.5 м → 1:100).</summary>

@@ -23,7 +23,7 @@ namespace MglBb.Generate
             IList<Element> hosts = it.Slab.Floors.Cast<Element>().ToList();
             foreach (View v in r.Elevations.Cast<View>().Concat(r.Sections).Concat(r.Plans))
                 if (c.Roles.TryGetValue(v.Id.Value, out string role))
-                    BbPlates.Annotate(c.Doc, v, role, hosts, c.Std.Plate, c.Rep, it.Mark, c.Opt.HideForeignRebar, c.Opt.NeighbourMiddle);
+                    BbPlates.AnnotateSlab(c.Doc, v, role, hosts, c.Std.Plate, c.Rep, it.Mark, c.Opt.NeighbourMiddle);
         }
 
         /// <summary>Төлөвлөгөө тус бүр өөрийн хуудсанд — хамааралгүй огтлолын тэмдгийг нуухгүй.</summary>

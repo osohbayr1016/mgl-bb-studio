@@ -20,7 +20,7 @@ namespace MglBb.Generate
             IList<Element> hosts = it.Wall.Members.Cast<Element>().ToList();
             foreach (View v in r.Elevations.Cast<View>().Concat(r.Sections).Concat(r.Plans))
                 if (c.Roles.TryGetValue(v.Id.Value, out string role))
-                    BbPlates.Annotate(c.Doc, v, role, it.Wall.ViewHosts.TryGetValue(v.Id.Value, out List<Element> vh) ? vh : hosts, c.Std.Plate, c.Rep, it.Mark, c.Opt.HideForeignRebar, c.Opt.NeighbourMiddle);
+                    BbPlates.AnnotateWall(c.Doc, v, role, it.Wall.ViewHosts.TryGetValue(v.Id.Value, out List<Element> vh) ? vh : hosts, c.Std.Plate, c.Rep, it.Mark, c.Opt.HideForeignRebar, c.Opt.NeighbourMiddle);
         }
 
         protected override void Tidy(DrawCtx c, GenerateFlow.Item it, BbGenResult r, List<View> all)

@@ -25,9 +25,9 @@ namespace MglBb.RevitSide
         static double Ft(double mm) { return BbGeom.Ft(mm); }
         static double Mm(double ft) { return BbGeom.ToMm(ft); }
 
-        public const double Cover = 30;        // нүүрнээс хэвтээ савааны гадаргуу хүртэл (A блок: тэнхлэг 39 мм)
-        public const double EndCover = 40;     // ханын үзүүр / нээлхийн ирмэгээс
-        public const double LapUp = 1000;      // босоо савааны дээд давхар руу гарах урт
+        public static double Cover => BbRebarRules.Current.WallCover;        // нүүрнээс хэвтээ савааны гадаргуу хүртэл (A блок: тэнхлэг 39 мм)
+        public static double EndCover => BbRebarRules.Current.WallEndCover;     // ханын үзүүр / нээлхийн ирмэгээс
+        public static double LapUp => BbRebarRules.Current.WallLapUp;      // босоо савааны дээд давхар руу гарах урт
         /// <summary>
         /// Хананы оройд нийлсэн дамнуруу / хучилт хананы нүүрийг тайрдаг тул босоо саваа тэдний доор (≈ 700 мм) дуусдаг — оройгоос энэ зайд дуусч буй
         /// саваа «оройд хүрсэн» гэж үзэж дээд давхар руу LapUp-аар гаргана (GATEWAY C ЦХ-2: саваа оройгоос 740 мм доор зогсож, зөрүүлэггүй байв, 2026-11-19).
@@ -39,11 +39,12 @@ namespace MglBb.RevitSide
         /// <summary>Муфтээр залгах хамгийн бага голч (хэрэглэгч 2026-11-20: «Ф18 болон түүнээс дээш … муфт, яг гаргалгаа шиг»; Ø16 ба доош — зөрүүлэг).</summary>
         public const int CouplerMinD = 18;
         /// <summary>Багана ба нээлхийн хоорондох «нарийн хэсэг»-ийн хамгийн их өргөн (ханын төгсгөлөөс нээлхийн ирмэг хүртэл), мм — үүнээс бага бол П саваа баганад зоогдоно.</summary>
-        public const double PierUMax = 1400;
+        public static double PierUMax => BbRebarRules.Current.WallPierUMax;
         /// <summary>Хэвтээ торны эхний / сүүлийн мөр ханын нүүрний доод / дээд ирмэгээс, мм (хэрэглэгч 2026-11-21: «50 – 100 мм, болж өгвөл 50»).</summary>
-        public const double HEdge = 50, HEdgeMax = 100;
+        public static double HEdge => BbRebarRules.Current.WallHEdge;
+        public static double HEdgeMax => BbRebarRules.Current.WallHEdgeMax;
         /// <summary>Доороос гарч ирсэн саваа (гаргалгаа / доод давхрын саваа) энэ хананд дор хаяж ийм урт орсон бол «гарч ирсэн» гэж үзнэ, мм.</summary>
-        public const double ProjMin = 600;
+        public static double ProjMin => BbRebarRules.Current.WallProjMin;
         static readonly int[] Series = { 6, 8, 10, 12, 14, 16, 18, 20, 22, 25, 28, 32, 36, 40 };
 
         /// <summary>Нэмэлт тохиргоо: дээд / доод давхрын ханын голч (0 = энэ ханынхтай ижил) — муфт / зөрүүлгийн шилжилтэд.</summary>
@@ -90,7 +91,7 @@ namespace MglBb.RevitSide
         }
 
         /// <summary>C хомутын анхдагч алхам (хэрэглэгч 2026-11-20: «С хомутын алхам 400мм байна. Ф8мм»): дагуу ба өндрөөр.</summary>
-        public const double TieStep = 400;
+        public static double TieStep => BbRebarRules.Current.WallTieStep;
         public const int TieD = 8;
 
         private sealed class VBar { public double T, S, B0, B1, Leg0, Leg1, Jog; public bool Far; }
