@@ -82,6 +82,11 @@ namespace MglBb.Core
         public bool ColOnePerMark = true, ColSkipRepeats = true, ColFollowStarters = true, ColStockLengths = true, ColGroupByName = true;
         /// <summary>Суурь дээр гаргалгаагүй саваанд хамгийн ойрын гаргалгааг хуулж нэмэх (2026-11-24).</summary>
         public bool ColFillStarters = true;
+        /// <summary>
+        /// 2026-11-24 (хэрэглэгч «суурийн хавтангаас гарах залгаас», «муфт байрлуулах»): суурь дээр гаргалгаа огт байхгүй бол сууринд L гаргалгаа
+        /// үүсгэх; муфтэн залгаасад Revit-ийн 3D Rebar Coupler тавих (төсөлд coupler төрөл байвал).  Анхдагч — унтраалттай (бусад элементэд хүрнэ).
+        /// </summary>
+        public bool ColMakeStarters, ColCouplers3D;
 
         public BbColumnRow Col(string mark)
         {
@@ -95,21 +100,29 @@ namespace MglBb.Core
         /// (Ø20).
         /// </summary>
         /// <param name="level">Элементийн түвшний нэр — <see cref="BbColumnRow.ByLevel"/>-д (мөрийн «Ажлын арматур» хоосон үед).</param>
-        public BbColumnPreset ColumnPreset(BbColumnRow row, double b, double h, List<string> errors = null, string level = null)
+        /// <param name="round">Дугуй багана (<paramref name="b"/> = голч): <see cref="BbColumnPreset.Nb"/> = НИЙТ ширхэг, «8Ø16» / «4×4Ø20» (= 12) хоёул.</param>
+        public BbColumnPreset ColumnPreset(BbColumnRow row, double b, double h, List<string> errors = null, string level = null, bool round = false)
         {
             // Каркасын систем: раман — компанийн (ЖИШЭЭ-1), энгийн рам — MODERN LIFE C-ээс хэмжсэн (2026-11-24; өмнө нь нормын ерөнхий бэлдэц).
             BbColumnPreset p = Company ? BbColumnPresets.Company(b, h) : BbColumnPresets.Simple(b, h);
             if (LearnStyle && ColStyle != null) ColStyle.Apply(p);
+            if (round) BbColumnPresets.ForRound(p, b, Company ? 150 : 200);
             p.Concrete = Concrete;
             p.Steel = Steel;
             p.Exposure = Exposure;
+            p.MakeStarters = ColMakeStarters;
             if (row == null) return p;
             string bars = row.Bars;
             if (string.IsNullOrWhiteSpace(bars) && level != null && row.ByLevel.TryGetValue(level, out string lvBars)) bars = lvBars;
             if (!string.IsNullOrWhiteSpace(bars))
             {
                 int nb, nh, d;
-                if (BbColumnRow.TryParse(bars, b, h, out nb, out nh, out d)) { p.Nb = nb; p.Nh = nh; p.D = d; }
+                if (round && BbColumnRow.TryParseTotal(bars, out int nt, out d)) { p.Nb = nt; p.Nh = 0; p.D = d; }
+                else if (BbColumnRow.TryParse(bars, b, h, out nb, out nh, out d))
+                {
+                    if (round) { p.Nb = 2 * (nb + nh) - 4; p.Nh = 0; } else { p.Nb = nb; p.Nh = nh; }
+                    p.D = d;
+                }
                 else errors?.Add(row.Mark + ": «" + bars + "» уншигдсангүй (жишээ нь 4×4Ø20 эсвэл нийтээр 12Ø20).");
             }
             if (row.TieD > 0) p.TieD = row.TieD;
@@ -271,6 +284,7 @@ namespace MglBb.Core
                 { "replace", ReplaceForeign }, { "hostCover", UseHostCover }, { "tieHook", (double)TieHookDeg }, { "learn", LearnStyle }, { "barStyle", BarStyle }, { "style", Style?.ToJson() }, { "colStyle", ColStyle?.ToJson() }, { "rows", Rows.Select(r => (object)r.ToJson()).ToList() },
                 { "cols", Cols.Select(r => (object)r.ToJson()).ToList() },
                 { "colOnePerMark", ColOnePerMark }, { "colSkipRepeats", ColSkipRepeats }, { "colFollowStarters", ColFollowStarters }, { "colStockLengths", ColStockLengths }, { "colGroupByName", ColGroupByName }, { "colFillStarters", ColFillStarters },
+                { "colMakeStarters", ColMakeStarters }, { "colCouplers3D", ColCouplers3D },
             };
         }
 
@@ -283,6 +297,7 @@ namespace MglBb.Core
             };
             b.ColOnePerMark = BbJson.Bool(o, "colOnePerMark", true); b.ColSkipRepeats = BbJson.Bool(o, "colSkipRepeats", true); b.ColFollowStarters = BbJson.Bool(o, "colFollowStarters", true);
             b.ColStockLengths = BbJson.Bool(o, "colStockLengths", true); b.ColGroupByName = BbJson.Bool(o, "colGroupByName", true); b.ColFillStarters = BbJson.Bool(o, "colFillStarters", true);
+            b.ColMakeStarters = BbJson.Bool(o, "colMakeStarters", false); b.ColCouplers3D = BbJson.Bool(o, "colCouplers3D", false);
             BbSteel st;
             if (Enum.TryParse(BbJson.Str(o, "steel", "A500"), out st)) b.Steel = st;
             BbExposure ex;
@@ -499,6 +514,17 @@ namespace MglBb.Core
         /// «4×4Ø20» эсвэл НИЙТ тоо «12Ø20», «8ф16» (инженерийн даалгавар / PDF-ийн хэлбэр, 2026-11-24) → тор: огтлол <paramref name="b"/>×<paramref name="h"/>-д
         /// <see cref="BbColumnPresets.Grid"/>-ээр (тэгш тоо, ≥ 4).
         /// </summary>
+        /// <summary>Нийт тоо «8Ø16» (дугуй баганад сондгой ч болно, ≥ <see cref="BbColumnPresets.RoundMin"/>).</summary>
+        public static bool TryParseTotal(string text, out int n, out int d)
+        {
+            n = d = 0;
+            Match m = RxTotal.Match(text ?? "");
+            if (!m.Success) return false;
+            n = int.Parse(m.Groups[1].Value);
+            d = int.Parse(m.Groups[2].Value);
+            return n >= BbColumnPresets.RoundMin && n <= 60 && BbRebarCode.Diameters.Contains(d);
+        }
+
         public static bool TryParse(string text, double b, double h, out int nb, out int nh, out int d)
         {
             if (TryParse(text, out nb, out nh, out d)) return true;

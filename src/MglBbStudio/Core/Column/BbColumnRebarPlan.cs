@@ -11,7 +11,12 @@ namespace MglBb.Core
     /// Баганын хомутын хэлбэр: зөвхөн гадна битүү; хосын тэгш өнцөгт (ЖИШЭЭ-1); завсрын ширхэг бүрд C; ээлжлэн C; гадна + дотоод битүү (нэг
     /// ширхгээр дотогш).  Auto = <see cref="BbColumnPreset.PairTies"/> / <see cref="BbColumnPreset.TieEveryBar"/>-аар.
     /// </summary>
-    public enum BbColumnTieLayout { Auto, Outer, Pairs, CEvery, CAlternate, OuterInner }
+    /// <remarks>
+    /// 2026-11-24 (хэрэглэгч «45° эргэлттэй тэгш өнцөгт хомут», «дугуй баганын спираль»): <see cref="Diamond"/> = гадна + 45° эргэсэн ромбо (тал бүрийн
+    /// ДУНД савааг тэврэнэ, сондгой тоотой талд); <see cref="Hoop"/> = дугуй баганын цагираг хомут; <see cref="Spiral"/> = дугуй баганын спираль.
+    /// Тэгш өнцөгт баганад Hoop / Spiral → Auto, дугуйд бусад нь → Hoop.
+    /// </remarks>
+    public enum BbColumnTieLayout { Auto, Outer, Pairs, CEvery, CAlternate, OuterInner, Diamond, Hoop, Spiral }
 
     /// <summary>
     /// Нэг давхрын тэгш өнцөгт баганы геометр (мм): огтлол <see cref="B"/> (локал x) × <see cref="H"/> (локал y), өндөр 0…<see cref="Height"/>
@@ -51,6 +56,14 @@ namespace MglBb.Core
         /// үргэлжилнэ, үгүй бол доош суулгаж / оройд зогсоно.
         /// </summary>
         public List<double[]> Extra, ExtraBelow, ExtraAbove;
+        /// <summary>
+        /// ДУГУЙ багана (2026-11-24): голч = <see cref="B"/> (= <see cref="H"/>), саваа тойргоор жигд, хомут цагираг / спираль.  <see cref="AboveRound"/> /
+        /// <see cref="BelowRound"/> = хөрш давхрын багана дугуй эсэх (хэлбэр өөр бол «ижил» биш).
+        /// </summary>
+        public bool Round, AboveRound, BelowRound;
+        /// <summary>Баганын доорх суурийн (хавтан / тулгуур) зузаан, мм (0 = олдоогүй) ба огтлолын хүрээ {x0, y0, x1, y1} баганын локалд — гаргалгаа үүсгэхэд.</summary>
+        public double FoundDepth;
+        public double[] FoundBox;
         /// <summary>Хуучин нэр: доор багана байхгүй.</summary>
         public bool OnFoundation { get { return Below == BbBelow.Foundation; } set { if (value) Below = BbBelow.Foundation; else if (Below == BbBelow.Foundation) Below = BbBelow.Same; } }
     }
@@ -105,6 +118,8 @@ namespace MglBb.Core
         /// Суурь дээр гаргалгаагүй саваанд хамгийн ойрын гаргалгааг хуулж нэмнэ (<see cref="BbColumnRebar.AddStarters"/>); false = зөвхөн анхааруулга.
         /// </summary>
         public bool FillStarters;
+        /// <summary>Суурь дээр гаргалгаа огт байхгүй бол сууринд L гаргалгаа үүсгэх (<see cref="BbColumnRebar.NewStarters"/>, 2026-11-24).</summary>
+        public bool MakeStarters;
 
         public BbColumnPreset Clone()
         {
@@ -147,6 +162,26 @@ namespace MglBb.Core
         public static int PerSide(double side, double cc, double pitch)
         {
             return Math.Max(2, (int)Math.Ceiling((side - 2 * cc) / pitch - 1e-9) + 1);
+        }
+
+        /// <summary>Дугуй баганын хамгийн цөөн саваа (СП 63.13330: дугуй огтлолд ≥ 6).</summary>
+        public const int RoundMin = 6;
+
+        /// <summary>Дугуй багана: тойргийн нийт ширхэг — савааны төв хоорондын хөвч ≤ <paramref name="pitch"/>, ≥ <see cref="RoundMin"/>, тэгш (бүлэг ээлжлэх).</summary>
+        public static int RoundCount(double dia, double cc, double pitch)
+        {
+            double rr = dia / 2 - cc;
+            int n = RoundMin;
+            while (n < 60 && 2 * rr * Math.Sin(Math.PI / n) > pitch + 1e-6) n++;
+            return n % 2 == 0 ? n : n + 1;
+        }
+
+        /// <summary>Дугуй баганад preset-ийн тор: <see cref="BbColumnPreset.Nb"/> = НИЙТ ширхэг, <see cref="BbColumnPreset.Nh"/> = 0.</summary>
+        public static void ForRound(BbColumnPreset p, double dia, double pitch)
+        {
+            double cc = p.BarInset > 0 ? p.BarInset : p.Cover + (p.TieD > 0 ? p.TieD : 8) + p.D / 2.0;
+            p.Nb = RoundCount(dia, cc, pitch);
+            p.Nh = 0;
         }
 
         /// <summary>
@@ -354,6 +389,11 @@ namespace MglBb.Core
     {
         public bool Closed;
         public double X0, Y0, X1, Y1;
+        /// <summary>Дугуй хомут: төв (<see cref="X0"/>, <see cref="Y0"/>), ГАДНА радиус <see cref="R"/>; <see cref="Spiral"/> = спираль (алхам = хомутын бүлгийн алхам).</summary>
+        public bool Circle, Spiral;
+        public double R;
+        /// <summary>Олон өнцөгт битүү хомут (ромбо): ТЭНХЛЭГИЙН оройнууд {x, y} тойргийн дарааллаар (null = тэгш өнцөгт / C).</summary>
+        public List<double[]> Pts;
     }
 
     public sealed class BbColumnRebar
@@ -371,6 +411,8 @@ namespace MglBb.Core
         public List<string> Warnings = new List<string>();
         /// <summary>Хуулж нэмэх гаргалгаа: {x, y, j} — байрлал (баганын локалд) ба хуулах гаргалгааны индекс (<see cref="BbColumnInput.Starters"/>).</summary>
         public List<double[]> AddStarters = new List<double[]>();
+        /// <summary>Сууринд ШИНЭЭР үүсгэх гаргалгаа (баганын локалд, z &lt; 0 = суурь дотор) — <see cref="BbColumnPreset.MakeStarters"/>.</summary>
+        public List<BbColumnBar> NewStarters = new List<BbColumnBar>();
     }
 
     /// <summary>
@@ -403,7 +445,8 @@ namespace MglBb.Core
             }
             p = p.Clone();
             p.Cover = cover;
-            int nb = Math.Max(2, p.Nb), nh = Math.Max(2, p.Nh);
+            bool round = c.Round;
+            int nb = round ? Math.Max(BbColumnPresets.RoundMin, p.Nb) : Math.Max(2, p.Nb), nh = round ? 0 : Math.Max(2, p.Nh);
             // Нүүрээс ажлын арматурын төв: өгсөн (сурсан) утга хомутын дотор ≤ 5 мм дутвал хомутын дотор шахна (сурсан 40, Ø22 → 41).
             Func<double> inset = () =>
             {
@@ -411,6 +454,11 @@ namespace MglBb.Core
                 return p.BarInset <= 0 ? need : p.BarInset < need && need - p.BarInset <= 5 + 1e-6 ? need : p.BarInset;
             };
             double cc = inset();
+            List<double[]> ring;
+            double x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+            if (round) ring = RoundBars(c, p, r, ref td, ref nb, ref cc, inset);
+            else
+            {
             // Ажлын арматурын төв хоорондын алхам ≤ 400 (СП 52-101) — хэтэрвэл ширхэг нэмнэ.
             int nb0 = nb, nh0 = nh;
             if (p.EnforceCode)
@@ -454,14 +502,15 @@ namespace MglBb.Core
                 if (ratioOf(nb, nh, p.D) < minRatio - 1e-9) r.Warnings.Add("μ ≥ " + (minRatio * 100).ToString("0.#") + " % (алтан дүрэм) хүрэхгүй — огтлол / Ø-ийг шалгах.");
             }
             if (cc < p.Cover + td + p.D / 2.0 - 1e-6) r.Warnings.Add("Саваа хомутын гадна гарна (нүүрээс " + cc + ").");
-            double x0 = cc, x1 = c.B - cc, y0 = cc, y1 = c.H - cc;
+            x0 = cc; x1 = c.B - cc; y0 = cc; y1 = c.H - cc;
             double clearX = (x1 - x0) / (nb - 1) - p.D, clearY = (y1 - y0) / (nh - 1) - p.D;
             double minClear = BbRebarCode.MinClearInLayer(p.D, false);
             if (clearX < minClear - 1e-6 || clearY < minClear - 1e-6) r.Warnings.Add(nb + "×" + nh + "Ø" + p.D + " багтахгүй (цэвэр зай < " + minClear + ").");
             if (Math.Max(clearX, clearY) + p.D > BbRebarCode.GoldenMaxAxis + 1e-6) r.Warnings.Add("Ажлын арматурын алхам " + BbRebarCode.GoldenMaxAxis + "-аас их (алтан дүрэм ≤ " + BbRebarCode.GoldenMaxAxis + ").");
 
             // Периметрийн дарааллаар (бүлэг ээлжлэх): доод тал зүүнээс баруун, баруун тал дээш, дээд тал баруунаас зүүн, зүүн тал доош.
-            List<double[]> ring = Ring(nb, nh, x0, x1, y0, y1);
+            ring = Ring(nb, nh, x0, x1, y0, y1);
+            }
             List<double[]> ring0 = ring.Select(q => new[] { q[0], q[1] }).ToList();
             // Гаргалгааг дагах: цагираган дахь цэг бүрд хамгийн ойр (≤ StarterReach) ашиглагдаагүй гаргалгаа.
             double[] starterZ = new double[ring.Count];
@@ -520,7 +569,8 @@ namespace MglBb.Core
                 }
             }
             r.Nb = nb; r.Nh = nh; r.Cc = cc;
-            double area = ring.Count * BbRebarCode.Area(p.D), ratio = area / (c.B * c.H);
+            double concArea = ConcreteArea(c);
+            double area = ring.Count * BbRebarCode.Area(p.D), ratio = area / concArea;
             if (ratio < BbRebarCode.GoldenMinColumnRatio - 1e-9 && !p.EnforceCode) r.Warnings.Add("μ = " + (ratio * 100).ToString("0.00") + " % < " + (BbRebarCode.GoldenMinColumnRatio * 100).ToString("0.#") + " % (алтан дүрэм).");
             if (ratio > 0.04) r.Warnings.Add("μ = " + (ratio * 100).ToString("0.00") + " % > 4 %.");
 
@@ -529,7 +579,7 @@ namespace MglBb.Core
             if (!p.Couplers && p.Lap > 0 && p.Lap < codeLap - 1e-6) r.Warnings.Add("Давхцал " + p.Lap + " < нормын " + codeLap + (p.EnforceCode ? " — нормынхыг авлаа." : "."));
             double lan = BbRebarCode.Anchorage(p.D, p.Steel, p.Concrete, tension: true);
             bool same = c.ContinuesAbove && (c.AboveB <= 0 || Math.Abs(c.AboveB - c.B) < 1) && (c.AboveH <= 0 || Math.Abs(c.AboveH - c.H) < 1)
-                && Math.Abs(c.AboveX0) < 1 && Math.Abs(c.AboveY0) < 1;
+                && Math.Abs(c.AboveX0) < 1 && Math.Abs(c.AboveY0) < 1 && c.AboveRound == round;
             double topEnd = c.Height - (p.TopEndDrop > 0 ? p.TopEndDrop : p.Cover + td + p.D / 2.0);
             double straight = Math.Max(0, c.Joint - (c.Height - topEnd));
             double leg = p.TopLeg > 0 ? p.TopLeg : straight >= lan ? 0 : BbRebarCode.CeilTo(Math.Max(12 * p.D, lan - straight), BbRebarCode.Round);
@@ -542,14 +592,15 @@ namespace MglBb.Core
 
             // Залгаасын бүлэг (хэрэглэгч 2026-11-11: «захын арматур нь өндөр байгаад бусад шаардлага нь адил»): БУЛАНГИЙН ширхэг дээд бүлэгт
             // (1 — шалнаас 2×), тэндээс тал дагуу ээлжилнэ (булангаас зай тэгш → 1, сондгой → 0).  Тал дээр тэгш тоотой бол дунд хоёр нь ижил бүлэгт.
-            int[] grp = RingGroups(nb, nh, p.Couplers || p.LapStagger);
+            int[] grp = round ? ring.Select((q, k) => p.Couplers || p.LapStagger ? k % 2 : 0).ToArray() : RingGroups(nb, nh, p.Couplers || p.LapStagger);
 
             // Давхар хоорондын шилжилт (хэрэглэгч 2026-11-11, ЖИШЭЭ-1 Б-5 4-25…4-28): хөрш давхрын тор мэдэгдэж байвал ширхэг ширхгээр
             // тааруулна — таарсан саваа (шаардлагатай бол зангилаанд тахийж) дээд давхрын залгаасын өндөр хүртэл үргэлжилнэ; илүүдсэн доод
             // саваа оройд зогсоно; дээд давхрын шинэ саваа доош суулгана.  Өмнө нь огтлол / тоо өөрчлөгдөхөд доод саваа хуучин байрлалаараа
             // дээш гарч, дээд баганын саваатай давхардаж байв.
             // Энгийн рам (давхцалтай, ээлжилсэн) ч ижил — саваа саваагаар тааруулж 1:6 налуугаар тахийлгана (хэрэглэгч 2026-11-24 «адилхан»).
-            bool match = (p.Couplers || p.LapStagger) && BbRebarRules.Current.ColTransitionMatch;
+            // Дугуй баганад ширхэг ширхгээр тааруулах тор алга (тойрог) — дээд давхар ижил бол шулуун, өөр бол радиусаар тахийнэ / зогсоно.
+            bool match = (p.Couplers || p.LapStagger) && BbRebarRules.Current.ColTransitionMatch && !round && !c.AboveRound && !c.BelowRound;
             double aboveH = c.AboveHeight > 0 ? c.AboveHeight : c.Height;
             Func<int, double> stagUp = g => p.LapStagger && !p.Couplers && g == 1 && 2 * r.Lap < aboveH - 100 ? r.Lap : 0;
             double maxOff = p.CrankLen / Math.Max(1, BbRebarRules.Current.ColCrankSlope);
@@ -571,7 +622,8 @@ namespace MglBb.Core
                 foreach (int u in Match(lowRing, c.BelowNb, c.BelowNh, ring, nb, nh, maxOff))
                     if (u >= 0) fromBelow[u] = true;
             }
-            int unmatchedUp = 0, unmatchedDown = 0;
+            int unmatchedUp = 0, unmatchedDown = 0, shortStarters = 0;
+            double ocx = c.B / 2, ocy = c.H / 2;
             for (int k = 0; k < ring.Count; k++)
             {
                 double x = ring[k][0], y = ring[k][1];
@@ -579,7 +631,7 @@ namespace MglBb.Core
                 var bar = new BbColumnBar
                 {
                     X = x, Y = y, Group = g, Path = new List<double[]>(),
-                    Corner = (Math.Abs(ring0[k][0] - x0) < 1e-6 || Math.Abs(ring0[k][0] - x1) < 1e-6) && (Math.Abs(ring0[k][1] - y0) < 1e-6 || Math.Abs(ring0[k][1] - y1) < 1e-6),
+                    Corner = !round && (Math.Abs(ring0[k][0] - x0) < 1e-6 || Math.Abs(ring0[k][0] - x1) < 1e-6) && (Math.Abs(ring0[k][1] - y0) < 1e-6 || Math.Abs(ring0[k][1] - y1) < 1e-6),
                 };
                 // Доод төгсгөл.
                 double zs = c.Below == BbBelow.Different ? -embed : c.Below == BbBelow.Cranked || !p.Couplers ? stag(g) : ZS(c, zFloor, g);
@@ -588,7 +640,12 @@ namespace MglBb.Core
                     zs = fromBelow[k] ? (p.Couplers ? ZS(c, zFloor, g) : stag(g)) : -embed;
                     if (!fromBelow[k]) unmatchedDown++;
                 }
-                if (starterZ[k] > 0) zs = starterZ[k];
+                // Гаргалгаа: муфтэн — оройгоос нь эхэлнэ; давхцалтай — оройгоос давхцлын уртаар доош (өмнө нь давхцалгүй оройгоос эхэлж байв).
+                if (starterZ[k] > 0)
+                {
+                    zs = StarterStart(starterZ[k], p.Couplers, r.Lap);
+                    if (!p.Couplers && starterZ[k] < r.Lap - 1) shortStarters++;
+                }
                 bar.Path.Add(new[] { x, y, zs });
                 // Дээд төгсгөл.
                 double ux = x, uy = y;
@@ -612,10 +669,23 @@ namespace MglBb.Core
                 else if (c.ContinuesAbove && !same)
                 {
                     double ab = c.AboveB > 0 ? c.AboveB : c.B, ah = c.AboveH > 0 ? c.AboveH : c.H;
-                    ux = Clamp(x, c.AboveX0 + cc, c.AboveX0 + ab - cc);
-                    uy = Clamp(y, c.AboveY0 + cc, c.AboveY0 + ah - cc);
+                    bool outside = false;
+                    if (round && c.AboveRound)
+                    {
+                        // Дугуй → дугуй: ижил өнцгөөр дээд баганын тойрог руу (радиусын зөрүү ≤ CrankMax бол тахир).
+                        double ax = c.AboveX0 + ab / 2, ay = c.AboveY0 + ab / 2, ar = ab / 2 - cc, ang = Math.Atan2(y - ocy, x - ocx);
+                        ux = ax + ar * Math.Cos(ang); uy = ay + ar * Math.Sin(ang);
+                    }
+                    else
+                    {
+                        ux = Clamp(x, c.AboveX0 + cc, c.AboveX0 + ab - cc);
+                        uy = Clamp(y, c.AboveY0 + cc, c.AboveY0 + ah - cc);
+                        // Тэгш өнцөгт → дугуй: тойргийн гадна бол зогсоно.
+                        outside = c.AboveRound && Math.Sqrt(Math.Pow(ux - (c.AboveX0 + ab / 2), 2) + Math.Pow(uy - (c.AboveY0 + ah / 2), 2)) > ab / 2 - cc + 1;
+                    }
                     double off = Math.Max(Math.Abs(ux - x), Math.Abs(uy - y));
-                    if (off <= 1e-6) { }
+                    if (outside) stop = true;
+                    else if (off <= 1e-6) { }
                     else if (off <= p.CrankMax + 1e-6) crank = true;
                     else stop = true;
                 }
@@ -625,9 +695,18 @@ namespace MglBb.Core
                     bar.Path.Add(new[] { x, y, topEnd });
                     if (leg > 0)
                     {
-                        // Хөл баганын төв рүү: голоос хол тэнхлэгийн дагуу.
-                        bool alongX = Math.Abs(x - c.B / 2) / c.B >= Math.Abs(y - c.H / 2) / c.H;
-                        double hx = alongX ? (x < c.B / 2 ? leg : -leg) : 0, hy = alongX ? 0 : (y < c.H / 2 ? leg : -leg);
+                        // Хөл баганын төв рүү: голоос хол тэнхлэгийн дагуу (дугуйд — радиусаар).
+                        double hx, hy;
+                        if (round)
+                        {
+                            double dl = Math.Max(1e-6, Math.Sqrt(Math.Pow(x - ocx, 2) + Math.Pow(y - ocy, 2))), lg = Math.Min(leg, dl);
+                            hx = -(x - ocx) / dl * lg; hy = -(y - ocy) / dl * lg;
+                        }
+                        else
+                        {
+                            bool alongX = Math.Abs(x - c.B / 2) / c.B >= Math.Abs(y - c.H / 2) / c.H;
+                            hx = alongX ? (x < c.B / 2 ? leg : -leg) : 0; hy = alongX ? 0 : (y < c.H / 2 ? leg : -leg);
+                        }
                         bar.Path.Add(new[] { x + hx, y + hy, topEnd });
                     }
                 }
@@ -637,6 +716,7 @@ namespace MglBb.Core
                     bar.Path.Add(new[] { x, y, c.Height - p.CrankLen });
                     bar.Path.Add(new[] { ux, uy, c.Height });
                     if (!p.Couplers) bar.Path.Add(new[] { ux, uy, c.Height + r.Lap + stag(g) });
+                    else if (round) bar.Path.Add(new[] { ux, uy, c.Height + ZE(c, zUp, g) });     // дугуй: тахирын дараа муфтын өндөр хүртэл
                 }
                 else bar.Path.Add(new[] { x, y, c.Height + (p.Couplers ? ZE(c, zUp, g) : r.Lap + stag(g)) });
                 r.Bars.Add(bar);
@@ -662,11 +742,11 @@ namespace MglBb.Core
                 {
                     z0 = 0;
                     int j = c.Starters != null && c.Starters.Count > 0 ? BbColumnExtra.Near(c.Starters, ex, ey, StarterSnap) : -1;
-                    if (j >= 0) z0 = c.Starters[j][2];
+                    if (j >= 0) z0 = StarterStart(c.Starters[j][2], p.Couplers, r.Lap);
                     else if (p.FillStarters && c.Starters != null && c.Starters.Count > 0)
                     {
                         j = BbColumnExtra.Near(c.Starters, ex, ey, double.MaxValue);
-                        z0 = c.Starters[j][2];
+                        z0 = StarterStart(c.Starters[j][2], p.Couplers, r.Lap);
                         r.AddStarters.Add(new[] { ex, ey, j });
                     }
                     else r.Warnings.Add("Нэмсэн саваа (" + Math.Round(ex) + ", " + Math.Round(ey) + ") — сууринд гаргалгаа алга.");
@@ -680,7 +760,8 @@ namespace MglBb.Core
                 double minGap = double.MaxValue;
                 foreach (BbColumnBar o in r.Bars) minGap = Math.Min(minGap, Math.Sqrt(Math.Pow(o.X - ex, 2) + Math.Pow(o.Y - ey, 2)) - ((o.D > 0 ? o.D : p.D) + ed) / 2.0);
                 double lim = p.Cover + td + ed / 2.0 - 1;
-                if (minGap < BbRebarCode.MinClearInLayer(Math.Max(ed, p.D), false) - 1e-6 || ex < lim || ey < lim || ex > c.B - lim || ey > c.H - lim) extraBad++;
+                bool outTie = round ? Math.Sqrt(Math.Pow(ex - ocx, 2) + Math.Pow(ey - ocy, 2)) > c.B / 2 - lim : ex < lim || ey < lim || ex > c.B - lim || ey > c.H - lim;
+                if (minGap < BbRebarCode.MinClearInLayer(Math.Max(ed, p.D), false) - 1e-6 || outTie) extraBad++;
                 r.Bars.Add(new BbColumnBar
                 {
                     X = ex, Y = ey, Group = g, D = ed, Extra = true,
@@ -691,7 +772,7 @@ namespace MglBb.Core
             {
                 r.Warnings.Add("Нэмсэн саваа " + string.Join(" + ", r.Bars.Skip(nRing).GroupBy(b => b.D).Select(q => q.Count() + "Ø" + q.Key)) + ".");
                 if (extraBad > 0) r.Warnings.Add("Нэмсэн " + extraBad + " саваа бусадтай хэт ойр эсвэл хомутын гадна байна.");
-                double ar = r.Bars.Sum(b => BbRebarCode.Area(b.D > 0 ? b.D : p.D)) / (c.B * c.H);
+                double ar = r.Bars.Sum(b => BbRebarCode.Area(b.D > 0 ? b.D : p.D)) / concArea;
                 if (ar > 0.04) r.Warnings.Add("Нэмсэн савааг оруулаад μ = " + (ar * 100).ToString("0.00") + " % > 4 %.");
             }
             BbColumnBar b0 = r.Bars[0];
@@ -705,7 +786,10 @@ namespace MglBb.Core
             else if (anyStop && c.ContinuesAbove) r.Warnings.Add("Дээд давхрын огтлол өөр — дээд баганы шинэ арматур энэ баганад доош суулгана (dowel).");
             if (fromBelow != null && unmatchedDown > 0) r.Warnings.Add("Доод давхрын тор өөр — " + unmatchedDown + " шинэ саваа доош " + Math.Round(embed) + " мм суулгана.");
             if (up == null && anyCrank && p.CrankLen < 6 * p.CrankMax) r.Warnings.Add("Тахирын налуу 1:6-аас эгц.");
-            if (c.Below == BbBelow.Foundation && !starterNote) r.Warnings.Add("Суурь дээр — сууриас гарц арматур тавигдсан байх ёстой (энэ хэрэгсэл суурийг арматурлахгүй).");
+            if (c.Below == BbBelow.Foundation && !starterNote)
+                r.Warnings.Add(p.MakeStarters ? "Суурь дээр — гаргалгаа алга: сууринд " + ring.Count + "Ø" + p.D + " гаргалгаа үүсгэнэ (L хөлтэй)."
+                    : "Суурь дээр — сууриас гарц арматур тавигдсан байх ёстой («Сууринд гаргалгаа үүсгэх»-ийг асаавал энэ хэрэгсэл үүсгэнэ).");
+            if (shortStarters > 0) r.Warnings.Add("Гаргалгаа " + shortStarters + " ширхэг давхцлын уртаас (" + Math.Round(r.Lap) + ") богино — саваа шалнаас эхэлнэ, давхцал дутуу.");
 
             // Хомутын алхам.
             r.S = p.S > 0 ? p.S : BbRebarCode.FloorTo(Math.Min(15 * p.D, 500), p.SpacingStep);
@@ -726,11 +810,51 @@ namespace MglBb.Core
             double denseBot = dense > 0 ? Math.Max(dense, c.OnFoundation ? 0 : r.Lap) : 0;
             r.Ties = Zones(bot, top, denseBot, dense, r.SDense, r.S);
 
+            NewStarters(c, p, r);
+
+            // Дугуй: нэг цагираг (эсвэл спираль) хомут — дотоод хомутгүй.
+            if (round)
+            {
+                bool spiral = p.TieLayout == BbColumnTieLayout.Spiral;
+                r.Shapes.Add(new BbTieShape { Closed = true, Circle = true, Spiral = spiral, X0 = ocx, Y0 = ocy, R = c.B / 2 - p.Cover });
+                if (spiral) r.Warnings.Add("Спираль хомут: алхам " + string.Join(" / ", r.Ties.Select(t => Math.Round(t.Spacing)).Distinct()) + " мм (бүс бүр тусдаа спираль).");
+                return r;
+            }
             // Хомутын хэлбэр: гадна битүү + дотоод.
             r.Shapes.Add(new BbTieShape { Closed = true, X0 = p.Cover, Y0 = p.Cover, X1 = c.B - p.Cover, Y1 = c.H - p.Cover });
-            BbColumnTieLayout lay = p.TieLayout != BbColumnTieLayout.Auto ? p.TieLayout
+            BbColumnTieLayout lay = p.TieLayout != BbColumnTieLayout.Auto && p.TieLayout != BbColumnTieLayout.Hoop && p.TieLayout != BbColumnTieLayout.Spiral ? p.TieLayout
                 : p.PairTies ? BbColumnTieLayout.Pairs : p.TieEveryBar ? BbColumnTieLayout.CEvery : BbColumnTieLayout.CAlternate;
+            if (lay == BbColumnTieLayout.Diamond && (nb % 2 == 0 || nh % 2 == 0 || nb < 3 || nh < 3))
+            {
+                r.Warnings.Add("Ромбо (45°) хомут: тал бүрт ДУНД саваа хэрэгтэй (сондгой тоо, " + nb + "×" + nh + ") — ээлжилсэн C хомут тавина.");
+                lay = BbColumnTieLayout.CAlternate;
+            }
             if (lay == BbColumnTieLayout.Outer) { }
+            else if (lay == BbColumnTieLayout.Diamond)
+            {
+                // 45° ромбо: тал бүрийн дунд савааг гаднаас нь тэврэнэ (тэнхлэгийн орой = саваа + (d + d_хомут)/2 / sin(хагас өнцөг)).
+                double xm = (x0 + x1) / 2, ym = (y0 + y1) / 2, e = (p.D + td) / 2.0;
+                double hb = Math.Atan2(xm - x0, ym - y0), hs = Math.Atan2(ym - y0, xm - x0);      // доод/дээд ба зүүн/баруун оройн хагас өнцөг
+                double ov = e / Math.Sin(hb), oh = e / Math.Sin(hs);
+                r.Shapes.Add(new BbTieShape
+                {
+                    Closed = true, X0 = x0 - oh, Y0 = y0 - ov, X1 = x1 + oh, Y1 = y1 + ov,
+                    Pts = new List<double[]> { new[] { xm, y0 - ov }, new[] { x1 + oh, ym }, new[] { xm, y1 + ov }, new[] { x0 - oh, ym } },
+                });
+                // ≥ 5 ширхэгтэй талд дунд биш завсрын саваа бүрийг C-ээр (ромбо зөвхөн дундыг барина).
+                for (int i = 1; i < nb - 1; i++)
+                    if (i != nb / 2)
+                    {
+                        double x = Lerp(x0, x1, i, nb);
+                        r.Shapes.Add(new BbTieShape { X0 = x, Y0 = p.Cover + td / 2.0, X1 = x, Y1 = c.H - p.Cover - td / 2.0 });
+                    }
+                for (int j = 1; j < nh - 1; j++)
+                    if (j != nh / 2)
+                    {
+                        double y = Lerp(y0, y1, j, nh);
+                        r.Shapes.Add(new BbTieShape { X0 = p.Cover + td / 2.0, Y0 = y, X1 = c.B - p.Cover - td / 2.0, Y1 = y });
+                    }
+            }
             else if (lay == BbColumnTieLayout.OuterInner)
             {
                 // Дотоод битүү: тал бүрээс нэг ширхгээр дотогш (≥ 4 ширхэгтэй талд), эс бол тэр чиглэлд бүтэн.
@@ -759,6 +883,116 @@ namespace MglBb.Core
                     }
             }
             return r;
+        }
+
+        /// <summary>Бетоны огтлолын талбай (дугуй — πd²/4).</summary>
+        public static double ConcreteArea(BbColumnInput c) { return c.Round ? Math.PI * c.B * c.B / 4 : c.B * c.H; }
+
+        /// <summary>Гаргалгааны оройгоос баганын савааны эхлэл: муфтэн — орой дээр, давхцалтай — оройгоос давхцлын уртаар доош (≥ 0).</summary>
+        public static double StarterStart(double starterTop, bool couplers, double lap) { return couplers ? starterTop : Math.Max(0, starterTop - lap); }
+
+        /// <summary>Дугуй баганын тойрог: <paramref name="n"/> саваа, доод цэгээс (−90°) цагийн зүүний эсрэг.</summary>
+        public static List<double[]> RoundRing(int n, double cx, double cy, double rr)
+        {
+            var res = new List<double[]>();
+            for (int k = 0; k < n; k++)
+            {
+                double a = -Math.PI / 2 + 2 * Math.PI * k / n;
+                res.Add(new[] { cx + rr * Math.Cos(a), cy + rr * Math.Sin(a) });
+            }
+            return res;
+        }
+
+        /// <summary>
+        /// Дугуй багана (хэрэглэгч 2026-11-24): нийт ширхэг <paramref name="n"/> — алтан дүрмээр (хөрш савааны төв хоорондын хөвч ≤ 200, μ ≥ 1 %) зөвхөн
+        /// НЭМЭГДЭНЭ (хөвч ≥ 100 ба цэвэр зай хүрэхгүй бол Ø-ийг өсгөнө).  Тойрог.
+        /// </summary>
+        static List<double[]> RoundBars(BbColumnInput c, BbColumnPreset p, BbColumnRebar r, ref int td, ref int n, ref double cc, Func<double> inset)
+        {
+            double dia = c.B;
+            if (Math.Abs(c.B - c.H) > 2) r.Warnings.Add("Дугуй багана: " + Math.Round(c.B) + " ≠ " + Math.Round(c.H) + " — " + Math.Round(c.B) + "-ийг голч гэж авав.");
+            Func<int, double, double> chord = (k, ccv) => 2 * (dia / 2 - ccv) * Math.Sin(Math.PI / k);
+            double conc = Math.PI * dia * dia / 4;
+            if (p.EnforceCode)
+            {
+                int n0 = n;
+                double maxAxis = BbRebarCode.GoldenMaxAxis;
+                while (n < 60 && chord(n, cc) > maxAxis + 1e-6) n++;
+                if (n != n0) r.Warnings.Add("Ажлын арматурын алхам > " + maxAxis + " (алтан дүрэм) — " + n0 + " → " + n + " ширхэг болгов.");
+                double minRatio = BbRebarCode.GoldenMinColumnRatio;
+                int nR = n, dR = p.D;
+                double ratio0 = n * BbRebarCode.Area(p.D) / conc;
+                for (int guard = 0; guard < 60 && n * BbRebarCode.Area(p.D) / conc < minRatio - 1e-9; guard++)
+                {
+                    double ch = chord(n + 1, inset());
+                    if (ch >= 100 - 1e-6 && ch - p.D >= BbRebarCode.MinClearInLayer(p.D, false) - 1e-6) n++;
+                    else
+                    {
+                        int next = BbRebarCode.Diameters.FirstOrDefault(x => x > p.D);
+                        if (next == 0) break;
+                        p.D = next;
+                        if (p.TieD <= 0) td = Math.Max(td, BbRebarCode.MinStirrupDiameter(p.D, 0));
+                    }
+                }
+                if (n != nR || p.D != dR)
+                {
+                    r.D = p.D; r.TieD = td;
+                    cc = inset();
+                    r.Warnings.Add("μ = " + (ratio0 * 100).ToString("0.00") + " % < " + (minRatio * 100).ToString("0.#") + " % (алтан дүрэм) — " + nR + "Ø" + dR + " → " + n + "Ø" + p.D
+                        + " (μ = " + (n * BbRebarCode.Area(p.D) / conc * 100).ToString("0.00") + " %).");
+                }
+                if (n * BbRebarCode.Area(p.D) / conc < minRatio - 1e-9) r.Warnings.Add("μ ≥ " + (minRatio * 100).ToString("0.#") + " % (алтан дүрэм) хүрэхгүй — огтлол / Ø-ийг шалгах.");
+            }
+            if (cc < p.Cover + td + p.D / 2.0 - 1e-6) r.Warnings.Add("Саваа хомутын гадна гарна (нүүрээс " + cc + ").");
+            double minClear = BbRebarCode.MinClearInLayer(p.D, false);
+            if (chord(n, cc) - p.D < minClear - 1e-6) r.Warnings.Add(n + "Ø" + p.D + " багтахгүй (цэвэр зай < " + minClear + ").");
+            if (chord(n, cc) > BbRebarCode.GoldenMaxAxis + 1e-6) r.Warnings.Add("Ажлын арматурын алхам " + BbRebarCode.GoldenMaxAxis + "-аас их (алтан дүрэм ≤ " + BbRebarCode.GoldenMaxAxis + ").");
+            return RoundRing(n, c.B / 2, c.H / 2, dia / 2 - cc);
+        }
+
+        /// <summary>Гаргалгааны доод хэсэг суурийн ёроолоос (хамгаалах 50 + доод торын хоёр давхар ≈ 2·16).</summary>
+        public const double StarterBottom = 82;
+
+        /// <summary>
+        /// Суурь дээрх баганад гаргалгаа БАЙХГҮЙ үед (хэрэглэгч 2026-11-24 «суурийн хавтангаас гарах залгаас»; <see cref="BbColumnPreset.MakeStarters"/>):
+        /// савааны тэнхлэгээр суурийн ёроол хүртэл L гаргалгаа — орой нь муфтэнд баганын савааны эхлэл, давхцалтайд эхлэл + давхцал; хөл гадагш
+        /// (баганын төвөөс), урт = max(12d, анкерлах − суурилуулсан шулуун), 50-аар.  <see cref="BbColumnRebar.NewStarters"/>.
+        /// </summary>
+        static void NewStarters(BbColumnInput c, BbColumnPreset p, BbColumnRebar r)
+        {
+            if (!p.MakeStarters || c.Below != BbBelow.Foundation || (c.Starters != null && c.Starters.Count > 0)) return;
+            if (c.FoundDepth < 200) { r.Warnings.Add("Гаргалгаа үүсгэх: баганын доорх суурь олдсонгүй (эсвэл зузаан < 200) — үүсгэхгүй."); return; }
+            double zb = -c.FoundDepth + StarterBottom;
+            double ocx = c.B / 2, ocy = c.H / 2;
+            foreach (BbColumnBar b in r.Bars)
+            {
+                int d = b.D > 0 ? b.D : r.D;
+                double x = b.Path[0][0], y = b.Path[0][1], zs = b.Path[0][2];
+                double top = p.Couplers ? zs : zs + r.Lap;
+                if (top < 200) top = 200;
+                double lan = BbRebarCode.Anchorage(d, p.Steel, p.Concrete, tension: true);
+                double foot = BbRebarCode.CeilTo(Math.Max(12 * d, lan - (-zb)), 50);
+                foot = Math.Min(foot, 1000);
+                double fx, fy;
+                if (c.Round)
+                {
+                    double dl = Math.Max(1e-6, Math.Sqrt(Math.Pow(x - ocx, 2) + Math.Pow(y - ocy, 2)));
+                    fx = (x - ocx) / dl * foot; fy = (y - ocy) / dl * foot;
+                }
+                else
+                {
+                    bool alongX = Math.Abs(x - ocx) / c.B >= Math.Abs(y - ocy) / c.H;
+                    fx = alongX ? (x < ocx ? -foot : foot) : 0; fy = alongX ? 0 : (y < ocy ? -foot : foot);
+                }
+                // Захын багана: гадагш хөл суурийн ирмэгээс (хамгаалах 50) гарвал дотогш эргүүлнэ.
+                if (c.FoundBox != null && c.FoundBox.Length == 4
+                    && (x + fx < c.FoundBox[0] + 50 || x + fx > c.FoundBox[2] - 50 || y + fy < c.FoundBox[1] + 50 || y + fy > c.FoundBox[3] - 50)) { fx = -fx; fy = -fy; }
+                r.NewStarters.Add(new BbColumnBar
+                {
+                    X = x, Y = y, Group = b.Group, D = d, Extra = b.Extra, Corner = b.Corner,
+                    Path = new List<double[]> { new[] { x + fx, y + fy, zb }, new[] { x, y, zb }, new[] { x, y, top } },
+                });
+            }
         }
 
         /// <summary>
