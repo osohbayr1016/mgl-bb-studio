@@ -21,9 +21,11 @@ namespace MglBb.Generate
         protected override void Annotate(DrawCtx c, GenerateFlow.Item it, BbGenResult r)
         {
             IList<Element> hosts = it.Slab.Floors.Cast<Element>().ToList();
+            // Харагдац бүр тусдаа (2026-11-24): нэг төлөвлөгөөний алдаа бусад төлөвлөгөө, хучилтын зургийг буцаахгүй.
             foreach (View v in r.Elevations.Cast<View>().Concat(r.Sections).Concat(r.Plans))
                 if (c.Roles.TryGetValue(v.Id.Value, out string role))
-                    BbPlates.AnnotateSlab(c.Doc, v, role, hosts, c.Std.Plate, c.Rep, it.Mark, c.Opt.NeighbourMiddle);
+                    MglBb.Annotate.AnnotateFlow.ViewIsolated(c.Doc, v, c.Rep, Element, "тэмдэглэх",
+                        () => BbPlates.AnnotateSlab(c.Doc, v, role, hosts, c.Std.Plate, c.Rep, it.Mark, c.Opt.NeighbourMiddle));
         }
 
         /// <summary>Төлөвлөгөө тус бүр өөрийн хуудсанд — хамааралгүй огтлолын тэмдгийг нуухгүй.</summary>

@@ -64,8 +64,8 @@ namespace MglBb.Generate
 
             GenerateFlow.Item it = _job.Items[_next];
             GenerateFlow.GenRun g = _job.Progress;
-            int e0 = g.Elevs, s0 = g.Secs, k0 = g.Skipped, h0 = g.Sheets, t0 = g.Schedules, c0 = g.CreatedSheets.Count;
-            View f0 = g.First;
+            int e0 = g.Elevs, s0 = g.Secs, h0 = g.Sheets, t0 = g.Schedules;
+            object[] snap = g.Snap();
             var sw = Stopwatch.StartNew();
             string line;
             using (var tg = new TransactionGroup(doc, "MGL ББ: ажлын зураг " + (string.IsNullOrEmpty(it.Mark) ? "?" : it.Mark)))
@@ -83,8 +83,7 @@ namespace MglBb.Generate
                 {
                     if (tg.HasStarted() && !tg.HasEnded()) tg.RollBack();
                     // Буцсан гишүүний тоолуурыг сэргээнэ (устсан харагдац/хуудсыг тоолохгүй).
-                    g.Elevs = e0; g.Secs = s0; g.Skipped = k0; g.Sheets = h0; g.Schedules = t0; g.First = f0;
-                    if (g.CreatedSheets.Count > c0) g.CreatedSheets.RemoveRange(c0, g.CreatedSheets.Count - c0);
+                    g.Restore(snap);
                     _failed++;
                     g.Issues.Add(new BbIssue
                     {

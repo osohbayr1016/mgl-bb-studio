@@ -17,7 +17,9 @@ namespace MglBb.Generate
 
         protected override void Annotate(DrawCtx c, GenerateFlow.Item it, BbGenResult r)
         {
-            foreach (View v in r.Plans) BbFramePlan.Annotate(c.Doc, v, it.Frame, c.Std.Plate, c.Rep, it.Mark, c.Opt.Datums);
+            foreach (View v in r.Plans)
+                MglBb.Annotate.AnnotateFlow.ViewIsolated(c.Doc, v, c.Rep, Element, "тэмдэглэх",
+                    () => BbFramePlan.Annotate(c.Doc, v, it.Frame, c.Std.Plate, c.Rep, it.Mark, c.Opt.Datums));
         }
     }
 }

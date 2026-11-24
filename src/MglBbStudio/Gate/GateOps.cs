@@ -1512,7 +1512,12 @@ namespace MglBb.Gate
                         }
                         foreach (var it in items) sb.AppendLine("  " + it.Text);
                         var opt = new BbGenOptions { SlabParts = kv.TryGetValue("parts", out string sp6) ? sp6 : "all", NameSuffix = kv.TryGetValue("suffix", out string suf6) ? suf6 : "", Existing = kv.TryGetValue("existing", out string ex6) ? ex6 : "new", SectionMode = kv.TryGetValue("mode", out string md6) ? md6 : "auto", ColumnPerStorey = kv.ContainsKey("perstorey") };
-                        var g = MglBb.Generate.GenerateFlow.Execute(doc, items, std, opt, true, !kv.ContainsKey("nosheet"));
+                        // fault=<тэмдэг>:<create|annotate|tidy|sheets|guard> — тэр гишүүний тэр алхамд туршилтын алдаа; failview=<нэр> — тэр харагдацын тэмдэглэгээнд.
+                        MglBb.Generate.GenerateFlow.FaultForTest = kv.TryGetValue("fault", out string flt) ? flt : null;
+                        MglBb.Annotate.AnnotateFlow.FailViewForTest = kv.TryGetValue("failview", out string fvw) ? fvw : null;
+                        MglBb.Generate.GenerateFlow.GenRun g;
+                        try { g = MglBb.Generate.GenerateFlow.Execute(doc, items, std, opt, true, !kv.ContainsKey("nosheet")); }
+                        finally { MglBb.Generate.GenerateFlow.FaultForTest = null; MglBb.Annotate.AnnotateFlow.FailViewForTest = null; }
                         sb.AppendLine("дэлгээс " + g.Elevs + ", огтлол " + g.Secs + ", хуудас " + g.Sheets + " · " + g.Watch.ElapsedMilliseconds + " ms · асуудал " + g.Issues.Count + " · тэмдэглэгээ: хэмж " + g.Rep.SecDims + " гинж " + g.Rep.BarChains + " шошго " + (g.Rep.SecTags + g.Rep.ElevTags) + " MRA " + g.Rep.ElevMras);
                         string xl = Path.Combine(outDir, "issues-" + DateTime.Now.ToString("HHmmss") + ".xlsx");
                         BbIssueBook.Merge(xl, g.Issues, DateTime.Now);
@@ -2506,6 +2511,31 @@ namespace MglBb.Gate
                 case "dimdump":
                     sb.Append(GateDims.DimDump(doc, kv));
                     break;
+                case "annosnap":
+                    {
+                        // annosnap — БҮХ харагдацын (хуудас, харагдац) өөрийн элементийн тоо ба id-ийн хэш + хуудасны viewport-ууд: ажлын өмнө / дараа
+                        // харьцуулж байсан зураг хөндөгдөөгүйг шалгана (2026-11-24 буцаалтын туршилт).
+                        var byView = new Dictionary<long, List<long>>();
+                        foreach (Element e in new FilteredElementCollector(doc).WhereElementIsNotElementType())
+                        {
+                            ElementId ov;
+                            try { ov = e.OwnerViewId; } catch { continue; }
+                            if (ov == null || ov == ElementId.InvalidElementId) continue;
+                            if (!byView.TryGetValue(ov.Value, out List<long> l)) byView[ov.Value] = l = new List<long>();
+                            l.Add(e.Id.Value);
+                        }
+                        foreach (View v in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(x => !x.IsTemplate).OrderBy(x => x.Id.Value))
+                        {
+                            List<long> ids = byView.TryGetValue(v.Id.Value, out List<long> l2) ? l2 : new List<long>();
+                            ids.Sort();
+                            long h = 17;
+                            foreach (long id in ids) h = unchecked(h * 31 + id);
+                            string extra = "";
+                            if (v is ViewSheet vsh) extra = "\tvp " + string.Join(",", vsh.GetAllViewports().Select(x => x.Value).OrderBy(x => x));
+                            sb.AppendLine(v.Id.Value + "\t" + v.Name + "\t" + ids.Count + "\t" + h + extra);
+                        }
+                        break;
+                    }
                 case "dimdedupe":
                     {
                         // dimdedupe:view=…|like=…[;dry=1] — давхар арматурын хэмжээсийг (ижил шугам, утга, позиц) эхний арматурынхаар үлдээнэ.

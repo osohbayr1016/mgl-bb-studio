@@ -537,6 +537,35 @@ namespace MglBb.Generate
             public View First;
             public readonly List<ViewSheet> CreatedSheets = new List<ViewSheet>();
             public Stopwatch Watch;
+
+            /// <summary>Гишүүн эхлэхийн өмнөх тоолуур — буцаасан гишүүний устсан харагдац / хуудсыг тоолохгүй, жагсаалтад үлдээхгүй (<see cref="Restore"/>).</summary>
+            public object[] Snap() { return new object[] { Elevs, Secs, Skipped, Sheets, Schedules, First, CreatedSheets.Count }; }
+
+            public void Restore(object[] s)
+            {
+                Elevs = (int)s[0]; Secs = (int)s[1]; Skipped = (int)s[2]; Sheets = (int)s[3]; Schedules = (int)s[4]; First = (View)s[5];
+                int c0 = (int)s[6];
+                if (CreatedSheets.Count > c0) CreatedSheets.RemoveRange(c0, CreatedSheets.Count - c0);
+                // Өмнөх гишүүдийн хуудсыг ч (нөхцөлөөр устгагдсан) жагсаалтаас — устсан объект руу хандвал Revit шиднэ.
+                CreatedSheets.RemoveAll(x => x == null || !x.IsValidObject);
+                if (First != null && !First.IsValidObject) First = null;
+            }
+        }
+
+        /// <summary>
+        /// Туршилт (gate «flow:…;fault=&lt;тэмдэг&gt;:&lt;алхам&gt;»): тэр гишүүний тэр алхамд (create / annotate / tidy / sheets / view) зориуд алдаа шиднэ —
+        /// буцаалт зөвхөн тэр гишүүнд (эсвэл харагдацад) хязгаарлагдаж, бусдын ажил, байсан зураг хөндөгдөхгүйг шалгана.  Ажил дээр үргэлж null.
+        /// </summary>
+        internal static string FaultForTest;
+
+        internal static void Fault(string mark, string stage)
+        {
+            if (IsFault(mark, stage)) throw new InvalidOperationException("туршилтын алдаа (" + mark + ":" + stage + ")");
+        }
+
+        internal static bool IsFault(string mark, string stage)
+        {
+            return FaultForTest != null && FaultForTest.Split(',').Any(x => x.Trim() == (mark ?? "") + ":" + stage);
         }
 
         /// <summary>Цонхгүй гүйцэтгэл (gate-ээр ч туршигдана): НЭГ TransactionGroup — үүсгэх → тэмдэглэх → хуудас.</summary>
@@ -556,6 +585,7 @@ namespace MglBb.Generate
                     foreach (Item it in items)
                     {
                         ElementDrawing d = ElementDrawing.For(it);
+                        object[] snap = job.Progress.Snap();
                         using (var sub = new TransactionGroup(doc, "MGL ББ: ажлын зураг " + it.Mark))
                         {
                             sub.Start();
@@ -563,6 +593,8 @@ namespace MglBb.Generate
                             catch (Exception ex)
                             {
                                 if (sub.HasStarted() && !sub.HasEnded()) sub.RollBack();
+                                // Буцсан гишүүний харагдац / хуудсыг тоолуур, жагсаалтаас (арын горим GenJobHost-той адил).
+                                job.Progress.Restore(snap);
                                 string msg = ex.Message.Split((char)10)[0];
                                 job.Progress.Notes.Add(it.Mark + ": ажлын зураг бүтсэнгүй — буцаав (" + msg + ").");
                                 job.Progress.Issues.Add(new BbIssue { Severity = BbSeverity.Error, Tool = "Ажлын зураг үүсгэх", Member = it.Mark, Problem = BbElements.Title(d.Element) + "ийн зураг бүтсэнгүй: " + msg, Proposal = "drawing-log\\" + d.Element + ".log-оос дэлгэрэнгүйг харж засна." });
@@ -927,6 +959,21 @@ namespace MglBb.Annotate
                     return false;
                 }
             }
+        }
+
+        /// <summary>
+        /// Нэг харагдацын ажлыг (хана / хучилт / рамын тэмдэглэгээ, цэгцлэлт) өөрийн дэд бүлэгт: алдаа гарвал ЗӨВХӨН энэ харагдацын өөрчлөлт буцаж,
+        /// асуудал бичигдэнэ — гишүүн, бусад харагдац хэвээр (2026-11-24, «нэг алдаа бусдыг буцаахгүй»).  Transaction-гүй үед дуудна.
+        /// </summary>
+        internal static bool ViewIsolated(Document doc, View v, BbAnnoReport rep, string element, string what, Action body)
+        {
+            // Нэг хэрэгжүүлэлт — BbIsolate.Run (дэд TransactionGroup, Error асуудал, drawing-log); энд зөвхөн FailViewForTest hook.
+            string name = v.Name;
+            return MglBb.Flows.BbIsolate.Run(doc, what + " «" + name + "»", element, rep, () =>
+            {
+                body();
+                if (FailViewForTest != null && name == FailViewForTest) throw new InvalidOperationException("туршилтын алдаа (харагдац)");
+            });
         }
 
         /// <summary>Харагдацын элемент (бүртгэлийн файлд): хана / хучилт / багана / дамнуруу, эс бөгөөс нийтлэг.</summary>

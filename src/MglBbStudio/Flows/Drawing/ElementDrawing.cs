@@ -92,6 +92,21 @@ namespace MglBb.Generate
         /// <summary>Нэг гишүүн: үүсгэх → тэмдэглэх → цэгцлэх → хуудас (өөр өөр Transaction).  Алдаа гарвал шиднэ — дуудагч тэр гишүүнийг буцаана.</summary>
         public void Run(DrawCtx c, GenerateFlow.Item it)
         {
+            // Өмнөх (буцсан) гишүүнээс үлдсэн статик төлөв энэ гишүүнд орохгүй.
+            ResetStatics();
+            try { RunCore(c, it); }
+            finally { ResetStatics(); }
+        }
+
+        /// <summary>Алдаагаар тасарсан гишүүний статик төлөв (хуудасны title block-ийн солилт, хучилтын огтлолын хойшлуулсан ажил).</summary>
+        private static void ResetStatics()
+        {
+            BbSheets.TitleBlockOverride = null;
+            BbSlabSections.Deferred = null;
+        }
+
+        private void RunCore(DrawCtx c, GenerateFlow.Item it)
+        {
             Document doc = c.Doc;
             GenerateFlow.GenRun g = c.G;
             BbGenResult r;
@@ -100,6 +115,7 @@ namespace MglBb.Generate
                 t.Start();
                 FlowCommon.Swallow(t);
                 r = Create(c, it);
+                GenerateFlow.Fault(it.Mark, "create");
                 BbSwallowWarnings.LastErrors.Clear();
                 if (t.Commit() != TransactionStatus.Committed)
                     throw new InvalidOperationException("Харагдац үүсгэх буцаагдлаа: " + string.Join(" | ", BbSwallowWarnings.LastErrors.Take(3)));
@@ -110,22 +126,55 @@ namespace MglBb.Generate
             c.Notes.AddRange(r.Notes);
             c.Issues.AddRange(r.Issues);
             if (g.First == null) g.First = r.Elevations.Cast<View>().Concat(r.Sections).Concat(r.Plans).FirstOrDefault();
-            if (c.Annotate) Annotate(c, it, r);
+            if (c.Annotate)
+            {
+                Annotate(c, it, r);
+                GenerateFlow.Fault(it.Mark, "annotate");
+            }
             // Тэмдэглэгээний crop (Annotation Crop) — шинэ харагдацад УНТРААЛТТАЙ (ББ инженерийн шаардлага 2026-10-21).
             using (var t = new Transaction(doc, "MGL ББ: тэмдэглэгээний crop " + it.Mark))
             {
                 t.Start();
                 FlowCommon.Swallow(t);
                 var all = r.Elevations.Cast<View>().Concat(r.Sections).Concat(r.Plans).ToList();
-                Tidy(c, it, r, all);
+                // Цэгцлэлт бол гоёл — алдаа нь гишүүний зургийг буцаахгүй (дэд гүйлгээгээр буцааж, тэмдэглэнэ).
+                Guard(c, it, "цэгцлэх", () => Tidy(c, it, r, all));
                 foreach (View v in all)
-                {
-                    if (c.Opt.Datums) BbDatums.Trim(doc, v);
-                    BbCrop.AnnotationCropOff(v);
-                }
+                    Guard(c, it, "тэнхлэг / crop «" + v.Name + "»", () =>
+                    {
+                        if (c.Opt.Datums) BbDatums.Trim(doc, v);
+                        BbCrop.AnnotationCropOff(v);
+                    });
+                GenerateFlow.Fault(it.Mark, "tidy");
                 t.Commit();
             }
-            if (c.OnSheet) Sheets(c, it, r);
+            if (c.OnSheet)
+            {
+                Sheets(c, it, r);
+                GenerateFlow.Fault(it.Mark, "sheets");
+            }
+        }
+
+        /// <summary>Нээлттэй Transaction дотор: <paramref name="body"/>-г дэд гүйлгээнд; алдаа гарвал зөвхөн түүнийг буцааж тэмдэглэнэ.</summary>
+        protected void Guard(DrawCtx c, GenerateFlow.Item it, string what, Action body)
+        {
+            using (var st = new SubTransaction(c.Doc))
+            {
+                st.Start();
+                try
+                {
+                    body();
+                    GenerateFlow.Fault(it.Mark, "guard");
+                    st.Commit();
+                }
+                catch (Exception ex)
+                {
+                    if (st.HasStarted() && !st.HasEnded()) st.RollBack();
+                    string msg = ex.Message.Split((char)10)[0];
+                    c.Notes.Add(it.Mark + ": " + what + " — алдаа, буцаав (" + msg + ").");
+                    Log(Element, it.Mark + " — " + what + " алдаа: " + ex.GetType().Name + ": " + msg);
+                }
+            }
         }
 
         /// <summary>Гишүүнд тохирох элементийн зургийн анги.</summary>
