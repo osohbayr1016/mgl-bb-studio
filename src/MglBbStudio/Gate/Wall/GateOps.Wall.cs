@@ -76,6 +76,67 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "wallopening":
+                    {
+                        // wallopening:ids=<хана | хаалга | цонх | Opening id>|…[;mark=ЦХ-1][;set=<BbWallOpeningSettings.Serialize>][;del=1][;list=1][;dry=1]
+                        // — «Нүхний арматур» (Naviate Opening Reinforcement шиг): нээлхий бүрийн өмнөх хүчитгэлийг сольж тохиргоогоор тавина; del=1 = зөвхөн устгана.
+                        var els = new List<Element>();
+                        if (kv.TryGetValue("ids", out string oid)) els.AddRange(oid.Split('|').Select(x => doc.GetElement(new ElementId(long.Parse(x.Trim())))).Where(x => x != null));
+                        if (kv.TryGetValue("mark", out string omk)) els.AddRange(new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Walls).OfClass(typeof(Wall)).Cast<Wall>().Where(x => BbGeom.Mark(x) == omk));
+                        var onotes = new List<string>();
+                        var tg = BbWallOpeningRebar.Resolve(doc, els, onotes);
+                        foreach (string nn in onotes) sb.AppendLine("   note " + nn);
+                        if (kv.TryGetValue("rect", out string orx)) { var keep = orx.Split(',').Select(int.Parse).ToList(); tg = tg.Where((x, i) => keep.Contains(i)).ToList(); }
+                        for (int i = 0; i < tg.Count; i++) sb.AppendLine("[" + i + "] #" + tg[i].Wall.Id.Value + " " + (doc.GetElement(tg[i].Wall.LevelId) as Level)?.Name + " " + tg[i].Label + " key " + BbWallOpeningSettings.Key(tg[i].Rc));
+                        if (kv.ContainsKey("list") || tg.Count == 0) break;
+                        BbWallOpeningSettings oset = kv.TryGetValue("set", out string oss) ? BbWallOpeningSettings.Parse(oss) : new BbWallOpeningSettings();
+                        string verr = oset.Validate();
+                        if (verr != null && !kv.ContainsKey("del")) { sb.AppendLine("ERR " + verr); break; }
+                        sb.AppendLine("set " + oset.Serialize());
+                        using (var t = new Transaction(doc, "MGL ББ: нүхний арматур"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            var oo = new BbBeamRebarGen.Outcome();
+                            List<string> ol = BbWallOpeningRebar.Apply(doc, tg, kv.ContainsKey("del") ? null : oset, oo);
+                            TransactionStatus st = kv.ContainsKey("dry") ? t.RollBack() : t.Commit();
+                            foreach (string x in ol) sb.AppendLine("   " + x);
+                            sb.AppendLine(st + " created " + oo.Created + " deleted " + oo.Deleted + " failed " + oo.Failed);
+                            foreach (string nn in oo.Notes.Distinct().Take(20)) sb.AppendLine("   note " + nn);
+                        }
+                        break;
+                    }
+                case "wallfaceimg":
+                    {
+                        // wallfaceimg:id=<хана>[;px=2400][;keep=1] — туршилт: ханын нүүрийг (нүүр 1 талаас) харах түр огтлол, нарийн, арматур бүхэлдээ харагдана → PNG.
+                        Wall fw = doc.GetElement(new ElementId(long.Parse(kv["id"]))) as Wall;
+                        BbWallRebarGen.Frame ff = fw == null ? null : BbWallRebarGen.ReadFrame(fw);
+                        if (ff == null) { sb.AppendLine("ERR хана"); break; }
+                        ImgPx = kv.TryGetValue("px", out string fpx) ? int.Parse(fpx) : 2400;
+                        using (var t = new Transaction(doc, "MGL ББ: туршилтын ханын нүүр"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            ViewFamilyType vft = new FilteredElementCollector(doc).OfClass(typeof(ViewFamilyType)).Cast<ViewFamilyType>().First(x => x.ViewFamily == ViewFamily.Section);
+                            XYZ vd = BbWallRebarGen.ViewerDir(doc, fw) ?? ff.N.Negate();      // харагч руу
+                            XYZ dir = vd.Negate(), up = XYZ.BasisZ, right = up.CrossProduct(dir);
+                            double sMid = (ff.Sm0 + ff.Sm1) / 2;
+                            XYZ org = ff.A + ff.U * BbGeom.Ft((ff.TMin + ff.TMax) / 2) + ff.N * BbGeom.Ft(sMid) + XYZ.BasisZ * ((ff.Z0 + ff.Z1) / 2);
+                            var tr = Transform.Identity; tr.Origin = org; tr.BasisX = right; tr.BasisY = up; tr.BasisZ = dir;
+                            double hw = BbGeom.Ft((ff.TMax - ff.TMin) / 2 + 1200), hh = BbGeom.Ft(ff.H / 2 + 1500);
+                            var box = new BoundingBoxXYZ { Transform = tr, Min = new XYZ(-hw, -hh, -BbGeom.Ft(ff.T / 2 + 50)), Max = new XYZ(hw, hh, BbGeom.Ft(ff.T / 2 + 50)) };
+                            ViewSection vs = ViewSection.CreateSection(doc, vft.Id, box);
+                            try { vs.ViewTemplateId = ElementId.InvalidElementId; } catch { }
+                            vs.DetailLevel = ViewDetailLevel.Fine;
+                            vs.Scale = 25;
+                            foreach (Autodesk.Revit.DB.Structure.Rebar r in BbBeamRebarGen.RebarsOf(doc, fw)) { try { r.SetUnobscuredInView(vs, true); } catch { } }
+                            t.Commit();
+                            sb.AppendLine(ExportImage(doc, vs, outDir) + " view " + vs.Id.Value);
+                            if (!kv.ContainsKey("keep"))
+                                using (var t2 = new Transaction(doc, "MGL ББ: туршилтын огтлол устгах")) { t2.Start(); doc.Delete(vs.Id); t2.Commit(); }
+                        }
+                        break;
+                    }
                 case "wallsplit":
                     {
                         // wallsplit:mark=ЦХ-2[;sig=1] — ханын давхрууд ба дэлгээсийн хэсэглэл (юу ч үүсгэхгүй).

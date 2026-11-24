@@ -289,6 +289,14 @@ namespace MglBb.Infra
                 foreach (double y in new[] { 0.2, 0.4, 0.8 }) p.Line(p.Accent, 0.14, y, 0.86, y);
                 p.Rect(p.Pen, 0.42, 0.5, 0.2, 0.22, new SolidColorBrush(Color.FromRgb(0x9A, 0x3B, 0x24)));
             },
+            ["wallopen"] = p =>
+            {
+                p.Rect(p.Pen, 0.0, 0.0, 1.0, 1.0);
+                p.Rect(p.Pen, 0.32, 0.3, 0.36, 0.4);
+                p.Line(p.Accent, 0.06, 0.22, 0.94, 0.22); p.Line(p.Accent, 0.06, 0.78, 0.94, 0.78);
+                p.Line(p.Accent, 0.24, 0.06, 0.24, 0.94); p.Line(p.Accent, 0.76, 0.06, 0.76, 0.94);
+                p.Line(p.Thin, 0.06, 0.34, 0.2, 0.12); p.Line(p.Thin, 0.8, 0.12, 0.94, 0.34);
+            },
             ["role"] = p =>
             {
                 p.Poly(p.Pen, true, p.Orange, 0.05, 0.45, 0.45, 0.05, 0.95, 0.05, 0.95, 0.55, 0.55, 0.95);
