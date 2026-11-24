@@ -59,6 +59,20 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void MandalaWallStyleIsOptInAndRoundTrips()
+        {
+            // Мандала онцлогууд анхдагч унтраалттай (загвар бүрт, «Бүрэн цутгамал»-д ч) — option-оор асаана.
+            var std = new BbStandard();
+            Assert.True(!std.Plate.WallFarFaceDashed && !std.Plate.WallBarEndMarks && !std.Plate.WallSpacingChains, "default off");
+            var o = new BbOption { Name = "m", WallMandala = true };
+            BbOption back = BbOption.FromJson(o.ToJson());
+            Assert.True(back.WallMandala == true, "round trip");
+            back.ApplyTo(std);
+            Assert.True(std.Plate.WallFarFaceDashed && std.Plate.WallBarEndMarks && std.Plate.WallSpacingChains, "applied");
+            Assert.True(BbOption.FromJson(new BbOption { Name = "n" }.ToJson()).WallMandala == null, "unset stays null");
+        }
+
+        [Test]
         public static void OpeningKey()
         {
             double[] rc = { 1234.4, 2238, 0, 2104 };

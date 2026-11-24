@@ -518,7 +518,7 @@ namespace MglBb.RevitSide
                 {
                     try
                     {
-                        int od = BbWallOpeningDims.Place(doc, view, hosts, role == RoleRebar, dimType, rep.Notes);
+                        int od = BbWallOpeningDims.Place(doc, view, hosts, role == RoleRebar, dimType, rep.Notes, ps.WallSpacingChains);
                         if (od > 0) { made += od; rep.Notes.Add(mark + " «" + view.Name + "»: нээлхийн арматурын хэмжээс " + od + "."); }
                     }
                     catch (Exception ex) { rep.Notes.Add(mark + " «" + view.Name + "»: нээлхийн хэмжээс — " + ex.Message.Split('\n')[0]); }

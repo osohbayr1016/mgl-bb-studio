@@ -20,7 +20,7 @@ namespace MglBb.RevitSide
         /// <summary>Дээд давхар руу гарах уртын (муфтын шатлал / зөрүүлэг) хэмжээс: ханын дээд нүүр (эсвэл дээд ханын доод нүүр / хучилтын дээд нүүр) ↔ савааны орой; утга хүлээсэн гаралттай таарвал л үлдэнэ.</summary>
         internal static bool ProjectionDims = true;
 
-        public static int Place(Document doc, View view, IList<Element> hosts, bool elevation, DimensionType dt, List<string> notes)
+        public static int Place(Document doc, View view, IList<Element> hosts, bool elevation, DimensionType dt, List<string> notes, bool chains = true)
         {
             int made = 0;
             XYZ rt = view.RightDirection, up = view.UpDirection, vd = view.ViewDirection;
@@ -28,7 +28,7 @@ namespace MglBb.RevitSide
             var done = new HashSet<string>();
             var errs = new List<string>();
             int[] stat = new int[6];      // нэр дэвшигч, П, шугамгүй, үзүүр олдоогүй, ирмэг олдоогүй
-            if (elevation && SpacingChains)
+            if (elevation && SpacingChains && chains)
             {
                 try
                 {

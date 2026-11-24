@@ -147,6 +147,17 @@ namespace MglBb.Infra
             };
             _wallNf.Checked += nfChanged; _wallNf.Unchecked += nfChanged;
             body.Children.Add(_wallNf);
+            // Ханын зургийн Мандала «Хана ББ» хэв маяг — загвараас хамааралгүй асаах / унтраах (dalai-23 2026-11-24: «Бүрэн цутгамал»-д байхгүй).
+            _wallMandala = new CheckBox { Content = "Ханын зураг — Мандала хэв маяг: цаад нүүр тасархай, савааны үзүүрт «×» / «o», алхмын гинж «150x14=2100»", Margin = new Thickness(150, 6, 0, 0) };
+            RoutedEventHandler mdChanged = (s, e) =>
+            {
+                if (_loading) return;
+                BbOption o = _book.Find(SelectedName);
+                if (o != null) o.WallMandala = _wallMandala.IsChecked == true;
+                UpdateState();
+            };
+            _wallMandala.Checked += mdChanged; _wallMandala.Unchecked += mdChanged;
+            body.Children.Add(_wallMandala);
             body.Children.Add(Heading("Огтлолын арматурын шошго (дамнуруу, туслах дамнуруу, багана)"));
             body.Children.Add(LayoutPanel());
             body.Children.Add(_state);
@@ -231,6 +242,8 @@ namespace MglBb.Infra
             _del.IsEnabled = !isBase;
             _wallNf.IsChecked = shown.WallFaceMarks ?? _learned?.Plate?.WallFaceMarks ?? false;
             _wallNf.IsEnabled = !isBase;
+            _wallMandala.IsChecked = shown.WallMandala ?? ((_learned?.Plate?.WallFarFaceDashed ?? false) && (_learned?.Plate?.WallSpacingChains ?? false));
+            _wallMandala.IsEnabled = !isBase;
             BbTagLayout learnedLayout = BbTagLayout.From(_learned?.Beam), own = isBase ? null : shown.SecTags;
             foreach (Action<BbTagLayout, BbTagLayout, bool> show in _layoutShow) show(own, learnedLayout, !isBase);
             _learnedNote.Text = "Сурсан утга (дамнуруу): " + Mm(learnedLayout.TagOutMm) + " · " + Mm(learnedLayout.TagGapMm) + " · leader " + Mm(learnedLayout.LeaderLandingMm) +
@@ -243,7 +256,7 @@ namespace MglBb.Infra
         // ── Огтлолын шошгоны байрлал (үндсэн plugin-ий «Хэмжээ, тэмдэглэгээ»-ийн хэсэг) ─────────────────────────
 
         /// <summary>(option-ий утга эсвэл null, сурсан утга, засах боломжтой эсэх) — харуулна.</summary>
-        private CheckBox _wallNf;
+        private CheckBox _wallNf, _wallMandala;
         private readonly List<Action<BbTagLayout, BbTagLayout, bool>> _layoutShow = new List<Action<BbTagLayout, BbTagLayout, bool>>();
         private readonly TextBlock _learnedNote = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 0) };
         private Button _resetLayout;
