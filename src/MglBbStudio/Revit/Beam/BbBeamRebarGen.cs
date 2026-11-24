@@ -534,7 +534,8 @@ namespace MglBb.RevitSide
             try { BbGoldenRules.ApplyPresetFile(p, MglBb.Infra.BbStore.GoldenPath); } catch { }
             // Эмээлний арматурын алтан дүрэм = гол дамнуруунд туслах тулсан цэг.  ТДН-д огтлолцол зөвхөн хомутад (3@50) — өмнө нь ТДН-д ачааны
             // цэг огт тооцогддоггүй тул муруй гардаггүй байсныг хэвээр (ЖИШЭЭ-1 ТДН 82 гинж: 0 муруй; 2026-11-24).
-            if (it.Aux) p.Bent = new BbBarSpec(0, 0);
+            // Хэрэглэгч 2026-11-24 «Инженерийн сонголтоор»: төслийн инженер ТДН-ийн огтлолцолд муруй тавьсан бол (сурсан AuxBent) тавина.
+            if (it.Aux && !(book.LearnStyle && book.Style != null && book.Style.AuxBent == true)) p.Bent = new BbBarSpec(0, 0);
             return p;
         }
 

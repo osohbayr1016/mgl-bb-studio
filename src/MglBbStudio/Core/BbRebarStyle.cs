@@ -30,6 +30,10 @@ namespace MglBb.Core
         public double? LoadPointBand;
         /// <summary>null = мэдэгдэхгүй; true = голын хомут аль болох олон, шилжилтийн завсар ≥ s1/2 (MODERN LIFE A), false = завсар ≤ s2 (ЖИШЭЭ-4).</summary>
         public bool? MaxMid;
+        /// <summary>Нягт бүсийн урт нүүрээс алгаслын хувиар (null = preset-ийнх): ЖИШЭЭ-4 / MODERN LIFE C ¼, MODERN LIFE A ⅓ (2026-11-24).</summary>
+        public double? ZoneFrac;
+        /// <summary>Туслах (ТДН) дээр огтлолцох туслахын доор муруй арматур (null = мэдэгдэхгүй → тавихгүй): инженерийн сонголтоор (хэрэглэгч 2026-11-24).</summary>
+        public bool? AuxBent;
         /// <summary>«stirrup:10» / «main:25» / «minor:12» / «bent:16» / «tie:8» → bar type-ийн нэр.</summary>
         public readonly Dictionary<string, string> TypeNames = new Dictionary<string, string>();
         /// <summary>
@@ -72,6 +76,7 @@ namespace MglBb.Core
             if (Transition.HasValue) p.AverageTransition = Transition.Value;
             if (LoadPointBand.HasValue) p.LoadPointBand = LoadPointBand.Value;
             if (MaxMid.HasValue) p.ExampleMaxMid = MaxMid.Value;
+            if (ZoneFrac.HasValue && ZoneFrac.Value > 0) p.ZoneFrac = ZoneFrac.Value;
             if (p.Bent.Any)
             {
                 int n;
@@ -117,6 +122,8 @@ namespace MglBb.Core
                 ? string.Join(" / ", CoverTopByDir.OrderBy(kv => kv.Key).Select(kv => F(kv.Value) + " (" + kv.Key + "°)")) : F(CoverTop)));
             if (BentNByWidth.Count > 0) parts.Add("муруй " + string.Join(", ", BentNByWidth.OrderBy(kv => kv.Key).Select(kv => "b" + kv.Key + " → " + kv.Value + "Ø" + BentD)));
             if (Transition.HasValue) parts.Add(Transition.Value ? "100 → 150 → 200" : "100 → 200 (шилжилтгүй)");
+            if (ZoneFrac.HasValue) parts.Add("нягт бүс " + (ZoneFrac.Value > 0.3 ? "l/3" : "l/4"));
+            if (AuxBent.HasValue) parts.Add(AuxBent.Value ? "ТДН-ийн огтлолцолд муруйтай" : "ТДН-д муруйгүй");
             if (MaxMid.HasValue) parts.Add(MaxMid.Value ? "голын хомут олон (завсар ≥ s1/2)" : "голын завсар ≤ s2");
             if (LoadPointBand.HasValue) parts.Add(LoadPointBand.Value > 0 ? "туслахын хажууд @100 зурвас " + F(LoadPointBand.Value) : "туслахын хажууд зурвасгүй");
             if (SideRowsByH.Count > 0) parts.Add("хажуугийн эгнээ " + string.Join(", ", SideRowsByH.OrderBy(kv => kv.Key).Select(kv => "h" + kv.Key + " → " + kv.Value)));
@@ -136,6 +143,8 @@ namespace MglBb.Core
                 { "transition", Transition.HasValue ? (object)Transition.Value : null },
                 { "lpBand", LoadPointBand.HasValue ? (object)LoadPointBand.Value : null },
                 { "maxMid", MaxMid.HasValue ? (object)MaxMid.Value : null },
+                { "zoneFrac", ZoneFrac.HasValue ? (object)ZoneFrac.Value : null },
+                { "auxBent", AuxBent.HasValue ? (object)AuxBent.Value : null },
                 { "stirrupBySize", StirrupDBySize.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "coverTopByDir", CoverTopByDir.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv => (object)kv.Value) },
                 { "bentByWidth", BentNByWidth.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv => (object)kv.Value) },
@@ -164,6 +173,8 @@ namespace MglBb.Core
             object lb;
             if (d != null && d.TryGetValue("lpBand", out lb) && lb is double) s.LoadPointBand = (double)lb;
             if (d != null && d.TryGetValue("maxMid", out object mm) && mm is bool) s.MaxMid = (bool)mm;
+            if (d != null && d.TryGetValue("zoneFrac", out object zf) && zf is double) s.ZoneFrac = Math.Abs((double)zf - 1.0 / 3) < 1e-4 ? 1.0 / 3 : (double)zf;
+            if (d != null && d.TryGetValue("auxBent", out object ab) && ab is bool) s.AuxBent = (bool)ab;
             foreach (var kv in BbJson.Obj(o, "stirrupBySize") ?? new Dictionary<string, object>()) s.StirrupDBySize[kv.Key] = (int)Convert.ToDouble(kv.Value, CultureInfo.InvariantCulture);
             foreach (var kv in BbJson.Obj(o, "coverTopByDir") ?? new Dictionary<string, object>())
                 s.CoverTopByDir[int.Parse(kv.Key, CultureInfo.InvariantCulture)] = Convert.ToDouble(kv.Value, CultureInfo.InvariantCulture);
@@ -208,6 +219,16 @@ namespace MglBb.Core
 
         /// <summary>Шилжилтгүй бүстэй гинжид: голын хомут «≤ s2 завсар» / «аль болох олон» төлөвлөгөөний жишээтэй таарсан тоо.</summary>
         public void MaxMid(double normal, double maxMid) { maxMidScore[0] += normal; maxMidScore[1] += maxMid; }
+
+        readonly double[] zoneScore = new double[2];
+
+        /// <summary>Нягт бүс ¼l / ⅓l төлөвлөгөөний жишээтэй таарсан хомутын тоо.</summary>
+        public void Zone(double quarter, double third) { zoneScore[0] += quarter; zoneScore[1] += third; }
+
+        readonly int[] auxBent = new int[2];
+
+        /// <summary>Огтлолцолтой туслах гинж: инженер муруй арматур тавьсан эсэх.</summary>
+        public void AuxBentChain(bool hasBent) { auxBent[hasBent ? 1 : 0]++; }
         readonly Dictionary<string, List<string>> types = new Dictionary<string, List<string>>();
         readonly HashSet<string> chains = new HashSet<string>();
 
@@ -310,6 +331,8 @@ namespace MglBb.Core
             if (transitionScore[0] + transitionScore[1] > 0) s.Transition = transitionScore[1] > transitionScore[0];
             if (bandScore[0] + bandScore[1] > 0) s.LoadPointBand = bandScore[1] > bandScore[0] ? 700 : 0;
             if (maxMidScore[0] + maxMidScore[1] > 0) s.MaxMid = maxMidScore[1] > maxMidScore[0];
+            if (zoneScore[0] + zoneScore[1] > 0) s.ZoneFrac = zoneScore[1] > zoneScore[0] ? 1.0 / 3 : 0.25;
+            if (auxBent[0] + auxBent[1] > 0) s.AuxBent = auxBent[1] > auxBent[0];
             foreach (var kv in types) s.TypeNames[kv.Key] = Mode(kv.Value);
             BuildSupportTop(s);
             foreach (var kv in sideRows) if (kv.Value.Count >= 2) s.SideRowsByH[kv.Key] = Mode(kv.Value);

@@ -66,6 +66,36 @@ namespace MglBb.RevitSide
                 st.Transition = sc.Transition;
                 st.LoadPointBand = sc.LoadPointBand;
             }
+            // Нягт бүсийн урт ¼l / ⅓l (ЖИШЭЭ-4, MODERN LIFE C ¼; A ⅓) — туслахгүй, тулгууртай гинжээр.
+            if (!st.Empty)
+            {
+                int k = 0;
+                foreach (BbBeamGenItem it in items)
+                {
+                    if (it.Foreign == 0 || it.Skip != null || it.Members.Count == 0 || it.Aux || it.Input.LoadPoints.Count > 0) continue;
+                    if (it.Input.B > 1500 || it.Input.B > 3 * it.Input.H) continue;
+                    if (++k > 150) break;
+                    try
+                    {
+                        List<double> ex = ExampleStirrups(doc, it);
+                        if (ex.Count < 6) continue;
+                        double dir = Math.Atan2(it.Chain.Axis.Y, it.Chain.Axis.X) * 180 / Math.PI;
+                        var score = new double[2];
+                        for (int v = 0; v < 2; v++)
+                        {
+                            BbBeamPreset p = BbBeamPreset.Company(it.Input.B);
+                            st.Apply(p, it.Input.B, it.Input.H, dir);
+                            p.ZoneFrac = v == 1 ? 1.0 / 3 : 0.25;
+                            BbBeamRebar plan = BbBeamRebarPlan.Plan(it.Input, p);
+                            var ours = plan.Stirrups.SelectMany(q => Enumerable.Range(0, q.Count).Select(j => q.X0 + j * q.Spacing)).ToList();
+                            score[v] = ex.Count(x => ours.Any(y => Math.Abs(y - x) <= 30));
+                        }
+                        smp.Zone(score[0], score[1]);
+                    }
+                    catch { }
+                }
+                st.ZoneFrac = smp.Build().ZoneFrac;
+            }
             // Шилжилтгүй (ThreeZones жишээний) бүсэд голын хомутын тоо: «≤ s2 завсар» / «аль болох олон» — туслахгүй гинжээр (MODERN LIFE A / ЖИШЭЭ-4).
             if (!st.Empty && st.Transition == false)
             {
@@ -94,7 +124,9 @@ namespace MglBb.RevitSide
                     }
                     catch { }
                 }
-                st.MaxMid = smp.Build().MaxMid;
+                BbRebarStyle sm = smp.Build();
+                st.MaxMid = sm.MaxMid;
+                st.ZoneFrac = sm.ZoneFrac;
             }
             return st;
         }
@@ -145,6 +177,7 @@ namespace MglBb.RevitSide
             };
             var topRuns = new List<double[]>();   // x0, x1, y — тэнхлэгийн дагуух дээд арматур
             var sideYs = new HashSet<double>();   // хажуугийн арматурын өндрүүд (20 мм-ээр)
+            bool hasBent = false;
             foreach (FamilyInstance m in it.Members)
                 foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, m).Where(x => !BbBeamRebarGen.IsOwn(x)))
                 {
@@ -188,7 +221,7 @@ namespace MglBb.RevitSide
                     bool sloped = segs.Any(s => Math.Abs(s[1][0] - s[0][0]) > 50 && Math.Abs(s[1][1] - s[0][1]) > 100);
                     int nPos = 1;
                     try { nPos = r.NumberOfBarPositions; } catch { }
-                    if (sloped) { smp.Bent(key, B, nPos, d, bt.Name); continue; }
+                    if (sloped) { smp.Bent(key, B, nPos, d, bt.Name); hasBent = true; continue; }
                     var along = segs.Where(s => Math.Abs(s[1][0] - s[0][0]) > 300 && Math.Abs(s[1][1] - s[0][1]) < 1).ToList();
                     if (along.Count == 0) continue;
                     double[][] lng = along.OrderByDescending(s => Math.Abs(s[1][0] - s[0][0])).First();
@@ -203,6 +236,8 @@ namespace MglBb.RevitSide
             SupportTopSamples(it, topRuns, smp);
             // Ажлын арматуртай гинжид хажуугийн эгнээний тоо (байхгүй бол 0) — өндрөөр.
             if (topRuns.Count > 0) smp.SideRows(H, sideYs.Count);
+            // ТДН-д огтлолцол байгаа үед инженер муруй тавьсан эсэх (хэрэглэгч 2026-11-24: «Инженерийн сонголтоор»).
+            if (it.Aux && it.Input.LoadPoints.Count > 0 && topRuns.Count > 0) smp.AuxBentChain(hasBent);
         }
 
         /// <summary>
