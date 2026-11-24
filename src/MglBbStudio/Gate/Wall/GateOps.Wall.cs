@@ -106,6 +106,27 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "wallfacestyle":
+                    {
+                        // wallfacestyle:like=<харагдацын нэрийн хэсэг> — ханын дэлгээст цаад нүүрний саваа тасархай (BbWallFaceStyle), дахин тэмдэглэхгүйгээр.
+                        string like = kv.TryGetValue("like", out string fl) ? fl : "АРМАТУРЧЛАЛ";
+                        BbPlateStandard fps = LoadStd(kv, outDir).Plate;
+                        using (var t = new Transaction(doc, "MGL ББ: ханын цаад нүүр"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            foreach (ViewSection v in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>().Where(x => !x.IsTemplate && (x.Name ?? "").Contains(like)))
+                            {
+                                string role = BbPlates.Classify(doc, v, fps, out List<Element> hs, out string mk);
+                                if (role != BbPlates.RoleRebar) continue;
+                                var nts = new List<string>();
+                                int n = BbWallFaceStyle.Apply(doc, v, hs, fps, nts);
+                                sb.AppendLine(v.Id.Value + " «" + v.Name + "» " + mk + ": far " + n + (nts.Count > 0 ? " · " + string.Join("; ", nts) : ""));
+                            }
+                            sb.AppendLine(t.Commit().ToString());
+                        }
+                        break;
+                    }
                 case "wallfaceimg":
                     {
                         // wallfaceimg:id=<хана>[;px=2400][;keep=1] — туршилт: ханын нүүрийг (нүүр 1 талаас) харах түр огтлол, нарийн, арматур бүхэлдээ харагдана → PNG.
