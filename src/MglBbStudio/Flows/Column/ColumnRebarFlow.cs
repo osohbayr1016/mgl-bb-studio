@@ -234,7 +234,27 @@ namespace MglBb.BeamRebar
             }
         }
         /// <summary>«Тооцооны даалгавар»-аас энэ давхарт (мөрийн «Ажлын арматур» хоосон үед хэрэглэгдэнэ).</summary>
-        public string Task { get { return Row.ByLevel.TryGetValue(Item.Level ?? "", out string v) ? (string.IsNullOrWhiteSpace(Row.Bars) ? v : v + " (марк давуу)") : ""; } }
+        /// <summary>Засвар: энэ давхрын ажлын арматур («4×4Ø25» эсвэл нийтээр «8Ø16»; хоосон = арилгана) — PDF / LIRA-ийн давхар бүрийн утга (2026-11-24).</summary>
+        public string Task
+        {
+            get { return Row.ByLevel.TryGetValue(Item.Level ?? "", out string v) ? (string.IsNullOrWhiteSpace(Row.Bars) ? v : v + " (марк давуу)") : ""; }
+            set
+            {
+                string t = (value ?? "").Replace("(марк давуу)", "").Trim();
+                if (t.Length == 0) Row.ByLevel.Remove(Item.Level ?? "");
+                else Row.ByLevel[Item.Level ?? ""] = t;
+            }
+        }
+        /// <summary>Энэ давхарт нэмсэн саваа («+2Ø28»).</summary>
+        public string Extra
+        {
+            get
+            {
+                if (!Row.ExtraByLevel.TryGetValue(Item.Level ?? "", out string t)) return "";
+                List<double[]> l = BbColumnExtra.Parse(t);
+                return l.Count == 0 ? "" : "+" + string.Join(" +", l.GroupBy(e => (int)Math.Round(e[2])).Select(g => g.Count() + "Ø" + g.Key));
+            }
+        }
         public string Layout { get { return LayoutNames.Label(LayoutNames.Column, Row.TieLayout); } set { Row.TieLayout = LayoutNames.Key(LayoutNames.Column, value); } }
         public string Cover { get { return Item.Cover > 0 ? Item.Cover.ToString("0") : "—"; } }
         public string TieD { get { return Row.TieD > 0 ? Row.TieD.ToString() : ""; } set { int v; Row.TieD = int.TryParse(value, out v) ? v : 0; } }
@@ -309,6 +329,7 @@ namespace MglBb.BeamRebar
             rule("Давтагдах давхрыг алгасах", "Огтлол, өндөр, арматур ижил дараалсан давхруудын эхний ба сүүлийнхийг л арматурлана (GATEWAY A-ийн ажлын зураг).", book.ColSkipRepeats, v => _book.ColSkipRepeats = v);
             rule("Гаргалгааг дагах", "Суурь дээрх баганын саваа байгаа гаргалгааны орой, тэнхлэгээс үргэлжилнэ.", book.ColFollowStarters, v => _book.ColFollowStarters = v);
             rule("Хорогдолгүй урт (12 м)", "Муфтэн залгаасын өндрийг 300 мм хүртэл доошлуулж савааг 6 / 4 / 3 / 2.4 / 2 м болгоно.", book.ColStockLengths, v => _book.ColStockLengths = v);
+            rule("Дутуу гаргалгааг хуулж нэмэх", "Суурь дээрх баганын саваанд гаргалгаа байхгүй бол хамгийн ойрын гаргалгааг тэр байрлалд хуулна (суурийн арматурт); үгүй бол зөвхөн анхааруулна.", book.ColFillStarters, v => _book.ColFillStarters = v);
             rule("«Бүлэглэл»-ээр group хийх", "Үүсгэсний дараа арматурыг Бүлэглэлийн нэртэй Revit Group болгоно.", book.ColGroupByName, v => _book.ColGroupByName = v);
             root.Children.Add(BbTheme.Card("Систем ба материал", opts, Dock.Top));
             root.Children.Add(BbTheme.Card("Дүрэм", rulesPanel, Dock.Top));
@@ -328,7 +349,7 @@ namespace MglBb.BeamRebar
 
             var hint = new TextBlock
             {
-                Text = "Хоосон нүд = анхдагч (баганаар: тал бүр ≤ 200 алхам).  «4×4Ø20» = B тал 4, H тал 4 ширхэг (булан орно).  Дээд давхар ижил огтлолтой бол " +
+                Text = "Хоосон нүд = анхдагч (баганаар: тал бүр ≤ 200 алхам).  «4×4Ø20» = B тал 4, H тал 4 ширхэг (булан орно), «12Ø20» = нийт 12 (тор өөрөө).  Дээд давхар ижил огтлолтой бол " +
                     "ажлын арматур дээд нүүрээс дээш давхцалтай гарна; үгүй бол зангилаанд L хөлтэй.",
                 TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 0, 0, 6),
             };
@@ -387,7 +408,8 @@ namespace MglBb.BeamRebar
             Col("Ажлын арматур", "Bars", false, 110);
             // Муфт: «булангийн / завсрын» савааны гарах урт дээд давхрын шалнаас; давхцал: давхцлын урт.
             Col("Дээш гарах: булан / завсар", "Splice", false, 170);
-            Col("Даалгавар", "Task", true, 120);
+            Col("Давхрын арматур", "Task", false, 130);
+            Col("Нэмсэн", "Extra", true, 70);
             _grid.Columns.Add(new DataGridComboBoxColumn
             {
                 Header = "Хомутын хэлбэр", Width = new DataGridLength(220), ItemsSource = LayoutNames.Column.Select(x => x[1]).ToList(),
@@ -398,12 +420,29 @@ namespace MglBb.BeamRebar
             Col("s нягт", "SDense", false, 60);
             Col("Төлөв", "Status", true, 220);
             _preview = new RebarPreview { Margin = new Thickness(0, 8, 0, 0), Height = 260 };
-            DockPanel.SetDock(_preview, Dock.Bottom);
-            root.Children.Add(BbTheme.Card("Урьдчилсан зураг", _preview, Dock.Bottom, 0));
+            _preview.SectionClick += OnSectionClick;
+            var pvPanel = new DockPanel();
+            var pvBar = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+            DockPanel.SetDock(pvBar, Dock.Top);
+            Action<string, string, Action> pvBtn = (text, tip, act) =>
+            {
+                var b = new Button { Content = text, ToolTip = tip, Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(0, 0, 6, 0) };
+                b.Click += (s, e) => act();
+                pvBar.Children.Add(b);
+            };
+            pvBtn("Хуулах (Ctrl+C)", "Сонгосон савааг хуулна — дараа нь огтлол дээр тавих цэгээ дарна (олон удаа).  Esc — болих.", CopySel);
+            pvBtn("Устгах (Del)", "Сонгосон НЭМСЭН савааг устгана (баруун товчоор ч болно).", DeleteSel);
+            pvBtn("Энэ давхрын нэмсэнг арилгах", "Сонгосон мөрийн (давхрын) бүх нэмсэн савааг арилгана.", ClearExtras);
+            pvBtn("Нэмсэнг сонгосон мөрүүдэд", "Энэ давхрын нэмсэн савааг хүснэгтэд сонгосон (Ctrl / Shift) ижил огтлолтой мөрүүдэд хуулна.", ExtrasToSelectedRows);
+            pvPanel.Children.Add(pvBar);
+            pvPanel.Children.Add(_preview);
+            DockPanel.SetDock(pvPanel, Dock.Bottom);
+            root.Children.Add(BbTheme.Card("Урьдчилсан зураг", pvPanel, Dock.Bottom, 0));
+            PreviewKeyDown += OnPreviewKey;
             root.Children.Add(BbTheme.Card("Баганууд (давхар бүрээр)", _grid));
             Content = BbTheme.Frame(this, "Баганын арматур", "Систем сонгож, мөр бүрийн арматурыг шалгаад «Үүсгэх».", root);
             Height = Math.Min(960, SystemParameters.WorkArea.Height - 20);
-            _grid.SelectionChanged += (s, e) => Preview();
+            _grid.SelectionChanged += (s, e) => { _sel = null; _selExtra = -1; Preview(); };
             _grid.CellEditEnding += (s, e) => Dispatcher.BeginInvoke(new Action(Preview), System.Windows.Threading.DispatcherPriority.Background);
             _company.Checked += (s, e) => Preview();
             Loaded += (s, e) => { if (_rows.Count > 0) _grid.SelectedIndex = 0; Preview(); };
@@ -417,8 +456,127 @@ namespace MglBb.BeamRebar
             if (_preview == null) return;
             if (r == null) { _preview.Clear("Мөр сонговол огтлол ба босоо зам энд харагдана."); return; }
             if (r.Item.Skip != null) { _preview.Clear(r.Mark + ": " + r.Item.Skip); return; }
-            try { _preview.ShowColumn(r.Item.Input, BbColumnRebarGen.PresetFor(_book, r.Item, null), r.Mark + " " + r.Level); }
+            string hint = _clip != null ? "Хуулсан Ø" + (int)_clip[2] + ": тавих цэгээ дарна уу (олон удаа), Esc / баруун товч — болих."
+                : _sel != null ? "Сонгосон Ø" + (int)_sel[2] + (_selExtra >= 0 ? " (нэмсэн)" : "") + ": Ctrl+C — хуулах" + (_selExtra >= 0 ? ", Del — устгах." : ".")
+                : "Саваа дээр дарж сонгоод Ctrl+C — хуулж нэмэх.";
+            _preview.GhostD = _clip != null ? (int)_clip[2] : 0;
+            try
+            {
+                _preview.ShowColumn(r.Item.Input, BbColumnRebarGen.PresetFor(_book, r.Item, null), r.Mark + " " + r.Level,
+                    _sel != null ? _sel[0] : double.NaN, _sel != null ? _sel[1] : double.NaN, hint);
+            }
             catch (Exception ex) { _preview.Clear("Зураг: " + ex.Message); }
+        }
+
+        // ── Савааг хуулж нэмэх (хэрэглэгч 2026-11-24).
+        /// <summary>Сонгосон / хуулсан саваа {x, y, Ø, sx, sy}; <see cref="_selExtra"/> = нэмсэн савааны индекс (−1 = ердийн).</summary>
+        double[] _sel, _clip;
+        int _selExtra = -1;
+
+        ColumnRebarRowVm Cur { get { return _grid?.SelectedItem as ColumnRebarRowVm; } }
+
+        static List<double[]> ExtrasOf(ColumnRebarRowVm r)
+        {
+            return r.Row.ExtraByLevel.TryGetValue(r.Item.Level ?? "", out string t) ? BbColumnExtra.Parse(t) : new List<double[]>();
+        }
+
+        static void SetExtras(ColumnRebarRowVm r, List<double[]> l)
+        {
+            if (l.Count == 0) r.Row.ExtraByLevel.Remove(r.Item.Level ?? "");
+            else r.Row.ExtraByLevel[r.Item.Level ?? ""] = BbColumnExtra.Format(l);
+        }
+
+        void RefreshAll() { _grid.Items.Refresh(); Preview(); }
+
+        void OnSectionClick(double x, double y, System.Windows.Input.MouseButton btn)
+        {
+            ColumnRebarRowVm r = Cur;
+            BbColumnRebar plan = _preview.ColumnPlan;
+            if (r == null || plan == null) return;
+            List<double[]> ex = ExtrasOf(r);
+            int hit = _preview.HitBar(x, y);
+            if (btn == System.Windows.Input.MouseButton.Right)
+            {
+                if (_clip != null) { _clip = null; Preview(); return; }
+                if (hit >= 0 && plan.Bars[hit].Extra)
+                {
+                    int ei = BbColumnExtra.Near(ex, plan.Bars[hit].X, plan.Bars[hit].Y, 2);
+                    if (ei >= 0) { ex.RemoveAt(ei); SetExtras(r, ex); _sel = null; _selExtra = -1; RefreshAll(); }
+                }
+                return;
+            }
+            if (btn != System.Windows.Input.MouseButton.Left) return;
+            if (_clip != null && hit < 0)
+            {
+                int d = (int)_clip[2];
+                double lim = (plan.Shapes.Count > 0 ? plan.Shapes[0].X0 : 30) + plan.TieD + d / 2.0;
+                var others = plan.Bars.Select(b => new[] { b.X, b.Y, (double)(b.D > 0 ? b.D : plan.D) });
+                if (!BbColumnExtra.Snap(x, y, d, others, r.Item.Input.B, r.Item.Input.H, lim, BbRebarCode.MinClearInLayer(Math.Max(d, plan.D), false), out double sx, out double sy))
+                {
+                    System.Media.SystemSounds.Beep.Play();
+                    return;
+                }
+                ex.Add(new[] { sx, sy, d, _clip[3], _clip[4] });
+                SetExtras(r, ex);
+                RefreshAll();
+                return;
+            }
+            if (hit < 0) { _sel = null; _selExtra = -1; _clip = null; Preview(); return; }
+            BbColumnBar hb = plan.Bars[hit];
+            _selExtra = hb.Extra ? BbColumnExtra.Near(ex, hb.X, hb.Y, 2) : -1;
+            int hd = hb.D > 0 ? hb.D : plan.D;
+            _sel = _selExtra >= 0 ? new[] { hb.X, hb.Y, hd, ex[_selExtra][3], ex[_selExtra][4] } : new[] { hb.X, hb.Y, hd, hb.X, hb.Y };
+            _clip = null;
+            Preview();
+        }
+
+        void CopySel() { if (_sel == null) return; _clip = (double[])_sel.Clone(); Preview(); }
+
+        void DeleteSel()
+        {
+            ColumnRebarRowVm r = Cur;
+            if (r == null || _sel == null || _selExtra < 0) return;
+            List<double[]> ex = ExtrasOf(r);
+            int ei = BbColumnExtra.Near(ex, _sel[0], _sel[1], 2);
+            if (ei < 0) return;
+            ex.RemoveAt(ei);
+            SetExtras(r, ex);
+            _sel = null; _selExtra = -1;
+            RefreshAll();
+        }
+
+        void ClearExtras()
+        {
+            ColumnRebarRowVm r = Cur;
+            if (r == null) return;
+            SetExtras(r, new List<double[]>());
+            _sel = null; _selExtra = -1; _clip = null;
+            RefreshAll();
+        }
+
+        void ExtrasToSelectedRows()
+        {
+            ColumnRebarRowVm r = Cur;
+            if (r == null) return;
+            List<double[]> ex = ExtrasOf(r);
+            int n = 0;
+            foreach (ColumnRebarRowVm o in _grid.SelectedItems.OfType<ColumnRebarRowVm>().Where(o => o != r).ToList())
+            {
+                if (o.Size != r.Size) continue;
+                SetExtras(o, ex.Select(e => (double[])e.Clone()).ToList());
+                n++;
+            }
+            _grid.Items.Refresh();
+            MessageBox.Show(this, n > 0 ? n + " мөрөнд хуулав." : "Ижил огтлолтой өөр мөр сонгоогүй байна (Ctrl / Shift-ээр олныг сонгоно).", Title);
+        }
+
+        void OnPreviewKey(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.TextBox) return;
+            bool ctrl = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) != 0;
+            if (e.Key == System.Windows.Input.Key.C && ctrl && _sel != null) { CopySel(); e.Handled = true; }
+            else if (e.Key == System.Windows.Input.Key.Delete && _sel != null && _selExtra >= 0) { DeleteSel(); e.Handled = true; }
+            else if (e.Key == System.Windows.Input.Key.Escape && (_clip != null || _sel != null)) { _clip = null; _sel = null; _selExtra = -1; Preview(); e.Handled = true; }
         }
 
         void LoadTask()

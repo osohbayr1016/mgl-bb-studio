@@ -1229,6 +1229,9 @@ namespace MglBb.Gate
                 case "colstyle":
                     sb.Append(GateCols.ColStyle(doc, kv));
                     break;
+                case "colextra":
+                    sb.Append(GateCols.ColExtra(doc, kv));
+                    break;
                 case "bgdump":
                     sb.Append(GateCols.BgDump(doc, kv));
                     break;

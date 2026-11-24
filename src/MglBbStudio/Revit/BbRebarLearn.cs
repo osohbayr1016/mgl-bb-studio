@@ -196,7 +196,7 @@ namespace MglBb.RevitSide
             double outerArea = 0;
             double[] outer = null;
             Rebar outerBar = null;
-            var bars = new List<double[]>();   // x, y, zStart
+            var bars = new List<double[]>();   // x, y, zStart, zTop, Ø
             foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, it.Column).Where(x => !BbBeamRebarGen.IsOwn(x)))
             {
                 var bt = doc.GetElement(r.GetTypeId()) as RebarBarType;
@@ -224,7 +224,7 @@ namespace MglBb.RevitSide
                 if (zr > 500)
                 {
                     double[] lo = pts.OrderBy(q => q[2]).First();
-                    bars.Add(new[] { lo[0], lo[1], lo[2] });
+                    bars.Add(new[] { lo[0], lo[1], lo[2], pts.Max(q => q[2]), d });
                 }
             }
             if (outer != null)
@@ -253,6 +253,20 @@ namespace MglBb.RevitSide
                 smp.Bars(key, inset, perSide, boxes.Count > 0 ? pairsX : -1);
                 var starts = bars.Select(q => q[2]).Where(z => z > 100 && z < Hz).ToList();
                 if (starts.Count >= 2) smp.Stagger(key, Hz, starts.Min());
+                // Давхцал: давхрын хил (элементийн орой — дээд багана байвал; олон давхар дамжсан элементийн дундах хил) дээрээс гарсан хамгийн бага урт.
+                var joints = new List<double>();
+                if (it.Segments != null) joints.AddRange(it.Segments.Skip(1).Select(sg => Mm(sg.Z0 - it.Z0)));
+                if (it.Input.ContinuesAbove) joints.Add(Hz);
+                foreach (var g in bars.GroupBy(q => (int)q[4]))
+                {
+                    double best = double.MaxValue;
+                    foreach (double[] q in g)
+                    {
+                        double j = joints.Where(z => z < q[3] - 100 && z > q[2] + 100).DefaultIfEmpty(double.NaN).Max();
+                        if (!double.IsNaN(j)) best = Math.Min(best, q[3] - j);
+                    }
+                    if (best < double.MaxValue) smp.Lap(key, g.Key, best);
+                }
             }
         }
     }

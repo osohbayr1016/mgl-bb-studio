@@ -22,21 +22,7 @@ namespace MglBb.Gate
         private static string F(double ft) { return (ft * 304.8).ToString("0", CultureInfo.InvariantCulture); }
 
         /// <summary>Нийт ширхэг → тал бүрийн тор (nb × nh): 2(nb + nh) − 4 = n; дөрвөлжинд тэнцүү, тэгш өнцөгтөд талын уртад пропорциональ.</summary>
-        public static bool Grid(int n, double b, double h, out int nb, out int nh)
-        {
-            nb = nh = 0;
-            if (n < 4 || (n % 2) != 0) return false;
-            int sum = (n + 4) / 2;
-            double best = double.MaxValue;
-            for (int x = 2; x <= sum - 2; x++)
-            {
-                int y = sum - x;
-                if (x > 12 || y > 12) continue;
-                double sx = b / (x - 1), sy = h / (y - 1), sc = Math.Abs(sx - sy);
-                if (sc < best - 1e-6) { best = sc; nb = x; nh = y; }
-            }
-            return nb >= 2 && nh >= 2;
-        }
+        public static bool Grid(int n, double b, double h, out int nb, out int nh) { return BbColumnPresets.Grid(n, b, h, out nb, out nh); }
 
         private static double BarLen(BbColumnBar b)
         {
@@ -586,6 +572,76 @@ namespace MglBb.Gate
                 sb.AppendLine("  " + it.Mark + " " + it.Level + " " + it.Size + ": " + string.Join(", ", byD.OrderBy(x => x.Key).Select(x => x.Key + "×" + x.Value)));
             }
             if (kv.TryGetValue("out", out string o) && !st.Empty) { File.WriteAllText(o, BbJson.Write(st.ToJson()), new UTF8Encoding(false)); sb.AppendLine("written " + o); }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// colextra:mark=Б-1[;level=нэр][;extra=x,y,Ø,sx,sy;…][;fill=0|1][;learn=0|1][;system=simple|moment][;bars=12Ø20][;keep=1] — «Баганын арматур»-ын
+        /// замаар (дүрэм → preset → үүсгэх) тухайн маркийн давхрыг арматурлаж, ажлын / нэмсэн саваа, хуулсан гаргалгаа, давхцлыг тайлагнана.  keep-гүй бол БУЦААНА.
+        /// </summary>
+        public static string ColExtra(Document doc, Dictionary<string, string> kv)
+        {
+            var sb = new StringBuilder();
+            string mark = kv.TryGetValue("mark", out string mk) ? mk : "";
+            List<FamilyInstance> cols = BbColumnRebarGen.AllColumns(doc).Where(c => BbGeom.Mark(c) == mark).ToList();
+            List<BbColumnGenItem> items = BbColumnRebarGen.Collect(doc, cols);
+            if (items.Count == 0) return "no columns " + mark;
+            var book = new BbRebarBook
+            {
+                Company = !(kv.TryGetValue("system", out string sy) && sy == "simple"),
+                ColFillStarters = !kv.TryGetValue("fill", out string fl) || fl != "0",
+                ColSkipRepeats = false, ColOnePerMark = false, ColGroupByName = false,
+                LearnStyle = kv.TryGetValue("learn", out string ln) && ln == "1",
+            };
+            if (book.LearnStyle)
+            {
+                book.ColStyle = BbRebarLearn.FromColumns(doc, BbColumnRebarGen.Collect(doc, BbColumnRebarGen.AllColumns(doc)));
+                sb.AppendLine("style: " + book.ColStyle.Describe());
+            }
+            string level = kv.TryGetValue("level", out string lv) ? lv : items.First(x => x.Skip == null).Level;
+            BbColumnRow row = book.Col(mark);
+            if (kv.TryGetValue("extra", out string ex)) row.ExtraByLevel[level] = ex.Replace('|', ';');
+            if (kv.TryGetValue("bars", out string bs)) row.ByLevel[level] = bs;
+            bool keep = kv.ContainsKey("keep");
+            int startersBefore = new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>()
+                .Count(r => (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").IndexOf("ГАРГАЛГАА", StringComparison.Ordinal) >= 0);
+            using (var tg = new TransactionGroup(doc, "gate colextra"))
+            {
+                tg.Start();
+                BbColumnRules.Plan rules = BbColumnRules.Prepare(doc, items, book, true);
+                foreach (BbColumnGenItem it in rules.Generate.Where(x => x.Skip == null && x.Level == level))
+                {
+                    BbColumnPreset p = BbColumnRebarGen.PresetFor(book, it, null);
+                    BbColumnRebar plan = BbColumnRebarPlan.Plan(it.Segments != null && it.Segments.Count > 0 ? it.Segments[0].Input : it.Input, p);
+                    sb.AppendLine(it.Mark + " " + it.Level + " " + it.Size + " seg " + (it.Segments?.Count ?? 0) + " below " + it.Input.Below + " starters " + (it.Input.Starters?.Count ?? 0)
+                        + " | preset " + p.Nb + "×" + p.Nh + "Ø" + p.D + " lap " + p.Lap + " → plan lap " + plan.Lap + " bars " + plan.Bars.Count(b => !b.Extra) + " extra " + plan.Bars.Count(b => b.Extra)
+                        + " addStarters " + plan.AddStarters.Count);
+                    foreach (BbColumnBar b in plan.Bars.Where(b => b.Extra))
+                        sb.AppendLine("  extra Ø" + b.D + " (" + Math.Round(b.X) + ", " + Math.Round(b.Y) + ") z " + string.Join(" → ", b.Path.Select(q => Math.Round(q[2]))) + " grp " + b.Group);
+                    using (var t = new Transaction(doc, "gate colextra " + it.Mark))
+                    {
+                        t.Start();
+                        MglBb.Flows.FlowCommon.Swallow(t);
+                        BbBeamRebarGen.Outcome o = BbColumnRebarGen.Generate(doc, it, sg => BbColumnRebarGen.PresetFor(book, sg, null), true);
+                        t.Commit();
+                        sb.AppendLine("  created " + o.Created + " failed " + o.Failed);
+                        foreach (string n in o.Notes.Distinct()) sb.AppendLine("  · " + n);
+                    }
+                    var byLabel = new Dictionary<string, int>();
+                    foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, it.Column))
+                    {
+                        var bt = doc.GetElement(r.GetTypeId()) as RebarBarType;
+                        string key = "Ø" + Math.Round((bt?.BarModelDiameter ?? 0) * 304.8) + " " + (r.LookupParameter("Comments")?.AsString() ?? "");
+                        byLabel[key] = (byLabel.TryGetValue(key, out int q) ? q : 0) + r.Quantity;
+                    }
+                    foreach (var kvp in byLabel.OrderBy(x => x.Key)) sb.AppendLine("  rebar " + kvp.Key + " ×" + kvp.Value);
+                }
+                int startersAfter = new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>()
+                    .Count(r => (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").IndexOf("ГАРГАЛГАА", StringComparison.Ordinal) >= 0);
+                sb.AppendLine("starter rebar elements " + startersBefore + " → " + startersAfter);
+                if (keep) tg.Assimilate(); else tg.RollBack();
+            }
+            sb.AppendLine(keep ? "kept" : "rolled back");
             return sb.ToString();
         }
 

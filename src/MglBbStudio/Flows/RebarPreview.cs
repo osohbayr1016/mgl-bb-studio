@@ -161,23 +161,95 @@ namespace MglBb.BeamRebar
             Label(string.Join(" + ", bots.Select(b => b.N + "Ø" + b.D)), Y(beam.B) + 4, Z(0) - 12, BotBar, 10);
         }
 
-        /// <summary>Багана: огтлол (зүүн) + нэг булангийн ширхгийн босоо зам ба хомутын бүс (баруун).</summary>
-        public void ShowColumn(BbColumnInput c, BbColumnPreset p, string title)
+        // ── Баганын огтлол дээрх засвар (хэрэглэгч 2026-11-24: «харагдаж байгаа нэг арматурыг сонгоод хуулбарлаад нэмж тавьдаг»).
+        double _cOx, _cOy, _cK;
+        BbColumnInput _cIn;
+        WEllipse _ghost;
+        /// <summary>Сүүлд зурсан баганын төлөвлөгөө (огтлолын саваа, хомут) — цонх сонголт / тавихад ашиглана.</summary>
+        public BbColumnRebar ColumnPlan { get; private set; }
+        /// <summary>Огтлол дээр дарсан: баганын локал мм (x, y), товч.  Огтлолын гадна дарвал дуудагдахгүй.</summary>
+        public event Action<double, double, System.Windows.Input.MouseButton> SectionClick;
+        /// <summary>Хуулсан савааны «сүүдэр»-ийн Ø (0 = харуулахгүй).</summary>
+        public int GhostD;
+
+        bool ToSection(Point pt, out double x, out double y)
+        {
+            x = y = 0;
+            if (_cIn == null || _cK <= 0) return false;
+            x = (pt.X - _cOx) / _cK; y = (pt.Y - _cOy) / _cK;
+            return x >= 0 && y >= 0 && x <= _cIn.B && y <= _cIn.H;
+        }
+
+        protected override void OnMouseDown(System.Windows.Input.MouseButtonEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (ToSection(e.GetPosition(this), out double x, out double y)) { SectionClick?.Invoke(x, y, e.ChangedButton); e.Handled = true; }
+        }
+
+        protected override void OnMouseMove(System.Windows.Input.MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            bool inside = ToSection(e.GetPosition(this), out double x, out double y);
+            Cursor = GhostD > 0 && inside ? System.Windows.Input.Cursors.Cross : inside ? System.Windows.Input.Cursors.Hand : null;
+            if (_ghost == null) return;
+            _ghost.Visibility = GhostD > 0 && inside ? Visibility.Visible : Visibility.Collapsed;
+            if (GhostD <= 0 || !inside) return;
+            double rr = Math.Max(2, GhostD / 2.0 * _cK);
+            _ghost.Width = _ghost.Height = 2 * rr;
+            SetLeft(_ghost, _cOx + x * _cK - rr); SetTop(_ghost, _cOy + y * _cK - rr);
+        }
+
+        /// <summary>Огтлол дахь (x, y)-д хамгийн ойр савааны индекс (<see cref="ColumnPlan"/>-ийн Bars), дэлгэц дээр ≤ 8 px эсвэл савааны радиус; үгүй бол −1.</summary>
+        public int HitBar(double x, double y)
+        {
+            if (ColumnPlan == null || _cK <= 0) return -1;
+            int best = -1;
+            double bd = double.MaxValue;
+            for (int i = 0; i < ColumnPlan.Bars.Count; i++)
+            {
+                BbColumnBar b = ColumnPlan.Bars[i];
+                double d = Math.Sqrt(Math.Pow(b.X - x, 2) + Math.Pow(b.Y - y, 2));
+                double lim = Math.Max(8 / _cK, (b.D > 0 ? b.D : ColumnPlan.D) / 2.0 + 4 / _cK);
+                if (d <= lim && d < bd) { bd = d; best = i; }
+            }
+            return best;
+        }
+
+        /// <summary>Багана: огтлол (зүүн) + нэг булангийн ширхгийн босоо зам ба хомутын бүс (баруун).  <paramref name="selX"/>, <paramref name="selY"/> — сонгосон саваа.</summary>
+        public void ShowColumn(BbColumnInput c, BbColumnPreset p, string title, double selX = double.NaN, double selY = double.NaN, string hint = null)
         {
             Children.Clear();
             BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
+            ColumnPlan = r;
+            _cIn = c;
             double W = Math.Max(400, ActualWidth > 0 ? ActualWidth : 900), H = Height;
-            Label(title + " — " + Math.Round(c.B) + "×" + Math.Round(c.H) + ", " + r.Bars.Count + "Ø" + r.D + ", хомут Ø" + r.TieD + " @" + r.S
-                + (r.Warnings.Count > 0 ? "   ⚠ " + r.Warnings.Count : ""), 8, 4, null, 12);
-            double k = Math.Min((W * 0.4 - 30) / c.B, (H - 50) / c.H);
+            int nExtra = r.Bars.Count(b => b.Extra);
+            Label(title + " — " + Math.Round(c.B) + "×" + Math.Round(c.H) + ", " + (r.Bars.Count - nExtra) + "Ø" + r.D
+                + (nExtra > 0 ? " + " + string.Join(" + ", r.Bars.Where(b => b.Extra).GroupBy(b => b.D).Select(g => g.Count() + "Ø" + g.Key)) + " нэмсэн" : "")
+                + ", хомут Ø" + r.TieD + " @" + r.S + (r.Warnings.Count > 0 ? "   ⚠ " + r.Warnings.Count : ""), 8, 4, null, 12);
+            double k = Math.Min((W * 0.4 - 30) / c.B, (H - 50 - (hint != null ? 16 : 0)) / c.H);
             double ox = 20, oy = 30;
+            _cOx = ox; _cOy = oy; _cK = k;
             Box(ox, oy, ox + c.B * k, oy + c.H * k, Concrete, Brushes.Gray);
             foreach (BbTieShape s in r.Shapes)
             {
                 if (s.Closed) Box(ox + s.X0 * k, oy + s.Y0 * k, ox + s.X1 * k, oy + s.Y1 * k, null, Tie);
                 else Line(ox + s.X0 * k, oy + s.Y0 * k, ox + s.X1 * k, oy + s.Y1 * k, Tie, 1.2);
             }
-            foreach (BbColumnBar b in r.Bars) Dot(ox + b.X * k, oy + b.Y * k, Math.Max(2, p.D / 2.0 * k), b.Group == 0 ? TopBar : BotBar);
+            foreach (BbColumnBar b in r.Bars) Dot(ox + b.X * k, oy + b.Y * k, Math.Max(2, (b.D > 0 ? b.D : r.D) / 2.0 * k), b.Extra ? Minor : b.Group == 0 ? TopBar : BotBar);
+            foreach (double[] a in r.AddStarters)
+            {
+                double rr = Math.Max(3, r.D / 2.0 * k + 2);
+                Add(new WRect { Width = 2 * rr, Height = 2 * rr, Stroke = Brushes.Gray, StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 2, 2 } }, ox + a[0] * k - rr, oy + a[1] * k - rr);
+            }
+            if (!double.IsNaN(selX))
+            {
+                double rr = Math.Max(5, r.D / 2.0 * k + 4);
+                Add(new WEllipse { Width = 2 * rr, Height = 2 * rr, Stroke = Brushes.Black, StrokeThickness = 2 }, ox + selX * k - rr, oy + selY * k - rr);
+            }
+            _ghost = new WEllipse { Fill = new SolidColorBrush(Color.FromArgb(120, 0xFF, 0x8C, 0x00)), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+            Children.Add(_ghost);
+            if (hint != null) Label(hint, 8, oy + c.H * k + 4, Brushes.DimGray, 11);
 
             // Босоо: 0…Height + дээш; бүлэг тус бүрийн нэг ширхэг.
             double zmin = Math.Min(0, r.Bars.Min(b => b.Path.Min(q => q[2]))), zmax = Math.Max(c.Height, r.Bars.Max(b => b.Path.Max(q => q[2])));
@@ -192,13 +264,20 @@ namespace MglBb.BeamRebar
                     double z = t.Z0 + i * t.Spacing;
                     Line(left + p.Cover * kxy, Zp(z), left + (c.B - p.Cover) * kxy, Zp(z), Tie, 0.5);
                 }
-            foreach (int g in r.Bars.Select(b => b.Group).Distinct())
-                foreach (BbColumnBar b in r.Bars.Where(x => x.Group == g && x.Y == r.Bars.Min(y => y.Y)).Take(2))
+            foreach (int g in r.Bars.Where(b => !b.Extra).Select(b => b.Group).Distinct())
+                foreach (BbColumnBar b in r.Bars.Where(x => !x.Extra && x.Group == g && x.Y == r.Bars.Min(y => y.Y)).Take(2))
                 {
                     var pl = new WPolyline { Stroke = g == 0 ? TopBar : BotBar, StrokeThickness = 1.6 };
                     foreach (double[] q in b.Path) pl.Points.Add(new Point(left + q[0] * kxy, Zp(q[2])));
                     Children.Add(pl);
                 }
+            // Нэмсэн саваа — тасархай улбар шар.
+            foreach (BbColumnBar b in r.Bars.Where(x => x.Extra).GroupBy(x => Math.Round(x.X)).Select(q => q.First()))
+            {
+                var pl = new WPolyline { Stroke = Minor, StrokeThickness = 1.6, StrokeDashArray = new DoubleCollection { 4, 2 } };
+                foreach (double[] q in b.Path) pl.Points.Add(new Point(left + q[0] * kxy, Zp(q[2])));
+                Children.Add(pl);
+            }
         }
     }
 }

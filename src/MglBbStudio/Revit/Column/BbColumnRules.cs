@@ -145,7 +145,7 @@ namespace MglBb.RevitSide
                         if (c is Line l && Math.Abs(l.Direction.Z) > 0.99 && (best == null || l.Length > best.Length)) best = l;
                     if (best == null) continue;
                     XYZ a = best.GetEndPoint(0), b = best.GetEndPoint(1);
-                    res.Add(new object[] { new XYZ(a.X, a.Y, 0), Math.Max(a.Z, b.Z), Math.Round(bt.BarModelDiameter * 304.8) });
+                    res.Add(new object[] { new XYZ(a.X, a.Y, 0), Math.Max(a.Z, b.Z), Math.Round(bt.BarModelDiameter * 304.8), (double)r.Id.Value });
                 }
                 catch { }
             }
@@ -160,7 +160,7 @@ namespace MglBb.RevitSide
                 XYZ l = it.Frame.Local((XYZ)s[0]);
                 double x = (l.X - it.X0) * 304.8, y = (l.Y - it.Y0) * 304.8, z = ((double)s[1] - it.Z0) * 304.8;
                 if (x < -120 || y < -120 || x > it.Input.B + 120 || y > it.Input.H + 120 || z < 200 || z > it.Input.Height) continue;
-                res.Add(new[] { x, y, z, s.Length > 2 ? (double)s[2] : 0 });
+                res.Add(new[] { x, y, z, s.Length > 2 ? (double)s[2] : 0, s.Length > 3 ? (double)s[3] : 0 });
             }
             return res;
         }

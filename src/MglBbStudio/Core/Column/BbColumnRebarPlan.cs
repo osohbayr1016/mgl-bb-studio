@@ -44,6 +44,13 @@ namespace MglBb.Core
         /// зөрвөл саваа гаргалгааны тэнхлэгт шилжинэ (хэрэглэгч 2026-11-16: «гаргалгаагаа дагана»).
         /// </summary>
         public List<double[]> Starters;
+        /// <summary>
+        /// Хэрэглэгчийн НЭМСЭН саваа (хэрэглэгч 2026-11-24: «харагдаж байгаа нэг арматурыг сонгоод хуулбарлаад нэмж тавьдаг»): {x, y, Ø, sx, sy} —
+        /// байрлал ба хуулсан эх савааны байрлал (баганын локалд, мм).  Эх саваанаас залгаасын бүлэг, эхлэл / төгсгөлийн дүрмийг авна.
+        /// <see cref="ExtraBelow"/> / <see cref="ExtraAbove"/> = хөрш давхрын нэмсэн савааны байрлал (энэ баганын локалд) — таарвал залгаасаар
+        /// үргэлжилнэ, үгүй бол доош суулгаж / оройд зогсоно.
+        /// </summary>
+        public List<double[]> Extra, ExtraBelow, ExtraAbove;
         /// <summary>Хуучин нэр: доор багана байхгүй.</summary>
         public bool OnFoundation { get { return Below == BbBelow.Foundation; } set { if (value) Below = BbBelow.Foundation; else if (Below == BbBelow.Foundation) Below = BbBelow.Same; } }
     }
@@ -94,6 +101,10 @@ namespace MglBb.Core
         public BbColumnTieLayout TieLayout = BbColumnTieLayout.Auto;
         /// <summary>Норм зөрчихгүй: хамгаалах үе, хомутын алхам (≤ 15d, ≤ 500), давхцал = max(өгсөн, норм).</summary>
         public bool EnforceCode = true;
+        /// <summary>
+        /// Суурь дээр гаргалгаагүй саваанд хамгийн ойрын гаргалгааг хуулж нэмнэ (<see cref="BbColumnRebar.AddStarters"/>); false = зөвхөн анхааруулга.
+        /// </summary>
+        public bool FillStarters;
 
         public BbColumnPreset Clone()
         {
@@ -115,6 +126,23 @@ namespace MglBb.Core
 
     public static class BbColumnPresets
     {
+        /// <summary>Нийт ширхэг → тал бүрийн тор (nb × nh): 2(nb + nh) − 4 = n; дөрвөлжинд тэнцүү, тэгш өнцөгтөд талын уртад пропорциональ.</summary>
+        public static bool Grid(int n, double b, double h, out int nb, out int nh)
+        {
+            nb = nh = 0;
+            if (n < 4 || (n % 2) != 0) return false;
+            int sum = (n + 4) / 2;
+            double best = double.MaxValue;
+            for (int x = 2; x <= sum - 2; x++)
+            {
+                int y = sum - x;
+                if (x > 12 || y > 12) continue;
+                double sx = b / (x - 1), sy = h / (y - 1), sc = Math.Abs(sx - sy);
+                if (sc < best - 1e-6) { best = sc; nb = x; nh = y; }
+            }
+            return nb >= 2 && nh >= 2;
+        }
+
         /// <summary>Тал бүрийн ширхэг: төв хоорондын алхам ≤ <paramref name="pitch"/> (булан орно, ≥ 2).</summary>
         public static int PerSide(double side, double cc, double pitch)
         {
@@ -239,6 +267,76 @@ namespace MglBb.Core
         public int Group;
         /// <summary>Тэнхлэгийн шугамын цэгүүд (x, y, z), доороос дээш.</summary>
         public List<double[]> Path;
+        /// <summary>Голч (0 = <see cref="BbColumnRebar.D"/>).</summary>
+        public int D;
+        /// <summary>Хэрэглэгчийн нэмсэн саваа (<see cref="BbColumnInput.Extra"/>).</summary>
+        public bool Extra;
+    }
+
+    /// <summary>Нэмсэн савааны бичвэр: «x,y,Ø,sx,sy;…» (мм, баганын локалд) ↔ жагсаалт.</summary>
+    public static class BbColumnExtra
+    {
+        static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
+
+        public static List<double[]> Parse(string text)
+        {
+            var res = new List<double[]>();
+            foreach (string part in (text ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] f = part.Split(',');
+                if (f.Length < 3) continue;
+                var v = new double[5];
+                bool ok = true;
+                for (int i = 0; i < 5; i++)
+                {
+                    if (i >= f.Length) { v[i] = v[i - 3]; continue; }      // sx, sy байхгүй бол өөрийн байрлал
+                    ok &= double.TryParse(f[i].Trim(), System.Globalization.NumberStyles.Float, Inv, out v[i]);
+                }
+                if (ok && v[2] > 0) res.Add(v);
+            }
+            return res;
+        }
+
+        public static string Format(IEnumerable<double[]> bars)
+        {
+            return string.Join(";", (bars ?? new double[0][]).Select(b => string.Join(",", b.Take(5).Select(v => Math.Round(v).ToString("0", Inv)))));
+        }
+
+        /// <summary>
+        /// Хуулсан савааг (x, y)-д тавих байрлал: 5 мм-ээр, 25 мм дотор байгаа савааны тэнхлэгт (x эсвэл y) наалдана, хомутын дотор
+        /// (<paramref name="lim"/> = нүүрээс савааны төв хүртэлх хамгийн бага зай) хавчина.  Бусад саваатай (<paramref name="bars"/> = {x, y, Ø})
+        /// цэвэр зай ≥ <paramref name="minClear"/> бол true.
+        /// </summary>
+        public static bool Snap(double x, double y, int d, IEnumerable<double[]> bars, double b, double h, double lim, double minClear, out double sx, out double sy)
+        {
+            var l = (bars ?? new double[0][]).ToList();
+            sx = Math.Round(x / 5) * 5; sy = Math.Round(y / 5) * 5;
+            double bx = 25, by = 25;
+            foreach (double[] q in l)
+            {
+                if (Math.Abs(q[0] - x) < bx) { bx = Math.Abs(q[0] - x); sx = q[0]; }
+                if (Math.Abs(q[1] - y) < by) { by = Math.Abs(q[1] - y); sy = q[1]; }
+            }
+            sx = Math.Max(lim, Math.Min(b - lim, sx));
+            sy = Math.Max(lim, Math.Min(h - lim, sy));
+            foreach (double[] q in l)
+                if (Math.Sqrt(Math.Pow(q[0] - sx, 2) + Math.Pow(q[1] - sy, 2)) - (q[2] + d) / 2.0 < minClear - 1e-6) return false;
+            return true;
+        }
+
+        /// <summary>(x, y)-ээс <paramref name="tol"/> дотор савааны индекс, үгүй бол −1.</summary>
+        public static int Near(List<double[]> bars, double x, double y, double tol)
+        {
+            if (bars == null) return -1;
+            int best = -1;
+            double bd = tol;
+            for (int i = 0; i < bars.Count; i++)
+            {
+                double d = Math.Sqrt(Math.Pow(bars[i][0] - x, 2) + Math.Pow(bars[i][1] - y, 2));
+                if (d <= bd + 1e-6) { bd = d; best = i; }
+            }
+            return best;
+        }
     }
 
     /// <summary>Хомутын бүлэг: эхний хомут <see cref="Z0"/>, <see cref="Count"/>, <see cref="Spacing"/>.</summary>
@@ -269,6 +367,8 @@ namespace MglBb.Core
         public List<BbTieSet> Ties = new List<BbTieSet>();
         public List<BbTieShape> Shapes = new List<BbTieShape>();
         public List<string> Warnings = new List<string>();
+        /// <summary>Хуулж нэмэх гаргалгаа: {x, y, j} — байрлал (баганын локалд) ба хуулах гаргалгааны индекс (<see cref="BbColumnInput.Starters"/>).</summary>
+        public List<double[]> AddStarters = new List<double[]>();
     }
 
     /// <summary>
@@ -381,8 +481,23 @@ namespace MglBb.Core
                     if (pr[0] > StarterSnap) { ring[k] = new[] { c.Starters[j][0], c.Starters[j][1] }; moved++; }
                 }
                 int spare = used.Count(u => !u);
+                // Дутуу гаргалгаа (хэрэглэгч 2026-11-17 «28 явна, гаргалгаагаа дагана» → сууринд нэмнэ): хамгийн ойрын гаргалгааг тэр байрлалд хуулна,
+                // саваа түүний оройгоос эхэлнэ.
+                int filled = 0;
+                if (p.FillStarters && hit < ring.Count)
+                    for (int k = 0; k < ring.Count; k++)
+                    {
+                        if (starterZ[k] > 0) continue;
+                        int j = BbColumnExtra.Near(c.Starters, ring[k][0], ring[k][1], double.MaxValue);
+                        if (j < 0) continue;
+                        starterZ[k] = c.Starters[j][2];
+                        r.AddStarters.Add(new[] { ring[k][0], ring[k][1], j });
+                        filled++;
+                    }
                 r.Warnings.Add("Гаргалгаа: " + hit + " / " + ring.Count + " саваа гаргалгааны оройгоос (байгаа " + c.Starters.Count + "), хамгийн их зөрүү " + Math.Round(maxOff0) + " мм, шилжүүлсэн " + moved
-                    + (hit < ring.Count ? " — " + (ring.Count - hit) + " саваанд гаргалгаа АЛГА (сууринд нэмэх шаардлагатай)" : "") + (spare > 0 ? "; ашиглагдаагүй гаргалгаа " + spare : "") + ".");
+                    + (filled > 0 ? " — " + filled + " дутуу гаргалгааг хөрш гаргалгаанаас хуулж нэмнэ"
+                       : hit < ring.Count ? " — " + (ring.Count - hit) + " саваанд гаргалгаа АЛГА (сууринд нэмэх шаардлагатай)" : "") + (spare > 0 ? "; ашиглагдаагүй гаргалгаа " + spare : "") + ".");
+                hit += filled;
                 starterNote = true;
                 // Тоо / голчийн зөрүү — угсралтын эрсдэл (алтан дүрэм rebarRule.ColStarterCheck).
                 if (BbRebarRules.Current.ColStarterCheck)
@@ -517,6 +632,59 @@ namespace MglBb.Core
                 }
                 else bar.Path.Add(new[] { x, y, c.Height + (p.Couplers ? ZE(c, zUp, g) : r.Lap + stag(g)) });
                 r.Bars.Add(bar);
+            }
+            // Хэрэглэгчийн нэмсэн саваа: эх савааны бүлэг; хөрш давхарт ижил байрлалд нэмсэн бол залгаасаар үргэлжилнэ, үгүй бол доош суулгаж /
+            // оройд шулуун зогсоно (зангилааны бетонд).  Суурь дээр — гаргалгаа (FillStarters үед хамгийн ойрынхыг хуулна).
+            int nRing = r.Bars.Count, extraBad = 0;
+            foreach (double[] e in c.Extra ?? new List<double[]>())
+            {
+                double ex = e[0], ey = e[1];
+                int ed = (int)Math.Round(e[2]);
+                if (ed <= 0) ed = p.D;
+                int ti = -1;
+                double td2 = double.MaxValue;
+                for (int i = 0; i < nRing; i++)
+                {
+                    double dd = Math.Pow(r.Bars[i].X - e[3], 2) + Math.Pow(r.Bars[i].Y - e[4], 2);
+                    if (dd < td2) { td2 = dd; ti = i; }
+                }
+                int g = ti >= 0 ? r.Bars[ti].Group : 0;
+                double z0;
+                if (c.Below == BbBelow.Foundation)
+                {
+                    z0 = 0;
+                    int j = c.Starters != null && c.Starters.Count > 0 ? BbColumnExtra.Near(c.Starters, ex, ey, StarterSnap) : -1;
+                    if (j >= 0) z0 = c.Starters[j][2];
+                    else if (p.FillStarters && c.Starters != null && c.Starters.Count > 0)
+                    {
+                        j = BbColumnExtra.Near(c.Starters, ex, ey, double.MaxValue);
+                        z0 = c.Starters[j][2];
+                        r.AddStarters.Add(new[] { ex, ey, j });
+                    }
+                    else r.Warnings.Add("Нэмсэн саваа (" + Math.Round(ex) + ", " + Math.Round(ey) + ") — сууринд гаргалгаа алга.");
+                }
+                else if (BbColumnExtra.Near(c.ExtraBelow, ex, ey, StarterSnap) >= 0) z0 = p.Couplers ? ZS(c, zFloor, g) : stag(g);
+                else z0 = -(p.EmbedD > 0 ? p.EmbedD * ed : BbRebarCode.Anchorage(ed, p.Steel, p.Concrete, tension: true));
+                double z1 = c.ContinuesAbove && BbColumnExtra.Near(c.ExtraAbove, ex, ey, StarterSnap) >= 0
+                    ? c.Height + (p.Couplers ? ZE(c, zUp, g) : r.Lap + stagUp(g))
+                    : topEnd;
+                if (z1 <= z0 + 100) continue;
+                double minGap = double.MaxValue;
+                foreach (BbColumnBar o in r.Bars) minGap = Math.Min(minGap, Math.Sqrt(Math.Pow(o.X - ex, 2) + Math.Pow(o.Y - ey, 2)) - ((o.D > 0 ? o.D : p.D) + ed) / 2.0);
+                double lim = p.Cover + td + ed / 2.0 - 1;
+                if (minGap < BbRebarCode.MinClearInLayer(Math.Max(ed, p.D), false) - 1e-6 || ex < lim || ey < lim || ex > c.B - lim || ey > c.H - lim) extraBad++;
+                r.Bars.Add(new BbColumnBar
+                {
+                    X = ex, Y = ey, Group = g, D = ed, Extra = true,
+                    Path = new List<double[]> { new[] { ex, ey, z0 }, new[] { ex, ey, z1 } },
+                });
+            }
+            if (r.Bars.Count > nRing)
+            {
+                r.Warnings.Add("Нэмсэн саваа " + string.Join(" + ", r.Bars.Skip(nRing).GroupBy(b => b.D).Select(q => q.Count() + "Ø" + q.Key)) + ".");
+                if (extraBad > 0) r.Warnings.Add("Нэмсэн " + extraBad + " саваа бусадтай хэт ойр эсвэл хомутын гадна байна.");
+                double ar = r.Bars.Sum(b => BbRebarCode.Area(b.D > 0 ? b.D : p.D)) / (c.B * c.H);
+                if (ar > 0.04) r.Warnings.Add("Нэмсэн савааг оруулаад μ = " + (ar * 100).ToString("0.00") + " % > 4 %.");
             }
             BbColumnBar b0 = r.Bars[0];
             r.BarZ0 = b0.Path[0][2];

@@ -80,6 +80,8 @@ namespace MglBb.Core
         /// гаргалгааг дагах; савааны уртыг 12 м-ийн хуваагдал болгох; арматурыг «Бүлэглэл»-ээр Revit Group болгох.
         /// </summary>
         public bool ColOnePerMark = true, ColSkipRepeats = true, ColFollowStarters = true, ColStockLengths = true, ColGroupByName = true;
+        /// <summary>Суурь дээр гаргалгаагүй саваанд хамгийн ойрын гаргалгааг хуулж нэмэх (2026-11-24).</summary>
+        public bool ColFillStarters = true;
 
         public BbColumnRow Col(string mark)
         {
@@ -107,8 +109,8 @@ namespace MglBb.Core
             if (!string.IsNullOrWhiteSpace(bars))
             {
                 int nb, nh, d;
-                if (BbColumnRow.TryParse(bars, out nb, out nh, out d)) { p.Nb = nb; p.Nh = nh; p.D = d; }
-                else errors?.Add(row.Mark + ": «" + bars + "» уншигдсангүй (жишээ нь 4×4Ø20).");
+                if (BbColumnRow.TryParse(bars, b, h, out nb, out nh, out d)) { p.Nb = nb; p.Nh = nh; p.D = d; }
+                else errors?.Add(row.Mark + ": «" + bars + "» уншигдсангүй (жишээ нь 4×4Ø20 эсвэл нийтээр 12Ø20).");
             }
             if (row.TieD > 0) p.TieD = row.TieD;
             if (row.S > 0) p.S = row.S;
@@ -268,7 +270,7 @@ namespace MglBb.Core
                 { "company", Company }, { "concrete", Concrete }, { "steel", Steel.ToString() }, { "exposure", Exposure.ToString() },
                 { "replace", ReplaceForeign }, { "hostCover", UseHostCover }, { "tieHook", (double)TieHookDeg }, { "learn", LearnStyle }, { "barStyle", BarStyle }, { "style", Style?.ToJson() }, { "colStyle", ColStyle?.ToJson() }, { "rows", Rows.Select(r => (object)r.ToJson()).ToList() },
                 { "cols", Cols.Select(r => (object)r.ToJson()).ToList() },
-                { "colOnePerMark", ColOnePerMark }, { "colSkipRepeats", ColSkipRepeats }, { "colFollowStarters", ColFollowStarters }, { "colStockLengths", ColStockLengths }, { "colGroupByName", ColGroupByName },
+                { "colOnePerMark", ColOnePerMark }, { "colSkipRepeats", ColSkipRepeats }, { "colFollowStarters", ColFollowStarters }, { "colStockLengths", ColStockLengths }, { "colGroupByName", ColGroupByName }, { "colFillStarters", ColFillStarters },
             };
         }
 
@@ -280,7 +282,7 @@ namespace MglBb.Core
                 UseHostCover = BbJson.Bool(o, "hostCover", true), TieHookDeg = (int)BbJson.Num(o, "tieHook", 135), LearnStyle = BbJson.Bool(o, "learn", true), BarStyle = BbJson.Str(o, "barStyle", ""),
             };
             b.ColOnePerMark = BbJson.Bool(o, "colOnePerMark", true); b.ColSkipRepeats = BbJson.Bool(o, "colSkipRepeats", true); b.ColFollowStarters = BbJson.Bool(o, "colFollowStarters", true);
-            b.ColStockLengths = BbJson.Bool(o, "colStockLengths", true); b.ColGroupByName = BbJson.Bool(o, "colGroupByName", true);
+            b.ColStockLengths = BbJson.Bool(o, "colStockLengths", true); b.ColGroupByName = BbJson.Bool(o, "colGroupByName", true); b.ColFillStarters = BbJson.Bool(o, "colFillStarters", true);
             BbSteel st;
             if (Enum.TryParse(BbJson.Str(o, "steel", "A500"), out st)) b.Steel = st;
             BbExposure ex;
@@ -404,6 +406,11 @@ namespace MglBb.Core
         /// Хоосон = сурсан / нормын утга.
         /// </summary>
         public Dictionary<string, string> SpliceByLevel = new Dictionary<string, string>(StringComparer.Ordinal);
+        /// <summary>
+        /// Хэрэглэгчийн нэмсэн саваа давхар бүрээр (түвшний нэр → <see cref="BbColumnExtra"/>-ийн бичвэр «x,y,Ø,sx,sy;…») — урьдчилсан зураг дээр
+        /// саваа сонгож хуулж тавьсан (2026-11-24).
+        /// </summary>
+        public Dictionary<string, string> ExtraByLevel = new Dictionary<string, string>(StringComparer.Ordinal);
 
         /// <summary>Хоёр бүлгийн гарах уртын хамгийн бага зөрүү, мм (<see cref="BbColumnStock.MinGroupGap"/>) — нэг огтлолд бүх саваа залгагдахгүй.</summary>
         public const double SpliceMinGap = 400;
@@ -465,6 +472,7 @@ namespace MglBb.Core
                 { "mark", Mark }, { "on", Enabled }, { "bars", Bars }, { "td", TieD }, { "s", S }, { "sd", SDense }, { "layout", TieLayout },
                 { "lv", ByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "sp", SpliceByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
+                { "ex", ExtraByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
             };
         }
 
@@ -479,10 +487,26 @@ namespace MglBb.Core
             if (lv != null) foreach (var kv in lv) if (kv.Value is string v && v.Length > 0) r.ByLevel[kv.Key] = v;
             Dictionary<string, object> sp = BbJson.Obj(o, "sp");
             if (sp != null) foreach (var kv in sp) if (kv.Value is string v2 && v2.Length > 0) r.SpliceByLevel[kv.Key] = v2;
+            Dictionary<string, object> ex = BbJson.Obj(o, "ex");
+            if (ex != null) foreach (var kv in ex) if (kv.Value is string v3 && v3.Length > 0) r.ExtraByLevel[kv.Key] = v3;
             return r;
         }
 
         static readonly Regex Rx = new Regex(@"^\s*(\d+)\s*[xх×*]\s*(\d+)\s*[ØøΦφФфdD⌀]\s*(\d+)\s*$");
+        static readonly Regex RxTotal = new Regex(@"^\s*(\d+)\s*[ØøΦφФфdD⌀]\s*(\d+)\s*$");
+
+        /// <summary>
+        /// «4×4Ø20» эсвэл НИЙТ тоо «12Ø20», «8ф16» (инженерийн даалгавар / PDF-ийн хэлбэр, 2026-11-24) → тор: огтлол <paramref name="b"/>×<paramref name="h"/>-д
+        /// <see cref="BbColumnPresets.Grid"/>-ээр (тэгш тоо, ≥ 4).
+        /// </summary>
+        public static bool TryParse(string text, double b, double h, out int nb, out int nh, out int d)
+        {
+            if (TryParse(text, out nb, out nh, out d)) return true;
+            Match m = RxTotal.Match(text ?? "");
+            if (!m.Success) return false;
+            d = int.Parse(m.Groups[2].Value);
+            return BbRebarCode.Diameters.Contains(d) && BbColumnPresets.Grid(int.Parse(m.Groups[1].Value), b > 0 ? b : 1, h > 0 ? h : 1, out nb, out nh);
+        }
 
         /// <summary>«4×4Ø20», «4x4ф20» → (nb, nh, d).</summary>
         public static bool TryParse(string text, out int nb, out int nh, out int d)

@@ -244,8 +244,22 @@ namespace MglBb.Core
         public readonly Dictionary<int, double> StaggerByH = new Dictionary<int, double>();
         /// <summary>Тал дахь ширхэг → нэг чиглэлийн дотоод хосын тэгш өнцөгт.</summary>
         public readonly Dictionary<int, int> PairsByN = new Dictionary<int, int>();
+        /// <summary>
+        /// Давхцлын урт голчоор (Ø → мм; дээд давхар руу гарсан савааны хамгийн бага гаралт) — энгийн рамын инженерийн загвараас (MODERN LIFE C:
+        /// Ø18 → 1400, нормын 1000 биш; 2026-11-24).  Зөвхөн муфтгүй (давхцалтай) бэлдэцэд хэрэглэнэ.
+        /// </summary>
+        public readonly Dictionary<int, double> LapByD = new Dictionary<int, double>();
 
         public bool Empty { get { return Columns == 0; } }
+
+        /// <summary>Ø-ийн сурсан давхцал: яг тэр Ø, үгүй бол хамгийн ойрын Ø-ийнхийг голчийн харьцаагаар (50-аар дээш); байхгүй бол 0.</summary>
+        public double LapFor(int d)
+        {
+            if (LapByD.Count == 0 || d <= 0) return 0;
+            if (LapByD.TryGetValue(d, out double v)) return v;
+            var kv = LapByD.OrderBy(x => Math.Abs(x.Key - d)).First();
+            return Math.Ceiling(kv.Value * d / kv.Key / 50 - 1e-9) * 50;
+        }
 
         public void Apply(BbColumnPreset p)
         {
@@ -259,6 +273,7 @@ namespace MglBb.Core
             if (LastTieFromTop > 0) p.LastTieFromTop = LastTieFromTop;
             foreach (var kv in StaggerByH) p.StaggerByH[kv.Key] = kv.Value;
             foreach (var kv in PairsByN) p.PairsByN[kv.Key] = kv.Value;
+            if (!p.Couplers && p.Lap <= 0) p.Lap = LapFor(p.D);
         }
 
         public string Describe()
@@ -268,6 +283,7 @@ namespace MglBb.Core
             if (Cover > 0) parts.Add("хамгаалах " + F(Cover) + ", саваа нүүрээс " + F(BarInset));
             if (TieD > 0) parts.Add("хомут Ø" + TieD + " @" + F(S) + ", шалнаас " + F(FirstTie) + ", оройгоос " + F(LastTieFromTop));
             if (StaggerByH.Count > 0) parts.Add("залгаас " + string.Join(", ", StaggerByH.OrderBy(kv => kv.Key).Select(kv => "H" + kv.Key + " → " + F(kv.Value))));
+            if (LapByD.Count > 0) parts.Add("давхцал " + string.Join(", ", LapByD.OrderBy(kv => kv.Key).Select(kv => "Ø" + kv.Key + " → " + F(kv.Value))));
             if (PairsByN.Count > 0) parts.Add("дотоод хос " + string.Join(", ", PairsByN.OrderBy(kv => kv.Key).Select(kv => kv.Key + " ширхэгт " + kv.Value)));
             return string.Join("; ", parts) + ".";
         }
@@ -281,6 +297,7 @@ namespace MglBb.Core
                 { "columns", Columns }, { "cover", Cover }, { "inset", BarInset }, { "tieD", TieD }, { "s", S }, { "first", FirstTie }, { "last", LastTieFromTop },
                 { "stagger", StaggerByH.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv => (object)kv.Value) },
                 { "pairs", PairsByN.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv => (object)kv.Value) },
+                { "laps", LapByD.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv => (object)kv.Value) },
             };
         }
 
@@ -299,6 +316,8 @@ namespace MglBb.Core
                 s.StaggerByH[int.Parse(kv.Key, CultureInfo.InvariantCulture)] = Convert.ToDouble(kv.Value, CultureInfo.InvariantCulture);
             foreach (var kv in BbJson.Obj(o, "pairs") ?? new Dictionary<string, object>())
                 s.PairsByN[int.Parse(kv.Key, CultureInfo.InvariantCulture)] = (int)Convert.ToDouble(kv.Value, CultureInfo.InvariantCulture);
+            foreach (var kv in BbJson.Obj(o, "laps") ?? new Dictionary<string, object>())
+                s.LapByD[int.Parse(kv.Key, CultureInfo.InvariantCulture)] = Convert.ToDouble(kv.Value, CultureInfo.InvariantCulture);
             return s;
         }
     }
@@ -310,6 +329,7 @@ namespace MglBb.Core
         readonly List<int> tieD = new List<int>();
         readonly Dictionary<int, List<double>> stagger = new Dictionary<int, List<double>>();
         readonly Dictionary<int, List<int>> pairs = new Dictionary<int, List<int>>();
+        readonly Dictionary<int, List<double>> laps = new Dictionary<int, List<double>>();
         readonly HashSet<string> cols = new HashSet<string>();
 
         static double R5(double v) { return Math.Round(v / 5) * 5; }
@@ -347,6 +367,19 @@ namespace MglBb.Core
             l.Add(Math.Round(z / 50) * 50);
         }
 
+        /// <summary>
+        /// Нэг баганы Ø-тэй савааны дээд давхар руу гарсан хамгийн бага урт (дээд нүүрээс, мм) — давхцал.  Муфттай загварт энэ нь залгаасын бүлгийн
+        /// өндөр болдог тул бэлдэц зөвхөн давхцалтай горимд авна.
+        /// </summary>
+        public void Lap(string col, int d, double above)
+        {
+            cols.Add(col);
+            if (d <= 0 || above < 15 * d || above > 120 * d) return;
+            List<double> l;
+            if (!laps.TryGetValue(d, out l)) laps[d] = l = new List<double>();
+            l.Add(Math.Round(above / 50) * 50);
+        }
+
         static T Mode<T>(IEnumerable<T> v) { return v.GroupBy(x => x).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault(); }
 
         public BbColumnStyle Build()
@@ -361,6 +394,7 @@ namespace MglBb.Core
             st.LastTieFromTop = Mode(last);
             foreach (var kv in stagger) if (kv.Value.Count >= 2) st.StaggerByH[kv.Key] = Mode(kv.Value);
             foreach (var kv in pairs) st.PairsByN[kv.Key] = Mode(kv.Value);
+            foreach (var kv in laps) st.LapByD[kv.Key] = Mode(kv.Value);
             return st;
         }
     }

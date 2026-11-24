@@ -351,5 +351,97 @@ namespace MglBb.Tests
             }
             Assert.True(r.Bars.Any(b => b.Path.Count == 3 && Math.Abs(b.Path[1][2] - b.Path[2][2]) < 1), "таараагүй саваа оройд хөлтэй");
         }
+            [Test]
+        public static void CopiedExtraBarFollowsNeighbours()
+        {
+            // Хэрэглэгч 2026-11-24: харагдаж байгаа савааг хуулж огтлолын дотор нэмнэ.
+            BbColumnInput c = Mid();
+            c.Extra = new List<double[]> { new double[] { 250, 250, 20, 41, 41 } };
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, new BbColumnPreset { Nb = 4, Nh = 4, D = 20 });
+            Assert.Eq(13, r.Bars.Count);
+            BbColumnBar e = r.Bars.Single(b => b.Extra);
+            Assert.Eq(20, e.D);
+            Assert.Near(250, e.X, 1e-9);
+            // Доод давхарт нэмсэн саваа алга → доош суулгана (анкерлах урт), дээд давхарт алга → оройд шулуун зогсоно.
+            Assert.True(e.Path[0][2] < -500, "доош суулгана");
+            Assert.True(e.Path[1][2] < 3300 && e.Path[1][2] > 3200, "оройд зогсоно");
+            // Хөрш давхарт ижил байрлалд нэмсэн бол залгаасаар үргэлжилнэ.
+            c.ExtraBelow = new List<double[]> { new double[] { 250, 250, 20, 41, 41 } };
+            c.ExtraAbove = new List<double[]> { new double[] { 252, 249, 20, 41, 41 } };
+            e = BbColumnRebarPlan.Plan(c, new BbColumnPreset { Nb = 4, Nh = 4, D = 20 }).Bars.Single(b => b.Extra);
+            Assert.Near(0, e.Path[0][2], 1e-9);
+            Assert.Near(3300 + 1110, e.Path[1][2], 1e-9);
+            // Хэт ойр бол анхааруулна.
+            c.Extra = new List<double[]> { new double[] { 60, 41, 20, 41, 41 } };
+            Assert.True(BbColumnRebarPlan.Plan(c, new BbColumnPreset { Nb = 4, Nh = 4, D = 20 }).Warnings.Any(w => w.Contains("хэт ойр")));
+        }
+
+        [Test]
+        public static void ExtraTextRoundTripAndSnap()
+        {
+            List<double[]> l = BbColumnExtra.Parse("250,250,20,41,41;100.4,300,16");
+            Assert.Eq(2, l.Count);
+            Assert.Near(100.4, l[1][3], 1e-9);
+            Assert.Eq("250,250,20,41,41;100,300,16,100,300", BbColumnExtra.Format(l));
+            var bars = new List<double[]> { new double[] { 41, 41, 20 }, new double[] { 180, 41, 20 } };
+            // Саваа x = 180-д 25 мм дотор → тэнхлэгт наалдана; 5 мм-ээр.
+            Assert.True(BbColumnExtra.Snap(196, 252, 20, bars, 500, 500, 41, 25, out double sx, out double sy));
+            Assert.Near(180, sx, 1e-9);
+            Assert.Near(250, sy, 1e-9);
+            // Хомутын гадна → хавчина; бусадтай давхцвал false.
+            Assert.True(BbColumnExtra.Snap(5, 300, 20, bars, 500, 500, 41, 25, out sx, out sy));
+            Assert.Near(41, sx, 1e-9);
+            Assert.False(BbColumnExtra.Snap(170, 60, 20, bars, 500, 500, 41, 25, out sx, out sy));
+        }
+
+        [Test]
+        public static void MissingStartersAreCopiedFromNearest()
+        {
+            BbColumnInput c = Mid();
+            c.Below = BbBelow.Foundation;
+            BbColumnPreset p = new BbColumnPreset { Nb = 4, Nh = 4, D = 20, FillStarters = true };
+            BbColumnRebar r0 = BbColumnRebarPlan.Plan(c, p);
+            // 12 савааны 10-д гаргалгаа (2 дутуу).
+            c.Starters = r0.Bars.Take(10).Select(b => new[] { b.X, b.Y, 900.0, 20, 1000 + b.X }).ToList();
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
+            Assert.Eq(2, r.AddStarters.Count);
+            Assert.True(r.Bars.All(b => Math.Abs(b.Path[0][2] - 900) < 1e-9), "бүх саваа гаргалгааны оройгоос");
+            Assert.False(r.Warnings.Any(w => w.StartsWith(BbColumnRebarPlan.StarterMismatch)), string.Join("; ", r.Warnings));
+            p.FillStarters = false;
+            r = BbColumnRebarPlan.Plan(c, p);
+            Assert.Eq(0, r.AddStarters.Count);
+            Assert.True(r.Warnings.Any(w => w.StartsWith(BbColumnRebarPlan.StarterMismatch)));
+        }
+
+        [Test]
+        public static void TotalBarCountTextMakesGrid()
+        {
+            // PDF-ийн «8ф16», «28Ø28» — нийт тоо.
+            Assert.True(BbColumnRow.TryParse("8ф16", 400, 400, out int nb, out int nh, out int d));
+            Assert.Eq(3, nb); Assert.Eq(3, nh); Assert.Eq(16, d);
+            Assert.True(BbColumnRow.TryParse("28Ø28", 1000, 1000, out nb, out nh, out d));
+            Assert.Eq(8, nb); Assert.Eq(8, nh);
+            Assert.True(BbColumnRow.TryParse("4×5Ø20", 400, 600, out nb, out nh, out d));
+            Assert.Eq(4, nb); Assert.Eq(5, nh);
+            Assert.False(BbColumnRow.TryParse("7Ø16", 400, 400, out nb, out nh, out d));
+        }
+
+        [Test]
+        public static void LearnedLapUsedInLapModeOnly()
+        {
+            // MODERN LIFE C: инженер Ø18-д 1400 (норм ≈ 1000).
+            var smp = new BbColumnStyleSamples();
+            smp.Lap("a", 18, 1400); smp.Lap("b", 18, 1400); smp.Lap("c", 18, 1450);
+            BbColumnStyle st = smp.Build();
+            Assert.Near(1400, st.LapFor(18), 1e-9);
+            Assert.Near(1600, st.LapFor(20), 1e-9);   // 1400·20/18 = 1556 → 1600
+            BbColumnPreset s = BbColumnPresets.Simple(500, 500);
+            st.Apply(s);
+            Assert.Near(st.LapFor(s.D), s.Lap, 1e-9);
+            BbColumnPreset m = BbColumnPresets.Company(900, 900);
+            st.Apply(m);
+            Assert.Near(0, m.Lap, 1e-9);
+            Assert.Near(1400, BbColumnStyle.FromJson(BbJson.Parse(BbJson.Write(st.ToJson()))).LapFor(18), 1e-9);
+        }
     }
 }

@@ -275,6 +275,10 @@ namespace MglBb.RevitSide
             {
                 BbColumnInput c = it.Input;
                 c.AboveNb = c.AboveNh = c.BelowNb = c.BelowNh = 0;
+                // Хэрэглэгчийн нэмсэн саваа (энэ давхар ба хөрш давхрынх — энэ баганын локалд).
+                c.Extra = ExtraOf(book, it, it);
+                c.ExtraBelow = it.BelowItem != null ? ExtraOf(book, it.BelowItem, it) : null;
+                c.ExtraAbove = it.AboveItem != null ? ExtraOf(book, it.AboveItem, it) : null;
                 if (it.AboveItem != null && it.AboveItem.Skip == null && it.Skip == null)
                 {
                     BbColumnRebar a = BbColumnRebarPlan.Plan(it.AboveItem.Input, Preset0(book, it.AboveItem, null));
@@ -293,6 +297,18 @@ namespace MglBb.RevitSide
             return p;
         }
 
+        /// <summary>Мөрийн <see cref="BbColumnRow.ExtraByLevel"/> — <paramref name="of"/>-ийн нэмсэн саваа <paramref name="frame"/>-ийн локалд (null = алга).</summary>
+        static List<double[]> ExtraOf(BbRebarBook book, BbColumnGenItem of, BbColumnGenItem frame)
+        {
+            BbColumnRow row = book.Cols.FirstOrDefault(q => q.Mark == of.Mark);
+            if (row == null || !row.ExtraByLevel.TryGetValue(of.Level ?? "", out string t)) return null;
+            List<double[]> l = BbColumnExtra.Parse(t);
+            if (l.Count == 0) return null;
+            double dx = Mm(of.X0 - frame.X0), dy = Mm(of.Y0 - frame.Y0);
+            if (Math.Abs(dx) > 0.5 || Math.Abs(dy) > 0.5) foreach (double[] e in l) { e[0] += dx; e[1] += dy; e[3] += dx; e[4] += dy; }
+            return l;
+        }
+
         static BbColumnPreset Preset0(BbRebarBook book, BbColumnGenItem it, List<string> errors)
         {
             BbColumnRow row = book.Col(it.Mark);
@@ -300,7 +316,37 @@ namespace MglBb.RevitSide
             if (book.UseHostCover && it.Cover > 0) p.Cover = it.Cover;
             // Давхцлын горим: хэрэглэгчийн «дээш гарах урт» = давхцлын урт (норм зөрчихгүй — EnforceCode үед нормынхоос багагүй).
             if (!p.Couplers && row.TryLap(it.Level, out double lapUser)) p.Lap = lapUser;
+            p.FillStarters = book.ColFillStarters;
             return p;
+        }
+
+        /// <summary>
+        /// Дутуу гаргалгаа (<see cref="BbColumnRebar.AddStarters"/>): хамгийн ойрын гаргалгааны элементийг хэвтээ шилжүүлж хуулна — хост (суурь),
+        /// Partition, хэлбэр нь хэвээр.  Нэг ширхэгтэй (set биш) гаргалгааг л хуулна.  Нээлттэй Transaction дотор.
+        /// </summary>
+        static void CopyStarters(Document doc, BbColumnGenItem it, BbColumnRebar plan, BbBeamRebarGen.Outcome o)
+        {
+            List<double[]> st = it.Input.Starters;
+            if (plan.AddStarters.Count == 0 || st == null) return;
+            BbFrame fr = it.Frame;
+            Func<double, double, XYZ> P = (x, y) => fr.World(it.X0 + Ft(x), it.Y0 + Ft(y), it.Z0);
+            int made = 0, bad = 0;
+            foreach (double[] a in plan.AddStarters)
+            {
+                int j = (int)a[2];
+                if (j < 0 || j >= st.Count || st[j].Length < 5 || st[j][4] <= 0) { bad++; continue; }
+                var src = doc.GetElement(new ElementId((long)st[j][4])) as Rebar;
+                if (src == null || src.NumberOfBarPositions != 1) { bad++; continue; }
+                try
+                {
+                    XYZ v = P(a[0], a[1]) - P(st[j][0], st[j][1]);
+                    if (ElementTransformUtils.CopyElement(doc, src.Id, new XYZ(v.X, v.Y, 0)).Count > 0) made++;
+                    else bad++;
+                }
+                catch { bad++; }
+            }
+            if (made > 0) o.Notes.Add("Гаргалгаа " + made + " ширхгийг хөрш гаргалгаанаас хуулж нэмэв (суурийн арматурт).");
+            if (bad > 0) o.Notes.Add(BbColumnRebarPlan.StarterMismatch + ": " + bad + " гаргалгааг хуулж чадсангүй (set эсвэл олдсонгүй) — сууринд гараар нэмнэ үү.");
         }
 
         /// <summary>Битүү хомутын тойрог: <see cref="LoopCcw"/> = цагийн зүүний эсрэг (дээрээс), 51 хэлбэрт таарахын тулд.</summary>
@@ -335,6 +381,14 @@ namespace MglBb.RevitSide
             fl.AboveNb = pi.AboveNb; fl.AboveNh = pi.AboveNh; fl.AboveCc = pi.AboveCc;
             // Гаргалгааг (BbColumnRules.Prepare хэсэглэсний дараа элементэд онооно) доод хэсэгт.
             f0.Starters = pi.Starters;
+            // Нэмсэн саваа элементийн бүх хэсэгт (нэг түвшин = нэг мөр); дотоод хилд хөрш хэсэг ижил тул залгаасаар үргэлжилнэ.
+            for (int k = 0; k < it.Segments.Count; k++)
+            {
+                BbColumnInput si = it.Segments[k].Input;
+                si.Extra = pi.Extra;
+                si.ExtraBelow = k == 0 ? pi.ExtraBelow : pi.Extra;
+                si.ExtraAbove = k + 1 == it.Segments.Count ? pi.ExtraAbove : pi.Extra;
+            }
             var o = new BbBeamRebarGen.Outcome();
             var plans = it.Segments.Select(sg => Tuple.Create(sg, BbColumnRebarPlan.Plan(sg.Input, presetOf(sg)))).ToList();
             foreach (var sp in plans) o.Notes.AddRange(sp.Item2.Warnings);
@@ -342,6 +396,7 @@ namespace MglBb.RevitSide
             var keep = new BbRebarKeep(doc, new List<Element> { it.Column }, DeleteSet(doc, it, replaceForeign));
             string grp = GroupName(doc, it);
             keep.Build(o, () => { foreach (var sp in plans) Build(doc, o, sp.Item1, sp.Item2, grp); });
+            CopyStarters(doc, plans[0].Item1, plans[0].Item2, o);
             BbRebarPosApply.Apply(doc, Partition(it), o.Notes);
             return o;
         }
@@ -354,6 +409,7 @@ namespace MglBb.RevitSide
             o.Notes.AddRange(plan.Warnings);
             var keep = new BbRebarKeep(doc, new List<Element> { it.Column }, DeleteSet(doc, it, replaceForeign));
             keep.Build(o, () => Build(doc, o, it, plan, GroupName(doc, it)));
+            CopyStarters(doc, it, plan, o);
             BbRebarPosApply.Apply(doc, Partition(it), o.Notes);
             return o;
         }
@@ -364,10 +420,12 @@ namespace MglBb.RevitSide
                 var bld = new BbRebarBuilder(doc, o, Partition(it)) { Group = group };
                 BbFrame fr = it.Frame;
                 Func<double, double, double, XYZ> P = (x, y, z) => fr.World(it.X0 + Ft(x), it.Y0 + Ft(y), it.Z0 + Ft(z));
-                RebarBarType bt = bld.BarType(plan.D, "main");
-                if (bt != null)
-                    foreach (BbColumnBar b in plan.Bars)
+                var types = new Dictionary<int, RebarBarType>();
+                foreach (BbColumnBar b in plan.Bars)
                     {
+                        int bd = b.D > 0 ? b.D : plan.D;
+                        if (!types.TryGetValue(bd, out RebarBarType bt)) types[bd] = bt = bld.BarType(bd, "main");
+                        if (bt == null) continue;
                         List<XYZ> pts = b.Path.Select(q => P(q[0], q[1], q[2])).ToList();
                         // Хавтгай: босоо + хэвтээ шилжилтийн чиг (тахир / хөл); бүрэн босоо бол R-ийн хавтгай (normal = U).
                         XYZ norm = fr.U;
@@ -377,7 +435,7 @@ namespace MglBb.RevitSide
                             XYZ h = new XYZ(d.X, d.Y, 0);
                             if (h.GetLength() > Ft(1)) { norm = h.Normalize().CrossProduct(XYZ.BasisZ).Normalize(); break; }
                         }
-                        bld.Create(RebarStyle.Standard, bt, null, null, it.Column, norm, BbRebarBuilder.Poly(pts), "ажлын Ø" + plan.D);
+                        bld.Create(RebarStyle.Standard, bt, null, null, it.Column, norm, BbRebarBuilder.Poly(pts), (b.Extra ? "нэмсэн Ø" : "ажлын Ø") + bd);
                     }
 
                 RebarBarType tt = bld.BarType(plan.TieD, "stirrup");
