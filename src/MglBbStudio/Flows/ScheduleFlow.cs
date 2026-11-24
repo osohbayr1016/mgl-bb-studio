@@ -79,6 +79,7 @@ namespace MglBb.Schedules
             var sw = Stopwatch.StartNew();
             var issues = new List<BbIssue>();
             var notes = new List<string>();
+            var isoRep = new BbAnnoReport();
             int made = 0, placed = 0;
             ViewSchedule first = null;
             using (var tg = new TransactionGroup(doc, "MGL ББ: түүвэр үүсгэх"))
@@ -88,20 +89,25 @@ namespace MglBb.Schedules
                 {
                     List<BbSchedules.Role> roles = chosen.Where(r => r.Kind == Group(it.Kind)).Select(r => r.Role).ToList();
                     if (roles.Count == 0) continue;
-                    using (var t = new Transaction(doc, "MGL ББ: түүвэр " + it.Mark))
+                    // Гишүүн бүр тусдаа (BbIsolate): нэг гишүүний алдаа бусдын түүврийг буцаахгүй.
+                    BbIsolate.Run(doc, "түүвэр " + it.Mark, Core.BbElements.Common, isoRep, () =>
                     {
-                        t.Start();
-                        FlowCommon.Swallow(t);
-                        int before = CountSchedules(doc);
-                        List<ViewSchedule> list = BbSchedules.ForMember(doc, it.Mark, roles, issues, notes);
-                        made += CountSchedules(doc) - before;
-                        if (first == null) first = list.FirstOrDefault();
-                        if (onSheet && list.Count > 0) placed += Place(doc, it, list, std, issues, notes);
-                        t.Commit();
-                    }
+                        using (var t = new Transaction(doc, "MGL ББ: түүвэр " + it.Mark))
+                        {
+                            t.Start();
+                            FlowCommon.Swallow(t);
+                            int before = CountSchedules(doc);
+                            List<ViewSchedule> list = BbSchedules.ForMember(doc, it.Mark, roles, issues, notes);
+                            made += CountSchedules(doc) - before;
+                            if (first == null) first = list.FirstOrDefault();
+                            if (onSheet && list.Count > 0) placed += Place(doc, it, list, std, issues, notes);
+                            t.Commit();
+                        }
+                    });
                 }
                 tg.Assimilate();
             }
+            issues.AddRange(isoRep.Issues); notes.AddRange(isoRep.Notes);
             if (first != null) { try { uidoc.ActiveView = first; } catch { } }
             var lines = new List<string>
             {

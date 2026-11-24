@@ -68,20 +68,22 @@ namespace MglBb.Breaks
                 tg.Start();
                 try
                 {
+                    // Харагдац бүр тусдаа (BbIsolate): нэгийн алдаа бусдыг буцаахгүй.
                     foreach (var x in beamSecs)
-                    {
-                        if (isBeam(x.Value))
+                        BbIsolate.Run(doc, "break line «" + x.Key.Name + "»", BbIsolate.ElementOf(x.Value), rep, () =>
                         {
-                            if (x.Value.IsSection) BbBreaks.Section(doc, x.Key, std.For(x.Value.Kind), rep, x.Value.Mark);
-                            else BbBreaks.Elevation(doc, x.Key, std.For(x.Value.Kind), rep, x.Value.Mark);
-                        }
-                        else
-                        {
-                            BbMemberStandard ms = x.Value != null ? std.For(x.Value.Kind) : std.Beam;
-                            if (string.IsNullOrWhiteSpace(ms?.BreakFamily)) ms = std.Beam;
-                            BbBreaks.General(doc, x.Key, ms, rep, x.Value?.Mark ?? "");
-                        }
-                    }
+                            if (isBeam(x.Value))
+                            {
+                                if (x.Value.IsSection) BbBreaks.Section(doc, x.Key, std.For(x.Value.Kind), rep, x.Value.Mark);
+                                else BbBreaks.Elevation(doc, x.Key, std.For(x.Value.Kind), rep, x.Value.Mark);
+                            }
+                            else
+                            {
+                                BbMemberStandard ms = x.Value != null ? std.For(x.Value.Kind) : std.Beam;
+                                if (string.IsNullOrWhiteSpace(ms?.BreakFamily)) ms = std.Beam;
+                                BbBreaks.General(doc, x.Key, ms, rep, x.Value?.Mark ?? "");
+                            }
+                        });
                     tg.Assimilate();
                 }
                 catch

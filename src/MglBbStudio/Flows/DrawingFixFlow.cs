@@ -102,6 +102,64 @@ namespace MglBb.Annotate
         {
             var res = new BbFixResult { Source = src, Views = views.Count };
             Dictionary<long, string> before = ModelPrint(doc);
+            // Загварын хамгаалалт ХАРАГДАЦ БҮРЭЭР (хэрэглэгч 2026-11-24: «нэг хүний алдаанаас болоод харагдац тэмдэглэгээ буцаад байгаа нь хэт том
+            // эрсдэл»): өмнө нэг харагдац арматур / гишүүн хөндөхөд БҮХ засвар буцаагддаг байв.  Одоо харагдац бүр дэд TransactionGroup-д — хөндсөн
+            // загварын элементийг (DocumentChanged) хурууны хээгээр шалгаж, хөндсөн бол ЗӨВХӨН тэр харагдацыг буцаана.
+            var touched = new HashSet<long>();
+            var deleted = new HashSet<long>();
+            EventHandler<Autodesk.Revit.DB.Events.DocumentChangedEventArgs> onChange = (s, e) =>
+            {
+                if (!e.GetDocument().Equals(doc)) return;
+                foreach (ElementId id in e.GetModifiedElementIds()) touched.Add(id.Value);
+                foreach (ElementId id in e.GetAddedElementIds()) touched.Add(id.Value);
+                foreach (ElementId id in e.GetDeletedElementIds()) deleted.Add(id.Value);
+            };
+            Func<string> guard = () =>
+            {
+                var a = new Dictionary<long, string>();
+                var b = new Dictionary<long, string>();
+                foreach (long id in deleted) if (before.TryGetValue(id, out string pv)) { a[id] = pv; }
+                foreach (long id in touched)
+                {
+                    Element e = doc.GetElement(new ElementId(id));
+                    string now = e == null ? null : PrintOf(e);
+                    bool had = before.TryGetValue(id, out string was);
+                    if (now == null && !had) continue;
+                    if (had) a[id] = was;
+                    if (now != null) b[id] = now;
+                }
+                return Diff(doc, a, b);
+            };
+            int guarded = 0;
+            Func<string, Action, bool> isolated = (what, work) =>
+            {
+                touched.Clear(); deleted.Clear();
+                using (var sub = new TransactionGroup(doc, "MGL ББ: засах " + what))
+                {
+                    sub.Start();
+                    try { work(); }
+                    catch (Exception ex)
+                    {
+                        if (sub.HasStarted() && !sub.HasEnded()) sub.RollBack();
+                        res.Skipped.Add(what + ": алдаа — " + ex.Message.Split((char)10)[0] + " (зөвхөн үүнийг буцаав).");
+                        return false;
+                    }
+                    string d = guard();
+                    if (d != null)
+                    {
+                        sub.RollBack();
+                        guarded++;
+                        res.Skipped.Add(what + ": арматур / гишүүн өөрчлөгдөх байсан (" + d + ") — зөвхөн үүнийг буцаав.");
+                        return false;
+                    }
+                    foreach (long id in touched) { Element e = doc.GetElement(new ElementId(id)); if (e != null && before.ContainsKey(id)) before[id] = PrintOf(e); }
+                    sub.Assimilate();
+                    return true;
+                }
+            };
+            doc.Application.DocumentChanged += onChange;
+            try
+            {
             using (var tg = new TransactionGroup(doc, "MGL ББ: ажлын зураг засах"))
             {
                 tg.Start();
@@ -112,34 +170,31 @@ namespace MglBb.Annotate
                     {
                         BbViewSample smp = v is ViewSection vs ? BbLearner.Classify(doc, vs) : null;
                         if (smp != null && !string.IsNullOrEmpty(smp.Mark)) marks[v.Id.Value] = new KeyValuePair<BbMemberKind, string>(smp.Kind, smp.Mark);
-                        if (parts.Views) FixView(doc, v, smp, std, res);
+                        if (parts.Views) isolated("«" + v.Name + "» харагдац", () => FixView(doc, v, smp, std, res));
                         if (parts.Annot)
                         {
                             // Алдаатай харагдацын хагас тавьсан тэмдэглэгээ үлдэхгүй — тэр харагдац л буцаагдана (2026-11-24).
-                            if (!Annotate.AnnotateFlow.AnnotateIsolated(doc, v, std, res.Anno)) res.Skipped.Add("«" + v.Name + "»: тэмдэглэгээ — алдаа, буцаав (drawing-log).");
+                            isolated("«" + v.Name + "» тэмдэглэгээ", () =>
+                            {
+                                if (!Annotate.AnnotateFlow.AnnotateIsolated(doc, v, std, res.Anno)) res.Skipped.Add("«" + v.Name + "»: тэмдэглэгээ — алдаа, буцаав (drawing-log).");
+                            });
                         }
                     }
-                    if (parts.Schedules) FixSchedules(doc, views, sheets, marks, std, res);
-                    if (parts.Sheets) FixSheets(doc, sheets, std, res);
+                    if (parts.Schedules) isolated("түүвэр", () => FixSchedules(doc, views, sheets, marks, std, res));
+                    if (parts.Sheets) isolated("хуудас", () => FixSheets(doc, sheets, std, res));
 
-                    Dictionary<long, string> after = ModelPrint(doc);
-                    string diff = Diff(doc, before, after);
-                    if (dry && diff == null)
+                    if (dry)
                     {
                         tg.RollBack();
                         res.RolledBack = true;
-                        res.ModelGuard = "Урьдчилан харах (dry_run) — юу ч хадгалсангүй; арматур, гишүүд өөрчлөгдөхгүй байсан.";
-                    }
-                    else if (diff != null)
-                    {
-                        tg.RollBack();
-                        res.RolledBack = true;
-                        res.ModelGuard = "⚠ Арматур / гишүүн өөрчлөгдөх байсан (" + diff + ") — бүх засварыг БУЦААВ.";
+                        res.ModelGuard = "Урьдчилан харах (dry_run) — юу ч хадгалсангүй" + (guarded > 0 ? "; " + guarded + " хэсэг арматур / гишүүн хөндөх байсан." : "; арматур, гишүүд өөрчлөгдөхгүй байсан.");
                     }
                     else
                     {
                         tg.Assimilate();
-                        res.ModelGuard = "Арматур, гишүүд өөрчлөгдөөгүй (" + before.Count + " элемент шалгав).";
+                        res.ModelGuard = guarded > 0
+                            ? "⚠ " + guarded + " хэсэг арматур / гишүүн хөндөх байсан — ЗӨВХӨН тэдгээрийг буцаав, бусад засвар хадгалагдсан."
+                            : "Арматур, гишүүд өөрчлөгдөөгүй (" + before.Count + " элемент шалгав).";
                     }
                 }
                 catch
@@ -148,6 +203,8 @@ namespace MglBb.Annotate
                     throw;
                 }
             }
+            }
+            finally { doc.Application.DocumentChanged -= onChange; }
             return res;
         }
 
@@ -326,7 +383,16 @@ namespace MglBb.Annotate
         {
             var res = new Dictionary<long, string>();
             var filter = new ElementMulticategoryFilter(ModelCats);
-            foreach (Element e in new FilteredElementCollector(doc).WherePasses(filter).WhereElementIsNotElementType())
+            foreach (Element e in new FilteredElementCollector(doc).WherePasses(filter).WhereElementIsNotElementType()) res[e.Id.Value] = PrintOf(e);
+            return res;
+        }
+
+        static readonly HashSet<long> ModelCatIds = new HashSet<long>(ModelCats.Select(c => (long)c));
+
+        /// <summary>Нэг элементийн хурууны хээ; загварын (арматур, гишүүн) биш бол null.</summary>
+        internal static string PrintOf(Element e)
+        {
+            if (e == null || e is ElementType || e.Category == null || !ModelCatIds.Contains(e.Category.Id.Value)) return null;
             {
                 var sb = new System.Text.StringBuilder();
                 sb.Append(e.GetTypeId().Value).Append('|').Append(P(e, BuiltInParameter.ALL_MODEL_MARK));
@@ -338,9 +404,8 @@ namespace MglBb.Annotate
                 }
                 else if (e.Location is LocationPoint lp) sb.Append('|').Append(R(lp.Point));
                 else if (e.Location is LocationCurve lc && lc.Curve != null) sb.Append('|').Append(R(lc.Curve.GetEndPoint(0))).Append(R(lc.Curve.GetEndPoint(1)));
-                res[e.Id.Value] = sb.ToString();
+                return sb.ToString();
             }
-            return res;
         }
 
         private static string P(Element e, BuiltInParameter bip)

@@ -73,14 +73,17 @@ namespace MglBb.EndSymbols
                     {
                         BbMemberStandard ms = std.For(x.Value.Kind);
                         if (!ms.ElevEndSymbols || string.IsNullOrWhiteSpace(ms.ElevEndSymbolType)) { skipped++; continue; }
-                        // Өмнө энэ хэрэгслийн тавьсныг (бүртгэлээр) устгаад шинээр — дахин ажиллуулахад тохиргоо шинэчлэгдэнэ.
-                        using (var t = new Transaction(doc, "MGL ББ: төгсгөлийн тэмдэг солих"))
+                        // Өмнө энэ хэрэгслийн тавьсныг (бүртгэлээр) устгаад шинээр — дахин ажиллуулахад тохиргоо шинэчлэгдэнэ.  Дэлгээс бүр тусдаа (BbIsolate).
+                        BbIsolate.Run(doc, "төгсгөлийн тэмдэг «" + x.Key.Name + "»", BbIsolate.ElementOf(x.Value), rep, () =>
                         {
-                            t.Start();
-                            BbEndSymbolsCleanup(doc, x.Key);
-                            t.Commit();
-                        }
-                        placed += BbElevEndSymbols.Apply(doc, x.Key, BbAnnotate.ElevationHosts(doc, x.Key, x.Value), ms, rep, x.Value.Mark);
+                            using (var t = new Transaction(doc, "MGL ББ: төгсгөлийн тэмдэг солих"))
+                            {
+                                t.Start();
+                                BbEndSymbolsCleanup(doc, x.Key);
+                                t.Commit();
+                            }
+                            placed += BbElevEndSymbols.Apply(doc, x.Key, BbAnnotate.ElevationHosts(doc, x.Key, x.Value), ms, rep, x.Value.Mark);
+                        });
                     }
                     tg.Assimilate();
                 }

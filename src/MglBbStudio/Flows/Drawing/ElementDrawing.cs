@@ -40,7 +40,9 @@ namespace MglBb.Generate
         /// <summary>Дэлгээс, огтлолын тэмдэглэгээ (анхдагч: дамнуруу / баганын стандарт тэмдэглэгээ).</summary>
         protected virtual void Annotate(DrawCtx c, GenerateFlow.Item it, BbGenResult r)
         {
-            foreach (ViewSection v in r.Elevations.Concat(r.Sections)) GenerateFlow.AnnotateOne(c.Doc, v, c.Std, c.Rep);
+            // Харагдац бүр тусдаа (2026-11-24): нэг огтлолын тэмдэглэгээний алдаа гишүүний бүх зургийг буцаахгүй — тэр харагдац тэмдэглэгээгүй үлдэж
+            // асуудлын жагсаалтад орно.
+            foreach (ViewSection v in r.Elevations.Concat(r.Sections)) MglBb.Annotate.AnnotateFlow.AnnotateIsolated(c.Doc, v, c.Std, c.Rep);
         }
 
         /// <summary>Нээлттэй Transaction дотор: элементийн өөрийн цэгцлэлт (анхдагч: хамааралгүй огтлолын тэмдгийг нуух).</summary>
