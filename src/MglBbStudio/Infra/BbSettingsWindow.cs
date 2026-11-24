@@ -78,16 +78,14 @@ namespace MglBb.Infra
             buttons.Children.Add(cancel);
             root.Children.Add(buttons);
 
+            // Хэрэглэгч 2026-11-25: «Тохиргоо цэс хэт урт» — option сонголт дээр, бусад нь табаар.
             var body = new StackPanel();
-            body.Children.Add(new TextBlock
+            var stylesTab = new StackPanel { Margin = new Thickness(10) };
+            stylesTab.Children.Add(new TextBlock
             {
-                Text = "Ажлын зураг үүсгэх ба «Стандартаар тэмдэглэх»-ийн арматурын шошго, хомутын шошго, MRA-ийн төрөл.  «Үндсэн» нь сурсан стандарт — " +
-                       "өөр утга хэрэгтэй бол шинэ option үүсгэж хадгална.  Option-ууд бүх төсөлд хуваалцагдана; аль нь идэвхтэйг төсөл бүр өөрөө санана.",
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 0, 0, 10),
+                Text = "Элемент бүрийн зургийн загвар — бүх төсөлд хамаарна (стандарт, алтан дүрэм элементээр тусдаа файлд; өөрчлөлт бүр changes\\<элемент>.log-д).",
+                TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 0, 0, 8),
             });
-
-            body.Children.Add(Heading("Элемент бүрийн зургийн загвар (стандарт, алтан дүрэм элементээр тусдаа файлд; өөрчлөлт бүр changes\\<элемент>.log-д)"));
             var eg = new Grid { Margin = new Thickness(0, 0, 0, 6) };
             eg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
             eg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -105,9 +103,9 @@ namespace MglBb.Infra
                 eg.Children.Add(lb); eg.Children.Add(cb);
                 elemBoxes[el] = cb;
             }
-            body.Children.Add(eg);
+            stylesTab.Children.Add(eg);
 
-            body.Children.Add(Heading("Энэ төсөлд хэрэглэх option  (" + projectTitle + ")"));
+            body.Children.Add(new TextBlock { Text = "Энэ төсөлд хэрэглэх option  (" + projectTitle + ")", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
             var optRow = new StackPanel { Orientation = Orientation.Horizontal };
             optRow.Children.Add(_opt);
             _del = new Button { Content = "Устгах", MinWidth = 80, Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(8, 0, 0, 0) };
@@ -122,10 +120,14 @@ namespace MglBb.Infra
             create.Click += (s, e) => Create();
             newRow.Children.Add(create);
             body.Children.Add(newRow);
-            body.Children.Add(new TextBlock { Text = "Шинэ option нь одоо харагдаж буй утгуудаар эхэлнэ.", Foreground = Brushes.DimGray, Margin = new Thickness(90, 2, 0, 0) });
+            body.Children.Add(new TextBlock
+            {
+                Text = "«Үндсэн» = сурсан стандарт (засагдахгүй). Шинэ option одоо харагдаж буй утгуудаар эхэлнэ; option бүх төсөлд хуваалцагдана.",
+                TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(90, 2, 0, 0),
+            });
             body.Children.Add(_error);
 
-            var grid = new Grid { Margin = new Thickness(0, 8, 0, 0) };
+            var grid = new Grid { Margin = new Thickness(0, 0, 0, 0) };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -134,10 +136,10 @@ namespace MglBb.Infra
             AddKind(grid, "Багана", o => o.Column, tagTypes, mraTypes);
             AddRow(grid, "Хана", "MRA", o => o.WallMraType, (o, v) => o.WallMraType = v, mraTypes);
             AddRow(grid, "Хучилт", "MRA", o => o.SlabMraType, (o, v) => o.SlabMraType = v, mraTypes);
-            body.Children.Add(Heading("Шошго ба MRA-ийн төрөл"));
-            body.Children.Add(grid);
+            var tagsTab = new StackPanel { Margin = new Thickness(10) };
+            tagsTab.Children.Add(grid);
             // Ханын N / F (ISO 3766 байрлалын код) — хэрэглэгч өөрөө сонгоно (2026-11-21).
-            _wallNf = new CheckBox { Content = "Ханын шошгонд N / F (наад / цаад нүүр): «80⌀20-300-N2,F2»", Margin = new Thickness(150, 6, 0, 0) };
+            _wallNf = new CheckBox { Content = Wrap("Ханын шошгонд N / F (наад / цаад нүүр): «80⌀20-300-N2,F2»"), Margin = new Thickness(0, 10, 0, 0) };
             RoutedEventHandler nfChanged = (s, e) =>
             {
                 if (_loading) return;
@@ -146,9 +148,9 @@ namespace MglBb.Infra
                 UpdateState();
             };
             _wallNf.Checked += nfChanged; _wallNf.Unchecked += nfChanged;
-            body.Children.Add(_wallNf);
+            tagsTab.Children.Add(_wallNf);
             // Ханын зургийн Мандала «Хана ББ» хэв маяг — загвараас хамааралгүй асаах / унтраах (dalai-23 2026-11-24: «Бүрэн цутгамал»-д байхгүй).
-            _wallMandala = new CheckBox { Content = "Ханын зураг — Мандала хэв маяг: цаад нүүр тасархай, савааны үзүүрт «×» / «o», алхмын гинж «150x14=2100»", Margin = new Thickness(150, 6, 0, 0) };
+            _wallMandala = new CheckBox { Content = Wrap("Ханын зураг — Мандала хэв маяг: цаад нүүр тасархай, савааны үзүүрт «×» / «o», алхмын гинж «150x14=2100»"), Margin = new Thickness(0, 6, 0, 0) };
             RoutedEventHandler mdChanged = (s, e) =>
             {
                 if (_loading) return;
@@ -157,9 +159,17 @@ namespace MglBb.Infra
                 UpdateState();
             };
             _wallMandala.Checked += mdChanged; _wallMandala.Unchecked += mdChanged;
-            body.Children.Add(_wallMandala);
-            body.Children.Add(Heading("Огтлолын арматурын шошго (дамнуруу, туслах дамнуруу, багана)"));
-            body.Children.Add(LayoutPanel());
+            tagsTab.Children.Add(_wallMandala);
+
+            var secTab = new StackPanel { Margin = new Thickness(10) };
+            secTab.Children.Add(new TextBlock { Text = "Дамнуруу, туслах дамнуруу, баганын огтлол дээрх арматурын шошго.", Foreground = Brushes.DimGray, Margin = new Thickness(0, 0, 0, 6) });
+            secTab.Children.Add(LayoutPanel());
+
+            var tabs = new TabControl { Margin = new Thickness(0, 12, 0, 0) };
+            tabs.Items.Add(new TabItem { Header = "Шошго ба MRA", Content = tagsTab });
+            tabs.Items.Add(new TabItem { Header = "Огтлолын шошго", Content = secTab });
+            tabs.Items.Add(new TabItem { Header = "Зургийн загвар", Content = stylesTab });
+            body.Children.Add(tabs);
             body.Children.Add(_state);
             root.Children.Add(body);
             _w.Content = root;
@@ -170,9 +180,9 @@ namespace MglBb.Infra
 
         private string SelectedName { get { return _opt.SelectedItem as string ?? BbOptionBook.BaseName; } }
 
-        private static TextBlock Heading(string text)
+        private static TextBlock Wrap(string text)
         {
-            return new TextBlock { Text = text, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 4) };
+            return new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
         }
 
         private void AddKind(Grid g, string kind, Func<BbOption, BbTagSet> set, IList<string> tags, IList<string> mras)
