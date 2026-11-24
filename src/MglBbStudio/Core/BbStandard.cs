@@ -535,6 +535,8 @@ namespace MglBb.Core
         /// </summary>
         public bool WallFarFaceDashed = true;
         public string WallFarFaceLinePattern = "";
+        /// <summary>Төлөөлөх савааны чөлөөт үзүүрт наад нүүрнийх «×», цаад нүүрнийх «o» (Мандала «Хана ББ» 3.2); залгаасын үзүүрт тавихгүй.</summary>
+        public bool WallBarEndMarks = true;
         public string WallMraDimType = "Шулуун 2.5 - Ташуу зураас_BIMon";
         public string WallDimType = "Арматур хэмжээ - 2.5 / Алхам";
 

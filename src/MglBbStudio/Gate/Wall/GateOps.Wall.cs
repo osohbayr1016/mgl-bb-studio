@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -125,6 +125,28 @@ namespace MglBb.Gate
                             }
                             sb.AppendLine(t.Commit().ToString());
                         }
+                        break;
+                    }
+                case "wallendmarks":
+                    {
+                        // wallendmarks:view=<нэр> — оношлогоо: үзүүрийн тэмдгийг (буцаах transaction-д) тавьж арматур / байрлал, crop-ын муж (rt, up, мм) хэвлэнэ.
+                        View ev = new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<View>().FirstOrDefault(x => x.Name == kv["view"]);
+                        if (ev == null) { sb.AppendLine("no view"); break; }
+                        BbPlateStandard eps = LoadStd(kv, outDir).Plate;
+                        BbPlates.Classify(doc, ev, eps, out List<Element> ehs, out string _);
+                        BoundingBoxXYZ ecb = ev.CropBox;
+                        var cr = new[] { ecb.Min, ecb.Max }.Select(q => ecb.Transform.OfPoint(q) - ev.Origin).ToList();
+                        sb.AppendLine("crop rt " + Math.Round(cr.Min(q => q.DotProduct(ev.RightDirection)) * 304.8) + ".." + Math.Round(cr.Max(q => q.DotProduct(ev.RightDirection)) * 304.8)
+                                      + " up " + Math.Round(cr.Min(q => q.DotProduct(ev.UpDirection)) * 304.8) + ".." + Math.Round(cr.Max(q => q.DotProduct(ev.UpDirection)) * 304.8));
+                        BbWallEndMarks.Log.Clear();
+                        using (var t = new Transaction(doc, "gate end marks"))
+                        {
+                            t.Start();
+                            BbWallEndMarks.LogOn = true;
+                            try { sb.AppendLine("made " + BbWallEndMarks.Apply(doc, ev, ehs, eps)); } finally { BbWallEndMarks.LogOn = false; }
+                            t.RollBack();
+                        }
+                        foreach (string x in BbWallEndMarks.Log) sb.AppendLine(x);
                         break;
                     }
                 case "wallfaceimg":

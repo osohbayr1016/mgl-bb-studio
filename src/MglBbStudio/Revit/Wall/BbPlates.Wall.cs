@@ -470,6 +470,10 @@ namespace MglBb.RevitSide
                 if (role == RoleRebar)
                     try { int fd = BbWallFaceStyle.Apply(doc, view, hosts, ps, rep.Notes); if (fd > 0) rep.Notes.Add(mark + " «" + view.Name + "»: цаад нүүрний " + fd + " олонлог тасархай."); }
                     catch (Exception ex) { rep.Notes.Add(mark + " «" + view.Name + "»: цаад нүүр — " + ex.Message.Split('\n')[0]); }
+                // Мандала: савааны чөлөөт үзүүрт «×» (наад) / «o» (цаад) — сонголт plate.WallBarEndMarks.
+                if (role == RoleRebar)
+                    try { int em = BbWallEndMarks.Apply(doc, view, hosts, ps); if (em > 0) { made += em; rep.Notes.Add(mark + " «" + view.Name + "»: савааны үзүүрийн тэмдэг " + em + "."); } }
+                    catch (Exception ex) { rep.Notes.Add(mark + " «" + view.Name + "»: үзүүрийн тэмдэг — " + ex.Message.Split('\n')[0]); }
                 foreach (Element h in rebar ? hosts : new List<Element>())
                 {
                     try
