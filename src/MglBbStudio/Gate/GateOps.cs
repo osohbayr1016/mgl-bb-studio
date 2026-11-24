@@ -51,6 +51,24 @@ namespace MglBb.Gate
             }
             switch (op)
             {
+                case "sheetnames":
+                    // sheetnames:like=<хэсэг> — хуудасны дугаар, нэр (хөнгөн; sheetlist харагдац бүрийн арматур тоолдог тул удаан).
+                    foreach (ViewSheet vs in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => (x.Name ?? "").IndexOf(kv.TryGetValue("like", out string snl) ? snl : "", StringComparison.Ordinal) >= 0).OrderBy(x => x.SheetNumber, StringComparer.Ordinal))
+                        sb.AppendLine(vs.SheetNumber + "	" + vs.Name);
+                    break;
+                case "sheetspdf":
+                    {
+                        // sheetspdf:nums=4-10,4-11|… ;out=<хавтас>;name=<файл> — хуудсуудыг нэг PDF болгоно (Revit 2022+ PDF экспорт).
+                        var want = kv["nums"].Split(new[] { ',', '|' }, StringSplitOptions.RemoveEmptyEntries).Select(x => x.Trim()).ToList();
+                        var ids = new List<ElementId>();
+                        var all = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().ToList();
+                        foreach (string n in want) { ViewSheet vs = all.FirstOrDefault(x => x.SheetNumber == n); if (vs != null) ids.Add(vs.Id); else sb.AppendLine("! хуудас алга: " + n); }
+                        var po = new PDFExportOptions { Combine = true, FileName = kv.TryGetValue("name", out string pn) ? pn : "MGL BB", ZoomType = ZoomType.Zoom, ZoomPercentage = 100, PaperFormat = ExportPaperFormat.Default, RasterQuality = RasterQualityType.High, ColorDepth = ColorDepthType.Color, HideCropBoundaries = true, HideScopeBoxes = true, HideReferencePlane = true, HideUnreferencedViewTags = true };
+                        Directory.CreateDirectory(kv["out"]);
+                        bool okp = ids.Count > 0 && doc.Export(kv["out"], ids, po);
+                        sb.AppendLine("pdf " + okp + " sheets " + ids.Count + " → " + Path.Combine(kv["out"], po.FileName + ".pdf"));
+                        break;
+                    }
                 case "batch":
                     {
                         // batch:file=<UTF-8 файл> — мөр бүр «op:args» (жишээ нь wallrebar:ids=…;d=22), дарааллаар; мөр бүрийн «#» / «note Хана» мөрийг буцаана.
