@@ -395,12 +395,20 @@ namespace MglBb.RevitSide
                 foreach (BbSlabSkewZone z in zones) p.Loops.Remove(z.World);
                 BbSlabRebar plain = BbSlabMeshPlan.Plan(p, sup, lapMm);
                 int nPlain = plain.Sets.Sum(x => x.Count), nZone = plan.Sets.Sum(x => x.Count) + zonePlans.Sum(zp => zp.Value.Sets.Sum(x => x.Count));
+                DebugLog.Add("ZONES plain " + nPlain + " main " + plan.Sets.Sum(x => x.Count) + " outer " + string.Join(" ", p.Loops[0].Select(q => "(" + q[0].ToString("0") + "," + q[1].ToString("0") + ")")));
+                foreach (var zp in zonePlans) DebugLog.Add("ZONE " + zp.Key.AngleDeg.ToString("0.0") + " bars " + zp.Value.Sets.Sum(x => x.Count) + " area " + (Math.Abs(BbSlabSkew.Area(zp.Key.World)) / 1e6).ToString("0.0") + " " + string.Join(" ", zp.Key.World.Select(q => "(" + q[0].ToString("0") + "," + q[1].ToString("0") + ")")));
                 if (nZone > 1.15 * nPlain)
                 {
                     o.Notes.Add("Хучилт «" + Name(f) + "»: ташуу консолийн зурвас хэрэглэсэнгүй — савааны тоо " + nPlain + " → " + nZone + " болж өссөн (бүс давхцсан байж болно).");
                     zones.Clear(); zonePlans.Clear(); zoneSups.Clear(); plan = plain;
                 }
                 else foreach (BbSlabSkewZone z in zones) p.Loops.Add(z.World);
+            }
+            if (dump != null)
+            {
+                var ovl = new List<string>();
+                int nb = BbSlabMeshPlan.Overlaps(plan, lapMm, ovl) + zonePlans.Sum(zp => BbSlabMeshPlan.Overlaps(zp.Value, lapMm, ovl));
+                DebugLog.Add("OVERLAPS " + nb + " " + string.Join("; ", ovl));
             }
             if (zones.Count > 0) o.Notes.Add("Хучилт «" + Name(f) + "»: " + zones.Count + " ташуу консолийн зурваст торыг дамнурууны чигээр эргүүлж тавив (" + string.Join(", ", zones.Select(z => z.AngleDeg.ToString("0.0") + "°")) + ").");
             List<ElementId> deltaDelete = null;
@@ -700,6 +708,17 @@ namespace MglBb.RevitSide
                 if (bad > 0) o.Notes.Add("Хучилт «" + Name(f) + "»: " + bad + " хувьсах урттай олонлогийг шалгах шаардлагатай.");
             }
             doc.Regenerate();
+            // Дээд үеийн тулгуурт шулуун зоогдсон үзүүрт 90° хөл (өмнө нь зөвхөн gate slabhook-оор дараа нь тавьдаг байв).  Шинэ арматур бүлэггүй тул шууд.
+            if (BbRebarRules.Current.SlabTopEndHooks && !sloped)
+            {
+                var hl = new System.Text.StringBuilder();
+                try
+                {
+                    string hr = BbSlabEndHooks.Run(doc, BbBeamRebarGen.RebarsOf(doc, f).OfType<Rebar>().Where(x => x.GroupId == ElementId.InvalidElementId), hl);
+                    DebugLog.Add("hooks «" + Name(f) + "»: " + hr);
+                }
+                catch (Exception ex) { o.Notes.Add("Хучилт «" + Name(f) + "»: дээд үеийн үзүүрийн хөл — " + ex.Message.Split((char)10)[0]); }
+            }
             NumberByLength(doc, f, PosTolMm, null);
             // Алтан дүрэм rebarRule.PlateGroupOnButton: үүсгэхэд бүлэглэхгүй — хэрэглэгч засаад «Арматур бүлэглэх» товчоор.
             if (ungrouped > 0) o.Notes.Add("Хучилт «" + Name(f) + "»: дахин үүсгэхийн тулд " + ungrouped + " арматурын бүлгийг задлав — засаж дуусаад «Арматур групп» товчийг дахин дарна.");
@@ -878,6 +897,9 @@ namespace MglBb.RevitSide
         /// Дэгээ тавьсны дараа хувьсах олонлогийг сэргээнэ: «хувьсах» горим + тухайн үзүүрийг ташуу (гадагш харсан) нүүрэнд бэхэлж, сүүлийн савааны
         /// үзүүрийг <paramref name="wl"/> (тэнхлэгийн дагуу, мм) рүү тааруулна.  Эхний / сүүлийн савааны үзүүр w0 / wl-ээс 25 мм дотор бол true.
         /// </summary>
+        /// <summary>Дэгээ тавьсны дараа ташуу үзүүр тулгуур дотогш зөрж болох дээд хэмжээ (мм).</summary>
+        const double InwardTol = 120;
+
         internal static bool Revary(Document doc, Rebar r, int end, double w0, double wl, IList<Element> supports, out string info, double f0Pre = double.NaN, double flPre = double.NaN, bool arc = false, double wm = double.NaN)
         {
             info = "";
@@ -886,6 +908,7 @@ namespace MglBb.RevitSide
             if (!SetVarying(r)) { info = "varying"; return false; }
             doc.Regenerate();
             int last = r.NumberOfBarPositions - 1;
+            while (last > 0 && !r.DoesBarExistAtPosition(last)) last--;   // сүүлийн саваа хасагдсан олонлог
             // Дэгээ тавихад Revit савааны чигийг эргүүлж болно — «MGL 90° хөл» дэгээтэй үзүүрийг жинхэнэ үзүүр гэж авна.
             for (int q = 0; q < 2; q++)
             {
@@ -898,7 +921,8 @@ namespace MglBb.RevitSide
                     if (hk2 == ElementId.InvalidElementId || !(doc.GetElement(hk2)?.Name ?? "").StartsWith("MGL 90° хөл", StringComparison.Ordinal)) end = q;
                 }
             }
-            int km = Math.Max(1, last / 2);
+            int km = Math.Min(last, Math.Max(1, last / 2));
+            while (km < last && !r.DoesBarExistAtPosition(km)) km++;
             ConstrainToSideFaces(doc, r, f, end == 0, end == 1, supports, double.NaN, double.NaN, 200, null, end == 0 && arc, end == 1 && arc, arc && !double.IsNaN(wm) ? km : last,
                 end == 0 ? (arc && !double.IsNaN(wm) ? wm : wl) : double.NaN, end == 1 ? (arc && !double.IsNaN(wm) ? wm : wl) : double.NaN);
             doc.Regenerate();
@@ -907,7 +931,11 @@ namespace MglBb.RevitSide
             RebarHandleType ht = end == 0 ? RebarHandleType.StartOfBar : RebarHandleType.EndOfBar;
             double o0 = EndOff(r, ht, 0, w0, dir), ol = EndOff(r, ht, last, wl, dir);
             info = "зөрүү эхний " + o0.ToString("0") + ", сүүлийн " + ol.ToString("0");
-            if (Math.Abs(o0) > 25 || Math.Abs(ol) > 25) return false;
+            // Дэгээтэй үзүүр дотогш (тулгуур дотроо, богиносох тал руу) InwardTol хүртэл зөрж болно — саваа тулгуурт зоогдсон хэвээр, дэгээ анкерлана;
+            // гадагш (хамгаалалт руу) 25 мм-ээс илүү болохгүй.
+            double oth0 = EndCoord(r, 1 - end, 0), othL = EndCoord(r, 1 - end, last);
+            Func<double, double, double, bool> fine = (off, wEnd, wOth) => Math.Abs(off) <= 25 || (Math.Sign(off) != Math.Sign(wEnd - wOth) && Math.Abs(off) <= InwardTol);
+            if (!fine(o0, w0, oth0) || !fine(ol, wl, othL)) return false;
             // Нөгөө (хөлтэй, тогтмол) үзүүр саваа бүрд шилжсэн бол хөлийнх нь бариулыг саваатай перпендикуляр нүүрэнд бэхэлж эхний савааныхаар тогтооно.
             int oe = 1 - end;
             double f0 = EndCoord(r, oe, 0), fl = EndCoord(r, oe, last);
@@ -915,7 +943,17 @@ namespace MglBb.RevitSide
             if (!double.IsNaN(f0Pre) && Math.Abs(flPre - f0Pre) > 5)
             {
                 bool okO = Math.Abs(f0 - f0Pre) <= 25 && Math.Abs(fl - flPre) <= 25;
-                if (!okO) info += ", нөгөө ташуу үзүүр зөрөв " + (f0 - f0Pre).ToString("0") + "/" + (fl - flPre).ToString("0");
+                if (!okO)
+                {
+                    // Дэгээ тавихад нөгөө ташуу үзүүрийн бэхэлгээ ч алдагдсан (2026-11-24, хоёр үзүүр ташуу 18 олонлог) — тэр үзүүрийг ч ташуу нүүрэнд бэхэлнэ.
+                    info += ", нөгөө ташуу үзүүр зөрөв " + (f0 - f0Pre).ToString("0") + "/" + (fl - flPre).ToString("0");
+                    ConstrainToSideFaces(doc, r, f, oe == 0, oe == 1, supports, double.NaN, double.NaN, 200, null, false, false, last, oe == 0 ? flPre : double.NaN, oe == 1 ? flPre : double.NaN);
+                    doc.Regenerate();
+                    f0 = EndCoord(r, oe, 0); fl = EndCoord(r, oe, last);
+                    o0 = EndOff(r, ht, 0, w0, dir); ol = EndOff(r, ht, last, wl, dir);
+                    okO = Math.Abs(f0 - f0Pre) <= 25 && Math.Abs(fl - flPre) <= 25 && fine(o0, w0, f0) && fine(ol, wl, fl);
+                    info += " → " + (f0 - f0Pre).ToString("0") + "/" + (fl - flPre).ToString("0") + " (энэ үзүүр " + o0.ToString("0") + "/" + ol.ToString("0") + ")";
+                }
                 return okO;
             }
             if (Math.Abs(fl - f0) > 5)
@@ -926,7 +964,7 @@ namespace MglBb.RevitSide
                 if (Math.Abs(gl - g0) > 5 || Math.Abs(g0 - f0) > 25) return false;
                 // Ташуу үзүүрийг дахин шалгана.
                 o0 = EndOff(r, ht, 0, w0, dir); ol = EndOff(r, ht, last, wl, dir);
-                if (Math.Abs(o0) > 25 || Math.Abs(ol) > 25) { info += ", ташуу үзүүр дахин зөрөв " + o0.ToString("0") + "/" + ol.ToString("0"); return false; }
+                if (!fine(o0, w0, g0) || !fine(ol, wl, gl)) { info += ", ташуу үзүүр дахин зөрөв " + o0.ToString("0") + "/" + ol.ToString("0"); return false; }
             }
             return true;
         }
@@ -1014,6 +1052,16 @@ namespace MglBb.RevitSide
             var cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, k);
             XYZ dir = (cs[cs.Count - 1].GetEndPoint(1) - cs[0].GetEndPoint(0)).Normalize();
             return EndOff(r, end == 0 ? RebarHandleType.StartOfBar : RebarHandleType.EndOfBar, k, 0, dir);
+        }
+
+        /// <summary>Олонлог «урт нь хувьсах» эсэх (R26/27: accessor-ийн шинж; өмнөх хувилбарт Rebar.DistributionType).</summary>
+        public static bool IsVarying(Rebar r)
+        {
+#if REVIT2027 || REVIT2026
+            try { var acc = r.GetShapeDrivenAccessor(); return acc != null && acc.UseRebarConstraintsToProduceVaryingBars; } catch { return false; }
+#else
+            try { return r.DistributionType == DistributionType.VaryingLength; } catch { return false; }
+#endif
         }
 
         static bool SetVarying(Rebar r)

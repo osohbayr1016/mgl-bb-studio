@@ -445,6 +445,18 @@ namespace MglBb.Commands
         }
     }
 
+    /// <summary>«Шатлах»: урт нь хувьсах арматурын олонлогийг тогтмол урттай хэсгүүдэд (хэрэглэгч 2026-11-24, SOFiSTiK Stagger).</summary>
+    [Transaction(TransactionMode.Manual)]
+    public sealed class StaggerCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return Flows.StaggerFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Шатлах", ex); }
+        }
+    }
+
     [Transaction(TransactionMode.Manual)]
     public sealed class HostFixCommand : IExternalCommand
     {
