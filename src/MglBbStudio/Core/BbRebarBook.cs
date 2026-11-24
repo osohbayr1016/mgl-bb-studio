@@ -133,9 +133,9 @@ namespace MglBb.Core
         /// Мөрийн preset: анхдагч (<see cref="BbBeamPreset.Company"/> эсвэл норм) дээр бичигдсэн утгууд + алгасал бүрийн засвар (<paramref name="firstSpan"/>
         /// = энэ оролтын эхний алгаслын бүхэл дамнурууны дугаар, <paramref name="spanCount"/> = тоо).  Буруу бичвэр → <paramref name="errors"/>.
         /// </summary>
-        public BbBeamPreset Preset(BbRebarRow row, double b, List<string> errors, int firstSpan, int spanCount, double h = 0, double dirDeg = 0)
+        public BbBeamPreset Preset(BbRebarRow row, double b, List<string> errors, int firstSpan, int spanCount, double h = 0, double dirDeg = 0, bool aux = false)
         {
-            BbBeamPreset p = Preset(row, b, errors, h, dirDeg);
+            BbBeamPreset p = Preset(row, b, errors, h, dirDeg, aux);
             if (row == null || row.Spans.Count == 0 || spanCount <= 0) return p;
             p.AddTopBySupport = new BbBarSpec?[spanCount + 1];
             p.AddBottomBySpan = new BbBarSpec?[spanCount];
@@ -199,7 +199,7 @@ namespace MglBb.Core
             set { Company = value == BbFrameSystem.Moment; }
         }
 
-        public BbBeamPreset Preset(BbRebarRow row, double b, List<string> errors = null, double h = 0, double dirDeg = 0)
+        public BbBeamPreset Preset(BbRebarRow row, double b, List<string> errors = null, double h = 0, double dirDeg = 0, bool aux = false)
         {
             BbBeamPreset p = System == BbFrameSystem.Moment ? BbBeamPreset.Company(b) : BbBeamPreset.Ordinary(b);
             if (LearnStyle && Style != null) Style.Apply(p, b, h, dirDeg);
@@ -207,6 +207,7 @@ namespace MglBb.Core
             // «Энгийн каркас» (раман хэв маяг дээд арматурыг тасралтгүй болгож энгийн рамыг раман шиг арматурчилж байв — MODERN LIFE C, 2026-11-24).
             if (System == BbFrameSystem.Moment) BbBarLayoutStyle.Find(BarStyle)?.Apply(p, b, h);
             else BbBarLayoutStyle.FindExact(BbBarLayoutStyle.SimpleName)?.Apply(p, b, h);
+            if (aux) BbBeamPreset.ApplyAux(p, System);
             p.Concrete = Concrete;
             p.Steel = Steel;
             p.TieHookDeg = TieHookDeg == 90 || TieHookDeg == 180 ? TieHookDeg : 135;

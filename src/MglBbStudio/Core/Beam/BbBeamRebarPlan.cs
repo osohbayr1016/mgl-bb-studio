@@ -227,6 +227,20 @@ namespace MglBb.Core
             };
         }
 
+        /// <summary>Энгийн рамын туслах дамнурууны (ТДН) хомутын жигд алхам — MODERN LIFE C ТДН-1 ба ЖИШЭЭ-4 ТДН-5 инженерийнх @150.</summary>
+        public const double AuxSimplePitch = 150;
+
+        /// <summary>
+        /// Туслах дамнуруу (ТДН, <c>BbGeom.IsAuxMark</c>): энгийн рамд хомут нэг бүсээр жигд <see cref="AuxSimplePitch"/> (инженерүүд тулгуурын
+        /// нягт бүсгүй).  Раман системд жишээ нь тогтмол бус (ЖИШЭЭ 3: нэг талдаа ⅔ нягт) — үндсэн дамнуруутай адил хэвээр.  Дэвтрийн S1 / S2 давуу.
+        /// </summary>
+        public static void ApplyAux(BbBeamPreset p, BbFrameSystem system)
+        {
+            if (system != BbFrameSystem.Simple) return;
+            p.Zones = 1;
+            p.S1 = p.S2 = AuxSimplePitch;
+        }
+
         public static BbBeamPreset Company(double b)
         {
             int n = b < 450 ? 4 : 6;
@@ -506,6 +520,10 @@ namespace MglBb.Core
                 }
                 else AddPieces(r, BbRunRole.Bottom, p.Bottom.D, xsB, xeB, h0, h1, zBot, bot.Main, 1, r.LapBottom, p.MaxBarLength, botCenters);
             }
+            // Үндсэний 2-р үе (MakeRow-ийн Main2): 1-р үеийн хэсэг бүрийг (ижил урт, холбоос) дагана, үе хоорондын цэвэр зай нормоор; хөл нь
+            // 1-р үеийнхтэй нэг түвшинд дуусна (үеийн зайгаар богино).
+            SecondLayerMain(r, BbRunRole.Top, top, -(p.Top.D + BbRebarCode.MinClear(p.Top.D, true)));
+            SecondLayerMain(r, BbRunRole.Bottom, bot, p.Bottom.D + (p.AddBottomRowGap > 0 ? p.AddBottomRowGap : BbRebarCode.MinClear(p.Bottom.D, false)));
 
             // Хажуугийн арматур: дээд ба доод эгнээний хооронд жигд, доод арматуртай адил уртаар.  h > 700 бол нормоор заавал (≤ 400 алхам).
             int sideD = p.SideD, sideRows = p.SideRows;
@@ -687,6 +705,18 @@ namespace MglBb.Core
 
         static double Len(BbSupport s) { return s.Hi - s.Lo; }
 
+        static void SecondLayerMain(BbBeamRebar r, BbRunRole role, Row row, double dz)
+        {
+            if (row.Main2.Length == 0) return;
+            foreach (BbBarRun b in r.Bars.Where(b => b.Role == role && b.Layer == 1 && ReferenceEquals(b.Y, row.Main)).ToList())
+                r.Bars.Add(new BbBarRun
+                {
+                    Role = role, D = b.D, X0 = b.X0, X1 = b.X1, Z = b.Z + dz, Y = row.Main2, Layer = 2,
+                    HookStart = b.HookStart > 0 ? Math.Max(0, Math.Floor((b.HookStart - Math.Abs(dz)) / 10 + 1e-9) * 10) : 0,
+                    HookEnd = b.HookEnd > 0 ? Math.Max(0, Math.Floor((b.HookEnd - Math.Abs(dz)) / 10 + 1e-9) * 10) : 0,
+                });
+        }
+
         /// <summary>Тулгуур хоорондын алгаслууд (нүүр хооронд, консол оруулахгүй, залгаасыг тооцно) — <see cref="SplitBySpans"/>-ийн дугаартай нийцнэ.</summary>
         public static List<BbSupport> InteriorSpans(BbBeamInput beam)
         {
@@ -759,7 +789,29 @@ namespace MglBb.Core
         sealed class Row
         {
             public double[] Main = new double[0], Add = new double[0];
+            /// <summary>Нэг үед багтахгүй үндсэн арматурын илүү хэсэг — 2-р үед, 1-р үеийн ширхгүүдийн доор / дээр (булангаас эхлэн).</summary>
+            public double[] Main2 = new double[0];
             public bool SecondLayer;
+        }
+
+        /// <summary>Нэг үед багтах хамгийн их ширхэг: норм + алтан цэвэр зай, батлагдсан дүрмийн <paramref name="perLayer"/> (&gt; 0 бол).</summary>
+        public static int LayerLimit(int d, double w, bool top, int perLayer)
+        {
+            int n = 2;
+            while (BbRebarCode.Fits(n + 1, d, w, top)) n++;
+            return perLayer > 0 ? Math.Max(2, Math.Min(n, perLayer)) : n;
+        }
+
+        /// <summary>1-р үеийн <paramref name="row1"/> байрлалаас 2-р үеийнх: булангаас дотогш ээлжлэн (0, n−1, 1, n−2 …), <paramref name="k"/> ширхэг.</summary>
+        static double[] CornersFirst(double[] row1, int k)
+        {
+            var idx = new List<int>();
+            for (int i = 0, j = row1.Length - 1; i <= j && idx.Count < k; i++, j--)
+            {
+                idx.Add(i);
+                if (j != i && idx.Count < k) idx.Add(j);
+            }
+            return idx.OrderBy(i => i).Select(i => row1[i]).ToArray();
         }
 
         /// <summary>
@@ -773,9 +825,6 @@ namespace MglBb.Core
             int nAdd = adds.Where(a => a.Any).Select(a => a.N).DefaultIfEmpty(0).Max();
             int dAdd = adds.Where(a => a.Any).Select(a => a.D).DefaultIfEmpty(0).Max();
             string side = top ? "Дээд" : "Доод";
-            if (!BbRebarCode.Fits(main.N, main.D, w, top)) r.Warnings.Add(side + " " + main + " нэг эгнээнд багтахгүй.");
-            else if (r.MaxPerLayer > 0 && main.N > r.MaxPerLayer)
-                r.Warnings.Add(side + " " + main + ": батлагдсан дүрмээр нэг үед " + r.MaxPerLayer + " — илүү " + (main.N - r.MaxPerLayer) + " ширхгийг нэмэлт (2-р үе) болгон бичнэ үү.");
             // Алтан дүрэм: тэнхлэг хоорондын зай ≤ 200 мм — их бол ширхгийг нэмнэ (арматур нэмэгдэнэ, багасахгүй).
             int nMain = main.N;
             while (nMain >= 2 && (w - main.D) / (nMain - 1) > BbRebarCode.GoldenMaxAxis + 1e-6) nMain++;
@@ -784,8 +833,25 @@ namespace MglBb.Core
                 r.Warnings.Add(side + " " + main + ": тэнхлэг хоорондын зай > " + BbRebarCode.GoldenMaxAxis + " мм (алтан дүрэм) — " + nMain + "Ø" + main.D + " болгов.");
                 main = new BbBarSpec(nMain, main.D);
             }
+            // Нэг үед багтахгүй (норм / алтан цэвэр зай) эсвэл батлагдсан дүрмийн «нэг үед n»-ээс олон бол илүүг 2-р үед автоматаар — 1-р үеийн
+            // ширхгүүдийн яг доор (дээд) / дээр (доод), булангаас эхлэн (инженерийн зураг: 2-р үе булангийн ширхгүүдтэй нэг босоо шугамд).
+            int limit = LayerLimit(main.D, w, top, r.MaxPerLayer);
+            int n1 = main.N, n2 = 0;
+            if (main.N > limit)
+            {
+                n1 = limit;
+                n2 = main.N - limit;
+                if (n2 > n1)
+                {
+                    r.Warnings.Add(side + " " + main + ": 2 үед ч багтахгүй (" + n1 + " + " + n1 + ") — диаметрийг томруулна уу; 2-р үед " + n1 + " ширхэг л тавив.");
+                    n2 = n1;
+                }
+                r.Warnings.Add(side + " " + main + " → 1-р үе " + n1 + "Ø" + main.D + " + 2-р үе " + n2 + "Ø" + main.D +
+                    " (нэг үед " + limit + (r.MaxPerLayer > 0 && limit == r.MaxPerLayer ? ", батлагдсан дүрэм" : ", цэвэр зай") + ").");
+            }
             // Үндсэн арматур нэмэлтээс үл хамааран өөрийн жигд байрлалтай (хэрэглэгч: нэмэлт доод үндсэний дунд орж эвдэж байсан).
-            row.Main = Spread(main.N, w, c, main.D);
+            row.Main = Spread(n1, w, c, main.D);
+            if (n2 > 0) row.Main2 = CornersFirst(row.Main, n2);
             if (nAdd == 0) return row;
             // Нэмэлт нь үндсэний завсруудад (голын завсраас эхлэн тэгш хуваарилж, завсар дотроо жигд) — цэвэр зай хүрэлцвэл; үгүй бол 2-р эгнээ.
             double[] inGaps = forceSecond ? null : AddInGaps(row.Main, nAdd, main.D, dAdd, BbRebarCode.MinClearInLayer(Math.Max(main.D, dAdd), top));
@@ -794,8 +860,19 @@ namespace MglBb.Core
                 row.Add = MiddleFirst(inGaps);
                 return row;
             }
-            row.Add = MiddleFirst(Spread(nAdd, w, c, dAdd));
             row.SecondLayer = true;
+            if (row.Main2.Length > 0)
+            {
+                // 2-р үеийг үндсэний илүү эзэлсэн: нэмэлт нь 1-р үеийн ширхгүүдийн дор үлдсэн байрлалд (голоосоо), хүрэхгүй бол 2-р үеийн завсарт.
+                double[] free = row.Main.Where(y => !row.Main2.Any(m => Math.Abs(m - y) < 1e-6)).ToArray();
+                if (free.Length >= nAdd) { row.Add = MiddleFirst(free).Take(nAdd).ToArray(); return row; }
+                double[] g2 = AddInGaps(row.Main2, nAdd, main.D, dAdd, BbRebarCode.MinClearInLayer(Math.Max(main.D, dAdd), top));
+                if (g2 != null) { row.Add = MiddleFirst(g2); return row; }
+                r.Warnings.Add(side + " нэмэлт " + nAdd + "Ø" + dAdd + ": 2-р үед үндсэний илүүтэй хамт багтахгүй — 3-р үе шаардлагатай.");
+                row.Add = MiddleFirst(free.Length > 0 ? free : row.Main);
+                return row;
+            }
+            row.Add = MiddleFirst(Spread(nAdd, w, c, dAdd));
             if (!BbRebarCode.Fits(nAdd, dAdd, w, top)) r.Warnings.Add(side + " нэмэлт " + nAdd + "Ø" + dAdd + " 2-р эгнээнд ч багтахгүй.");
             return row;
         }

@@ -169,6 +169,52 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void SimpleFrameAuxBeamHasUniformStirrups150()
+        {
+            var book = new BbRebarBook { System = BbFrameSystem.Simple, LearnStyle = false };
+            BbBeamPreset aux = book.Preset(new BbRebarRow { Mark = "ТДН-1" }, 300, null, 0, 0, 500, 0, true);
+            BbBeamRebar r = BbBeamRebarPlan.Plan(TwoSpans(), aux);
+            Assert.True(r.Stirrups.All(s => s.Spacing <= 150 + 1e-6 && s.Spacing > 140), string.Join(",", r.Stirrups.Select(s => s.Spacing)));
+            Assert.Eq(2, r.Stirrups.Count);   // алгасал бүрд нэг бүс
+            // Үндсэн дамнуруу (aux = false) — 3 бүс хэвээр; раман системд туслах ч хэвээр.
+            Assert.Eq(3, book.Preset(new BbRebarRow { Mark = "ДН-1" }, 300, null, 0, 0, 500, 0, false).Zones);
+            book.System = BbFrameSystem.Moment;
+            Assert.Eq(3, book.Preset(new BbRebarRow { Mark = "ТДН-1" }, 300, null, 0, 0, 500, 0, true).Zones);
+            // Дэвтэрт бичсэн алхам давуу.
+            book.System = BbFrameSystem.Simple;
+            Assert.Near(200, book.Preset(new BbRebarRow { Mark = "ТДН-2", S1 = 200 }, 300, null, 0, 0, 500, 0, true).S1, 1e-9);
+        }
+
+        [Test]
+        public static void MainOverflowGoesToSecondLayerAutomatically()
+        {
+            // w = 238: дээд Ø25 нэг үед 3 (3·25 + 2·50 = 175; 4 → 250 > 238), доод Ø20 нэг үед 4 — илүү нь 2-р үед, булангийн ширхгүүдийн доор / дээр.
+            var p = new BbBeamPreset { Top = new BbBarSpec(5, 25), Bottom = new BbBarSpec(6, 20) };
+            BbBeamRebar r = BbBeamRebarPlan.Plan(TwoSpans(), p);
+            List<BbBarRun> t1 = r.Bars.Where(b => b.Role == BbRunRole.Top && b.Layer == 1).ToList();
+            List<BbBarRun> t2 = r.Bars.Where(b => b.Role == BbRunRole.Top && b.Layer == 2).ToList();
+            Assert.True(t1.Count > 0 && t1.All(b => b.N == 3), "1-р үе 3");
+            Assert.Eq(t1.Count, t2.Count);
+            Assert.True(t2.All(b => b.N == 2), "2-р үе 2");
+            Assert.Near(t1[0].Y[0], t2[0].Y[0], 1e-6);
+            Assert.Near(t1[0].Y[2], t2[0].Y[1], 1e-6);
+            Assert.Near(t1[0].Z - 25 - 37.5, t2[0].Z, 1e-6);
+            Assert.Near(t1[0].X0, t2[0].X0, 1e-6);
+            BbBarRun h1 = t1.First(b => b.HookStart > 0), h2 = t2.First(b => Math.Abs(b.X0 - h1.X0) < 1e-6);
+            Assert.True(h2.HookStart < h1.HookStart && h2.HookStart > 0, "2-р үеийн хөл богино: " + h1.HookStart + " / " + h2.HookStart);
+            List<BbBarRun> b1 = r.Bars.Where(b => b.Role == BbRunRole.Bottom && b.Layer == 1).ToList();
+            List<BbBarRun> b2 = r.Bars.Where(b => b.Role == BbRunRole.Bottom && b.Layer == 2).ToList();
+            Assert.True(b1.All(b => b.N == 4) && b2.All(b => b.N == 2) && b2.Count == b1.Count, "доод 4 + 2");
+            Assert.True(b2[0].Z > b1[0].Z);
+            Assert.True(r.Warnings.Any(w => w.Contains("2-р үе 2Ø25")), string.Join("; ", r.Warnings));
+            // Батлагдсан дүрэм нэг үед 3 бол 5Ø16 (цэвэр зайгаар 4 багтана) → 3 + 2.
+            var q = new BbBeamPreset { Bottom = new BbBarSpec(5, 16), MaxPerLayer = 3 };
+            BbBeamRebar rq = BbBeamRebarPlan.Plan(TwoSpans(), q);
+            Assert.True(rq.Bars.Where(b => b.Role == BbRunRole.Bottom).All(b => b.N == (b.Layer == 1 ? 3 : 2)));
+            Assert.True(rq.Bars.Any(b => b.Role == BbRunRole.Bottom && b.Layer == 2));
+        }
+
+        [Test]
         public static void AdditionalBarsGoToSecondLayerWhenRowIsFull()
         {
             var p = new BbBeamPreset { Top = new BbBarSpec(3, 25), AddTop = new BbBarSpec(3, 25) };
