@@ -47,6 +47,48 @@ namespace MglBb.Gate
                 case "beamtags":
                     sb.Append(GateRaft.BeamTags(doc, kv));
                     break;
+                case "beamshapes":
+                    {
+                        // Бетон framing-ийн хөндлөн огтлол тэгш өнцөгт эсэх: эзэлхүүн / (урт × bbox өргөн × өндөр) < 0.92 = T / L / бусад.  Төрөл бүрээр.
+                        var groups = new Dictionary<string, List<string>>();
+                        int all = 0;
+                        foreach (FamilyInstance fi in BbBeamRebarGen.AllBeams(doc))
+                        {
+                            if (fi.StructuralMaterialType != Autodesk.Revit.DB.Structure.StructuralMaterialType.Concrete && fi.StructuralMaterialType != Autodesk.Revit.DB.Structure.StructuralMaterialType.PrecastConcrete) continue;
+                            all++;
+                            Solid so = null;
+                            GeometryElement ge = fi.get_Geometry(new Options { DetailLevel = ViewDetailLevel.Fine });
+                            if (ge == null) continue;
+                            foreach (GeometryObject o in ge)
+                            {
+                                if (o is Solid s && s.Volume > 1e-6) { so = s; break; }
+                                if (o is GeometryInstance gi) foreach (GeometryObject io in gi.GetInstanceGeometry()) if (io is Solid s2 && s2.Volume > 1e-6) { so = s2; break; }
+                                if (so != null) break;
+                            }
+                            if (so == null || !BbGeom.LineOf(fi, out XYZ p0, out XYZ p1)) continue;
+                            XYZ ax = new XYZ(p1.X - p0.X, p1.Y - p0.Y, 0);
+                            if (ax.GetLength() < 1e-6) continue;
+                            ax = ax.Normalize();
+                            XYZ v = ax.CrossProduct(XYZ.BasisZ);
+                            double s0 = double.MaxValue, s1 = double.MinValue, w0 = double.MaxValue, w1 = double.MinValue, z0 = double.MaxValue, z1 = double.MinValue;
+                            foreach (Edge e in so.Edges)
+                                foreach (XYZ q in e.Tessellate())
+                                {
+                                    double a = q.DotProduct(ax), b = q.DotProduct(v);
+                                    s0 = Math.Min(s0, a); s1 = Math.Max(s1, a); w0 = Math.Min(w0, b); w1 = Math.Max(w1, b); z0 = Math.Min(z0, q.Z); z1 = Math.Max(z1, q.Z);
+                                }
+                            double box = (s1 - s0) * (w1 - w0) * (z1 - z0);
+                            double ratio = box > 1e-9 ? so.Volume / box : 1;
+                            if (ratio > 0.92) continue;
+                            string key = fi.Symbol.FamilyName + " : " + fi.Symbol.Name;
+                            if (!groups.TryGetValue(key, out List<string> l)) groups[key] = l = new List<string>();
+                            l.Add(BbGeom.Mark(fi) + "#" + fi.Id.Value + " r" + ratio.ToString("0.00", CultureInfo.InvariantCulture) + " " + Math.Round(BbGeom.ToMm(w1 - w0)) + "×" + Math.Round(BbGeom.ToMm(z1 - z0)));
+                        }
+                        sb.AppendLine("concrete framing " + all + ", non-rectangular " + groups.Values.Sum(g => g.Count));
+                        foreach (var g in groups.OrderByDescending(g => g.Value.Count))
+                            sb.AppendLine("TYPE «" + g.Key + "» " + g.Value.Count + ": " + string.Join(", ", g.Value.Take(6)));
+                        break;
+                    }
                 case "barlayout":
                     sb.AppendLine(GateBarLayout.Run(doc, kv, outDir));
                     break;
