@@ -120,6 +120,8 @@ namespace MglBb.Core
         public bool FillStarters;
         /// <summary>Суурь дээр гаргалгаа огт байхгүй бол сууринд L гаргалгаа үүсгэх (<see cref="BbColumnRebar.NewStarters"/>, 2026-11-24).</summary>
         public bool MakeStarters;
+        /// <summary>Муфтэн залгаасад Revit-ийн 3D Rebar Coupler тавих (Revit тал; төсөлд coupler төрөл байвал).</summary>
+        public bool Couplers3D;
 
         public BbColumnPreset Clone()
         {

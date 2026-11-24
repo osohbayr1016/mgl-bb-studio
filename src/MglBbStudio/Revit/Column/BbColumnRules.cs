@@ -152,6 +152,12 @@ namespace MglBb.RevitSide
             return res;
         }
 
+        /// <summary>Баганын доорх байгаа гаргалгааны тоо (Partition «БАГАНЫН ГАРГАЛГАА», «Гаргалгааг дагах» дүрмээс үл хамааран) — шинээр үүсгэхээс өмнө.</summary>
+        internal static int ExistingStarters(Document doc, BbColumnGenItem it)
+        {
+            return Starters(it, StarterBars(doc)).Count;
+        }
+
         private static List<double[]> Starters(BbColumnGenItem it, List<object[]> all)
         {
             var res = new List<double[]>();

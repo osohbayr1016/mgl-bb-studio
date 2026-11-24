@@ -111,6 +111,7 @@ namespace MglBb.Core
             p.Steel = Steel;
             p.Exposure = Exposure;
             p.MakeStarters = ColMakeStarters;
+            p.Couplers3D = ColCouplers3D && p.Couplers;
             if (row == null) return p;
             string bars = row.Bars;
             if (string.IsNullOrWhiteSpace(bars) && level != null && row.ByLevel.TryGetValue(level, out string lvBars)) bars = lvBars;

@@ -285,6 +285,7 @@ namespace MglBb.RevitSide
             foreach (BbColumnGenItem it in items)
             {
                 if (it.Foreign == 0 || it.Skip != null) continue;
+                if (it.Input.Round) continue;                  // дугуй баганын гар арматур тэгш өнцөгтийн хэв маягт орохгүй (2026-11-24)
                 if (++n > maxColumns) break;
                 try { Column(doc, it, smp); }
                 catch { }
