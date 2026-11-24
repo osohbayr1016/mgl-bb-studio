@@ -203,6 +203,51 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "annotflow":
+                    {
+                        // annotflow:names=a|b|c[;fail=b] — «Стандартаар тэмдэглэх» товчны гүйлгээний бүтэц (нэг TG, харагдац бүр тусдаа); fail = тэр
+                        // харагдацыг тэмдэглэсний дараа алдаа шидэж буцаалтыг шалгана.  Өмнө / дараа тэмдэглэгээний тоо.
+                        BbStandard std = LoadStd(kv, outDir);
+                        var names = (kv.TryGetValue("names", out string nm) ? nm : "").Split('|').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+                        var vs = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(v => !v.IsTemplate && names.Contains(v.Name)).ToList();
+                        string failName = kv.TryGetValue("fail", out string fv0) ? fv0 : null;
+                        if (kv.ContainsKey("dup"))
+                        {
+                            // Тэмдэглэгээгүй хувилбар («<нэр> T») дээр — амжилттай нь 0 → n, буцаагдсан нь 0 хэвээр.
+                            var copies = new List<View>();
+                            using (var td = new Transaction(doc, "gate annotflow dup"))
+                            {
+                                td.Start();
+                                foreach (View v in vs)
+                                {
+                                    View cv = doc.GetElement(v.Duplicate(ViewDuplicateOption.Duplicate)) as View;
+                                    try { cv.Name = v.Name + " T"; } catch { }
+                                    copies.Add(cv);
+                                }
+                                td.Commit();
+                            }
+                            vs = copies;
+                            if (failName != null) failName += " T";
+                        }
+                        Func<View, int> cnt = v => new FilteredElementCollector(doc, v.Id).WhereElementIsNotElementType().Where(e => e is Dimension || e is IndependentTag || e is FamilyInstance && e.Category?.Id.Value == (long)BuiltInCategory.OST_DetailComponents).Count();
+                        var before = vs.ToDictionary(v => v.Id.Value, cnt);
+                        var rep = new BbAnnoReport();
+                        MglBb.Annotate.AnnotateFlow.FailViewForTest = failName;
+                        try
+                        {
+                            using (var tg = new TransactionGroup(doc, "gate annotflow"))
+                            {
+                                tg.Start();
+                                foreach (View v in vs) MglBb.Annotate.AnnotateFlow.AnnotateIsolated(doc, v, std, rep);
+                                tg.Assimilate();
+                            }
+                        }
+                        finally { MglBb.Annotate.AnnotateFlow.FailViewForTest = null; }
+                        foreach (View v in vs) sb.AppendLine("  «" + v.Name + "» annotations " + before[v.Id.Value] + " → " + cnt(v));
+                        foreach (string n in rep.Notes.Where(n => n.Contains("алдаа"))) sb.AppendLine("  NOTE " + n);
+                        foreach (BbIssue i in rep.Issues.Where(i => i.Severity == BbSeverity.Error)) sb.AppendLine("  ISSUE " + i.View + ": " + i.Problem);
+                        break;
+                    }
                 case "annotate":
                     {
                         BbStandard std = LoadStd(kv, outDir);

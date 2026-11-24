@@ -115,8 +115,8 @@ namespace MglBb.Annotate
                         if (parts.Views) FixView(doc, v, smp, std, res);
                         if (parts.Annot)
                         {
-                            try { Generate.GenerateFlow.AnnotateOne(doc, v, std, res.Anno); }
-                            catch (Exception ex) { res.Skipped.Add("«" + v.Name + "»: тэмдэглэгээ — " + ex.Message); }
+                            // Алдаатай харагдацын хагас тавьсан тэмдэглэгээ үлдэхгүй — тэр харагдац л буцаагдана (2026-11-24).
+                            if (!Annotate.AnnotateFlow.AnnotateIsolated(doc, v, std, res.Anno)) res.Skipped.Add("«" + v.Name + "»: тэмдэглэгээ — алдаа, буцаав (drawing-log).");
                         }
                     }
                     if (parts.Schedules) FixSchedules(doc, views, sheets, marks, std, res);

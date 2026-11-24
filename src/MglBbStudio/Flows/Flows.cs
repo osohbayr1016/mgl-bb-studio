@@ -853,7 +853,9 @@ namespace MglBb.Annotate
                 tg.Start();
                 try
                 {
-                    foreach (View v in views) Generate.GenerateFlow.AnnotateOne(doc, v, std, rep);
+                    // Харагдац бүр ТУСДАА (хэрэглэгч 2026-11-24 «хэт эрсдэлтэй»): нэг харагдацын алдаа зөвхөн түүнийг буцаана — бусад нь тэмдэглэгдсээр;
+                    // алдааг элементийн drawing-log\<элемент>.log-д, асуудлын жагсаалтад.
+                    foreach (View v in views) AnnotateIsolated(doc, v, std, rep);
                     tg.Assimilate();
                 }
                 catch
@@ -873,6 +875,59 @@ namespace MglBb.Annotate
             lines.AddRange(rep.Notes.Take(8));
             FlowCommon.Summary(uidoc, "Стандартаар тэмдэглэх", "Тэмдэглэгээ дууслаа.", lines, rep.Issues);
             return Result.Succeeded;
+        }
+
+        /// <summary>
+        /// Нэг харагдацыг өөрийн дэд TransactionGroup-д тэмдэглэнэ: алдаа гарвал зөвхөн тэр харагдацын өөрчлөлт буцаагдаж, Error асуудал болон
+        /// элементийн бүртгэлд бичигдэнэ (Ажлын зургийн гишүүн бүрийн адил).  Цаашаа шидэхгүй.
+        /// </summary>
+        /// <summary>Зөвхөн gate-ийн туршилтад: энэ нэртэй харагдацыг тэмдэглэсний дараа алдаа шиднэ (буцаалтыг шалгах).</summary>
+        internal static string FailViewForTest;
+
+        internal static bool AnnotateIsolated(Document doc, View v, BbStandard std, BbAnnoReport rep)
+        {
+            string name = v.Name;
+            using (var sub = new TransactionGroup(doc, "MGL ББ: тэмдэглэх «" + name + "»"))
+            {
+                sub.Start();
+                try
+                {
+                    Generate.GenerateFlow.AnnotateOne(doc, v, std, rep);
+                    if (FailViewForTest != null && name == FailViewForTest) throw new InvalidOperationException("туршилтын алдаа (gate annotflow)");
+                    sub.Assimilate();
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    if (sub.HasStarted() && !sub.HasEnded()) sub.RollBack();
+                    string el = ElementOf(doc, v, std);
+                    string msg = ex.Message.Split('\n')[0];
+                    rep.Notes.Add("«" + name + "»: алдаа — буцаав (" + msg + ").");
+                    rep.Issues.Add(new BbIssue
+                    {
+                        Tool = "Тэмдэглэх", Severity = BbSeverity.Error, View = name, ViewId = v.Id.Value,
+                        Problem = "Тэмдэглэх үед алдаа: " + msg + " — энэ харагдацын өөрчлөлтийг буцаав, бусад харагдац тэмдэглэгдсэн.",
+                        Proposal = "Харагдацын crop / гишүүнийг шалгаад дахин тэмдэглэх; давтагдвал drawing-log\\" + el + ".log-ийг хөгжүүлэгчид өгөх.",
+                        Key = "anno|" + name + "|error",
+                    });
+                    Generate.ElementDrawing.Log(el, "тэмдэглэх «" + name + "» алдаа: " + ex.GetType().Name + ": " + msg);
+                    return false;
+                }
+            }
+        }
+
+        /// <summary>Харагдацын элемент (бүртгэлийн файлд): хана / хучилт / багана / дамнуруу, эс бөгөөс нийтлэг.</summary>
+        static string ElementOf(Document doc, View v, BbStandard std)
+        {
+            try
+            {
+                string role = RevitSide.BbPlates.Classify(doc, v, std.Plate, out List<Element> _, out string _);
+                if (role != null) return role.StartsWith("slab", StringComparison.Ordinal) ? Core.BbElements.Slab : Core.BbElements.Wall;
+                if (v is ViewSection vs && RevitSide.BbLearner.Classify(doc, vs) is BbViewSample smp)
+                    return smp.Kind == BbMemberKind.Column ? Core.BbElements.Column : smp.Kind == BbMemberKind.Beam || smp.Kind == BbMemberKind.BeamAux ? Core.BbElements.Beam : Core.BbElements.Common;
+            }
+            catch { }
+            return Core.BbElements.Common;
         }
 
         /// <summary>
