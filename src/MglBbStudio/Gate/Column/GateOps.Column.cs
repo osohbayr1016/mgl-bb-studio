@@ -1085,6 +1085,9 @@ namespace MglBb.Gate
                 case "colgen":
                     sb.Append(GateCols.ColGen(doc, kv));
                     break;
+                case "coltest":
+                    sb.Append(GateColTest.Run(doc, kv));
+                    break;
                 case "colties":
                     {
                         using (var t = new Transaction(doc, "MGL ББ: хомутын A/B"))

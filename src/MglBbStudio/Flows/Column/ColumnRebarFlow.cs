@@ -39,10 +39,19 @@ namespace MglBb.BeamRebar
             {
                 var td = new TaskDialog(Title) { MainInstruction = "Аль баганад арматур үүсгэх вэ?" };
                 td.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Загварын бүх төмөр бетон багана");
+                td.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Идэвхтэй харагдацад харагдаж буй багана", "«" + (uidoc.ActiveView?.Name ?? "") + "» — план, 3D эсвэл огтлолд харагдаж буй бүх багана.");
                 td.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Багана сонгох");
                 td.CommonButtons = TaskDialogCommonButtons.Cancel;
                 TaskDialogResult res = td.Show();
                 if (res == TaskDialogResult.CommandLink1) cols = BbColumnRebarGen.AllColumns(doc).ToList();
+                else if (res == TaskDialogResult.CommandLink3)
+                {
+                    View av = uidoc.ActiveView;
+                    if (av == null || av.IsTemplate) return Result.Cancelled;
+                    cols = new FilteredElementCollector(doc, av.Id).OfCategory(BuiltInCategory.OST_StructuralColumns).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>().ToList();
+                    explicitSelection = true;
+                    if (cols.Count == 0) { TaskDialog.Show(Title, "«" + av.Name + "» харагдацад багана алга."); return Result.Cancelled; }
+                }
                 else if (res == TaskDialogResult.CommandLink2)
                 {
                     try
@@ -188,8 +197,8 @@ namespace MglBb.BeamRebar
         {
             get
             {
-                BbColumnPreset p = Book.ColumnPreset(null, Item.Input.B, Item.Input.H);
-                return p.Nb + "×" + p.Nh + "Ø" + p.D;
+                BbColumnPreset p = Book.ColumnPreset(null, Item.Input.B, Item.Input.H, null, null, Item.Input.Round);
+                return Item.Input.Round ? p.Nb + "Ø" + p.D + " (дугуй)" : p.Nb + "×" + p.Nh + "Ø" + p.D;
             }
         }
         public string Bars { get { return Row.Bars; } set { Row.Bars = value ?? ""; } }
@@ -259,7 +268,7 @@ namespace MglBb.BeamRebar
                 return l.Count == 0 ? "" : "+" + string.Join(" +", l.GroupBy(e => (int)Math.Round(e[2])).Select(g => g.Count() + "Ø" + g.Key));
             }
         }
-        public string Layout { get { return LayoutNames.Label(LayoutNames.Column, Row.TieLayout); } set { Row.TieLayout = LayoutNames.Key(LayoutNames.Column, value); } }
+        public string Layout { get { return LayoutNames.Label(ColumnRebarWindow.Layouts, Row.TieLayout); } set { Row.TieLayout = LayoutNames.Key(ColumnRebarWindow.Layouts, value); } }
         public string Cover { get { return Item.Cover > 0 ? Item.Cover.ToString("0") : "—"; } }
         public string TieD { get { return Row.TieD > 0 ? Row.TieD.ToString() : ""; } set { int v; Row.TieD = int.TryParse(value, out v) ? v : 0; } }
         public string S { get { return Row.S > 0 ? Row.S.ToString("0") : ""; } set { double v; Row.S = double.TryParse(value, out v) ? v : 0; } }
@@ -318,6 +327,23 @@ namespace MglBb.BeamRebar
     /// </summary>
     internal sealed class ColumnRebarWindow : Window
     {
+        /// <summary>Хомутын хэлбэрийн сонголт (баганын): <see cref="BbColumnTieLayout"/>-ийн нэр ↔ шошго.  Дугуй баганад зөвхөн цагираг / спираль үйлчилнэ.</summary>
+        internal static readonly string[][] Layouts =
+        {
+            new[] { "", "(анхдагч)" },
+            new[] { "Outer", "□ Зөвхөн гадна" },
+            new[] { "Pairs", "□▯ Хосын тэгш өнцөгт (ЖИШЭЭ-1)" },
+            new[] { "CEvery", "□┼ Ширхэг бүрд C" },
+            new[] { "CAlternate", "□+ Ээлжлэн C" },
+            new[] { "OuterInner", "▣ Гадна + дотоод битүү" },
+            new[] { "Diamond", "◇ Гадна + 45° ромбо (дунд саваа)" },
+            new[] { "Hoop", "○ Цагираг (дугуй багана)" },
+            new[] { "Spiral", "◎ Спираль (дугуй багана)" },
+        };
+
+        /// <summary>Схемийн хавтас (%APPDATA%\MGL\BbStudio\colschemes).</summary>
+        static string SchemeDir { get { return System.IO.Path.Combine(Paths.Root, "colschemes"); } }
+
         private readonly BbRebarBook _book;
         private readonly List<ColumnRebarRowVm> _rows;
         private readonly DataGrid _grid;
@@ -331,6 +357,7 @@ namespace MglBb.BeamRebar
         private readonly TextBlock _selTitle, _selDefault;
         private readonly System.Windows.Controls.TextBox _mBars, _mTieD, _mS, _mSDense;
         private readonly WCombo _mLayout;
+        private readonly List<Button> _schemeBtns = new List<Button>();
         private readonly StackPanel _warnList;
         private readonly Border _warnCard;
         private bool _loadingMark;
@@ -409,6 +436,10 @@ namespace MglBb.BeamRebar
             rule("Дутуу гаргалгааг хуулж нэмэх", "Суурь дээрх баганын саваанд гаргалгаа байхгүй бол хамгийн ойрын гаргалгааг тэр байрлалд хуулна (суурийн арматурт); үгүй бол зөвхөн анхааруулна.", book.ColFillStarters, v => _book.ColFillStarters = v);
             rule("Хорогдолгүй урт (12 м)", "Муфтэн залгаасын өндрийг 300 мм хүртэл доошлуулж савааг 6 / 4 / 3 / 2.4 / 2 м болгоно.", book.ColStockLengths, v => _book.ColStockLengths = v);
             rule("«Бүлэглэл»-ээр group хийх", "Үүсгэсний дараа арматурыг Бүлэглэлийн нэртэй Revit Group болгоно.", book.ColGroupByName, v => _book.ColGroupByName = v);
+            rule("Сууринд гаргалгаа үүсгэх", "Суурь дээрх баганын доор гаргалгаа ОГТ байхгүй бол суурийн (хавтан / тулгуур) ёроол хүртэл L хөлтэй гаргалгаа үүсгэнэ — «БАГАНЫН ГАРГАЛГАА марк» Partition-той.  Байгаа гаргалгаанд хүрэхгүй.",
+                book.ColMakeStarters, v => _book.ColMakeStarters = v);
+            rule("3D муфт (Revit Coupler)", "Раман (муфтэн) горимд залгаас бүрт Revit-ийн Structural Rebar Coupler тавина (төсөлд coupler төрөл ачаалсан байх ёстой).  Зураг дээрх «MGL_Муфт» тэмдэгээс тусдаа.",
+                book.ColCouplers3D, v => _book.ColCouplers3D = v);
             var optPanel = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
             _replace = new CheckBox { Content = "Гараар тавьсан арматурыг устгаж солих", IsChecked = book.ReplaceForeign, Margin = new Thickness(0, 3, 18, 3),
                 ToolTip = "Тэмдэглэвэл багана дахь бусдын (гараар) тавьсан арматурыг устгаад шинээр үүсгэнэ.  Үгүй бол тийм багануудыг алгасна." };
@@ -524,7 +555,7 @@ namespace MglBb.BeamRebar
             mark.Children.Add(m1);
             var m2 = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
             m2.Children.Add(Lbl("Хомут:"));
-            _mLayout = new WCombo { Width = 175, Margin = new Thickness(0, 0, 10, 0), ItemsSource = LayoutNames.Column.Select(x => x[1]).ToList(), ToolTip = "Дотоод хомутын хэлбэр." };
+            _mLayout = new WCombo { Width = 200, Margin = new Thickness(0, 0, 10, 0), ItemsSource = Layouts.Select(x => x[1]).ToList(), ToolTip = "Хомутын хэлбэр.  Дугуй баганад — цагираг эсвэл спираль." };
             m2.Children.Add(_mLayout);
             m2.Children.Add(Lbl("Ø"));
             _mTieD = Box(38, "Хомутын голч, мм (хоосон = анхдагч).");
@@ -537,6 +568,11 @@ namespace MglBb.BeamRebar
             m2.Children.Add(_mSDense);
             mark.Children.Add(m2);
             mark.Children.Add(new TextBlock { Text = "Эдгээр нь маркийн БҮХ давхарт үйлчилнэ.  Хоосон = анхдагч.", Foreground = BbTheme.Muted, FontSize = 11, Margin = new Thickness(0, 6, 0, 0) });
+            var m3 = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            _schemeBtns.Add(Btn("Схем хадгалах…", "Энэ маркийн ажлын арматур, хомутын схем (ба энэ давхрын нэмсэн саваа) — файлд.  Өөр марк / төсөлд «Схем ачаалах»-аар.", SaveScheme, m3));
+            _schemeBtns.Add(Btn("Схем ачаалах…", "Хадгалсан схемийг энэ маркт (ба хүснэгтэд сонгосон бусад маркт) тавина.  Нэмсэн саваа — зөвхөн ижил огтлолд.", LoadScheme, m3));
+            _schemeBtns.Add(Btn("Ижил огтлолтой маркт", "Энэ маркийн тохиргоог огтлол нь ижил (B × H эсвэл дугуй голч) бүх маркт хуулна — бүлэг бүрт нэг тохиргоо.", ToSameSection, m3));
+            mark.Children.Add(m3);
             _mBars.TextChanged += (s, e) => MarkEdit(r => r.Row.Bars = _mBars.Text.Trim());
             _mTieD.TextChanged += (s, e) => MarkEdit(r => r.TieD = _mTieD.Text);
             _mS.TextChanged += (s, e) => MarkEdit(r => r.S = _mS.Text);
@@ -614,7 +650,7 @@ namespace MglBb.BeamRebar
             try
             {
                 bool has = r != null;
-                foreach (WControl c in new WControl[] { _mBars, _mTieD, _mS, _mSDense, _mLayout }) c.IsEnabled = has && r.Item.Skip == null;
+                foreach (WControl c in new WControl[] { _mBars, _mTieD, _mS, _mSDense, _mLayout }.Concat(_schemeBtns)) c.IsEnabled = has && r.Item.Skip == null;
                 _selTitle.Text = has ? r.Mark + "   ·   " + r.Level + "   ·   " + r.Size : "Мөр сонгоно уу";
                 _selDefault.Text = has ? "анхдагч " + r.Default : "";
                 _mBars.Text = has ? r.Row.Bars : "";
@@ -775,6 +811,61 @@ namespace MglBb.BeamRebar
             if (e.Key == System.Windows.Input.Key.C && ctrl && _sel != null) { CopySel(); e.Handled = true; }
             else if (e.Key == System.Windows.Input.Key.Delete && _sel != null && _selExtra >= 0) { DeleteSel(); e.Handled = true; }
             else if (e.Key == System.Windows.Input.Key.Escape && (_clip != null || _sel != null)) { _clip = null; _sel = null; _selExtra = -1; Preview(); e.Handled = true; }
+        }
+
+        // ── Схем (хэрэглэгч 2026-11-24 «хөндлөн арматурын схемийг экспорт, импорт»).
+        void SaveScheme()
+        {
+            ColumnRebarRowVm r = Cur;
+            if (r == null) return;
+            _grid.CommitEdit(DataGridEditingUnit.Row, true);
+            System.IO.Directory.CreateDirectory(SchemeDir);
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Баганын арматурын схем хадгалах", Filter = "Баганын схем (*.json)|*.json", InitialDirectory = SchemeDir,
+                FileName = BbRebarBook.SafeName(r.Mark + " " + r.Size) + ".json",
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            string ex = r.Row.ExtraByLevel.TryGetValue(r.Item.Level ?? "", out string t) ? t : "";
+            BbColumnScheme s = BbColumnScheme.From(r.Row, r.Mark, r.Item.Input.B, r.Item.Input.H, r.Item.Input.Round, ex);
+            try { s.Save(dlg.FileName); }
+            catch (Exception e) { MessageBox.Show(this, "Хадгалж чадсангүй: " + e.Message, Title); return; }
+            MessageBox.Show(this, "Хадгаллаа: " + s.Describe(), Title);
+        }
+
+        void LoadScheme()
+        {
+            ColumnRebarRowVm r = Cur;
+            if (r == null) return;
+            System.IO.Directory.CreateDirectory(SchemeDir);
+            var dlg = new Microsoft.Win32.OpenFileDialog { Title = "Баганын арматурын схем ачаалах", Filter = "Баганын схем (*.json)|*.json", InitialDirectory = SchemeDir };
+            if (dlg.ShowDialog(this) != true) return;
+            BbColumnScheme s = BbColumnScheme.Load(dlg.FileName, out string err);
+            if (s == null) { MessageBox.Show(this, "Уншиж чадсангүй: " + err, Title); return; }
+            // Энэ мөр + хүснэгтэд сонгосон бусад мөрийн маркууд (марк бүрт нэг удаа).
+            var targets = new[] { r }.Concat(_grid.SelectedItems.OfType<ColumnRebarRowVm>()).GroupBy(x => x.Mark).Select(g => g.First()).ToList();
+            int extras = 0;
+            foreach (ColumnRebarRowVm x in targets) extras += s.Apply(x.Row, x == r ? x.Item.Level : null, x.Item.Input.B, x.Item.Input.H, x.Item.Input.Round);
+            LoadMark();
+            RefreshAll();
+            MessageBox.Show(this, targets.Count + " маркт тавив: " + s.Describe() + (extras > 0 ? "\nНэмсэн " + extras + " саваа — " + r.Mark + " " + r.Level + "." : "")
+                + (!string.IsNullOrWhiteSpace(s.Extra) && extras == 0 ? "\nНэмсэн саваа өөр огтлолынх тул тавьсангүй." : ""), Title);
+        }
+
+        void ToSameSection()
+        {
+            ColumnRebarRowVm r = Cur;
+            if (r == null) return;
+            _grid.CommitEdit(DataGridEditingUnit.Row, true);
+            BbColumnScheme s = BbColumnScheme.From(r.Row, r.Mark, r.Item.Input.B, r.Item.Input.H, r.Item.Input.Round, null);
+            List<string> marks = _rows.Where(x => x.Mark != r.Mark && x.Item.Skip == null && x.Item.Input.Round == r.Item.Input.Round
+                    && Math.Abs(x.Item.Input.B - r.Item.Input.B) <= 2 && Math.Abs(x.Item.Input.H - r.Item.Input.H) <= 2)
+                .Select(x => x.Mark).Distinct().ToList();
+            if (marks.Count == 0) { MessageBox.Show(this, r.Size + " огтлолтой өөр марк алга.", Title); return; }
+            if (MessageBox.Show(this, r.Mark + "-ийн тохиргоог (" + s.Describe() + ") " + r.Size + " огтлолтой " + marks.Count + " маркт хуулах уу?\n" + string.Join(", ", marks.Take(30)),
+                    Title, MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+            foreach (string m in marks) s.Apply(_book.Col(m), null, 0, 0, false);
+            RefreshAll();
         }
 
         void LoadTask()

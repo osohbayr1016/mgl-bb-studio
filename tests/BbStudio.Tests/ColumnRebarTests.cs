@@ -399,7 +399,8 @@ namespace MglBb.Tests
         {
             BbColumnInput c = Mid();
             c.Below = BbBelow.Foundation;
-            BbColumnPreset p = new BbColumnPreset { Nb = 4, Nh = 4, D = 20, FillStarters = true };
+            // Муфтэн: саваа гаргалгааны ОРОЙГООС (давхцалтайд оройгоос давхцлаар доош — StartersLapInLapMode).
+            BbColumnPreset p = new BbColumnPreset { Nb = 4, Nh = 4, D = 20, FillStarters = true, Couplers = true };
             BbColumnRebar r0 = BbColumnRebarPlan.Plan(c, p);
             // 12 савааны 10-д гаргалгаа (2 дутуу).
             c.Starters = r0.Bars.Take(10).Select(b => new[] { b.X, b.Y, 900.0, 20, 1000 + b.X }).ToList();
@@ -442,6 +443,175 @@ namespace MglBb.Tests
             st.Apply(m);
             Assert.Near(0, m.Lap, 1e-9);
             Assert.Near(1400, BbColumnStyle.FromJson(BbJson.Parse(BbJson.Write(st.ToJson()))).LapFor(18), 1e-9);
+        }
+
+        static BbColumnInput RoundMid(double dia = 600) { return new BbColumnInput { B = dia, H = dia, Height = 3300, Joint = 600, ContinuesAbove = true, Round = true, AboveRound = true }; }
+
+        [Test]
+        public static void RoundColumnBarsOnCircleWithHoop()
+        {
+            // Компанийн: саваа нүүрээс 60, Ø25, хөвч ≤ 150 → 10 ширхэг; нэг цагираг хомут, булан алга.
+            BbColumnPreset p = BbColumnPresets.Company(600, 600);
+            BbColumnPresets.ForRound(p, 600, 150);
+            Assert.Eq(10, p.Nb);
+            BbColumnRebar r = BbColumnRebarPlan.Plan(RoundMid(), p);
+            Assert.Eq(10, r.Bars.Count);
+            Assert.True(r.Bars.All(b => Math.Abs(Math.Sqrt(Math.Pow(b.X - 300, 2) + Math.Pow(b.Y - 300, 2)) - 240) < 1e-6), "тойрог R = 300 − 60");
+            Assert.Eq(0, r.Bars.Count(b => b.Corner));
+            Assert.Eq(1, r.Shapes.Count);
+            Assert.True(r.Shapes[0].Circle && !r.Shapes[0].Spiral);
+            Assert.Near(270, r.Shapes[0].R, 1e-9);
+            Assert.Eq(5, r.Bars.Count(b => b.Group == 1));                          // муфт: ээлжилсэн хоёр бүлэг
+            Assert.False(r.Warnings.Any(w => w.Contains("багтахгүй") || w.Contains("μ")), string.Join("; ", r.Warnings));
+
+            p.TieLayout = BbColumnTieLayout.Spiral;
+            BbColumnRebar s = BbColumnRebarPlan.Plan(RoundMid(), p);
+            Assert.True(s.Shapes.Count == 1 && s.Shapes[0].Spiral);
+        }
+
+        [Test]
+        public static void RoundColumnGoldenRulesAddBars()
+        {
+            // 6Ø16 Ø800-д: хөвч > 200 ба μ < 1 % → ширхэг нэмнэ (зөвхөн нэмэгдэнэ).
+            var p = new BbColumnPreset { Nb = 6, Nh = 0, D = 16 };
+            BbColumnRebar r = BbColumnRebarPlan.Plan(RoundMid(800), p);
+            double R = 400 - r.Cc;
+            Assert.True(2 * R * Math.Sin(Math.PI / r.Bars.Count) <= 200 + 1e-6, "хөвч ≤ 200");
+            Assert.True(r.Bars.Sum(b => BbRebarCode.Area(r.D)) / (Math.PI * 800 * 800 / 4) >= 0.01 - 1e-9, "μ ≥ 1 %");
+            Assert.True(r.Warnings.Any(w => w.Contains("алтан дүрэм")));
+        }
+
+        [Test]
+        public static void RoundColumnCranksIntoSmallerRoundAbove()
+        {
+            BbColumnPreset p = BbColumnPresets.Company(600, 600);
+            BbColumnPresets.ForRound(p, 600, 150);
+            BbColumnInput c = RoundMid();
+            c.AboveB = c.AboveH = 550; c.AboveX0 = c.AboveY0 = 25;             // радиус 25-аар бага → тахир (≤ 50)
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
+            foreach (BbColumnBar b in r.Bars)
+            {
+                double[] up = b.Path[b.Path.Count - 1];
+                Assert.Near(215, Math.Sqrt(Math.Pow(up[0] - 300, 2) + Math.Pow(up[1] - 300, 2)), 1e-6);
+                Assert.True(b.Path.Count == 4, "тахир: доод, тахирын эхлэл, дээд нүүр, дээд залгаас");
+            }
+            c.AboveB = c.AboveH = 400; c.AboveX0 = c.AboveY0 = 100;            // 100 бага → оройд зогсож дотогш хөлтэй
+            r = BbColumnRebarPlan.Plan(c, p);
+            Assert.True(r.TopHook > 0);
+            BbColumnBar b0 = r.Bars[0];
+            double[] a = b0.Path[1], h = b0.Path[2];
+            double ra = Math.Sqrt(Math.Pow(a[0] - 300, 2) + Math.Pow(a[1] - 300, 2)), rh = Math.Sqrt(Math.Pow(h[0] - 300, 2) + Math.Pow(h[1] - 300, 2));
+            Assert.True(rh < ra, "хөл төв рүү");
+        }
+
+        [Test]
+        public static void RoundColumnPresetFromBook()
+        {
+            var book = new BbRebarBook();
+            BbColumnPreset d = book.ColumnPreset(null, 600, 600, null, null, true);
+            Assert.True(d.Nb >= BbColumnPresets.RoundMin && d.Nh == 0);
+            BbColumnRow row = book.Col("БД-1");
+            row.Bars = "9Ø22";
+            BbColumnPreset p = book.ColumnPreset(row, 600, 600, null, null, true);
+            Assert.Eq(9, p.Nb); Assert.Eq(22, p.D);
+            Assert.Eq(9, BbColumnRebarPlan.Plan(RoundMid(), p).Bars.Count);
+            row.Bars = "3×3Ø22";
+            Assert.Eq(8, book.ColumnPreset(row, 600, 600, null, null, true).Nb);
+        }
+
+        [Test]
+        public static void DiamondTieHoldsMiddleBars()
+        {
+            var c = new BbColumnInput { B = 450, H = 450, Height = 3300, Joint = 600, ContinuesAbove = true };
+            var p = new BbColumnPreset { Nb = 3, Nh = 3, D = 20, TieLayout = BbColumnTieLayout.Diamond };
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
+            Assert.Eq(8, r.Bars.Count);
+            Assert.Eq(2, r.Shapes.Count);
+            BbTieShape d = r.Shapes[1];
+            Assert.True(d.Closed && d.Pts != null && d.Pts.Count == 4);
+            // Доод орой: дунд саваа (225, 41) − (20 + 6)/2 / sin 45°.
+            Assert.Near(225, d.Pts[0][0], 1e-9);
+            Assert.Near(41 - 13 * Math.Sqrt(2), d.Pts[0][1], 1e-6);
+            Assert.Near(450 - 41 + 13 * Math.Sqrt(2), d.Pts[1][0], 1e-6);
+
+            // 5×5: ромбо + дунд биш завсрын 2 + 2 C.
+            c.B = c.H = 700;
+            p.Nb = p.Nh = 5;
+            r = BbColumnRebarPlan.Plan(c, p);
+            Assert.Eq(2 + 4, r.Shapes.Count);
+            // Тэгш тоо (4×4) — дунд саваагүй → ээлжилсэн C, анхааруулна.
+            c.B = c.H = 500;
+            p.Nb = p.Nh = 4;
+            r = BbColumnRebarPlan.Plan(c, p);
+            Assert.True(r.Shapes.All(s => s.Pts == null));
+            Assert.True(r.Warnings.Any(w => w.Contains("Ромбо")));
+        }
+
+        [Test]
+        public static void StartersLapInLapMode()
+        {
+            // Давхцалтай горимд саваа гаргалгааны оройгоос ДАВХЦЛЫН уртаар доош эхэлнэ (өмнө нь оройгоос — давхцалгүй).
+            BbColumnInput c = Mid();
+            c.Below = BbBelow.Foundation;
+            var p = new BbColumnPreset { Nb = 4, Nh = 4, D = 20 };
+            BbColumnRebar r0 = BbColumnRebarPlan.Plan(c, p);
+            c.Starters = r0.Bars.Select(b => new[] { b.X, b.Y, 1500.0, 20, 0 }).ToList();
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
+            Assert.True(r.Bars.All(b => Math.Abs(b.Path[0][2] - (1500 - r.Lap)) < 1e-9), "1500 − " + r.Lap);
+            c.Starters = r0.Bars.Select(b => new[] { b.X, b.Y, 600.0, 20, 0 }).ToList();
+            r = BbColumnRebarPlan.Plan(c, p);
+            Assert.True(r.Bars.All(b => Math.Abs(b.Path[0][2]) < 1e-9));
+            Assert.True(r.Warnings.Any(w => w.Contains("богино")));
+        }
+
+        [Test]
+        public static void NewStartersIntoFoundation()
+        {
+            BbColumnInput c = Mid();
+            c.Below = BbBelow.Foundation;
+            c.FoundDepth = 800;
+            c.FoundBox = new double[] { -1000, -1000, 1500, 1500 };
+            var p = new BbColumnPreset { Nb = 4, Nh = 4, D = 20, MakeStarters = true };
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
+            Assert.Eq(r.Bars.Count, r.NewStarters.Count);
+            BbColumnBar s0 = r.NewStarters[0];
+            Assert.Near(-800 + BbColumnRebarPlan.StarterBottom, s0.Path[0][2], 1e-9);
+            Assert.Near(r.Bars[0].Path[0][2] + r.Lap, s0.Path[2][2], 1e-9);      // давхцалтай: эхлэл + давхцал
+            double foot = Math.Abs(s0.Path[0][0] - s0.Path[1][0]) + Math.Abs(s0.Path[0][1] - s0.Path[1][1]);
+            Assert.Near(250, foot, 1e-9);                                          // max(12d = 240, 820 − 718) → 250
+            Assert.True(s0.Path[0][0] < s0.Path[1][0] || s0.Path[0][1] < s0.Path[1][1], "булангийн (41, 41) хөл гадагш");
+            // Захын багана: суурь баганын ирмэгтэй ижил → хөл дотогш.
+            c.FoundBox = new double[] { 0, 0, 500, 500 };
+            r = BbColumnRebarPlan.Plan(c, p);
+            s0 = r.NewStarters[0];
+            Assert.True(s0.Path[0][0] > s0.Path[1][0] || s0.Path[0][1] > s0.Path[1][1], "хөл дотогш");
+            // Гаргалгаа байгаа бол үүсгэхгүй.
+            c.Starters = new List<double[]> { new[] { 41.0, 41, 1500, 20, 0 } };
+            Assert.Eq(0, BbColumnRebarPlan.Plan(c, p).NewStarters.Count);
+            // Муфтэн: орой = баганын савааны эхлэл.
+            c.Starters = null;
+            p.Couplers = true;
+            r = BbColumnRebarPlan.Plan(c, p);
+            Assert.True(r.NewStarters.Select((s, i) => Math.Abs(s.Path[2][2] - r.Bars[i].Path[0][2]) < 1e-9).All(x => x));
+        }
+
+        [Test]
+        public static void SchemeRoundTripAndApply()
+        {
+            var row = new BbColumnRow { Mark = "Б-1", Bars = "4×7Ø28", TieLayout = "Diamond", TieD = 10, S = 100, SDense = 100 };
+            BbColumnScheme s = BbColumnScheme.From(row, "GATEWAY Б-1", 1000, 1000, false, "100,500,28,60,500");
+            BbColumnScheme back = BbColumnScheme.Read(s.Write(), out string err);
+            Assert.True(back != null, err);
+            Assert.Eq("4×7Ø28", back.Bars); Assert.Eq("Diamond", back.TieLayout); Assert.Eq(10, back.TieD);
+            var other = new BbColumnRow { Mark = "Б-7" };
+            Assert.Eq(1, back.Apply(other, "Давхар 1", 1000, 1000, false));
+            Assert.Eq("4×7Ø28", other.Bars); Assert.Near(100, other.S, 1e-9);
+            Assert.True(other.ExtraByLevel.ContainsKey("Давхар 1"));
+            var small = new BbColumnRow { Mark = "Б-9" };
+            Assert.Eq(0, back.Apply(small, "Давхар 1", 600, 600, false));          // өөр огтлол — нэмсэн савааг тавихгүй
+            Assert.Eq("Diamond", small.TieLayout);
+            Assert.False(small.ExtraByLevel.ContainsKey("Давхар 1"));
+            Assert.True(BbColumnScheme.Read("{\"kind\":\"other\"}", out err) == null && err != null);
         }
     }
 }

@@ -177,6 +177,7 @@ namespace MglBb.BeamRebar
             x = y = 0;
             if (_cIn == null || _cK <= 0) return false;
             x = (pt.X - _cOx) / _cK; y = (pt.Y - _cOy) / _cK;
+            if (_cIn.Round) return Math.Sqrt(Math.Pow(x - _cIn.B / 2, 2) + Math.Pow(y - _cIn.H / 2, 2)) <= _cIn.B / 2;
             return x >= 0 && y >= 0 && x <= _cIn.B && y <= _cIn.H;
         }
 
@@ -224,16 +225,26 @@ namespace MglBb.BeamRebar
             _cIn = c;
             double W = Math.Max(400, ActualWidth > 0 ? ActualWidth : 900), H = Height;
             int nExtra = r.Bars.Count(b => b.Extra);
-            Label(title + " — " + Math.Round(c.B) + "×" + Math.Round(c.H) + ", " + (r.Bars.Count - nExtra) + "Ø" + r.D
+            Label(title + " — " + (c.Round ? "Ø" + Math.Round(c.B) : Math.Round(c.B) + "×" + Math.Round(c.H)) + ", " + (r.Bars.Count - nExtra) + "Ø" + r.D
                 + (nExtra > 0 ? " + " + string.Join(" + ", r.Bars.Where(b => b.Extra).GroupBy(b => b.D).Select(g => g.Count() + "Ø" + g.Key)) + " нэмсэн" : "")
                 + ", хомут Ø" + r.TieD + " @" + r.S + (r.Warnings.Count > 0 ? "   ⚠ " + r.Warnings.Count : ""), 8, 4, null, 12);
             double k = Math.Min((W * 0.56 - 30) / c.B, (H - 50 - (hint != null ? 34 : 0)) / c.H);
             double ox = 20, oy = 30;
             _cOx = ox; _cOy = oy; _cK = k;
-            Box(ox, oy, ox + c.B * k, oy + c.H * k, Concrete, Brushes.Gray);
+            if (c.Round) Add(new WEllipse { Width = c.B * k, Height = c.B * k, Fill = Concrete, Stroke = Brushes.Gray, StrokeThickness = 1 }, ox, oy);
+            else Box(ox, oy, ox + c.B * k, oy + c.H * k, Concrete, Brushes.Gray);
             foreach (BbTieShape s in r.Shapes)
             {
-                if (s.Closed) Box(ox + s.X0 * k, oy + s.Y0 * k, ox + s.X1 * k, oy + s.Y1 * k, null, Tie);
+                if (s.Circle)
+                    Add(new WEllipse { Width = 2 * s.R * k, Height = 2 * s.R * k, Stroke = Tie, StrokeThickness = 1.4, StrokeDashArray = s.Spiral ? new DoubleCollection { 5, 2 } : null },
+                        ox + (s.X0 - s.R) * k, oy + (s.Y0 - s.R) * k);
+                else if (s.Pts != null)
+                {
+                    var pg = new Polygon { Stroke = Tie, StrokeThickness = 1.2 };
+                    foreach (double[] q in s.Pts) pg.Points.Add(new Point(ox + q[0] * k, oy + q[1] * k));
+                    Children.Add(pg);
+                }
+                else if (s.Closed) Box(ox + s.X0 * k, oy + s.Y0 * k, ox + s.X1 * k, oy + s.Y1 * k, null, Tie);
                 else Line(ox + s.X0 * k, oy + s.Y0 * k, ox + s.X1 * k, oy + s.Y1 * k, Tie, 1.2);
             }
             foreach (BbColumnBar b in r.Bars) Dot(ox + b.X * k, oy + b.Y * k, Math.Max(2, (b.D > 0 ? b.D : r.D) / 2.0 * k), b.Extra ? Minor : b.Group == 0 ? TopBar : BotBar);
@@ -253,7 +264,7 @@ namespace MglBb.BeamRebar
                 Add(new TextBlock { Text = hint, FontSize = 11, Foreground = Brushes.DimGray, TextWrapping = TextWrapping.Wrap, MaxWidth = Math.Max(160, W * 0.58 - 8) }, 8, oy + c.H * k + 4);
 
             // Босоо: 0…Height + дээш; бүлэг тус бүрийн нэг ширхэг.
-            double zmin = Math.Min(0, r.Bars.Min(b => b.Path.Min(q => q[2]))), zmax = Math.Max(c.Height, r.Bars.Max(b => b.Path.Max(q => q[2])));
+            double zmin = Math.Min(0, r.Bars.Concat(r.NewStarters).Min(b => b.Path.Min(q => q[2]))), zmax = Math.Max(c.Height, r.Bars.Max(b => b.Path.Max(q => q[2])));
             double left = W * 0.64, kz = (H - 40) / (zmax - zmin), kxy = Math.Min(kz, (W * 0.3) / Math.Max(c.B, c.H));
             Func<double, double> Zp = z => 26 + (zmax - z) * kz;
             Box(left, Zp(c.Height), left + c.B * kxy, Zp(0), Concrete, Brushes.Gray);
@@ -278,6 +289,18 @@ namespace MglBb.BeamRebar
                 var pl = new WPolyline { Stroke = Minor, StrokeThickness = 1.6, StrokeDashArray = new DoubleCollection { 4, 2 } };
                 foreach (double[] q in b.Path) pl.Points.Add(new Point(left + q[0] * kxy, Zp(q[2])));
                 Children.Add(pl);
+            }
+            // Шинээр үүсгэх гаргалгаа (суурь дотор) — саарал тасархай, суурийн дээд нүүр.
+            if (r.NewStarters.Count > 0)
+            {
+                Line(left - 30, Zp(0), left + c.B * kxy + 30, Zp(0), Brushes.SaddleBrown, 1.2);
+                foreach (BbColumnBar b in r.NewStarters.Where(x => !x.Extra && x.Y == r.NewStarters.Min(y => y.Y)).Take(2))
+                {
+                    var pl = new WPolyline { Stroke = Brushes.DimGray, StrokeThickness = 1.6, StrokeDashArray = new DoubleCollection { 3, 2 } };
+                    foreach (double[] q in b.Path) pl.Points.Add(new Point(left + q[0] * kxy, Zp(q[2])));
+                    Children.Add(pl);
+                }
+                Label("гаргалгаа (шинэ)", left + c.B * kxy + 6, Zp(0) + 4, Brushes.DimGray, 10);
             }
         }
     }
