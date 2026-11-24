@@ -51,6 +51,10 @@ namespace MglBb.Core
         public double SpanTopLap;
         /// <summary>Өндөр (50-аар) → хажуугийн арматурын эгнээ (тал бүрд; 0 = байхгүй) — MODERN LIFE A: h600 → 1 (компанийн 250 алхмаар 2 байв).</summary>
         public readonly Dictionary<int, int> SideRowsByH = new Dictionary<int, int>();
+        /// <summary>Гадна битүүгийн доторх хомут (null = сураагүй / зөвхөн битүү): «C» босоо C, «S» дэгээ эсрэг талд, «Tri» гурвалжин (ModPlus).</summary>
+        public string InnerTie;
+        /// <summary>Жигд бус савааны зай (инженерийн дийлэнх нь жигд бус үед л): 1-р үеийн ширхэг → (n − 1) харьцаа, дээд / доод.</summary>
+        public readonly Dictionary<int, double[]> TopGapW = new Dictionary<int, double[]>(), BotGapW = new Dictionary<int, double[]>();
         /// <summary>Хэдэн гинжээс сурсан (0 = хоосон).</summary>
         public int Chains;
 
@@ -90,6 +94,14 @@ namespace MglBb.Core
             }
             foreach (var kv in TypeNames) p.TypeNames[kv.Key] = kv.Value;
             foreach (var kv in ShapeNames) p.ShapeNames[kv.Key] = kv.Value;
+            if (p.Layout == BbStirrupLayout.Auto)
+            {
+                if (InnerTie == "C") p.Layout = BbStirrupLayout.OuterC;
+                else if (InnerTie == "S") p.Layout = BbStirrupLayout.OuterS;
+                else if (InnerTie == "Tri") p.Layout = BbStirrupLayout.OuterTri;
+            }
+            if (TopGapW.Count > 0) p.TopGapWeights = new Dictionary<int, double[]>(TopGapW);
+            if (BotGapW.Count > 0) p.BottomGapWeights = new Dictionary<int, double[]>(BotGapW);
             if (SideRowsByH.TryGetValue((int)(Math.Round(h / 50) * 50), out int rows))
             {
                 // Тухайн өндөрт инженерийн эгнээ (h > 700-д нормын ≤ 400 алхам BbBeamRebarPlan өөрөө хангана).
@@ -131,6 +143,10 @@ namespace MglBb.Core
             if (ZoneFrac.HasValue) parts.Add("нягт бүс " + (ZoneFrac.Value > 0.3 ? "l/3" : "l/4"));
             if (AuxBent.HasValue) parts.Add(AuxBent.Value ? "ТДН-ийн огтлолцолд муруйтай" : "ТДН-д муруйгүй");
             if (MaxMid.HasValue) parts.Add(MaxMid.Value ? "голын хомут олон (завсар ≥ s1/2)" : "голын завсар ≤ s2");
+            if (InnerTie != null) parts.Add("дотоод хомут " + (InnerTie == "S" ? "S" : InnerTie == "Tri" ? "гурвалжин" : "босоо C"));
+            foreach (var g in new[] { Tuple.Create("дээд", TopGapW), Tuple.Create("доод", BotGapW) })
+                foreach (var kv in g.Item2.OrderBy(kv => kv.Key))
+                    parts.Add(g.Item1 + " " + kv.Key + " ширхгийн зай " + string.Join(":", kv.Value.Select(x => (x * 100).ToString("0", CultureInfo.InvariantCulture))) + " %");
             if (LoadPointBand.HasValue) parts.Add(LoadPointBand.Value > 0 ? "туслахын хажууд @100 зурвас " + F(LoadPointBand.Value) : "туслахын хажууд зурвасгүй");
             if (SideRowsByH.Count > 0) parts.Add("хажуугийн эгнээ " + string.Join(", ", SideRowsByH.OrderBy(kv => kv.Key).Select(kv => "h" + kv.Key + " → " + kv.Value)));
             if (SupportTopFrac > 0) parts.Add("тулгуурын дээд нүүрээс " + (Math.Abs(SupportTopFrac - 1.0 / 3) < 1e-6 ? "l/3" : SupportTopFrac.ToString("0.##", CultureInfo.InvariantCulture) + "l")
@@ -158,7 +174,21 @@ namespace MglBb.Core
                 { "shapes", ShapeNames.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "supTopFrac", SupportTopFrac }, { "supTopNearest", SupportTopNearest }, { "spanTopLap", SpanTopLap },
                 { "sideRowsByH", SideRowsByH.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv => (object)kv.Value) },
+                { "innerTie", InnerTie },
+                { "topGapW", GapJson(TopGapW) }, { "botGapW", GapJson(BotGapW) },
             };
+        }
+
+        static Dictionary<string, object> GapJson(Dictionary<int, double[]> d)
+        {
+            return d.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv => (object)kv.Value.Select(x => (object)Math.Round(x, 4)).ToList());
+        }
+
+        static void GapRead(object o, string key, Dictionary<int, double[]> into)
+        {
+            foreach (var kv in BbJson.Obj(o, key) ?? new Dictionary<string, object>())
+                if (int.TryParse(kv.Key, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) && kv.Value is List<object> l && l.Count == n - 1)
+                    into[n] = l.Select(x => Convert.ToDouble(x, CultureInfo.InvariantCulture)).ToArray();
         }
 
         public static BbRebarStyle FromJson(object o)
@@ -195,6 +225,10 @@ namespace MglBb.Core
             s.SpanTopLap = BbJson.Num(o, "spanTopLap", 0);
             foreach (var kv in BbJson.Obj(o, "sideRowsByH") ?? new Dictionary<string, object>())
                 s.SideRowsByH[int.Parse(kv.Key, CultureInfo.InvariantCulture)] = (int)Convert.ToDouble(kv.Value, CultureInfo.InvariantCulture);
+            string it = BbJson.Str(o, "innerTie", "");
+            s.InnerTie = it == "C" || it == "S" || it == "Tri" ? it : null;
+            GapRead(o, "topGapW", s.TopGapW);
+            GapRead(o, "botGapW", s.BotGapW);
             return s;
         }
     }
@@ -237,6 +271,47 @@ namespace MglBb.Core
 
         /// <summary>Огтлолцолтой туслах гинж: инженер муруй арматур тавьсан эсэх.</summary>
         public void AuxBentChain(bool hasBent) { auxBent[hasBent ? 1 : 0]++; }
+
+        readonly Dictionary<string, int> innerTie = new Dictionary<string, int>();
+
+        /// <summary>Битүү хомуттай гинжийн дотоод хомут: «» = зөвхөн битүү, «C», «S», «Tri».</summary>
+        public void InnerTieChain(string kind)
+        {
+            kind = kind ?? "";
+            innerTie[kind] = (innerTie.TryGetValue(kind, out int n) ? n : 0) + 1;
+        }
+
+        readonly Dictionary<string, List<double[]>> gaps = new Dictionary<string, List<double[]>>();
+
+        /// <summary>Алгаслын голын огтлол дахь 1-р үеийн үндсэн арматурын хөндлөн байрлал (мм, ≥ 3 ширхэг).</summary>
+        public void BarPositions(bool top, IEnumerable<double> v)
+        {
+            double[] s = v.OrderBy(x => x).ToArray();
+            if (s.Length < 3 || s.Length > 12) return;
+            Add(gaps, (top ? "t" : "b") + s.Length, Enumerable.Range(1, s.Length - 1).Select(i => s[i] - s[i - 1]).ToArray());
+        }
+
+        /// <summary>Нэг ширхгийн тоонд ≥ 3 огтлол, ≥ 60 % нь жигд бус (зай дундажаасаа &gt; 10 мм) бол — тэдгээрийн харьцааны медиан.</summary>
+        void BuildGaps(BbRebarStyle s)
+        {
+            foreach (var kv in gaps)
+            {
+                List<double[]> l = kv.Value;
+                if (l.Count < 3) continue;
+                var uneven = l.Where(g => g.Any(x => Math.Abs(x - g.Average()) > 10)).ToList();
+                if (uneven.Count < 0.6 * l.Count) continue;
+                int m = uneven[0].Length;
+                var w = new double[m];
+                for (int i = 0; i < m; i++)
+                {
+                    var col = uneven.Select(g => g[i] / g.Sum()).OrderBy(x => x).ToList();
+                    w[i] = col[col.Count / 2];
+                }
+                double sum = w.Sum();
+                for (int i = 0; i < m; i++) w[i] /= sum;
+                (kv.Key[0] == 't' ? s.TopGapW : s.BotGapW)[m + 1] = w;
+            }
+        }
         readonly Dictionary<string, List<string>> types = new Dictionary<string, List<string>>();
         readonly Dictionary<string, List<string>> shapes = new Dictionary<string, List<string>>();
 
@@ -349,6 +424,11 @@ namespace MglBb.Core
             foreach (var kv in shapes) if (kv.Value.Count >= 2) s.ShapeNames[kv.Key] = Mode(kv.Value);
             BuildSupportTop(s);
             foreach (var kv in sideRows) if (kv.Value.Count >= 2) s.SideRowsByH[kv.Key] = Mode(kv.Value);
+            // Дотоод хомут: дийлэнх гинжинд C / S / гурвалжин (≥ 3 гинж) — эс бөгөөс анхдагч (битүү).
+            int tot = innerTie.Values.Sum();
+            var best = innerTie.Where(kv => kv.Key != "").OrderByDescending(kv => kv.Value).FirstOrDefault();
+            if (best.Key != null && best.Value >= 3 && best.Value * 2 > tot) s.InnerTie = best.Key;
+            BuildGaps(s);
             return s;
         }
     }

@@ -21,6 +21,8 @@ namespace MglBb.Core
         public string Layout = "";
         /// <summary>Хажуугийн арматур «2Ø12» = тал бүрд 2 эгнээ Ø12; «0» = байхгүй; хоосон = анхдагч.</summary>
         public string Side = "";
+        /// <summary>Савааны зай тус бүр «60 120 60» (мм, төвөөс төв; дээд / доод = зүүнээс баруун, хажуу = дээрээс доош); хоосон = жигд.</summary>
+        public string TopGaps = "", BottomGaps = "", SideGaps = "";
         /// <summary>Алгасал бүрийн засвар (дугаар 0-ээс): доод нэмэлт, тулгуурын нэмэлт дээд, s1, s2; Off = энэ алгаслыг үүсгэхгүй.</summary>
         public List<BbSpanRow> Spans = new List<BbSpanRow>();
 
@@ -30,8 +32,28 @@ namespace MglBb.Core
             {
                 { "mark", Mark }, { "on", Enabled }, { "top", Top }, { "bottom", Bottom }, { "spanTop", SpanTop }, { "addTop", AddTop },
                 { "addBottom", AddBottom }, { "sd", StirrupD }, { "s1", S1 }, { "s2", S2 }, { "asTop", AsTop }, { "asBottom", AsBottom },
-                { "layout", Layout }, { "side", Side }, { "spans", Spans.Select(s => (object)s.ToJson()).ToList() },
+                { "layout", Layout }, { "side", Side }, { "topGaps", TopGaps }, { "botGaps", BottomGaps }, { "sideGaps", SideGaps },
+                { "spans", Spans.Select(s => (object)s.ToJson()).ToList() },
             };
+        }
+
+        /// <summary>«60 120 60» / «60,120;60» → мм; хоосон = null; уншигдахгүй бол null + <paramref name="ok"/> = false.</summary>
+        public static double[] ParseGaps(string text, out bool ok)
+        {
+            ok = true;
+            if (string.IsNullOrWhiteSpace(text)) return null;
+            var res = new List<double>();
+            foreach (string t in text.Split(new[] { ' ', ';', ',', '/', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                // «3×100» / «3x100» = 100 100 100.
+                string[] mul = t.Split('×', 'x', 'X', '*');
+                if (mul.Length == 2 && int.TryParse(mul[0], out int k) && k > 0 && k < 50 &&
+                    double.TryParse(mul[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v2) && v2 > 0)
+                { for (int i = 0; i < k; i++) res.Add(v2); continue; }
+                if (!double.TryParse(t, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v) || v <= 0) { ok = false; return null; }
+                res.Add(v);
+            }
+            return res.Count > 0 ? res.ToArray() : null;
         }
 
         public BbSpanRow Span(int i)
@@ -46,6 +68,9 @@ namespace MglBb.Core
             BbRebarRow r = Parse(o);
             r.Layout = BbJson.Str(o, "layout", "");
             r.Side = BbJson.Str(o, "side", "");
+            r.TopGaps = BbJson.Str(o, "topGaps", "");
+            r.BottomGaps = BbJson.Str(o, "botGaps", "");
+            r.SideGaps = BbJson.Str(o, "sideGaps", "");
             foreach (object s in BbJson.Arr(o, "spans") ?? new List<object>()) r.Spans.Add(BbSpanRow.FromJson(s));
             return r;
         }
@@ -253,6 +278,14 @@ namespace MglBb.Core
                     if (sd.Any) p.SideMinH = 0;
                 }
                 else errors?.Add(row.Mark + ": хажуугийн арматур «" + row.Side + "» уншигдсангүй (жишээ нь 2Ø12, 0 = байхгүй).");
+            }
+            // Савааны зай тус бүр (ModPlus) — уншигдахгүй бол жигд хэвээр.
+            foreach (var g in new[] { Tuple.Create(row.TopGaps, "дээд", 0), Tuple.Create(row.BottomGaps, "доод", 1), Tuple.Create(row.SideGaps, "хажуугийн", 2) })
+            {
+                double[] v = BbRebarRow.ParseGaps(g.Item1, out bool ok);
+                if (!ok) { errors?.Add(row.Mark + ": " + g.Item2 + " савааны зай «" + g.Item1 + "» уншигдсангүй (жишээ нь 60 120 60 эсвэл 3x100)."); continue; }
+                if (v == null) continue;
+                if (g.Item3 == 0) p.TopGaps = v; else if (g.Item3 == 1) p.BottomGaps = v; else p.SideGaps = v;
             }
             return p;
         }

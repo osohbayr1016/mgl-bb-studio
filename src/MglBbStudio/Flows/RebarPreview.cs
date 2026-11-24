@@ -145,8 +145,21 @@ namespace MglBb.BeamRebar
             Box(Y(0), Z(beam.H), Y(beam.B), Z(0), Concrete, Brushes.Gray);
             foreach (BbTieShape s in r.StirrupShapes)
             {
-                if (s.Closed) Box(Y(s.X0), Z(s.Y1), Y(s.X1), Z(s.Y0), null, Tie);
-                else Line(Y(s.X0), Z(s.Y1), Y(s.X1), Z(s.Y0), Tie, 1.2);
+                if (s.Pts != null)
+                {
+                    var pg = new Polygon { Stroke = Tie, StrokeThickness = 1.2 };
+                    foreach (double[] q in s.Pts) pg.Points.Add(new Point(Y(q[0]), Z(q[1])));
+                    Children.Add(pg);
+                }
+                else if (s.Closed) Box(Y(s.X0), Z(s.Y1), Y(s.X1), Z(s.Y0), null, Tie);
+                else
+                {
+                    Line(Y(s.X0), Z(s.Y1), Y(s.X1), Z(s.Y0), Tie, 1.2);
+                    // Дэгээний тэмдэг: C = хоёул нэг тийш, S = эсрэг.
+                    double hk = 6;
+                    Line(Y(s.X1), Z(s.Y1), Y(s.X1) + hk, Z(s.Y1) + hk, Tie, 1.2);
+                    Line(Y(s.X0), Z(s.Y0), Y(s.X0) + (s.Opposite ? -hk : hk), Z(s.Y0) - hk, Tie, 1.2);
+                }
             }
             foreach (double z in r.TieZ) Line(Y(r.StirrupShapes.Count > 0 ? r.StirrupShapes[0].X0 : 0), Z(z), Y(r.StirrupShapes.Count > 0 ? r.StirrupShapes[0].X1 : beam.B), Z(z), Tie, 0.8);
             foreach (BbBarRun b in r.Bars.Where(b => b.X0 <= xs && b.X1 >= xs))

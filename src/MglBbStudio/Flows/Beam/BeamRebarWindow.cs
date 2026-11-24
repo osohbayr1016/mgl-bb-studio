@@ -24,6 +24,8 @@ namespace MglBb.BeamRebar
             new[] { "Pair", "▭▭ Хоёр давхардсан (4 салаа, ЖИШЭЭ-1)" },
             new[] { "OuterInner", "▣ Гадна + дотоод битүү" },
             new[] { "OuterC", "▭| Гадна + босоо C" },
+            new[] { "OuterS", "▭S Гадна + босоо S (дэгээ эсрэг)" },
+            new[] { "OuterTri", "▭△ Гадна + гурвалжин" },
         };
 
         public static readonly string[][] Column =
@@ -77,7 +79,11 @@ namespace MglBb.BeamRebar
         /// <summary>Ижил огтлолтой мөрүүдийн дийлэнх тохиргооноос ялгаатай эсэх (ModPlus «настройки отличаются от группы»); цонх онооно.</summary>
         internal Func<BeamRebarRowVm, bool> Differs;
         /// <summary>Мөрийн тохиргооны гарын үсэг (алгаслын засваргүй) — бүлгийн дийлэнхтэй жиших.</summary>
-        internal string Signature { get { return string.Join("|", Row.Top, Row.Bottom, Row.SpanTop, Row.AddTop, Row.AddBottom, Row.Side, Row.Layout, Row.StirrupD, Row.S1, Row.S2); } }
+        internal string Signature { get { return string.Join("|", Row.Top, Row.Bottom, Row.SpanTop, Row.AddTop, Row.AddBottom, Row.Side, Row.Layout, Row.StirrupD, Row.S1, Row.S2, Row.TopGaps, Row.BottomGaps, Row.SideGaps); } }
+        /// <summary>Савааны зай тус бүр (ModPlus): «60 120 60», «3x100»; хоосон = жигд.</summary>
+        public string TopGaps { get { return Row.TopGaps; } set { Row.TopGaps = value ?? ""; } }
+        public string BottomGaps { get { return Row.BottomGaps; } set { Row.BottomGaps = value ?? ""; } }
+        public string SideGaps { get { return Row.SideGaps; } set { Row.SideGaps = value ?? ""; } }
         public string Top { get { return Row.Top; } set { Row.Top = value ?? ""; } }
         public string Bottom { get { return Row.Bottom; } set { Row.Bottom = value ?? ""; } }
         public string SpanTop { get { return Row.SpanTop; } set { Row.SpanTop = value ?? ""; } }
@@ -321,6 +327,10 @@ namespace MglBb.BeamRebar
             Col(_grid, "s1", "S1", false, 45);
             Col(_grid, "s2", "S2", false, 45);
             Col(_grid, "Хажуугийн", "Side", false, 75);
+            // ModPlus «Spaces between rods»: төвөөс төв (мм) — дээд / доод зүүнээс баруун (n − 1), хажуу дээрээс доош (эгнээ + 1); хоосон = жигд.
+            Col(_grid, "Зай дээд", "TopGaps", false, 90);
+            Col(_grid, "Зай доод", "BottomGaps", false, 90);
+            Col(_grid, "Зай хажуу", "SideGaps", false, 90);
             Col(_grid, "LIRA санал", "Lira", true, 180);
             Col(_grid, "Төлөв", "Status", true, 200);
             root.Children.Add(BbTheme.Card("Дамнуруунууд (марк / огтлол бүрээр)", _grid));
@@ -413,6 +423,7 @@ namespace MglBb.BeamRebar
             if (m == null) { MessageBox.Show(this, r.Size + " огтлолд дийлэнх тохиргоо алга (≥ 3 мөр, тэнцүү биш байх ёстой).", Title); return; }
             r.Row.Top = m.Row.Top; r.Row.Bottom = m.Row.Bottom; r.Row.SpanTop = m.Row.SpanTop; r.Row.AddTop = m.Row.AddTop; r.Row.AddBottom = m.Row.AddBottom;
             r.Row.Layout = m.Row.Layout; r.Row.Side = m.Row.Side; r.Row.StirrupD = m.Row.StirrupD; r.Row.S1 = m.Row.S1; r.Row.S2 = m.Row.S2;
+            r.Row.TopGaps = m.Row.TopGaps; r.Row.BottomGaps = m.Row.BottomGaps; r.Row.SideGaps = m.Row.SideGaps;
             _grid.Items.Refresh();
             Preview();
         }
@@ -427,6 +438,7 @@ namespace MglBb.BeamRebar
             {
                 r.Row.Top = src.Row.Top; r.Row.Bottom = src.Row.Bottom; r.Row.SpanTop = src.Row.SpanTop; r.Row.AddTop = src.Row.AddTop; r.Row.AddBottom = src.Row.AddBottom;
                 r.Row.Layout = src.Row.Layout; r.Row.Side = src.Row.Side; r.Row.StirrupD = src.Row.StirrupD; r.Row.S1 = src.Row.S1; r.Row.S2 = src.Row.S2;
+                r.Row.TopGaps = src.Row.TopGaps; r.Row.BottomGaps = src.Row.BottomGaps; r.Row.SideGaps = src.Row.SideGaps;
                 n++;
             }
             _grid.Items.Refresh();

@@ -813,7 +813,14 @@ namespace MglBb.RevitSide
                 if (bt == null) return;
                 double ds = st.D, x = st.X0;
                 Rebar r;
-                if (sh.Closed)
+                if (sh.Pts != null && sh.Pts.Count >= 3)
+                {
+                    // Гурвалжин (олон өнцөгт) битүү — оройнууд нь тэнхлэгийнх (огтлолын y, z).
+                    RebarHookType hk = HookType(RebarStyle.StirrupTie, 135, "Seismic");
+                    r = b.Create(RebarStyle.StirrupTie, bt, hk, hk, Host(x), fr.R, BbRebarBuilder.Loop(sh.Pts.Select(q => P(x, q[0], q[1])).ToList(), ds),
+                        "гурвалжин хомут x=" + Math.Round(x));
+                }
+                else if (sh.Closed)
                 {
                     RebarHookType hk = HookType(RebarStyle.StirrupTie, 135, "Seismic");
                     double y0 = sh.X0 + ds / 2, y1 = sh.X1 - ds / 2, z0 = sh.Y0 + ds / 2, z1 = sh.Y1 - ds / 2;
@@ -822,7 +829,7 @@ namespace MglBb.RevitSide
                 else
                 {
                     IList<Curve> cs = Poly(new[] { P(x, sh.X0, sh.Y1), P(x, sh.X1, sh.Y0) });
-                    r = b.CreateTie(bt, Host(x), fr.R, cs, "босоо C x=" + Math.Round(x));
+                    r = b.CreateTie(bt, Host(x), fr.R, cs, (sh.Opposite ? "босоо S x=" : "босоо C x=") + Math.Round(x), sh.Opposite);
                 }
                 Layout(r, st);
             }
@@ -1021,22 +1028,59 @@ namespace MglBb.RevitSide
             return CreateTie(bt, host, norm, curves, what);
         }
 
-        public Rebar CreateTie(RebarBarType bt, Element host, XYZ norm, IList<Curve> curves, string what)
+        /// <summary>
+        /// Шулуун хөндлөн хомутын дэгээний оройнууд хөлийн шугамын аль талд: нэг тийш = −1 (C), эсрэг = +1 (S), тодорхойгүй = 0 (хөлийн хавтгайд,
+        /// хөлд перпендикуляр бүрэлдэхүүнээр).
+        /// </summary>
+        internal static int HookSign(Rebar r, IList<Curve> leg)
+        {
+            try
+            {
+                XYZ a = leg[0].GetEndPoint(0), b = leg[leg.Count - 1].GetEndPoint(1), u = (b - a).Normalize();
+                IList<Curve> cs = r.GetTransformedCenterlineCurves(false, false, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                if (cs.Count < 3) return 0;
+                Func<XYZ, XYZ> perp = q => { XYZ v = q - a; return v - u * v.DotProduct(u); };
+                XYZ t0 = perp(cs[0].GetEndPoint(0)), t1 = perp(cs[cs.Count - 1].GetEndPoint(1));
+                if (t0.GetLength() < BbGeom.Ft(5) || t1.GetLength() < BbGeom.Ft(5)) return 0;
+                return t0.DotProduct(t1) > 0 ? -1 : 1;
+            }
+            catch { return 0; }
+        }
+
+        /// <param name="opposite">S хэлбэр: хоёр дэгээ эсрэг талд (Revit-ийн чиг нь хэрчмийн чиглэлтэй харьцангуй тул эхний / сүүлийн чиг ялгаатай).</param>
+        public Rebar CreateTie(RebarBarType bt, Element host, XYZ norm, IList<Curve> curves, string what, bool opposite = false)
         {
             RebarHookType ht = HookType(RebarStyle.StirrupTie, 180, null) ?? HookType(RebarStyle.Standard, 180, null);
+            if (opposite)
+            {
+                // S: 135° (Seismic) байвал, үгүй бол 180°.
+                RebarHookType h135 = HookType(RebarStyle.StirrupTie, 135, "Seismic") ?? HookType(RebarStyle.StirrupTie, 135, null);
+                if (h135 != null) ht = h135;
+            }
             if (ht != null)
-                foreach (bool left in new[] { true, false })
+            {
+                // S: дэгээний чиг Revit-ийн хувилбараар өөр байж болох тул 4 хослолыг туршиж бодит дэгээний оройгоор (эсрэг тал) шалгана.
+                var combos = opposite ? new[] { new[] { true, false }, new[] { false, true }, new[] { true, true }, new[] { false, false } }
+                                      : new[] { new[] { true, true }, new[] { false, false } };
+                foreach (bool[] lr in combos)
                 {
+                    Rebar r = null;
                     try
                     {
                         Tries++;
                         CreateSw.Start();
-                        Rebar r = CreateRaw(RebarStyle.StirrupTie, bt, ht, ht, host, norm, curves, left, left);
-                        if (r != null) { Mark(r); o.Created++; return r; }
+                        r = CreateRaw(RebarStyle.StirrupTie, bt, ht, ht, host, norm, curves, lr[0], lr[1]);
                     }
-                    catch { }
+                    catch { r = null; }
                     finally { CreateSw.Stop(); }
+                    if (r == null) continue;
+                    if (opposite && HookSign(r, curves) != 1) { try { doc.Delete(r.Id); } catch { } continue; }
+                    Mark(r); o.Created++;
+                    return r;
                 }
+                if (opposite) o.Notes.Add(what + ": S хэлбэрийн дэгээ үүссэнгүй — C хэлбэрээр.");
+                if (opposite) return CreateTie(bt, host, norm, curves, what, false);
+            }
             RebarHookType hs = HookType(RebarStyle.Standard, 180, null);
             return Create(RebarStyle.Standard, bt, hs, hs, host, norm, curves, what);
         }

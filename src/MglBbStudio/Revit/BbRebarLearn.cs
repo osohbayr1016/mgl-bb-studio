@@ -176,6 +176,58 @@ namespace MglBb.RevitSide
             return st.OrderBy(x => x).Aggregate(new List<double>(), (acc, x) => { if (acc.Count == 0 || x - acc[acc.Count - 1] > 30) acc.Add(x); return acc; });
         }
 
+        /// <summary>
+        /// Босоо хөндлөн хомутын дэгээний чиг: хоёр үзүүрийн дэгээний орой хөлийн хөндлөн байрлалаас (<paramref name="legV"/>) нэг тийш = −1 (C),
+        /// эсрэг = +1 (S), тодорхойгүй = 0.
+        /// </summary>
+        static int HookSides(Rebar r, Func<XYZ, double[]> loc, double legV)
+        {
+            try
+            {
+                IList<Curve> cs = r.GetTransformedCenterlineCurves(false, false, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0);
+                if (cs.Count < 3) return 0;
+                double a = loc(cs[0].GetEndPoint(0))[2] - legV, b = loc(cs[cs.Count - 1].GetEndPoint(1))[2] - legV;
+                if (Math.Abs(a) < 5 || Math.Abs(b) < 5) return 0;
+                return Math.Sign(a) == Math.Sign(b) ? -1 : 1;
+            }
+            catch { return 0; }
+        }
+
+        /// <summary>Шулуун (хөлтэй) уртааш арматурын байрлал бүрийн тэнхлэгийн дагуух хэрчим: {x0, x1, y, v, d}.</summary>
+        static void MainPositions(Rebar r, Func<XYZ, double[]> loc, int d, int nPos, List<double[]> into)
+        {
+            for (int i = 0; i < Math.Min(nPos, 20); i++)
+            {
+                IList<Curve> cs;
+                try { cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, i); } catch { continue; }
+                foreach (Curve c in cs)
+                {
+                    if (!(c is Line)) continue;
+                    double[] p0 = loc(c.GetEndPoint(0)), p1 = loc(c.GetEndPoint(1));
+                    if (Math.Abs(p1[0] - p0[0]) > 300 && Math.Abs(p1[1] - p0[1]) < 1)
+                        into.Add(new[] { Math.Min(p0[0], p1[0]), Math.Max(p0[0], p1[0]), p0[1], (p0[2] + p1[2]) / 2, d });
+                }
+            }
+        }
+
+        /// <summary>Алгасал бүрийн голд дээд / доод 1-р үеийн (нүүрт хамгийн ойр, ±Ø/2) үндсэн арматурын хөндлөн байрлал (залгаас нэг) → түүвэр.</summary>
+        static void GapSamples(BbBeamGenItem it, List<double[]> mains, BbRebarStyleSamples smp)
+        {
+            if (mains.Count == 0) return;
+            double H = it.Input.H;
+            foreach (double x in BbBarLayout.MidStations(it.Input.Supports ?? new List<BbSupport>()))
+                foreach (bool top in new[] { true, false })
+                {
+                    var at = mains.Where(q => q[0] <= x && q[1] >= x && (top ? q[2] > H / 2 : q[2] <= H / 2)).ToList();
+                    if (at.Count < 3) continue;
+                    double face = top ? at.Max(q => q[2]) : at.Min(q => q[2]);
+                    var l1 = at.Where(q => Math.Abs(q[2] - face) <= q[4] / 2 + 2).OrderBy(q => q[3]).ToList();
+                    var pos = new List<double>();
+                    foreach (double[] q in l1) if (pos.Count == 0 || q[3] - pos[pos.Count - 1] > 1.5 * q[4]) pos.Add(q[3]);
+                    smp.BarPositions(top, pos);
+                }
+        }
+
         /// <summary>Дэгээтэй эсэх: дэгээг дарахгүйгээр ≥ 3 хэрчим (дэгээгүй шулуун хөндлөн саваа = 1).</summary>
         static bool Hooked(Rebar r)
         {
@@ -198,7 +250,9 @@ namespace MglBb.RevitSide
             };
             var topRuns = new List<double[]>();   // x0, x1, y — тэнхлэгийн дагуух дээд арматур
             var sideYs = new HashSet<double>();   // хажуугийн арматурын өндрүүд (20 мм-ээр)
-            bool hasBent = false;
+            bool hasBent = false, hasClosed = false, hasTri = false;
+            int nC = 0, nS = 0;
+            var mains = new List<double[]>();     // x0, x1, y, v, d — үндсэн арматурын байрлал бүр (савааны зай)
             foreach (FamilyInstance m in it.Members)
                 foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, m).Where(x => !BbBeamRebarGen.IsOwn(x)))
                 {
@@ -222,6 +276,15 @@ namespace MglBb.RevitSide
                         // Хөндлөн хавтгайд: битүү хомут (≥ 2 босоо хөл) эсвэл C-хомут (хэвтээ шулуун, хоёр үзүүрт дэгээ).
                         var vert = segs.Where(s => Math.Abs(s[0][2] - s[1][2]) < 1 && Math.Abs(s[0][1] - s[1][1]) > 50).ToList();
                         var horz = segs.Where(s => Math.Abs(s[0][1] - s[1][1]) < 1 && Math.Abs(s[0][2] - s[1][2]) > 50).ToList();
+                        // Гурвалжин хомут (ModPlus «Triangular stirrups»): налуу ≥ 2 хэрчимтэй битүү.
+                        if (tieStyle && segs.Count(s => Math.Abs(s[0][1] - s[1][1]) > 50 && Math.Abs(s[0][2] - s[1][2]) > 50) >= 2) { hasTri = true; continue; }
+                        // Босоо C / S: нэг босоо хөл, дэгээтэй — хоёр үзүүрийн дэгээ нэг тийш (C) эсвэл эсрэг (S).
+                        if (vert.Count == 1 && horz.Count == 0 && segs.Count <= 5 && Hooked(r))
+                        {
+                            int hs = HookSides(r, loc, vert[0][0][2]);
+                            if (hs > 0) nS++; else if (hs < 0) nC++;
+                            continue;
+                        }
                         if (vert.Count >= 2 && horz.Count >= 1)
                         {
                             double vMin = vert.Min(s => s[0][2]), vMax = vert.Max(s => s[0][2]);
@@ -232,6 +295,7 @@ namespace MglBb.RevitSide
                             double sp = 0;
                             try { if (r.LayoutRule != RebarLayoutRule.Single) sp = Mm(r.MaxSpacing); } catch { }
                             smp.Stirrup(key, B, H, dir, d, bt.Name, side, bot, top, sp);
+                            hasClosed = true;
                         }
                         else if (horz.Count >= 1 && vert.Count == 0 && segs.Count <= 5 && Hooked(r))   // дэгээтэй (180°) хөндлөн = C-хомут
                         {
@@ -255,9 +319,12 @@ namespace MglBb.RevitSide
                     {
                         smp.Main(key, d, bt.Name, d <= 12 && y > 0.5 * H);
                         if (y > 0.5 * H) topRuns.Add(new[] { Math.Min(lng[0][0], lng[1][0]), Math.Max(lng[0][0], lng[1][0]), y });
+                        if (d > 12) MainPositions(r, loc, d, nPos, mains);
                     }
                 }
             SupportTopSamples(it, topRuns, smp);
+            if (hasClosed) smp.InnerTieChain(hasTri ? "Tri" : nS > nC ? "S" : nC > 0 ? "C" : "");
+            GapSamples(it, mains, smp);
             // Ажлын арматуртай гинжид хажуугийн эгнээний тоо (байхгүй бол 0) — өндрөөр.
             if (topRuns.Count > 0) smp.SideRows(H, sideYs.Count);
             // ТДН-д огтлолцол байгаа үед инженер муруй тавьсан эсэх (хэрэглэгч 2026-11-24: «Инженерийн сонголтоор»).

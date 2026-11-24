@@ -396,6 +396,8 @@ namespace MglBb.Core
         public double R;
         /// <summary>Олон өнцөгт битүү хомут (ромбо): ТЭНХЛЭГИЙН оройнууд {x, y} тойргийн дарааллаар (null = тэгш өнцөгт / C).</summary>
         public List<double[]> Pts;
+        /// <summary>C-д: хоёр дэгээ эсрэг талд (S хэлбэр).</summary>
+        public bool Opposite;
     }
 
     public sealed class BbColumnRebar

@@ -122,6 +122,10 @@ namespace MglBb.Gate
                 if (kv.TryGetValue("side", out string sd)) row.Side = sd;
                 if (kv.TryGetValue("top", out string tp)) row.Top = tp;
                 if (kv.TryGetValue("bottom", out string bt)) row.Bottom = bt;
+                // Савааны зай: «topgaps=60_120_60» (gate-ийн аргумент хоосон зайгүй тул «_»).
+                if (kv.TryGetValue("topgaps", out string tg)) row.TopGaps = tg.Replace('_', ' ');
+                if (kv.TryGetValue("botgaps", out string bg)) row.BottomGaps = bg.Replace('_', ' ');
+                if (kv.TryGetValue("sidegaps", out string sg)) row.SideGaps = sg.Replace('_', ' ');
                 if (kv.TryGetValue("off", out string off))
                     foreach (string s in off.Split(',')) if (int.TryParse(s, out int si)) row.Span(si).Off = true;
                 var errors = new List<string>();
@@ -165,6 +169,28 @@ namespace MglBb.Gate
                             hist[n] = hist.TryGetValue(n, out int c) ? c + 1 : 1;
                         }
                 sb.AppendLine("OWN SHAPES " + string.Join(", ", hist.OrderByDescending(q => q.Value).Select(q => q.Key + " " + q.Value)));
+            }
+            if (kv.ContainsKey("tiecheck"))
+            {
+                // Үүсгэсэн хөндлөн хомут: шулуун (1 хэрчим) = C / S дэгээний бодит чиг, налуу ≥ 2 хэрчимтэй битүү = гурвалжин.
+                int c = 0, s = 0, u = 0, tri = 0;
+                foreach (BbBeamGenItem it in items)
+                    foreach (FamilyInstance mm in it.Members)
+                        foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, mm).Where(BbBeamRebarGen.IsOwn))
+                        {
+                            if (!((doc.GetElement(r.GetShapeId()) as RebarShape)?.RebarStyle == RebarStyle.StirrupTie)) continue;
+                            IList<Curve> leg;
+                            try { leg = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeOnlyPlanarCurves, 0); } catch { continue; }
+                            if (leg.Count == 1 && Math.Abs(leg[0].GetEndPoint(0).Z - leg[0].GetEndPoint(1).Z) > BbGeom.Ft(100))
+                            {
+                                int k = BbRebarBuilder.HookSign(r, leg);
+                                if (k > 0) s++; else if (k < 0) c++; else u++;
+                            }
+                            else if (leg.Count == 3 && leg.Count(q => q is Line && Math.Abs(q.GetEndPoint(0).Z - q.GetEndPoint(1).Z) > BbGeom.Ft(50) &&
+                                     Math.Abs(new XYZ(q.GetEndPoint(0).X - q.GetEndPoint(1).X, q.GetEndPoint(0).Y - q.GetEndPoint(1).Y, 0).GetLength()) > BbGeom.Ft(50)) >= 2) tri++;
+                        }
+                sb.AppendLine("TIES vertical C " + c + " S " + s + " unknown " + u + " · triangles " + tri);
+                if (style != null) sb.AppendLine("LEARNED innerTie=" + (style.InnerTie ?? "-") + " topGapW=" + style.TopGapW.Count + " botGapW=" + style.BotGapW.Count);
             }
             return sb.ToString();
         }

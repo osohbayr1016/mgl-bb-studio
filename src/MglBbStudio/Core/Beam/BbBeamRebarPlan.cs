@@ -207,6 +207,15 @@ namespace MglBb.Core
         public bool SideTies = true;
         /// <summary>C-хомутын дэгээний өнцөг (135 / 90 / 180) — хэрэглэгч шийднэ (өндөр барилгад өөр байж болно; Алтан дүрэм «beamRebar.TieHookDeg»).</summary>
         public int TieHookDeg = 135;
+        /// <summary>
+        /// Савааны зай тус бүр (ModPlus «Spaces between rods along the width / height»): 1-р үеийн үндсэн дээд / доод арматурын төв хоорондын зай
+        /// зүүнээс баруун тийш (мм, n − 1 утга) — тоо таарахгүй бол жигд + анхааруулга; нийлбэр зөрвөл харьцаагаар.  null = жигд (анхдагч).
+        /// </summary>
+        public double[] TopGaps, BottomGaps;
+        /// <summary>Хажуугийн эгнээний зай дээд үндсэнээс доош (мм, эгнээ + 1 утга, сүүлийнх нь доод үндсэн хүртэл); null = автомат.</summary>
+        public double[] SideGaps;
+        /// <summary>Инженерийн гар арматураас сурсан жигд бус зай: 1-р үеийн ширхэг → (n − 1) харьцаа (гар утга <see cref="TopGaps"/> байхгүй үед).</summary>
+        public Dictionary<int, double[]> TopGapWeights, BottomGapWeights;
         /// <summary>Бөөрний арматур алгасал бүрт тусдаа, голын баганад зоогдож (алс нүүр хүртэл) давхцана — алгаслын дунд холбоосгүй.</summary>
         public bool SideAnchorInColumn = true;
         /// <summary>Алгаслын дугаараар хомутын алхам (null мөр = <see cref="S1"/> / <see cref="S2"/>).</summary>
@@ -292,7 +301,11 @@ namespace MglBb.Core
     /// Дамнурууны хомутын хэлбэр (ЖИШЭЭ-1 / ЖИШЭЭ 3 ба CADS-ийн төрлүүд): нэг битүү (2 салаа), давхардсан хоёр битүү (4 салаа, ЖИШЭЭ-1), гадна +
     /// дотоод битүү (дотоод нь голын ширхгүүдийг), гадна + босоо C (завсрын ширхгүүдэд).
     /// </summary>
-    public enum BbStirrupLayout { Auto, Single, Pair, OuterInner, OuterC }
+    /// <summary>
+    /// Хомутын огтлол: <c>OuterS</c> = гадна + босоо S (хоёр дэгээ эсрэг талд, ModPlus «S-shaped»), <c>OuterTri</c> = гадна + гурвалжин (доод
+    /// дотоод хоёр ширхэг ба дээд голыг ороосон; ModPlus «Triangular stirrups»).  Шинэ хоёр нь анхдагч биш — сонгох / сурсан үед л.
+    /// </summary>
+    public enum BbStirrupLayout { Auto, Single, Pair, OuterInner, OuterC, OuterS, OuterTri }
 
     /// <summary>
     /// Нэг хэсэг шулуун арматурын бүлэг (N ширхэг, огтлолд <see cref="Y"/> байрлалтай, <see cref="Z"/> өндөрт): тэнхлэгийн дагуу
@@ -506,8 +519,8 @@ namespace MglBb.Core
             // АЛТАН ДҮРЭМ (хэрэглэгч 2026-11-11): өргөн ≥ 500 мм дамнуруунд дээд, доод үе тус бүр 6 ҮРГЭЛЖИЛСЭН үндсэн арматур — LIRA-ээс үл хамааран.
             // Тооцооны илүү хэсэг нь нэмэлт (талбайгаар; үндсэнд шилжсэн талбайг хасна) — 6 үндсэний завсарт багтахгүй тул 2-р үед.
             BbBarSpec mainTop = WideMain(p.Top, addTop, beam.B, w, true, r), mainBot = WideMain(p.Bottom, addBot, beam.B, w, false, r);
-            Row top = MakeRow(mainTop, addTop, w, c, true, p.AddSecondRow, r);
-            Row bot = MakeRow(mainBot, addBot, w, c, false, p.AddSecondRow || p.AddBottomRowGap > 0, r);
+            Row top = MakeRow(mainTop, addTop, w, c, true, p.AddSecondRow, r, p.TopGaps, p.TopGapWeights);
+            Row bot = MakeRow(mainBot, addBot, w, c, false, p.AddSecondRow || p.AddBottomRowGap > 0, r, p.BottomGaps, p.BottomGapWeights);
 
             // Үндсэн арматур.
             if (p.Top.Any && !p.SupportTop && !topOwned)
@@ -567,6 +580,18 @@ namespace MglBb.Core
                         if (2 * k == rows + 1) return hh / 2;
                         return 2 * k < rows + 1 ? NiceRound(k * hh / (rows + 1)) : hh - NiceRound((rows + 1 - k) * hh / (rows + 1));
                     }).OrderByDescending(z => z).ToArray();
+                }
+                if (p.SideGaps != null && p.SideGaps.Length >= 2)
+                {
+                    // Гар зай (ModPlus «along the height»): эгнээний тоо = утга − 1; h > 700-д нормын ≤ 400 алхмаас цөөн бол анхааруулна.
+                    int gr = p.SideGaps.Length - 1;
+                    double[] zg = SideZFromGaps(zTop, zTop - legMax, gr, p.SideGaps, r);
+                    if (zg != null)
+                    {
+                        r.TieZ = zg;
+                        double worstGap = p.SideGaps.Max() * legMax / p.SideGaps.Sum();
+                        if (beam.H > 700 + 1e-6 && worstGap > 400 + 1e-6) r.Warnings.Add("Хажуугийн савааны зай " + Math.Round(worstGap) + " > 400 мм (h > 700, норм).");
+                    }
                 }
                 double[] y = { c + sideD / 2.0, beam.B - c - sideD / 2.0 };
                 foreach (double z in r.TieZ)
@@ -705,14 +730,31 @@ namespace MglBb.Core
                 int a = Math.Max(1, (int)Math.Round(ys.Length / 4.0)), b = ys.Length - 1 - a;
                 closed(ys[a] - dm / 2.0 - ds, ys[b] + dm / 2.0 + ds);
             }
-            else if (lay == BbStirrupLayout.OuterC && ys.Length >= 3)
+            else if ((lay == BbStirrupLayout.OuterC || lay == BbStirrupLayout.OuterS) && ys.Length >= 3)
             {
-                // Гадна + босоо C: завсрын ширхгүүдэд захаас нь ээлжлэн тэгш хэмтэй (≤ 2 бол бүгд).
+                // Гадна + босоо C / S: завсрын ширхгүүдэд захаас нь ээлжлэн тэгш хэмтэй (≤ 2 бол бүгд).  S = дэгээ эсрэг талд.
                 var idx = new SortedSet<int>();
                 int m = ys.Length - 2;
                 for (int i = 1, j = ys.Length - 2; i <= j; i += m <= 2 ? 1 : 2, j -= m <= 2 ? 1 : 2) { idx.Add(i); idx.Add(j); }
                 foreach (int i in idx)
-                    r.StirrupShapes.Add(new BbTieShape { X0 = ys[i], X1 = ys[i], Y0 = zs0 + ds / 2.0, Y1 = zs1 - ds / 2.0 });
+                    r.StirrupShapes.Add(new BbTieShape { X0 = ys[i], X1 = ys[i], Y0 = zs0 + ds / 2.0, Y1 = zs1 - ds / 2.0, Opposite = lay == BbStirrupLayout.OuterS });
+            }
+            else if (lay == BbStirrupLayout.OuterTri && bot.Main.Length >= 3)
+            {
+                // Гадна + гурвалжин (тэнхлэгийн оройнууд): суурь нь доод 1-р үеийн дотоод хоёр ширхгийг (3 бол булангийнхыг) доороос ороож, орой нь
+                // дээд үндсэний голд.  Доод ширхэг доод хомутад шүргэдэг тул суурийн тэнхлэг = гадна хомутын доод тэнхлэг.
+                double[] yb = bot.Main;
+                int a = yb.Length >= 4 ? 1 : 0, b2 = yb.Length - 1 - a;
+                double yc = top.Main.Length > 0 ? (top.Main[0] + top.Main[top.Main.Length - 1]) / 2 : beam.B / 2;
+                double za = zs0 + ds / 2.0, zb = zs1 - ds / 2.0;
+                r.StirrupShapes.Add(new BbTieShape
+                {
+                    Closed = true, X0 = yb[a] - p.Bottom.D / 2.0 - ds / 2.0, X1 = yb[b2] + p.Bottom.D / 2.0 + ds / 2.0, Y0 = za, Y1 = zb,
+                    Pts = new List<double[]>
+                    {
+                        new[] { yb[a] - p.Bottom.D / 2.0 - ds / 2.0, za }, new[] { yb[b2] + p.Bottom.D / 2.0 + ds / 2.0, za }, new[] { yc, zb },
+                    },
+                });
             }
 
             if (p.Bottom.Any && (p.Bottom.Area) / (beam.B * r.H0) < BbRebarCode.MinRatio)
@@ -852,7 +894,8 @@ namespace MglBb.Core
         /// Үндсэн N ба нэмэлтийн хамгийн их тоог нэг эгнээнд (цэвэр зай, хамгийн их диаметрээр) багтаана: үндсэн нь булан + жигд, нэмэлт завсарт.
         /// Багтахгүй бол нэмэлт 2-р эгнээнд, өөрийн жигд байрлалаар.
         /// </summary>
-        static Row MakeRow(BbBarSpec main, BbBarSpec[] adds, double w, double c, bool top, bool forceSecond, BbBeamRebar r)
+        static Row MakeRow(BbBarSpec main, BbBarSpec[] adds, double w, double c, bool top, bool forceSecond, BbBeamRebar r,
+            double[] gaps = null, Dictionary<int, double[]> weights = null)
         {
             var row = new Row();
             if (!main.Any) return row;
@@ -884,7 +927,7 @@ namespace MglBb.Core
                     " (нэг үед " + limit + (r.MaxPerLayer > 0 && limit == r.MaxPerLayer ? ", батлагдсан дүрэм" : ", цэвэр зай") + ").");
             }
             // Үндсэн арматур нэмэлтээс үл хамааран өөрийн жигд байрлалтай (хэрэглэгч: нэмэлт доод үндсэний дунд орж эвдэж байсан).
-            row.Main = Spread(n1, w, c, main.D);
+            row.Main = WithGaps(Spread(n1, w, c, main.D), gaps, weights, side, r);
             if (n2 > 0) row.Main2 = CornersFirst(row.Main, n2);
             if (nAdd == 0) return row;
             // Нэмэлт нь үндсэний завсруудад (голын завсраас эхлэн тэгш хуваарилж, завсар дотроо жигд) — цэвэр зай хүрэлцвэл; үгүй бол 2-р эгнээ.
@@ -954,6 +997,53 @@ namespace MglBb.Core
             var res = new BbBarSpec(n6, spanTop.D);
             r.Warnings.Add("Алгаслын голын дээд " + spanTop + " → " + res + " (алтан дүрэм: b ≥ " + g.BeamWideFrom + " мм — үе бүрт " + n6 + ").");
             return res;
+        }
+
+        /// <summary>
+        /// Жигд байрлалыг (<paramref name="even"/>; захын хоёр нь хомутад шүргэнэ) савааны зайгаар: гар утга <paramref name="gaps"/> (мм, n − 1) эсвэл
+        /// сурсан харьцаа <paramref name="weights"/>[n].  Захын хоёр хөдлөхгүй — нийлбэр зөрвөл харьцаагаар сунгаж / агшааж, гар утгад анхааруулна.
+        /// </summary>
+        public static double[] WithGaps(double[] even, double[] gaps, Dictionary<int, double[]> weights, string what, BbBeamRebar r)
+        {
+            int n = even.Length;
+            if (n < 3) return even;
+            bool manual = gaps != null && gaps.Length > 0;
+            double[] g = manual ? gaps : weights != null && weights.TryGetValue(n, out double[] wv) ? wv : null;
+            if (g == null) return even;
+            if (g.Length != n - 1 || g.Any(x => x <= 0))
+            {
+                if (manual) r?.Warnings.Add(what + " савааны зай: " + g.Length + " утга, " + (n - 1) + " хэрэгтэй (" + n + " ширхэг) — жигдээр.");
+                return even;
+            }
+            double span = even[n - 1] - even[0], sum = g.Sum(), k = span / sum;
+            if (manual && Math.Abs(sum - span) > 5)
+                r?.Warnings.Add(what + " савааны зай: нийлбэр " + Math.Round(sum) + " ≠ " + Math.Round(span) + " мм (захын хоёр хомутад шүргэнэ) — харьцаагаар " + Math.Round(span) + " болгов.");
+            var res = new double[n];
+            res[0] = even[0];
+            for (int i = 1; i < n; i++) res[i] = res[i - 1] + g[i - 1] * k;
+            res[n - 1] = even[n - 1];
+            double maxAxis = Enumerable.Range(1, n - 1).Max(i => res[i] - res[i - 1]);
+            if (maxAxis > BbRebarCode.GoldenMaxAxis + 1e-6)
+                r?.Warnings.Add(what + " савааны зай " + Math.Round(maxAxis) + " мм > " + BbRebarCode.GoldenMaxAxis + " (алтан дүрэм: тэнхлэг хоорондын зай).");
+            return res;
+        }
+
+        /// <summary>Хажуугийн эгнээ (дээрээс доош) савааны зайгаар: <paramref name="gaps"/> = дээд үндсэнээс эхлэн эгнээ + 1 зай; нийлбэр ≠ бол харьцаагаар.</summary>
+        public static double[] SideZFromGaps(double zTop, double zBot, int rows, double[] gaps, BbBeamRebar r)
+        {
+            if (gaps == null || gaps.Length == 0 || rows <= 0) return null;
+            if (gaps.Length != rows + 1 || gaps.Any(x => x <= 0))
+            {
+                r?.Warnings.Add("Хажуугийн савааны зай: " + gaps.Length + " утга, " + (rows + 1) + " хэрэгтэй (" + rows + " эгнээ) — автоматаар.");
+                return null;
+            }
+            double span = zTop - zBot, sum = gaps.Sum(), k = span / sum;
+            if (Math.Abs(sum - span) > 5)
+                r?.Warnings.Add("Хажуугийн савааны зай: нийлбэр " + Math.Round(sum) + " ≠ " + Math.Round(span) + " мм (дээд ба доод үндсэний хооронд) — харьцаагаар.");
+            var z = new double[rows];
+            double cur = zTop;
+            for (int i = 0; i < rows; i++) { cur -= gaps[i] * k; z[i] = Math.Round(cur, 1); }
+            return z;
         }
 
         /// <summary>Хомутын дотор талд n ширхгийн төвүүд, захынх хомутад шүргэнэ.</summary>
