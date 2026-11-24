@@ -763,6 +763,18 @@ namespace MglBb.Gate
                                     n += colsSpan.Count(s => s.Item1 < mid && s.Item2 > mid);
                                 }
                                 if (lv.Count == 0) n = colsZ.Count(z => z >= a - 0.3 && z < b - 0.3);
+                                // Арматур хэдэн давхрыг БҮТЭН (≥ 90 %) хамарсан: энгийн каркаст нэг багана (нэг элемент) 3 давхрыг дамжиж, арматур нь 3 давхарт
+                                // бүтэн загварчлагдсан бол тоо 1 (давхар бүрт тоолбол 3 болж байв — MODERN LIFE C Б-1-1, 2026-11-24).  GATEWAY-д арматур нэг давхарт
+                                // (дээш гарах урт давхрын 90 %-д хүрэхгүй) — хуваахгүй.
+                                double zr0 = double.MaxValue, zr1 = double.MinValue;
+                                foreach (var r in g) { BoundingBoxXYZ rb = r.get_BoundingBox(null); if (rb == null) continue; zr0 = Math.Min(zr0, rb.Min.Z * 0.3048); zr1 = Math.Max(zr1, rb.Max.Z * 0.3048); }
+                                int modeled = 0;
+                                for (int li = 0; li < lv.Count; li++)
+                                {
+                                    double top = li + 1 < lv.Count ? lv[li + 1] : b, h = top - lv[li];
+                                    if (h > 0.5 && zr0 <= lv[li] + 0.1 * h && zr1 >= top - 0.1 * h) modeled++;
+                                }
+                                if (modeled > 1 && n > 0) n = Math.Max(1, (int)Math.Round(n / (double)modeled));
                                 int set = 0;
                                 foreach (var r in g)
                                 {

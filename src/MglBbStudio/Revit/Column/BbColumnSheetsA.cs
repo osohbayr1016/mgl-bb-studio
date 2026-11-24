@@ -382,7 +382,7 @@ namespace MglBb.RevitSide
             int k = tail.IndexOf('/');
             string name = src.Name + " " + (k >= 0 ? tail.Substring(k) : tail);
             ViewSchedule have = new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>().FirstOrDefault(x => x.Name == name);
-            if (have != null) { HideStraight(doc, have, sb); return have; }
+            if (have != null) { RetargetPartition(doc, have, group, sb); HideStraight(doc, have, sb); return have; }
             ViewSchedule vs = doc.GetElement(src.Duplicate(ViewDuplicateOption.Duplicate)) as ViewSchedule;
             try { vs.Name = name; } catch { }
             ScheduleDefinition d = vs.Definition;
@@ -397,8 +397,38 @@ namespace MglBb.RevitSide
                 fid = f.FieldId;
             }
             d.AddFilter(new ScheduleFilter(fid, ScheduleFilterType.Equal, group));
+            RetargetPartition(doc, vs, group, sb);
             HideStraight(doc, vs, sb);
             return vs;
+        }
+
+        /// <summary>
+        /// Инженерийн түүврийг хуулахад Partition шүүлтүүр инженерийн нэрээр («БАГАНА Б-1-1 АРМАТУРЧЛАЛ») үлддэг — ББ-ийн Partition-д «АРМАТУРЧЛАЛ»
+        /// үг ордоггүй тул түүвэр хоосон гарч байв (MODERN LIFE C, 2026-11-24).  Тухайн бүлэглэлийн ББ арматурын Partition руу солино.
+        /// </summary>
+        private static void RetargetPartition(Document doc, ViewSchedule vs, string group, StringBuilder sb)
+        {
+            try
+            {
+                string actual = new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>()
+                    .Where(r => (r.LookupParameter(BbRebarBuilder.GroupParam)?.AsString() ?? "").Trim() == group.Trim())
+                    .Select(r => r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").FirstOrDefault(x => x.Length > 0);
+                if (string.IsNullOrEmpty(actual)) return;
+                ScheduleDefinition d = vs.Definition;
+                ElementId pid = new ElementId(BuiltInParameter.NUMBER_PARTITION_PARAM);
+                for (int i = 0; i < d.GetFilterCount(); i++)
+                {
+                    ScheduleFilter f = d.GetFilter(i);
+                    ScheduleField fld = d.GetField(f.FieldId);
+                    if (fld == null || fld.ParameterId != pid || !f.IsStringValue) continue;
+                    string was = f.GetStringValue();
+                    if (was == actual) continue;
+                    f.SetValue(actual);
+                    d.SetFilter(i, f);
+                    sb.AppendLine("  «" + vs.Name + "»: Partition шүүлтүүр «" + was + "» → «" + actual + "»");
+                }
+            }
+            catch (Exception ex) { sb.AppendLine("  ! «" + vs.Name + "»: Partition шүүлтүүр — " + ex.Message.Split((char)10)[0]); }
         }
     }
 }

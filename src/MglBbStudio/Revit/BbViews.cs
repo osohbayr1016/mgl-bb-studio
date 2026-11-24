@@ -113,6 +113,7 @@ namespace MglBb.RevitSide
                 {
                     BbSpan p = parts[i];
                     string name = ms.ElevName(mark, i + 1) + opt.NameSuffix;
+                    if (opt.Existing == "replace") ReplaceNamed(doc, name, res.Notes);
                     if (Exists(doc, name) && opt.Existing == "skip")
                     {
                         res.Notes.Add("«" + name + "» аль хэдийн байгаа — алгасав.");
@@ -166,6 +167,7 @@ namespace MglBb.RevitSide
                 {
                     n++;
                     string name = ms.SecName(mark, n) + opt.NameSuffix;
+                    if (opt.Existing == "replace") ReplaceNamed(doc, name, res.Notes);
                     if (Exists(doc, name) && opt.Existing == "skip")
                     {
                         res.Notes.Add("«" + name + "» аль хэдийн байгаа — алгасав.");
@@ -233,6 +235,43 @@ namespace MglBb.RevitSide
         private static bool Exists(Document doc, string name)
         {
             return new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Any(v => !v.IsTemplate && v.Name == name);
+        }
+
+        /// <summary>
+        /// existing=replace: «name» болон өмнөх давталтын «name (2)», «name (3)» … харагдацуудыг устгана (хуудасны viewport-тойгоо) — шинэ нь ижил нэрээр
+        /// үүснэ.  Өмнө нь replace горимд хуучныг устгахгүй «… (4)» шинэ харагдац нэмэгддэг байв (MODERN LIFE C Б-1-1, 2026-11-24).  Нээлттэй (идэвхтэй)
+        /// харагдацыг Revit устгуулахгүй — тэрийг үлдээнэ.
+        /// </summary>
+        internal static int ReplaceNamed(Document doc, string name, List<string> notes)
+        {
+            if (string.IsNullOrEmpty(name)) return 0;
+            return ReplaceMatching(doc, "^" + System.Text.RegularExpressions.Regex.Escape(name) + @"( \(\d+\))?$", name, notes);
+        }
+
+        /// <summary>ББ-ийн үүсгэсэн (BbAnnoStore.IsGenerated) харагдацуудаас нэр нь <paramref name="pattern"/>-д таарсныг устгана — инженерийн харагдацад хүрэхгүй.</summary>
+        internal static int ReplaceMatching(Document doc, string pattern, string name, List<string> notes)
+        {
+            var rx = new System.Text.RegularExpressions.Regex(pattern);
+            int n = 0;
+            var doomed = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(v => !v.IsTemplate && !(v is ViewSheet) && rx.IsMatch(v.Name ?? "") && BbAnnoStore.IsGenerated(v)).ToList();
+            if (doomed.Count == 0) return 0;
+            var ids = new HashSet<long>(doomed.Select(v => v.Id.Value));
+            // Эдгээр харагдац байсан хуудас — устгасны дараа viewport-гүй үлдвэл (зөвхөн түүвэртэй) хуудсыг ч устгана; эс бөгөөс хуучин «4-1» хоосон
+            // үлдэж шинэ нь «4-2» болдог байв.
+            var sheets = new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().Where(vp => ids.Contains(vp.ViewId.Value)).Select(vp => vp.SheetId).Distinct().ToList();
+            foreach (View v in doomed)
+            {
+                try { doc.Delete(v.Id); n++; }
+                catch (Exception ex) { notes?.Add("«" + v.Name + "» устгагдсангүй: " + ex.Message.Split((char)10)[0]); }
+            }
+            int ns = 0;
+            foreach (ElementId sid in sheets)
+            {
+                if (!(doc.GetElement(sid) is ViewSheet sh) || sh.GetAllViewports().Count > 0) continue;
+                try { doc.Delete(sid); ns++; } catch { }
+            }
+            if (n > 0) notes?.Add("«" + name + "»: өмнөх " + n + " харагдац" + (ns > 0 ? ", " + ns + " хоосон хуудас" : "") + " устгав (replace).");
+            return n;
         }
 
         /// <summary>

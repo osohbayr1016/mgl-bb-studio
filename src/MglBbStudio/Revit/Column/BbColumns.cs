@@ -171,6 +171,7 @@ namespace MglBb.RevitSide
                     // ЖИШЭЭ-1: олон хэсэгтэй баганын дэлгээсийн нэр түвшний мужтай — «БАГАНА  Б-5 АРМАТУРЧЛАЛ   /+4.93-+21.43/».
                     string elevName1 = hidden ? BbHiddenColRebarGen.HiddenName(ms.ElevName(mark, 1)) : ms.ElevName(mark, 1);
                     string name = (partNames != null ? elevName1 + "   /" + partNames[i] + "/" : parts.Count > 1 ? elevName1 + "   /" + LevelRange(doc, st, z0, z1) + "/" : elevName1) + opt.NameSuffix;
+                    if (opt.Existing == "replace") BbViews.ReplaceNamed(doc, name, res.Notes);
                     if (Exists(doc, name) && opt.Existing == "skip") { res.Notes.Add("«" + name + "» аль хэдийн байгаа — алгасав."); continue; }
                     XYZ o = new XYZ(st.Center.X, st.Center.Y, (z0 + z1) / 2) + R * ((r0 + r1) / 2) + V * planeV;
                     double hw = (r1 - r0) / 2, hh = (z1 - z0) / 2;
@@ -193,6 +194,10 @@ namespace MglBb.RevitSide
                 XYZ sV = XYZ.BasisZ, sR = R, sU = sV.CrossProduct(sR).Normalize();
                 var seen = new HashSet<string>(StringComparer.Ordinal);
                 int n = 0;
+                // replace: хуудасны цэгцлэлт (BbColumnSheetsA) огтлолыг «<тэмдэг> S n» болгож дахин дугаарладаг тул SecName-ээр олдохгүй — тэмдгийн бүх
+                // ББ огтлолыг («Б-1-1 S1», «Б-1-1 S 2 (2)» …) эхлээд устгана (MODERN LIFE C, 2026-11-24: давтан ажиллуулахад огтлол олширч байв).
+                if (opt.Existing == "replace")
+                    BbViews.ReplaceMatching(doc, "^" + System.Text.RegularExpressions.Regex.Escape(mark) + @" S ?\d+" + System.Text.RegularExpressions.Regex.Escape(opt.NameSuffix ?? "") + @"( \(\d+\))?$", mark + " S…", res.Notes);
                 foreach (double zc in SectionStations(doc, st, opt))
                 {
                     string sig = Signature(doc, st, zc);
@@ -200,6 +205,7 @@ namespace MglBb.RevitSide
                     if (!opt.ColumnPerStorey && ms.SecSkipDuplicates && opt.SectionMode == "auto" && sig.Length > 0 && !seen.Add(sig)) { res.SkippedDuplicates++; continue; }
                     n++;
                     string name = ms.SecName(mark, n) + opt.NameSuffix;
+                    if (opt.Existing == "replace") BbViews.ReplaceNamed(doc, name, res.Notes);
                     if (Exists(doc, name) && opt.Existing == "skip") { res.Notes.Add("«" + name + "» аль хэдийн байгаа — алгасав."); continue; }
                     XYZ o = new XYZ(st.Center.X, st.Center.Y, zc) + R * ((r0 + r1) / 2) + V * ((v0 + v1) / 2);
                     double hw = (r1 - r0) / 2, hd = (v1 - v0) / 2;
