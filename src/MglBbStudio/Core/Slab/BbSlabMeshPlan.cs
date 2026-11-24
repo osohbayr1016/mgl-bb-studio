@@ -44,6 +44,9 @@ namespace MglBb.Core
         const double EmbedReserve = 800; // хоёр үзүүрийн тулгуурт зоох уртын нөөц (хэсэглэлийг саваа бүрээр урьдчилан тооцоход)
         const double MinTopBay = 1800;   // дээд үеийн зөрүүлэг багтах дамнуруу хоорондын хамгийн бага зай
 
+        /// <summary>Шалгалтад (gate slabmesh noshear=1): параллелограмм олонлогийн засваргүй хуучин дүрэм.</summary>
+        public static bool NoShearFix;
+
         public static BbSlabRebar Plan(BbSlabInput p, IList<BbSlabSupport> sup, double lapMm)
         {
             var res = new BbSlabRebar();
@@ -211,7 +214,11 @@ namespace MglBb.Core
                         if (arcM0[j] && !arc0) a0f = a0l = in0[j];
                         if (arcM1[j] && !arc1) a1f = a1l = in1[j];
                         double a0In = arc0 ? in0[j] : Math.Max(a0f, a0l), a0Out = arc0 ? out0[j] : Math.Min(a0f, a0l), a1In = arc1 ? in1[j] : Math.Min(a1f, a1l), a1Out = arc1 ? out1[j] : Math.Max(a1f, a1l);
-                        if (a1In - a0In < 300) continue;
+                        // Параллелограмм олонлог (хоёр үзүүр нэг зүг шилжинэ — ташуу нарийн зурвас): эхний ба сүүлийн савааны давхцал богино ч саваа бүр
+                        // урт (GATEWAY C 17.90 зурвас, 2026-11-24: 1.27 м саваа «55 мм» гэж хаягдаж, 7 м-т X саваа огт байгаагүй).  Саваа бүрийн уртаар шалгана.
+                        double lenMin = arc0 || arc1 || NoShearFix ? a1In - a0In : Math.Min(a1f - a0f, a1l - a0l);
+                        if (lenMin < 300) continue;
+                        bool sheared = !arc0 && !arc1 && a1In - a0In < 300;
                         double s0 = arc0 ? Embed(sup, alongX, rows[gm][j][0], cgm, -1) : Embed(sup, alongX, (a0f + a0l) / 2, cg, -1);
                         double s1 = arc1 ? Embed(sup, alongX, rows[gm][j][1], cgm, +1) : Embed(sup, alongX, (a1f + a1l) / 2, cg, +1);
                         // Ташуу (урт нь хувьсах) үзүүр ч тулгуур руу зоогдоно (хэрэглэгч 2026-11-18: «variable арматур дамнуруунд зоож хий»): ташуу дамнурууны
@@ -224,7 +231,13 @@ namespace MglBb.Core
                         // Бүлгийн бүх саваанд ижил хэсэглэл (эхний савааных); захын хэсэг зоолттойгоо савааны уртаас хэтэрвэл дотор талын саваагаар дахин.
                         List<Piece> ps = Pieces(Math.Round(rows[g0][j][0]), Math.Round(rows[g0][j][1]), lapsJ, lap, stockSig);
                         ps[0].Lo = Math.Round(a0In - e0); ps[ps.Count - 1].Hi = Math.Round(a1In + e1);
-                        if (ps[0].Hi - ps[0].Lo + slack0 > stock || ps[ps.Count - 1].Hi - ps[ps.Count - 1].Lo + slack1 > stock || (ps.Count == 1 && ps[0].Hi - ps[0].Lo + slack0 + slack1 > stock))
+                        if (sheared)
+                        {
+                            // Нэг хэсэг (зөрүүлэггүй): савааны урт нөөцөд багтахгүй бол өмнөх шиг алгасна.
+                            if (Math.Max(a1f - a0f, a1l - a0l) + e0 + e1 > stock) continue;
+                            ps = new List<Piece> { new Piece { Lo = Math.Round(a0f - e0), Hi = Math.Round(a1f + e1) } };
+                        }
+                        else if (ps[0].Hi - ps[0].Lo + slack0 > stock || ps[ps.Count - 1].Hi - ps[ps.Count - 1].Lo + slack1 > stock || (ps.Count == 1 && ps[0].Hi - ps[0].Lo + slack0 + slack1 > stock))
                         {
                             ps = Pieces(Math.Round(a0In - e0), Math.Round(a1In + e1), lapsJ, lap, stock);
                             // Хувьсах үзүүрийн хэсэг хамгийн урт саваанд савааны уртаас хэтэрвэл тэр хэсгийг л хоёр хуваана: тогтмол урттай хэсэг +
@@ -280,6 +293,84 @@ namespace MglBb.Core
                 }
             }
             Tidy(p, sup, par, res, setsFrom, alongX, step, p.StockMm - 2 * leg);
+            Dedupe(res, setsFrom, lap);
+        }
+
+        /// <summary>
+        /// Давхар саваа арилгах (GATEWAY C −4.60, 2026-11-24: хоёр олонлогийн хил дээрх 2 мөр хоёуланд нь орж 8 м давхцсан — цэгцлэлтийн сунгалт):
+        /// нэг мөрөнд зөрүүлгээс (lap + 100) илүү давхцсан бол давхцсан мөрүүдийг аль нэг олонлогийн ЗАХААС хасна (дундаас нь хасахгүй — тэр үед хэвээр).
+        /// </summary>
+        static void Dedupe(BbSlabRebar res, int from, double lap)
+        {
+            for (int guard = 0; guard < 500; guard++)
+            {
+                bool changed = false;
+                List<BbSlabBarSet> all = res.Sets.Skip(from).ToList();
+                foreach (BbSlabBarSet a in all)
+                {
+                    foreach (BbSlabBarSet b in all)
+                    {
+                        if (ReferenceEquals(a, b) || a.Top != b.Top || a.AlongX != b.AlongX || Math.Abs(a.Z - b.Z) > 1 || Math.Abs(a.Step - b.Step) > 1) continue;
+                        // b-ийн аль мөрүүд a-тай давхцаж байна.
+                        var dup = new List<int>();
+                        for (int ib = 0; ib < b.Count; ib++)
+                        {
+                            double c = b.Across0 + ib * b.Step, ka = (c - a.Across0) / a.Step;
+                            int ia = (int)Math.Round(ka);
+                            if (ia < 0 || ia >= a.Count || Math.Abs(ka - ia) * a.Step > 5) continue;
+                            if (Math.Min(a.End(ia), b.End(ib)) - Math.Max(a.Start(ia), b.Start(ib)) > lap + 100) dup.Add(ib);
+                        }
+                        if (dup.Count == 0 || dup.Count >= b.Count) continue;
+                        bool head = dup.SequenceEqual(Enumerable.Range(0, dup.Count)), tail = dup.SequenceEqual(Enumerable.Range(b.Count - dup.Count, dup.Count));
+                        if (!head && !tail) continue;
+                        int k = dup.Count;
+                        if (head)
+                        {
+                            if (b.E0 != null) b.E0 = b.E0.Skip(k).ToArray();
+                            if (b.E1 != null) b.E1 = b.E1.Skip(k).ToArray();
+                            b.A0 += b.D0 * k; b.A1 += b.D1 * k; b.Across0 += k * b.Step; b.Lo = b.Across0;
+                        }
+                        else
+                        {
+                            if (b.E0 != null) b.E0 = b.E0.Take(b.Count - k).ToArray();
+                            if (b.E1 != null) b.E1 = b.E1.Take(b.Count - k).ToArray();
+                            b.Hi = b.Across0 + (b.Count - k - 1) * b.Step;
+                        }
+                        b.Count -= k;
+                        changed = true;
+                        break;
+                    }
+                    if (changed) break;
+                }
+                if (!changed) break;
+            }
+        }
+
+        /// <summary>
+        /// Давхардал шалгах: нэг үе, нэг чигийн хоёр олонлогийн саваа нэг мөрөнд (хөндлөн координат ±5 мм) зөрүүлгийн уртаас (<paramref name="lap"/> + 100)
+        /// илүү давхцсан бол давхардал.  Буцаах = давхардсан савааны тоо; <paramref name="log"/>-д эхний хэдэн жишээ.
+        /// </summary>
+        public static int Overlaps(BbSlabRebar r, double lap, List<string> log = null)
+        {
+            int bad = 0;
+            var sets = r.Sets;
+            for (int i = 0; i < sets.Count; i++)
+                for (int k = i + 1; k < sets.Count; k++)
+                {
+                    BbSlabBarSet a = sets[i], b = sets[k];
+                    if (a.Top != b.Top || a.AlongX != b.AlongX || Math.Abs(a.Z - b.Z) > 1) continue;
+                    if (Math.Min(a.Hi, b.Hi) < Math.Max(a.Lo, b.Lo) - 5) continue;
+                    for (int ia = 0; ia < a.Count; ia++)
+                    {
+                        double c = a.Across0 + ia * a.Step;
+                        double kb = (c - b.Across0) / b.Step;
+                        int ib = (int)Math.Round(kb);
+                        if (ib < 0 || ib >= b.Count || Math.Abs(kb - ib) * b.Step > 5) continue;
+                        double o = Math.Min(a.End(ia), b.End(ib)) - Math.Max(a.Start(ia), b.Start(ib));
+                        if (o > lap + 100) { bad++; if (log != null && log.Count < 10) log.Add((a.Top ? "T" : "B") + (a.AlongX ? "X" : "Y") + " c " + c.ToString("0") + " overlap " + o.ToString("0")); }
+                    }
+                }
+            return bad;
         }
 
         /// <summary>Жижиг олонлогт тооцох савааны тоо (хэрэглэгч 2026-11-18: «3 доош арматуртай бол хажуу талын арматурын тоо нэмээд үүсгэ»).</summary>

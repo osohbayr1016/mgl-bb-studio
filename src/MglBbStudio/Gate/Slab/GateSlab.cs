@@ -33,6 +33,7 @@ namespace MglBb.Gate
             bool dry = kv.ContainsKey("dry");
             BbSlabRebarGen.StairsAsSupport = dry && kv.ContainsKey("stairs");
             BbSlabRebarGen.NoSkewZones = kv.ContainsKey("noskew");
+            MglBb.Core.BbSlabMeshPlan.NoShearFix = kv.ContainsKey("noshear");
             foreach (Floor f in floors)
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -57,7 +58,7 @@ namespace MglBb.Gate
                     BbSlabRebarGen.DebugLog.Clear();
                 }
             }
-            BbSlabRebarGen.StairsAsSupport = false; BbSlabRebarGen.NoSkewZones = false;
+            BbSlabRebarGen.StairsAsSupport = false; BbSlabRebarGen.NoSkewZones = false; MglBb.Core.BbSlabMeshPlan.NoShearFix = false;
             return sb.ToString();
         }
 

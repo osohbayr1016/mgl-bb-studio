@@ -104,6 +104,17 @@ namespace MglBb.Gate
                         sb.AppendLine("png " + kv["png"]);
                         break;
                     }
+                case "slabbars":
+                    {
+                        // slabbars — тэмдэгтэй хучилт бүрийн загвар дахь арматур: олонлог, нийт саваа (Quantity) — төлөвлөгөөтэй (slabmesh dry) тулгахад.
+                        foreach (Floor fl in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).OfClass(typeof(Floor)).Cast<Floor>())
+                        {
+                            var rs = BbBeamRebarGen.RebarsOf(doc, fl).OfType<Autodesk.Revit.DB.Structure.Rebar>().ToList();
+                            if (rs.Count == 0) continue;
+                            sb.AppendLine("model «" + BbGeom.Mark(fl) + "» #" + fl.Id.Value + " sets " + rs.Count + " bars " + rs.Sum(x => x.Quantity));
+                        }
+                        break;
+                    }
                 case "hookprobe":
                     {
                         // hookprobe:id=<rebar>[;hook=<нэр>] — үзүүр бүрт дэгээг Left / Right тавиад эхний савааны тэнхлэгийг хэвлэнэ (буцаана).

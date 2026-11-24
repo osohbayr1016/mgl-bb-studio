@@ -395,12 +395,20 @@ namespace MglBb.RevitSide
                 foreach (BbSlabSkewZone z in zones) p.Loops.Remove(z.World);
                 BbSlabRebar plain = BbSlabMeshPlan.Plan(p, sup, lapMm);
                 int nPlain = plain.Sets.Sum(x => x.Count), nZone = plan.Sets.Sum(x => x.Count) + zonePlans.Sum(zp => zp.Value.Sets.Sum(x => x.Count));
+                DebugLog.Add("ZONES plain " + nPlain + " main " + plan.Sets.Sum(x => x.Count) + " outer " + string.Join(" ", p.Loops[0].Select(q => "(" + q[0].ToString("0") + "," + q[1].ToString("0") + ")")));
+                foreach (var zp in zonePlans) DebugLog.Add("ZONE " + zp.Key.AngleDeg.ToString("0.0") + " bars " + zp.Value.Sets.Sum(x => x.Count) + " area " + (Math.Abs(BbSlabSkew.Area(zp.Key.World)) / 1e6).ToString("0.0") + " " + string.Join(" ", zp.Key.World.Select(q => "(" + q[0].ToString("0") + "," + q[1].ToString("0") + ")")));
                 if (nZone > 1.15 * nPlain)
                 {
                     o.Notes.Add("Хучилт «" + Name(f) + "»: ташуу консолийн зурвас хэрэглэсэнгүй — савааны тоо " + nPlain + " → " + nZone + " болж өссөн (бүс давхцсан байж болно).");
                     zones.Clear(); zonePlans.Clear(); zoneSups.Clear(); plan = plain;
                 }
                 else foreach (BbSlabSkewZone z in zones) p.Loops.Add(z.World);
+            }
+            if (dump != null)
+            {
+                var ovl = new List<string>();
+                int nb = BbSlabMeshPlan.Overlaps(plan, lapMm, ovl) + zonePlans.Sum(zp => BbSlabMeshPlan.Overlaps(zp.Value, lapMm, ovl));
+                DebugLog.Add("OVERLAPS " + nb + " " + string.Join("; ", ovl));
             }
             if (zones.Count > 0) o.Notes.Add("Хучилт «" + Name(f) + "»: " + zones.Count + " ташуу консолийн зурваст торыг дамнурууны чигээр эргүүлж тавив (" + string.Join(", ", zones.Select(z => z.AngleDeg.ToString("0.0") + "°")) + ").");
             List<ElementId> deltaDelete = null;
