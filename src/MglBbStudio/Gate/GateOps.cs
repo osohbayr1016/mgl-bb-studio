@@ -51,6 +51,34 @@ namespace MglBb.Gate
             }
             switch (op)
             {
+                case "ribbondump":
+                    {
+                        // ribbondump:tab=MGL ББ — AdWindows-ийн ribbon-оос (reflection) панел, товч (SplitButton-ий дэд товч ч) жагсаана.
+                        string tabName = kv.TryGetValue("tab", out string tn) ? tn : "MGL ББ";
+                        Type cm = Type.GetType("Autodesk.Windows.ComponentManager, AdWindows");
+                        object ribbon = cm?.GetProperty("Ribbon")?.GetValue(null);
+                        foreach (object tab in (System.Collections.IEnumerable)(ribbon?.GetType().GetProperty("Tabs")?.GetValue(ribbon) ?? new object[0]))
+                        {
+                            string title = tab.GetType().GetProperty("Title")?.GetValue(tab) as string;
+                            if (title != tabName) continue;
+                            foreach (object panel in (System.Collections.IEnumerable)tab.GetType().GetProperty("Panels").GetValue(tab))
+                            {
+                                object src = panel.GetType().GetProperty("Source").GetValue(panel);
+                                sb.AppendLine("PANEL " + src.GetType().GetProperty("Title")?.GetValue(src));
+                                Action<object, string> dump = null;
+                                dump = (item, ind) =>
+                                {
+                                    string t = (item.GetType().GetProperty("Text")?.GetValue(item) as string ?? "").Replace("\n", " ");
+                                    sb.AppendLine(ind + item.GetType().Name + " «" + t + "»");
+                                    if (item.GetType().GetProperty("Items")?.GetValue(item) is System.Collections.IEnumerable sub && !(item is string))
+                                        foreach (object s2 in sub) dump(s2, ind + "  ");
+                                };
+                                foreach (object item in (System.Collections.IEnumerable)src.GetType().GetProperty("Items").GetValue(src)) dump(item, "  ");
+                            }
+                        }
+                        if (sb.Length == 0) sb.AppendLine("tab not found");
+                        break;
+                    }
                 case "sheetnames":
                     // sheetnames:like=<хэсэг> — хуудасны дугаар, нэр (хөнгөн; sheetlist харагдац бүрийн арматур тоолдог тул удаан).
                     foreach (ViewSheet vs in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => (x.Name ?? "").IndexOf(kv.TryGetValue("like", out string snl) ? snl : "", StringComparison.Ordinal) >= 0).OrderBy(x => x.SheetNumber, StringComparer.Ordinal))
