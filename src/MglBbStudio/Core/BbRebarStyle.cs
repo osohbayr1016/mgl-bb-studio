@@ -28,6 +28,8 @@ namespace MglBb.Core
         public bool? Transition;
         /// <summary>Туслахын 3@50 бүлгийн хажуугийн @100 зурвас (мм; null = мэдэгдэхгүй) — ЖИШЭЭ-1: 700, ЖИШЭЭ 3: 0.</summary>
         public double? LoadPointBand;
+        /// <summary>null = мэдэгдэхгүй; true = голын хомут аль болох олон, шилжилтийн завсар ≥ s1/2 (MODERN LIFE A), false = завсар ≤ s2 (ЖИШЭЭ-4).</summary>
+        public bool? MaxMid;
         /// <summary>«stirrup:10» / «main:25» / «minor:12» / «bent:16» / «tie:8» → bar type-ийн нэр.</summary>
         public readonly Dictionary<string, string> TypeNames = new Dictionary<string, string>();
         /// <summary>
@@ -69,6 +71,7 @@ namespace MglBb.Core
             if (CoverTopByDir.TryGetValue(Dir(dirDeg), out ct) || (ct = CoverTop) > 0) p.CoverTop = ct;
             if (Transition.HasValue) p.AverageTransition = Transition.Value;
             if (LoadPointBand.HasValue) p.LoadPointBand = LoadPointBand.Value;
+            if (MaxMid.HasValue) p.ExampleMaxMid = MaxMid.Value;
             if (p.Bent.Any)
             {
                 int n;
@@ -114,6 +117,7 @@ namespace MglBb.Core
                 ? string.Join(" / ", CoverTopByDir.OrderBy(kv => kv.Key).Select(kv => F(kv.Value) + " (" + kv.Key + "°)")) : F(CoverTop)));
             if (BentNByWidth.Count > 0) parts.Add("муруй " + string.Join(", ", BentNByWidth.OrderBy(kv => kv.Key).Select(kv => "b" + kv.Key + " → " + kv.Value + "Ø" + BentD)));
             if (Transition.HasValue) parts.Add(Transition.Value ? "100 → 150 → 200" : "100 → 200 (шилжилтгүй)");
+            if (MaxMid.HasValue) parts.Add(MaxMid.Value ? "голын хомут олон (завсар ≥ s1/2)" : "голын завсар ≤ s2");
             if (LoadPointBand.HasValue) parts.Add(LoadPointBand.Value > 0 ? "туслахын хажууд @100 зурвас " + F(LoadPointBand.Value) : "туслахын хажууд зурвасгүй");
             if (SideRowsByH.Count > 0) parts.Add("хажуугийн эгнээ " + string.Join(", ", SideRowsByH.OrderBy(kv => kv.Key).Select(kv => "h" + kv.Key + " → " + kv.Value)));
             if (SupportTopFrac > 0) parts.Add("тулгуурын дээд нүүрээс " + (Math.Abs(SupportTopFrac - 1.0 / 3) < 1e-6 ? "l/3" : SupportTopFrac.ToString("0.##", CultureInfo.InvariantCulture) + "l")
@@ -131,6 +135,7 @@ namespace MglBb.Core
                 { "coverSide", CoverSide }, { "coverBottom", CoverBottom }, { "coverTop", CoverTop },
                 { "transition", Transition.HasValue ? (object)Transition.Value : null },
                 { "lpBand", LoadPointBand.HasValue ? (object)LoadPointBand.Value : null },
+                { "maxMid", MaxMid.HasValue ? (object)MaxMid.Value : null },
                 { "stirrupBySize", StirrupDBySize.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "coverTopByDir", CoverTopByDir.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv => (object)kv.Value) },
                 { "bentByWidth", BentNByWidth.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv => (object)kv.Value) },
@@ -158,6 +163,7 @@ namespace MglBb.Core
             if (d != null && d.TryGetValue("transition", out tr) && tr is bool) s.Transition = (bool)tr;
             object lb;
             if (d != null && d.TryGetValue("lpBand", out lb) && lb is double) s.LoadPointBand = (double)lb;
+            if (d != null && d.TryGetValue("maxMid", out object mm) && mm is bool) s.MaxMid = (bool)mm;
             foreach (var kv in BbJson.Obj(o, "stirrupBySize") ?? new Dictionary<string, object>()) s.StirrupDBySize[kv.Key] = (int)Convert.ToDouble(kv.Value, CultureInfo.InvariantCulture);
             foreach (var kv in BbJson.Obj(o, "coverTopByDir") ?? new Dictionary<string, object>())
                 s.CoverTopByDir[int.Parse(kv.Key, CultureInfo.InvariantCulture)] = Convert.ToDouble(kv.Value, CultureInfo.InvariantCulture);
@@ -197,6 +203,11 @@ namespace MglBb.Core
 
         /// <summary>Туслахтай гинжид: зурвасгүй / 700 зурвастай төлөвлөгөөний жишээтэй таарсан тоо.</summary>
         public void Band(double without, double with700) { bandScore[0] += without; bandScore[1] += with700; }
+
+        readonly double[] maxMidScore = new double[2];
+
+        /// <summary>Шилжилтгүй бүстэй гинжид: голын хомут «≤ s2 завсар» / «аль болох олон» төлөвлөгөөний жишээтэй таарсан тоо.</summary>
+        public void MaxMid(double normal, double maxMid) { maxMidScore[0] += normal; maxMidScore[1] += maxMid; }
         readonly Dictionary<string, List<string>> types = new Dictionary<string, List<string>>();
         readonly HashSet<string> chains = new HashSet<string>();
 
@@ -298,6 +309,7 @@ namespace MglBb.Core
             foreach (var kv in bentByW) s.BentNByWidth[kv.Key] = Mode(kv.Value);
             if (transitionScore[0] + transitionScore[1] > 0) s.Transition = transitionScore[1] > transitionScore[0];
             if (bandScore[0] + bandScore[1] > 0) s.LoadPointBand = bandScore[1] > bandScore[0] ? 700 : 0;
+            if (maxMidScore[0] + maxMidScore[1] > 0) s.MaxMid = maxMidScore[1] > maxMidScore[0];
             foreach (var kv in types) s.TypeNames[kv.Key] = Mode(kv.Value);
             BuildSupportTop(s);
             foreach (var kv in sideRows) if (kv.Value.Count >= 2) s.SideRowsByH[kv.Key] = Mode(kv.Value);

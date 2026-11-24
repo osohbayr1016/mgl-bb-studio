@@ -96,6 +96,11 @@ namespace MglBb.Core
         public bool AverageTransition;
         /// <summary>Шилжилтгүй бүсийг жишээний тоолох дүрмээр (<see cref="ThreeZones"/>; компани).</summary>
         public bool ExampleZones;
+        /// <summary>
+        /// <see cref="ExampleZones"/>-д голын s2 хомутыг шилжилтийн завсар ≥ s1/2 байхаар аль болох олон (MODERN LIFE A: 2050 | 2125 … 4125 | 4200,
+        /// завсар 75); false = завсар ≤ s2 болмогц зогсоно (ЖИШЭЭ-4: 150).  Төслөөс сурна (<see cref="BbRebarStyle.MaxMid"/>).
+        /// </summary>
+        public bool ExampleMaxMid;
         /// <summary>Дээд / голын арматурын төгсгөлийг тулгуурын нүүрээс энэ алхмаар бүхэлдэнэ (0 = үгүй; компани 50).</summary>
         public double EndStep;
         /// <summary>Туслах дамнурууны 3@50 бүлгийн хажууд s1-ийн зурвас (мм; ЖИШЭЭ-1 ≈ 700, ЖИШЭЭ 3 — 0).</summary>
@@ -629,7 +634,7 @@ namespace MglBb.Core
                     : lps.Count > 0 && p.ExampleZones && p.Zones == 3 && !cant ? LoadPointZones(x0, x1, s, lps, p, s1, s2)
                     : lps.Count > 0 ? AroundLoadPoints(x0, x1, lps, p, s1)
                     : p.Zones == 3 && !cant && p.AverageTransition ? Zoned(x0, x1, s, s1, s2, p.ZoneFrac)
-                    : p.Zones == 3 && !cant ? ThreeZones(x0, x1, s, s1, s2, p.ZoneFrac, p.ExampleZones)
+                    : p.Zones == 3 && !cant ? ThreeZones(x0, x1, s, s1, s2, p.ZoneFrac, p.ExampleZones, p.ExampleMaxMid)
                     : Uniform(x0, x1, s1);
                 foreach (BbStirrupSet st in sets) { st.Span = i; st.D = ds; r.Stirrups.Add(st); }
                 if (r.TieZ.Length > 0 && p.SideTies)
@@ -1252,7 +1257,7 @@ namespace MglBb.Core
         /// Шилжилтгүй гурван бүс.  <paramref name="example"/> (компани, ЖИШЭЭ 3-аас хэмжсэн — 5 алгасал бүгд таарсан): нягт бүсийн завсар = round((frac·l −
         /// эхний) / s1), голынх floor(frac·l / s2) + 1 хомут төвд; эс бол (норм) нягт бүс frac·l-ээс богиносохгүй.
         /// </summary>
-        static List<BbStirrupSet> ThreeZones(double x0, double x1, BbSupport span, double s1, double s2, double frac, bool example = false)
+        static List<BbStirrupSet> ThreeZones(double x0, double x1, BbSupport span, double s1, double s2, double frac, bool example = false, bool maxMid = false)
         {
             double z = Len(span) * frac;
             if (example)
@@ -1263,6 +1268,8 @@ namespace MglBb.Core
                 Func<double> gap = () => ((eb - ea) - (cnt - 1) * s2) / 2;
                 while (cnt > 1 && gap() < s1 / 2 - 1e-9) cnt--;
                 while (gap() > s2 + 1e-9) cnt++;
+                // Голын хомут аль болох олон — завсар s1/2 хүртэл (MODERN LIFE A).
+                if (maxMid) while (((eb - ea) - cnt * s2) / 2 >= s1 / 2 - 1e-9) cnt++;
                 if (k >= 1 && cnt >= 1 && gap() >= s1 / 2 - 1e-9)
                     return new List<BbStirrupSet>
                     {

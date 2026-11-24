@@ -101,6 +101,20 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void MaxMidStirrupsFillTransitionToHalfS1()
+        {
+            // MODERN LIFE A ДН-1 алгасал 4 (l 6250): 50…2050 @100, 2125 … 4125 @200 (11), 4200 … 6200 @100 — завсар 75.
+            BbBeamPreset p = BbBeamPreset.Company(400);
+            p.AverageTransition = false;
+            p.ExampleMaxMid = true;
+            List<BbStirrupSet> s = BbBeamRebarPlan.Plan(Span(6250, 600, 700, 700), p).Stirrups.OrderBy(q => q.X0).ToList();
+            Assert.Eq("50x21@100 2125x11@200 4200x21@100", string.Join(" ", s.Select(q => Math.Round(q.X0) + "x" + q.Count + "@" + Math.Round(q.Spacing))));
+            // Үгүй бол завсар ≤ s2: 2225 … 4025 (10), завсар 175.
+            p.ExampleMaxMid = false;
+            Assert.Near(2225, BbBeamRebarPlan.Plan(Span(6250, 600, 700, 700), p).Stirrups.OrderBy(q => q.X0).ElementAt(1).X0, 1e-6);
+        }
+
+        [Test]
         public static void LearnsSupportTopRuleFromEngineerBars()
         {
             // MODERN LIFE A (нүүр хоорондох l → нүүрээс): 5900 → 2000, 5150 → 1750, 5450 → 1850, 6250 → 2100 = ⌈l/3⌉ 50-аар; голынх 500 давхцана.
