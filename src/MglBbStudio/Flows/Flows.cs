@@ -551,7 +551,27 @@ namespace MglBb.Generate
                 tg.Start();
                 try
                 {
-                    foreach (Item it in items) job.RunItem(it);
+                    // Гишүүн бүр өөрийн дэд бүлэгт: алдаа гарвал ЗӨВХӨН тэр гишүүн буцна, бусад нь үргэлжилнэ (хэрэглэгч 2026-11-24: элемент бүр тусдаа —
+                    // жижиг эвдрэл бусдыг зогсоохгүй, элементийн бүртгэлээс олдоно).  Өмнө нь нэг гишүүний алдаа бүх ажлыг буцаадаг байв.
+                    foreach (Item it in items)
+                    {
+                        ElementDrawing d = ElementDrawing.For(it);
+                        using (var sub = new TransactionGroup(doc, "MGL ББ: ажлын зураг " + it.Mark))
+                        {
+                            sub.Start();
+                            try { job.RunItem(it); sub.Assimilate(); }
+                            catch (Exception ex)
+                            {
+                                if (sub.HasStarted() && !sub.HasEnded()) sub.RollBack();
+                                string msg = ex.Message.Split((char)10)[0];
+                                job.Progress.Notes.Add(it.Mark + ": ажлын зураг бүтсэнгүй — буцаав (" + msg + ").");
+                                job.Progress.Issues.Add(new BbIssue { Severity = BbSeverity.Error, Tool = "Ажлын зураг үүсгэх", Member = it.Mark, Problem = BbElements.Title(d.Element) + "ийн зураг бүтсэнгүй: " + msg, Proposal = "drawing-log\\" + d.Element + ".log-оос дэлгэрэнгүйг харж засна." });
+                                ElementDrawing.Log(d.Element, it.Mark + " — БҮТЭЛГҮЙ: " + ex.GetType().Name + ": " + msg + " @ " + (ex.StackTrace ?? "").Split((char)10).FirstOrDefault()?.Trim());
+                                continue;
+                            }
+                        }
+                        ElementDrawing.Log(d.Element, it.Mark + " — болсон");
+                    }
                     tg.Assimilate();
                 }
                 catch
@@ -591,197 +611,17 @@ namespace MglBb.Generate
             public bool OnSheet { get { return _onSheet; } }
             public bool Annotate { get { return _annotate; } }
 
-            /// <summary>Нэг гишүүн: үүсгэх → тэмдэглэх → crop → хуудас (өөр өөр Transaction).  Алдаа гарвал шиднэ — дуудагч буцаана.</summary>
+            /// <summary>
+            /// Нэг гишүүн — элементийн өөрийн зургийн ангиар (Flows\Drawing\<Элемент>Drawing.cs: үүсгэх → тэмдэглэх → цэгцлэх → хуудас).
+            /// Алдаа гарвал шиднэ — дуудагч тэр гишүүнийг л буцаана.
+            /// </summary>
             public void RunItem(Item it)
             {
-                Document doc = Doc;
-                BbStandard std = _std;
-                BbGenOptions opt = _opt;
-                bool annotate = _annotate, onSheet = _onSheet, schedules = _schedules;
-                GenRun g = _g;
-                var roleCache = _roleCache;
-                var roles = _roles;
-                List<BbIssue> issues = g.Issues;
-                List<string> notes = g.Notes;
-                BbAnnoReport rep = g.Rep;
+                var ctx = new DrawCtx
                 {
-                    {
-                        BbGenResult r;
-                        using (var t = new Transaction(doc, "MGL ББ: харагдац " + it.Mark))
-                        {
-                            t.Start();
-                            FlowCommon.Swallow(t);
-                            r = it.Column != null ? BbColumns.Create(doc, it.Column, std, opt)
-                                : it.Wall != null ? BbPlates.CreateWall(doc, it.Wall, std, opt, roles)
-                                : it.Slab != null ? BbPlates.CreateSlab(doc, it.Slab, std, opt, roles)
-                                : it.Frame != null ? BbFramePlan.Create(doc, it.Frame, std, opt, roles)
-                                : BbViews.CreateBeam(doc, it.Beam, std, opt);
-                            BbSwallowWarnings.LastErrors.Clear();
-                            if (t.Commit() != TransactionStatus.Committed)
-                                throw new InvalidOperationException("Харагдац үүсгэх буцаагдлаа: " + string.Join(" | ", BbSwallowWarnings.LastErrors.Take(3)));
-                        }
-                        g.Elevs += r.Elevations.Count + r.Plans.Count;
-                        g.Secs += r.Sections.Count;
-                        g.Skipped += r.SkippedDuplicates;
-                        notes.AddRange(r.Notes);
-                        issues.AddRange(r.Issues);
-                        if (g.First == null) g.First = r.Elevations.Cast<View>().Concat(r.Sections).Concat(r.Plans).FirstOrDefault();
-                        if (annotate)
-                        {
-                            if (it.Frame != null)
-                            {
-                                foreach (View v in r.Plans) BbFramePlan.Annotate(doc, v, it.Frame, std.Plate, rep, it.Mark, opt.Datums);
-                            }
-                            else if (it.Wall != null || it.Slab != null)
-                            {
-                                IList<Element> hosts = it.Wall != null ? it.Wall.Members.Cast<Element>().ToList() : it.Slab.Floors.Cast<Element>().ToList();
-                                foreach (View v in r.Elevations.Cast<View>().Concat(r.Sections).Concat(r.Plans))
-                                    if (roles.TryGetValue(v.Id.Value, out string role))
-                                        BbPlates.Annotate(doc, v, role, it.Wall != null && it.Wall.ViewHosts.TryGetValue(v.Id.Value, out List<Element> vh) ? vh : hosts, std.Plate, rep, it.Mark, opt.HideForeignRebar, opt.NeighbourMiddle);
-                            }
-                            else foreach (ViewSection v in r.Elevations.Concat(r.Sections)) AnnotateOne(doc, v, std, rep);
-                        }
-                        // Тэмдэглэгээний crop (Annotation Crop) — шинэ харагдацад УНТРААЛТТАЙ (ББ инженерийн шаардлага 2026-10-21; өмнө нь
-                        // BbCrop.FitAnnotationCrop-оор асааж тааруулдаг байв).
-                        using (var t = new Transaction(doc, "MGL ББ: тэмдэглэгээний crop " + it.Mark))
-                        {
-                            t.Start();
-                            FlowCommon.Swallow(t);
-                            var all = r.Elevations.Cast<View>().Concat(r.Sections).Concat(r.Plans).ToList();
-                            if (it.Wall != null) BbPlates.TidyMarks(doc, all, roles);
-                            if (it.Slab == null && it.Frame == null && opt.ForeignMarks != "none")
-                            {
-                                // Дэлгээсэд хамааралгүй огтлол / хэсэглэлийн тэмдгийг нуух (2026-10-23).
-                                var own = new HashSet<string>(all.Select(v => v.Name), StringComparer.Ordinal);
-                                foreach (View e in r.Elevations)
-                                {
-                                    int h = BbMarkTidy.HideForeign(doc, e, it.Mark, own);
-                                    if (h > 0) notes.Add("«" + e.Name + "»: хамааралгүй " + h + " огтлол / хэсэглэлийн тэмдгийг нуув.");
-                                }
-                                // Бусад гишүүний өмнөх дэлгээсийг засна — workshared-д эзэмшигч нь sync хийтэл Revit асууна (2026-10-28).
-                                if (opt.ForeignMarks == "all") BbMarkTidy.HideInOthers(doc, it.Mark, all, std);
-                            }
-                            foreach (View v in all)
-                            {
-                                if (opt.Datums) BbDatums.Trim(doc, v);
-                                BbCrop.AnnotationCropOff(v);
-                            }
-                            t.Commit();
-                        }
-                        if (onSheet && (it.Slab != null || it.Frame != null))
-                        {
-                            // Хучилт: төлөвлөгөө бүр өөрийн хуудсанд (ЖИШЭЭ-1 7-10/7-11/7-12), нэр = төлөвлөгөөний нэр.
-                            using (var t = new Transaction(doc, "MGL ББ: хуудас " + it.Mark))
-                            {
-                                t.Start();
-                                FlowCommon.Swallow(t);
-                                BbSlabSections.Deferred = new List<KeyValuePair<string, Action>>();
-                                foreach (View p in r.Plans)
-                                {
-                                    List<ViewSheet> sh;
-                                    BbSheets.TitleBlockOverride = it.Slab?.TitleBlock;
-                                    try { sh = BbSheets.Place(doc, p.Name, it.Kind, new List<View> { p }, new List<View>(), std, issues, notes); }
-                                    finally { BbSheets.TitleBlockOverride = null; }
-                                    g.Sheets += sh.Count;
-                                    g.CreatedSheets.AddRange(sh);
-                                    if (sh.Count > 0) g.First = sh[0];
-                                    // Тэмдэгтэй хучилтын хэвний байгуулалт дээр давхцуулсан огтлолууд (C блок 7-5).
-                                    if (it.Slab != null && (it.Slab.SlabMark.Length > 0 || opt.SlabParts == "form") && sh.Count > 0 && roles.TryGetValue(p.Id.Value, out string prole) && prole == BbPlates.RoleSlabForm)
-                                    {
-                                        try { g.Secs += BbSlabSections.Build(doc, it.Slab, std, p, sh[0], notes); }
-                                        catch (Exception ex) { notes.Add(it.Mark + ": хэвний огтлол — " + ex.Message); }
-                                    }
-                                }
-                                t.Commit();
-                            }
-                            // Огтлолын хэмжээс / тасархай шугам: ажил бүр тусдаа гүйлгээнд, алдаа гарвал зөвхөн тэр нь чимээгүй буцна.
-                            List<KeyValuePair<string, Action>> later = BbSlabSections.Deferred;
-                            BbSlabSections.Deferred = null;
-                            foreach (var job in later ?? new List<KeyValuePair<string, Action>>())
-                                using (var tj = new Transaction(doc, "MGL ББ: " + job.Key))
-                                {
-                                    tj.Start();
-                                    BbFrameSectionFix.Quiet(tj);
-                                    try
-                                    {
-                                        job.Value();
-                                        if (tj.Commit() != TransactionStatus.Committed)
-                                            notes.Add(job.Key + ": Revit хүлээж аваагүй (" + string.Join(" | ", BbFrameSectionFix.RollBackOnError.Last.Take(1)) + ") — гараар тавина.");
-                                    }
-                                    catch (Exception ex)
-                                    {
-                                        if (tj.HasStarted() && !tj.HasEnded()) tj.RollBack();
-                                        notes.Add(job.Key + ": " + ex.Message.Split((char)10)[0]);
-                                    }
-                                }
-                            // Түвшний тэмдэгтэй, арматуртай хучилт: материалын түүврийн хуудас (401 / 403 / 404 / 402; хувьсах арматуртай бол алтан дүрэм
-                            // plate.SlabVariableSchedule-ийн хэв маягаар).  Ийм нэртэй хуудас аль хэдийн байвал зөвхөн «дахин үүсгэх» (replace) үед солино —
-                            // инженерийн гараар зохиосон түүврийн хуудсыг хөндөхгүй.
-                            if (it.Slab != null && schedules && opt.SlabParts != "form" && r.Plans.Count > 0 && (it.Slab.SlabMark.Length > 0 || it.Slab.Combined) && it.Slab.Floors.Any(f => BbGeom.RebarCount(f) > 0))
-                            {
-                                try
-                                {
-                                    string stitle = it.Slab.LevelText + " ТҮВШНИЙ ХУЧИЛТЫН МАТЕРИАЛЫН ТҮҮВЭР";
-                                    bool have = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Any(x => x.Name == stitle);
-                                    if (!have || opt.Existing == "replace")
-                                    {
-                                        var ssh = new List<ViewSheet>();
-                                        string log = BbSlabSchedules.RunSlab(doc, it.Slab, std, false, ssh);
-                                        ssh.RemoveAll(x => x == null || !x.IsValidObject);
-                                        g.Sheets += ssh.Count; g.Schedules += ssh.Count; g.CreatedSheets.AddRange(ssh);
-                                        foreach (string ln in log.Split((char)10).Select(x => x.Trim()).Where(x => x.StartsWith("!", StringComparison.Ordinal))) notes.Add(it.Slab.LevelText + " түүвэр: " + ln.TrimStart('!', ' '));
-                                        if (ssh.Count > 0) notes.Add(stitle + ": " + ssh.Count + " хуудас (" + string.Join(", ", ssh.Select(x => x.SheetNumber)) + ").");
-                                    }
-                                }
-                                catch (Exception ex) { notes.Add(it.Slab.LevelText + ": түүврийн хуудас — " + ex.Message.Split((char)10)[0]); }
-                            }
-                        }
-                        else if (onSheet && r.Elevations.Count + r.Sections.Count > 0)
-                        {
-                            using (var t = new Transaction(doc, "MGL ББ: хуудас " + it.Mark))
-                            {
-                                t.Start();
-                                FlowCommon.Swallow(t);
-                                BbMemberKind kind = it.Kind;
-                                List<ViewSheet> sh = BbSheets.Place(doc, string.IsNullOrEmpty(it.Mark) ? "?" : it.Mark, kind, r.Elevations.Cast<View>().ToList(), r.Sections.Cast<View>().ToList(), std, issues, notes);
-                                if (sh.Count > 0 && schedules && !string.IsNullOrEmpty(it.Mark))
-                                {
-                                    var more = new List<ViewSheet>();
-                                    ViewSheet home = kind == BbMemberKind.Wall && sh.Count > 1 ? BbSheets.RoomiestSheet(doc, sh) : sh[sh.Count - 1];
-                                    ViewSheet extra = PlaceSchedules(doc, it.Mark, kind, home, std, roleCache, issues, notes, ref g.Schedules, more);
-                                    if (extra != null) sh.Add(extra);
-                                    sh.AddRange(more.Where(x => x != null && x.IsValidObject));
-                                }
-                                t.Commit();
-                                g.Sheets += sh.Count;
-                                g.CreatedSheets.AddRange(sh);
-                                if (sh.Count > 0) g.First = sh[0];
-                            }
-                            // Багана: GATEWAY A-ийн хуудасны зохиомж (давхар бүрээр горимд) — хуудсуудыг дахин байрлуулна, бүлэглэл бүрийн түүвэртэй.
-                            if (it.Kind == BbMemberKind.Column && opt.ColumnPerStorey && schedules && !string.IsNullOrEmpty(it.Mark))
-                            {
-                                try
-                                {
-                                    var before = new HashSet<ElementId>(new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).ToElementIds());
-                                    string log = BbColumnSheetsA.Run(doc, it.Mark, false, false, BbHiddenColRebarGen.IsHiddenMark(doc, it.Mark) ? BbHiddenColRebarGen.HiddenName(std.Column.ElevName(it.Mark, 1)) : std.Column.ElevName(it.Mark, 1), std.Sheet.ElevViewportType, std.Sheet.SecViewportType);
-                                    g.CreatedSheets.RemoveAll(x => x == null || !x.IsValidObject);
-                                    // Зохиомж хуудсыг шинээр үүсгэж / устгадаг — жагсаалт ба хуучин түүврийн хуудасны тэмдэглэлийг шинэчилнэ.
-                                    foreach (ViewSheet ns in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => !before.Contains(x.Id)).OrderBy(x => x.SheetNumber, StringComparer.Ordinal))
-                                        if (!g.CreatedSheets.Any(x => x.Id == ns.Id)) g.CreatedSheets.Add(ns);
-                                    string mk = it.Mark;
-                                    notes.RemoveAll(x => x != null && x.IndexOf("үүвэр", StringComparison.Ordinal) >= 0 && (x.Contains(" " + mk + "»") || x.StartsWith(mk + ":", StringComparison.Ordinal)));
-                                    notes.Add(mk + ": GATEWAY A-ийн хуудасны зохиомж — бүлэглэл бүрийн хэсгийн тодорхойлолт, материалын түүвэртэй.");
-                                    if (g.First != null && !g.First.IsValidObject) g.First = g.CreatedSheets.FirstOrDefault();
-                                    foreach (string ln in log.Split((char)10).Where(l => l.Contains("!"))) notes.Add(it.Mark + ": " + ln.Trim());
-                                }
-                                catch (Exception ex) { notes.Add(it.Mark + ": A блокийн хуудасны зохиомж — " + ex.Message); }
-                            }
-                            // Сүүлд сурсан баганын зураг эхнээсээ (алтан дүрэм): шилжвэрийн огтлол, ерөнхий мэдээллийн хуудас, хуудасны цэгцлэлт.
-                            if (it.Kind == BbMemberKind.Column && opt.ColumnPerStorey && schedules && !string.IsNullOrEmpty(it.Mark) && !BbHiddenColRebarGen.IsHiddenMark(doc, it.Mark))
-                                BbColumnFinish.Run(doc, it.Mark, notes);
-                        }
-                    }
-                }
+                    Doc = Doc, Std = _std, Opt = _opt, Annotate = _annotate, OnSheet = _onSheet, Schedules = _schedules, G = _g, RoleCache = _roleCache, Roles = _roles,
+                };
+                ElementDrawing.For(it).Run(ctx, it);
             }
 
             /// <summary>Тэмдэглэгээний тайлангийн асуудал/тэмдэглэлийг нэгтгэнэ (нэг удаа).</summary>
