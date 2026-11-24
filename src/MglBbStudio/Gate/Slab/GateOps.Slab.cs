@@ -35,8 +35,70 @@ namespace MglBb.Gate
                         {
                             t.Start();
                             MglBb.Flows.FlowCommon.Swallow(t);
-                            string res = BbSlabEndHooks.Run(doc, rbs, sb);
+                            if (kv.ContainsKey("audit")) BbSlabEndHooks.Audit = sb;
+                            // regroup=1: group-т байгаа арматурын бэхэлгээ засагдахгүй — тэдгээрийн хучилтын бүлгийг задалж, дэгээ тавиад дахин бүлэглэнэ (id хэвээр).
+                            var reg = new List<Element>();
+                            if (kv.ContainsKey("regroup"))
+                            {
+                                var hostIds = new HashSet<long>(rbs.Where(x => x.GroupId != ElementId.InvalidElementId).Select(x => x.GetHostId().Value));
+                                reg = hostIds.Select(h => doc.GetElement(new ElementId(h))).Where(x => x is Floor).ToList();
+                                if (reg.Count > 0) sb.AppendLine("задалсан бүлэг " + BbSlabGroups.Ungroup(doc, reg));
+                            }
+                            string res;
+                            try { res = BbSlabEndHooks.Run(doc, rbs, sb); } finally { BbSlabEndHooks.Audit = null; }
+                            if (reg.Count > 0) { var gn = new List<string>(); sb.AppendLine("дахин бүлэглэсэн " + BbSlabGroups.Group(doc, reg, gn).Count); foreach (string n in gn) sb.AppendLine("  ! " + n); }
                             sb.AppendLine(res + " · " + (kv.ContainsKey("dry") ? t.RollBack() : t.Commit()));
+                        }
+                        break;
+                    }
+                case "hookprobe":
+                    {
+                        // hookprobe:id=<rebar>[;hook=<нэр>] — үзүүр бүрт дэгээг Left / Right тавиад эхний савааны тэнхлэгийг хэвлэнэ (буцаана).
+                        var rq = doc.GetElement(new ElementId(long.Parse(kv["id"]))) as Autodesk.Revit.DB.Structure.Rebar;
+                        var acc = rq.GetShapeDrivenAccessor();
+                        sb.AppendLine("normal " + acc?.Normal + " shape «" + doc.GetElement(rq.GetShapeId())?.Name + "»");
+                        var hk = new FilteredElementCollector(doc).OfClass(typeof(Autodesk.Revit.DB.Structure.RebarHookType)).Cast<Autodesk.Revit.DB.Structure.RebarHookType>()
+                            .FirstOrDefault(x => x.Name.StartsWith(kv.TryGetValue("hook", out string hn) ? hn : "MGL 90° хөл", StringComparison.Ordinal));
+                        sb.AppendLine("hook " + hk?.Name);
+                        Func<int, string> pk = k => string.Join(" → ", rq.GetTransformedCenterlineCurves(false, false, false, Autodesk.Revit.DB.Structure.MultiplanarOption.IncludeOnlyPlanarCurves, k)
+                            .SelectMany(c => new[] { c.GetEndPoint(0), c.GetEndPoint(1) }).Select(q => "(" + (q.X * 304.8).ToString("0") + "," + (q.Y * 304.8).ToString("0") + "," + (q.Z * 304.8).ToString("0") + ")").Distinct());
+                        Func<string> pts = () => pk(0) + " || last " + pk(rq.NumberOfBarPositions - 1);
+                        sb.AppendLine("orig " + pts());
+                        using (var t = new Transaction(doc, "hookprobe"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            foreach (int e in new[] { 0, 1 })
+                                foreach (bool left in new[] { false, true })
+                                    using (var st = new SubTransaction(doc))
+                                    {
+                                        st.Start();
+                                        try
+                                        {
+                                            rq.SetHookTypeId(e, hk.Id);
+#if REVIT2027
+                                            rq.SetTerminationOrientation(e, left ? Autodesk.Revit.DB.Structure.RebarTerminationOrientation.Left : Autodesk.Revit.DB.Structure.RebarTerminationOrientation.Right);
+#else
+                                            rq.SetHookOrientation(e, left ? Autodesk.Revit.DB.Structure.RebarHookOrientation.Left : Autodesk.Revit.DB.Structure.RebarHookOrientation.Right);
+#endif
+                                            doc.Regenerate();
+                                            sb.AppendLine("e" + e + (left ? " L " : " R ") + pts());
+                                            try
+                                            {
+#if REVIT2027
+                                                rq.SetTerminationRotationAngle(e, Math.PI);
+#else
+                                                rq.SetHookRotationAngle(Math.PI, e);
+#endif
+                                                doc.Regenerate();
+                                                sb.AppendLine("   rot180 " + pts());
+                                            }
+                                            catch (Exception ex) { sb.AppendLine("   rot ! " + ex.Message.Split((char)10)[0]); }
+                                        }
+                                        catch (Exception ex) { sb.AppendLine("e" + e + (left ? " L ! " : " R ! ") + ex.Message.Split((char)10)[0]); }
+                                        st.RollBack();
+                                    }
+                            t.RollBack();
                         }
                         break;
                     }

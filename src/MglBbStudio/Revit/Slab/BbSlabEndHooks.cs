@@ -33,6 +33,38 @@ namespace MglBb.RevitSide
 
         class Sup { public Element E; public BoundingBoxXYZ B; }
 
+        /// <summary>Шалгалт (gate slabhookaudit): null биш бол тулгуурт шулуун зоогдсон, дэгээгүй үзүүртэй боловч алгассан олонлогийн шалтгааныг бичнэ.</summary>
+        internal static StringBuilder Audit;
+
+        static bool StraightInSup(Document doc, Rebar r, IList<Curve> cs, List<Sup> supports)
+        {
+            Func<Curve, bool> vert = c => Math.Abs(c.GetEndPoint(1).Z - c.GetEndPoint(0).Z) > 0.7 * c.Length;
+            for (int e = 0; e < 2; e++)
+            {
+                Curve endSeg = e == 0 ? cs[0] : cs[cs.Count - 1];
+                if (vert(endSeg)) continue;
+                ElementId hk = ElementId.InvalidElementId;
+                try { hk = r.GetHookTypeId(e); } catch { }
+                if (hk != ElementId.InvalidElementId) continue;
+                XYZ tip = e == 0 ? cs[0].GetEndPoint(0) : cs[cs.Count - 1].GetEndPoint(1);
+                double tol = Ft(30);
+                if (supports.Any(s => tip.X > s.B.Min.X - tol && tip.X < s.B.Max.X + tol && tip.Y > s.B.Min.Y - tol && tip.Y < s.B.Max.Y + tol && tip.Z > s.B.Min.Z - tol && tip.Z < s.B.Max.Z + tol)) return true;
+            }
+            return false;
+        }
+
+        static void Why(Document doc, Rebar r, IList<Curve> cs, List<Sup> supports, string reason)
+        {
+            if (Audit == null || cs == null || cs.Count == 0) return;
+            try
+            {
+                if (!StraightInSup(doc, r, cs, supports)) return;
+                string lv = (doc.GetElement(doc.GetElement(r.GetHostId())?.LevelId ?? ElementId.InvalidElementId) as Level)?.Name ?? "?";
+                Audit.AppendLine("AUD	" + lv + "	#" + r.Id.Value + "	n=" + r.NumberOfBarPositions + "	vary=" + BbSlabRebarGen.IsVarying(r) + "	" + reason);
+            }
+            catch { }
+        }
+
         static bool One(Document doc, Rebar r, List<Sup> supports, StringBuilder log, ref int done, ref int skip, ref int fail, ref int ends)
         {
             {
@@ -43,16 +75,16 @@ namespace MglBb.RevitSide
                 if (cs.Count == 0) { skip++; return true; }
                 Func<Curve, bool> vert = c => Math.Abs(c.GetEndPoint(1).Z - c.GetEndPoint(0).Z) > 0.7 * c.Length;
                 Curve main = cs.OrderByDescending(c => vert(c) ? 0 : c.Length).First();
-                if (vert(main)) { skip++; return true; }
+                if (vert(main)) { Why(doc, r, cs, supports, "main vertical"); skip++; return true; }
                 // Налуу хавтан (пандус) — алгасна: хостын дээд нүүр хэвтээ биш.
                 try
                 {
                     if (doc.GetElement(r.GetHostId()) is Floor hf)
                         foreach (Reference trf in HostObjectUtils.GetTopFaces(hf))
-                            if (hf.GetGeometryObjectFromReference(trf) is PlanarFace tpf && tpf.FaceNormal.Z < 0.999) { skip++; return true; }
+                            if (hf.GetGeometryObjectFromReference(trf) is PlanarFace tpf && tpf.FaceNormal.Z < 0.999) { Why(doc, r, cs, supports, "sloped host"); skip++; return true; }
                 }
                 catch { }
-                if (Math.Abs(main.GetEndPoint(1).Z - main.GetEndPoint(0).Z) > Ft(20)) { skip++; return true; }
+                if (Math.Abs(main.GetEndPoint(1).Z - main.GetEndPoint(0).Z) > Ft(20)) { Why(doc, r, cs, supports, "main not level"); skip++; return true; }
                 double legOther = cs.Where(vert).Select(c => Mm(c.Length)).DefaultIfEmpty(0).Max();
                 int dMm = (int)Math.Round(Mm((doc.GetElement(r.GetTypeId()) as RebarBarType)?.BarModelDiameter ?? 0));
                 var want = new List<int>();
@@ -60,7 +92,7 @@ namespace MglBb.RevitSide
                 int firstK = 0, lastK = Math.Max(0, r.NumberOfBarPositions - 1);
                 while (firstK < lastK && !r.DoesBarExistAtPosition(firstK)) firstK++;
                 while (lastK > firstK && !r.DoesBarExistAtPosition(lastK)) lastK--;
-                if (firstK != 0) { skip++; return true; }   // эхний саваа хасагдсан олонлог — алгасна (хэмжилт эхний саваагаар)
+                if (firstK != 0) { Why(doc, r, cs, supports, "first bar excluded"); skip++; return true; }   // эхний саваа хасагдсан олонлог — алгасна (хэмжилт эхний саваагаар)
                 for (int e = 0; e < 2; e++)
                 {
                     Curve endSeg = e == 0 ? cs[0] : cs[cs.Count - 1];
@@ -80,7 +112,7 @@ namespace MglBb.RevitSide
                     bool inSup = supports.Any(s => tip.X > s.B.Min.X - tol && tip.X < s.B.Max.X + tol && tip.Y > s.B.Min.Y - tol && tip.Y < s.B.Max.Y + tol && tip.Z > s.B.Min.Z - tol && tip.Z < s.B.Max.Z + tol);
                     if (inSup) want.Add(e);
                 }
-                if (want.Count == 0) { skip++; return true; }
+                if (want.Count == 0) { Why(doc, r, cs, supports, "no wanted end"); skip++; return true; }
                 double legMm = legOther > 50 ? legOther : 0;
                 if (legMm <= 0)
                 {
@@ -93,10 +125,13 @@ namespace MglBb.RevitSide
                 if (ht == null) { fail++; return true; }
                 bool okAll = true;
                 // Өөрчлөхөөс ӨМНӨ үзүүр бүрийн байрлал (тэнхлэгийн дагуу) — индекс биш координатаар танина (Revit дэгээ тавихад чигийг эргүүлдэг).
+                // Дунд саваа хасагдсан байж болно (barPositionIndex алдаа) — ойрын байгаа саваа.
+                int midQ = Math.Min(lastK, Math.Max(1, lastK / 2));
+                while (midQ < lastK && !r.DoesBarExistAtPosition(midQ)) midQ++;
                 var pre = want.Select(e => new
                 {
                     E = e,
-                    W0 = BbSlabRebarGen.EndCoord(r, e, 0), WL = BbSlabRebarGen.EndCoord(r, e, lastK), WM = BbSlabRebarGen.EndCoord(r, e, Math.Max(1, lastK / 2)),
+                    W0 = BbSlabRebarGen.EndCoord(r, e, 0), WL = BbSlabRebarGen.EndCoord(r, e, lastK), WM = BbSlabRebarGen.EndCoord(r, e, midQ),
                     O0 = BbSlabRebarGen.EndCoord(r, 1 - e, 0), OL = BbSlabRebarGen.EndCoord(r, 1 - e, lastK),
                 }).ToList();
                 var supEls = supports.Select(x => x.E).ToList();
@@ -104,11 +139,14 @@ namespace MglBb.RevitSide
                 {
                     bool ok = false;
                     string err = "";
-                    int midK = Math.Max(1, lastK / 2);
+                    int midK = midQ;
                     bool arc = lastK >= 2 && Math.Abs(pe.WM - (pe.W0 + (pe.WL - pe.W0) * midK / lastK)) > 20;
                     bool vary = Math.Abs(pe.WL - pe.W0) > 5;
-                    foreach (bool left in new[] { false, true })
+                    // Шулуун (хэлбэр 00) саваанд Revit дэгээг Left / Right аль алинд нь дээш харуулдаг (хавтгай нь нормалаар тогтоно) — тэр үед дэгээг
+                    // 180° эргүүлнэ (hook rotation; 2026-11-24, GATEWAY C-д 25 олонлог ингэж шулуун үлдсэн байв).
+                    foreach (int opt in new[] { 0, 1, 2 })
                     {
+                        bool left = opt == 1, rot = opt == 2;
                         using (var st = new SubTransaction(doc))
                         {
                             st.Start();
@@ -122,6 +160,17 @@ namespace MglBb.RevitSide
                                 r.SetHookOrientation(idx, left ? RebarHookOrientation.Left : RebarHookOrientation.Right);
 #endif
                                 doc.Regenerate();
+                                if (rot)
+                                {
+                                    // Дэгээ тавихад Revit савааг урвуулж болно — дэгээтэй болсон индексийг эргүүлнэ.
+                                    int hi = HookedIndex(r, ht.Id, Phys(r, pe.W0));
+#if REVIT2027
+                                    r.SetTerminationRotationAngle(hi, Math.PI);
+#else
+                                    r.SetHookRotationAngle(Math.PI, hi);
+#endif
+                                    doc.Regenerate();
+                                }
                                 idx = Phys(r, pe.W0);
                                 if (TipDown(r, idx, 0) && TipDown(r, idx, lastK))
                                 {
@@ -132,17 +181,27 @@ namespace MglBb.RevitSide
                                     if (good) { st.Commit(); ok = true; FixLength(doc, r, Phys(r, pe.W0), legMm, ht.Id, log); break; }
                                     err = "урт / байрлал сэргээгдсэнгүй (" + vi + ")";
                                 }
-                                else err = "дэгээ доош биш";
+                                else if (err.Length == 0) err = "дэгээ доош биш";
                             }
                             catch (Exception ex) { err = ex.Message.Split((char)10)[0]; }
                             if (st.GetStatus() == TransactionStatus.Started) st.RollBack();
                         }
                     }
+                    if (!ok) Why(doc, r, cs, supports, "fail: " + err);
                     if (ok) ends++; else { okAll = false; log.AppendLine("  ✗ #" + r.Id.Value + " үзүүр " + pe.E + (flip.Contains(pe.E) ? " (дээш харсныг эргүүлэх)" : "") + ": " + err); }
                 }
                 if (okAll) done++; else fail++;
             }
             return true;
+        }
+
+        /// <summary>Энэ дэгээний төрөлтэй үзүүрийн индекс; хоёуланд нь эсвэл аль алинд нь биш бол <paramref name="fallback"/>.</summary>
+        static int HookedIndex(Rebar r, ElementId hookId, int fallback)
+        {
+            bool h0 = false, h1 = false;
+            try { h0 = r.GetHookTypeId(0) == hookId; } catch { }
+            try { h1 = r.GetHookTypeId(1) == hookId; } catch { }
+            return h0 == h1 ? fallback : (h0 ? 0 : 1);
         }
 
         static readonly HashSet<string> fixedLen = new HashSet<string>();
