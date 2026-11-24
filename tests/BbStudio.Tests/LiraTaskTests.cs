@@ -86,6 +86,25 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void SupportTopAsIsTakenAtTheFace()
+        {
+            // Дунд тулгуур (багана 6000…6400, зангилаа 6200): LIRA-ийн элемент 5200…6200 — огтлол 5200, 5450, 5700, 5950, 6200: 10, 18, 26, 30, 50 (зангилаа).
+            // 6000 нүүр: 30 + (50 − 30)·0.2 = 34 см² (зангилааны 50 биш); элемент бүхэлдээ баганын дотор бол тооцохгүй.
+            var hits = new List<BbLiraBeamHit>
+            {
+                new BbLiraBeamHit { X0 = 5200, X1 = 6200, AsTop = 50, SecTop = new double[] { 10, 18, 26, 30, 50 } },
+                new BbLiraBeamHit { X0 = 6200, X1 = 7200, AsTop = 48, SecTop = new double[] { 48, 28, 20, 14, 8 } },   // 6400 нүүр: 48 + (28 − 48)·0.8 = 32
+                new BbLiraBeamHit { X0 = 6050, X1 = 6350, AsTop = 60, SecTop = new double[] { 60, 60 } },            // баганын дотор
+            };
+            var sup = new List<double[]> { new double[] { 0, 400 }, new double[] { 6000, 6400 }, new double[] { 12000, 12400 } };
+            BbLiraBeamFill f = BbLiraTask.FillBeam(hits, sup, 12400, default(BbBarSpec), default(BbBarSpec));
+            Assert.Near(3400, f.AsTopBySupport[1], 1e-6);
+            Assert.Near(3400, f.AsTopMm2, 1e-6);
+            // Огтлолын утгагүй (хуучин) — элементийн их нь.
+            Assert.Near(50, new BbLiraBeamHit { X0 = 5200, X1 = 6200, AsTop = 50 }.TopOutside(6000, 6400), 1e-9);
+        }
+
+        [Test]
         public static void AddDifferentDiameterAndColumnSplit()
         {
             Assert.Eq("3Ø28", BbLiraTask.Add(new BbBarSpec(4, 28), new BbBarSpec(2, 25)));   // 24.6 − 9.8 = 14.8 см²; 2Ø28 = 12.3 хүрэлцэхгүй

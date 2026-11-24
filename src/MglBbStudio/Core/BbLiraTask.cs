@@ -14,6 +14,8 @@ namespace MglBb.Core
         public double X1, Y1, Z1, X2, Y2, Z2;
         public double B, H;               // м (тэгш өнцөгт огтлол)
         public double AsBottom, AsTop, AsTotal;   // см²
+        /// <summary>Огтлол бүрийн As (см², 1-р зангилаанаас 2-р рүү жигд) — тулгуурын нүүрэн дээрх утгад (snap-д байгаа, өмнө нь их нь л).</summary>
+        public double[] SecBottom = new double[0], SecTop = new double[0];
         public double Cx { get { return (X1 + X2) / 2; } }
         public double Cy { get { return (Y1 + Y2) / 2; } }
         public double Cz { get { return (Z1 + Z2) / 2; } }
@@ -48,6 +50,30 @@ namespace MglBb.Core
         public double X0, X1;                 // мм
         public BbBarSpec Bottom, Top;         // даалгавраас (байхгүй бол Any = false)
         public double AsBottom, AsTop;        // см², LIRA-ийн тооцоо
+        /// <summary>Огтлол бүрийн дээд As (см², <see cref="X0"/>-аас <see cref="X1"/> руу жигд); null = зөвхөн <see cref="AsTop"/>.</summary>
+        public double[] SecTop;
+
+        /// <summary>
+        /// Тулгуурын (<paramref name="lo"/>…<paramref name="hi"/>, мм) нүүрээс гадна талын хамгийн их дээд As: тулгуурын дотор талын огтлолыг (зангилааны
+        /// оргил) хасч, нүүрэн дээрх утгыг хөрш огтлолуудаас шугамаар (EN 1992-1-1 5.3.2.2(3) / СП 63 — цутгамал тулгуурт моментыг нүүрэн дээр).
+        /// </summary>
+        public double TopOutside(double lo, double hi)
+        {
+            if (SecTop == null || SecTop.Length < 2 || hi - lo < 1 || X1 - X0 < 1) return AsTop;
+            int n = SecTop.Length;
+            double a0 = X0, a1 = X1;
+            Func<int, double> pos = i => a0 + (a1 - a0) * i / (n - 1);
+            double best = 0;
+            for (int i = 0; i < n; i++) { double p = pos(i); if (p <= lo + 1e-6 || p >= hi - 1e-6) best = Math.Max(best, SecTop[i]); }
+            foreach (double face in new[] { lo, hi })
+            {
+                if (face <= X0 || face >= X1) continue;
+                double t = (face - X0) / (X1 - X0) * (n - 1);
+                int i0 = Math.Min(n - 2, (int)Math.Floor(t));
+                best = Math.Max(best, SecTop[i0] + (SecTop[i0 + 1] - SecTop[i0]) * (t - i0));
+            }
+            return best;
+        }
     }
 
     /// <summary>Нэг марк / гинжийн дүүргэлт: бичвэрүүд (хоосон = даалгаварт алга) ба LIRA-ийн As (мм²).</summary>
@@ -131,11 +157,16 @@ namespace MglBb.Core
                     {
                         int s = r.ReadByte();
                         double bot = 0, top = 0, tot = 0;
-                        for (int k = 0; k < s; k++) { bot = Math.Max(bot, r.ReadSingle()); top = Math.Max(top, r.ReadSingle()); tot = Math.Max(tot, r.ReadSingle()); }
+                        var sb = new double[s]; var st = new double[s];
+                        for (int k = 0; k < s; k++)
+                        {
+                            sb[k] = r.ReadSingle(); st[k] = r.ReadSingle();
+                            bot = Math.Max(bot, sb[k]); top = Math.Max(top, st[k]); tot = Math.Max(tot, r.ReadSingle());
+                        }
                         if (c >= 2)
                         {
                             int a = nodes[0], b = nodes[c - 1];
-                            var bar = new LiraBar { Index = index, X1 = x[a], Y1 = y[a], Z1 = z[a], X2 = x[b], Y2 = y[b], Z2 = z[b], AsBottom = bot, AsTop = top, AsTotal = tot };
+                            var bar = new LiraBar { Index = index, X1 = x[a], Y1 = y[a], Z1 = z[a], X2 = x[b], Y2 = y[b], Z2 = z[b], AsBottom = bot, AsTop = top, AsTotal = tot, SecBottom = sb, SecTop = st };
                             Bars.Add(bar);
                             pending.Add(new KeyValuePair<LiraBar, int>(bar, section));
                         }
@@ -351,10 +382,12 @@ namespace MglBb.Core
             for (int k = 0; k <= spans; k++)
             {
                 double prev = k > 0 ? sup[k][0] - sup[k - 1][1] : 0, next = k < spans ? sup[k + 1][0] - sup[k][1] : 0;
+                // Тулгуурын нүүрэн дээрх утга (хэрэглэгч 2026-11-24: «Тулгуур нүүрэн дэх утгаар») — баганын доторх зангилааны оргилыг авахгүй.
                 foreach (BbLiraBeamHit h in within(sup[k][0] - prev / 3, sup[k][1] + next / 3))
                 {
-                    f.AsTopMm2 = Math.Max(f.AsTopMm2, h.AsTop * 100);
-                    f.AsTopBySupport[k] = Math.Max(f.AsTopBySupport.TryGetValue(k, out double v) ? v : 0, h.AsTop * 100);
+                    double a = h.TopOutside(sup[k][0], sup[k][1]) * 100;
+                    f.AsTopMm2 = Math.Max(f.AsTopMm2, a);
+                    f.AsTopBySupport[k] = Math.Max(f.AsTopBySupport.TryGetValue(k, out double v) ? v : 0, a);
                 }
             }
             if (!f.FromTask) return f;
