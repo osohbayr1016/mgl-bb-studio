@@ -70,9 +70,14 @@ namespace MglBb.BeamRebar
                 if (Item.Input.LoadPoints.Count > 0) s.Add("туслах " + Item.Input.LoadPoints.Count);
                 int off = Row.Spans.Count(x => x.Off);
                 if (off > 0) s.Add("унтраасан алгасал " + off);
+                if (Differs != null && Differs(this)) s.Add("⚑ ижил огтлолын бүлгээс өөр");
                 return string.Join(", ", s);
             }
         }
+        /// <summary>Ижил огтлолтой мөрүүдийн дийлэнх тохиргооноос ялгаатай эсэх (ModPlus «настройки отличаются от группы»); цонх онооно.</summary>
+        internal Func<BeamRebarRowVm, bool> Differs;
+        /// <summary>Мөрийн тохиргооны гарын үсэг (алгаслын засваргүй) — бүлгийн дийлэнхтэй жиших.</summary>
+        internal string Signature { get { return string.Join("|", Row.Top, Row.Bottom, Row.SpanTop, Row.AddTop, Row.AddBottom, Row.Side, Row.Layout, Row.StirrupD, Row.S1, Row.S2); } }
         public string Top { get { return Row.Top; } set { Row.Top = value ?? ""; } }
         public string Bottom { get { return Row.Bottom; } set { Row.Bottom = value ?? ""; } }
         public string SpanTop { get { return Row.SpanTop; } set { Row.SpanTop = value ?? ""; } }
@@ -139,6 +144,7 @@ namespace MglBb.BeamRebar
         {
             _book = book;
             _rows = items.Select(it => new BeamRebarRowVm { Item = it, Row = book.Row(it.Key) }).ToList();
+            foreach (BeamRebarRowVm r in _rows) r.Differs = DiffersFromGroup;
             Title = BeamRebarFlow.Title;
             Width = 1320;
             Height = Math.Min(1000, SystemParameters.WorkArea.Height - 20);   // толгой мөр + картуудад дамнурууны хүснэгт багтах
@@ -264,7 +270,10 @@ namespace MglBb.BeamRebar
             var presetLoad = new Button { Content = "Хэв маяг ачаалах…", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 8, 0),
                 ToolTip = "Өмнөх төслийн хадгалсан хэв маяг.  Маркийн мөрүүд (бичсэн утга) хөндөгдөхгүй." };
             presetLoad.Click += (s, e) => LoadPreset();
-            foreach (Button b in new[] { task, album, lira, apply, copy, presetSave, presetLoad }) { DockPanel.SetDock(b, Dock.Left); buttons.Children.Add(b); }
+            var toGroup = new Button { Content = "Бүлгийнхээр", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 0, 8, 0),
+                ToolTip = "Сонгосон мөрийг ижил огтлолтой мөрүүдийн дийлэнх тохиргоогоор солино («⚑ ижил огтлолын бүлгээс өөр» тэмдэгтэй мөрөнд)." };
+            toGroup.Click += (s, e) => ResetToGroup();
+            foreach (Button b in new[] { task, album, lira, apply, copy, toGroup, presetSave, presetLoad }) { DockPanel.SetDock(b, Dock.Left); buttons.Children.Add(b); }
             var right = MglBb.DimLines.DimLineWindow.Buttons("Үүсгэх", Go, 0);
             right.HorizontalAlignment = HorizontalAlignment.Right;
             buttons.Children.Add(right);
@@ -376,6 +385,36 @@ namespace MglBb.BeamRebar
                     Enumerable.Range(0, n).Select(i => !(r.Row.Spans.FirstOrDefault(s => s.Index == i)?.Off ?? false)).ToArray());
             }
             catch (Exception ex) { _preview.Clear("Зураг: " + ex.Message); }
+        }
+
+        /// <summary>Ижил огтлолтой (≥ 3 мөр) бүлгийн дийлэнх тохиргоо; тэнцүү бол null.</summary>
+        BeamRebarRowVm GroupMajority(BeamRebarRowVm r)
+        {
+            var same = _rows.Where(x => x.Size == r.Size).ToList();
+            if (same.Count < 3) return null;
+            var g = same.GroupBy(x => x.Signature).OrderByDescending(q => q.Count()).ToList();
+            if (g.Count > 1 && g[0].Count() == g[1].Count()) return null;
+            return g[0].First();
+        }
+
+        bool DiffersFromGroup(BeamRebarRowVm r)
+        {
+            BeamRebarRowVm m = GroupMajority(r);
+            return m != null && m.Signature != r.Signature;
+        }
+
+        /// <summary>Сонгосон мөрийг ижил огтлолын бүлгийн дийлэнх тохиргоогоор (ModPlus «Replace with reinforcement settings of the group»).</summary>
+        void ResetToGroup()
+        {
+            _grid.CommitEdit(DataGridEditingUnit.Row, true);
+            var r = _grid.SelectedItem as BeamRebarRowVm;
+            if (r == null) { MessageBox.Show(this, "Эхлээд мөр сонгоно уу.", Title); return; }
+            BeamRebarRowVm m = GroupMajority(r);
+            if (m == null) { MessageBox.Show(this, r.Size + " огтлолд дийлэнх тохиргоо алга (≥ 3 мөр, тэнцүү биш байх ёстой).", Title); return; }
+            r.Row.Top = m.Row.Top; r.Row.Bottom = m.Row.Bottom; r.Row.SpanTop = m.Row.SpanTop; r.Row.AddTop = m.Row.AddTop; r.Row.AddBottom = m.Row.AddBottom;
+            r.Row.Layout = m.Row.Layout; r.Row.Side = m.Row.Side; r.Row.StirrupD = m.Row.StirrupD; r.Row.S1 = m.Row.S1; r.Row.S2 = m.Row.S2;
+            _grid.Items.Refresh();
+            Preview();
         }
 
         void CopyToSameSize()
