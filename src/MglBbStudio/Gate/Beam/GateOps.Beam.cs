@@ -116,6 +116,45 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "planbends":
+                    {
+                        // Дамнурууны гар арматурт ПЛАНД нугалсан (хэвтээ, тэнхлэгт перпендикуляр ≥ 200 мм хэрчимтэй) саваа — огтлолцолд хөрш дамнуруу руу
+                        // оруулдаг эсэх (ModPlus «adjacent perpendicular beams» / булангийн деталь).  Өөрчлөхгүй.
+                        int bars = 0, bent = 0;
+                        var ex = new List<string>();
+                        var byMark = new Dictionary<string, int>();
+                        foreach (FamilyInstance fi in BbBeamRebarGen.AllBeams(doc))
+                        {
+                            if (!BbGeom.LineOf(fi, out XYZ p0, out XYZ p1)) continue;
+                            XYZ ax = new XYZ(p1.X - p0.X, p1.Y - p0.Y, 0);
+                            if (ax.GetLength() < 1e-6) continue;
+                            ax = ax.Normalize();
+                            foreach (Autodesk.Revit.DB.Structure.Rebar r in BbBeamRebarGen.RebarsOf(doc, fi).Where(x => !BbBeamRebarGen.IsOwn(x)))
+                            {
+                                var shape = doc.GetElement(r.GetShapeId()) as Autodesk.Revit.DB.Structure.RebarShape;
+                                if (shape == null || shape.RebarStyle == Autodesk.Revit.DB.Structure.RebarStyle.StirrupTie) continue;
+                                IList<Curve> cs;
+                                try { cs = r.GetCenterlineCurves(false, true, true, Autodesk.Revit.DB.Structure.MultiplanarOption.IncludeAllMultiplanarCurves, 0); } catch { continue; }
+                                bars++;
+                                bool along = cs.Any(c => c is Line && Math.Abs((c.GetEndPoint(1) - c.GetEndPoint(0)).Normalize().DotProduct(ax)) > 0.95 && c.Length > BbGeom.Ft(500));
+                                bool perp = cs.Any(c => c is Line && Math.Abs(c.GetEndPoint(1).Z - c.GetEndPoint(0).Z) < BbGeom.Ft(5) && Math.Abs((c.GetEndPoint(1) - c.GetEndPoint(0)).Normalize().DotProduct(ax)) < 0.3 && c.Length > BbGeom.Ft(200));
+                                if (!along || !perp) continue;
+                                bent++;
+                                string mk = BbGeom.Mark(fi);
+                                byMark[mk] = byMark.TryGetValue(mk, out int c0) ? c0 + 1 : 1;
+                                if (ex.Count < 12)
+                                {
+                                    // Хэрчмүүд: дамнурууны эхнээс станц / хөндлөн / өндөр (мм) — нугалаа хаана, хөрш дамнуруу руу хэр гүн.
+                                    XYZ side = ax.CrossProduct(XYZ.BasisZ);
+                                    Func<XYZ, string> pt = q => Math.Round(BbGeom.ToMm((q - p0).DotProduct(ax))) + "/" + Math.Round(BbGeom.ToMm((q - p0).DotProduct(side))) + "/" + Math.Round(BbGeom.ToMm(q.Z - p0.Z));
+                                    ex.Add(mk + " rebar " + r.Id.Value + " «" + shape.Name + "» L=" + Math.Round(BbGeom.ToMm(p0.DistanceTo(p1))) + " pts " + string.Join(" → ", cs.Select(c => pt(c.GetEndPoint(0))).Concat(new[] { pt(cs[cs.Count - 1].GetEndPoint(1)) })));
+                                }
+                            }
+                        }
+                        sb.AppendLine("manual longitudinal bars " + bars + ", bent in plan " + bent + " in marks " + byMark.Count);
+                        foreach (string e in ex) sb.AppendLine("  " + e);
+                        break;
+                    }
                 case "barlayout":
                     sb.AppendLine(GateBarLayout.Run(doc, kv, outDir));
                     break;
