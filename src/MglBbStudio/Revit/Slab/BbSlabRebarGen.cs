@@ -700,6 +700,17 @@ namespace MglBb.RevitSide
                 if (bad > 0) o.Notes.Add("Хучилт «" + Name(f) + "»: " + bad + " хувьсах урттай олонлогийг шалгах шаардлагатай.");
             }
             doc.Regenerate();
+            // Дээд үеийн тулгуурт шулуун зоогдсон үзүүрт 90° хөл (өмнө нь зөвхөн gate slabhook-оор дараа нь тавьдаг байв).  Шинэ арматур бүлэггүй тул шууд.
+            if (BbRebarRules.Current.SlabTopEndHooks && !sloped)
+            {
+                var hl = new System.Text.StringBuilder();
+                try
+                {
+                    string hr = BbSlabEndHooks.Run(doc, BbBeamRebarGen.RebarsOf(doc, f).OfType<Rebar>().Where(x => x.GroupId == ElementId.InvalidElementId), hl);
+                    DebugLog.Add("hooks «" + Name(f) + "»: " + hr);
+                }
+                catch (Exception ex) { o.Notes.Add("Хучилт «" + Name(f) + "»: дээд үеийн үзүүрийн хөл — " + ex.Message.Split((char)10)[0]); }
+            }
             NumberByLength(doc, f, PosTolMm, null);
             // Алтан дүрэм rebarRule.PlateGroupOnButton: үүсгэхэд бүлэглэхгүй — хэрэглэгч засаад «Арматур бүлэглэх» товчоор.
             if (ungrouped > 0) o.Notes.Add("Хучилт «" + Name(f) + "»: дахин үүсгэхийн тулд " + ungrouped + " арматурын бүлгийг задлав — засаж дуусаад «Арматур групп» товчийг дахин дарна.");
