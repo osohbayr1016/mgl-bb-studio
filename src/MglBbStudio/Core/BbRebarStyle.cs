@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -30,6 +30,16 @@ namespace MglBb.Core
         public double? LoadPointBand;
         /// <summary>«stirrup:10» / «main:25» / «minor:12» / «bent:16» / «tie:8» → bar type-ийн нэр.</summary>
         public readonly Dictionary<string, string> TypeNames = new Dictionary<string, string>();
+        /// <summary>
+        /// Тулгуурын дээд арматур нүүрээс алгаслын хувиар (0 = сураагүй) ба бүхэлчлэх арга (50-аар: true = ойрын, false = дээш) — инженер бүр өөр
+        /// (MODERN LIFE A: ⌈l/3⌉, C: 0.3l ойрын; 2026-11-24).  Сурсан бол голын дээд нь түүнтэй дотогшоо <see cref="SpanTopLap"/>-аар давхцана.
+        /// </summary>
+        public double SupportTopFrac;
+        public bool SupportTopNearest;
+        /// <summary>Голын дээд арматур тулгуурынхтай давхцах урт (0 = сураагүй).</summary>
+        public double SpanTopLap;
+        /// <summary>Өндөр (50-аар) → хажуугийн арматурын эгнээ (тал бүрд; 0 = байхгүй) — MODERN LIFE A: h600 → 1 (компанийн 250 алхмаар 2 байв).</summary>
+        public readonly Dictionary<int, int> SideRowsByH = new Dictionary<int, int>();
         /// <summary>Хэдэн гинжээс сурсан (0 = хоосон).</summary>
         public int Chains;
 
@@ -66,6 +76,31 @@ namespace MglBb.Core
                 else if (BentD > 0) p.Bent = new BbBarSpec(p.Bent.N, BentD);
             }
             foreach (var kv in TypeNames) p.TypeNames[kv.Key] = kv.Value;
+            if (SideRowsByH.TryGetValue((int)(Math.Round(h / 50) * 50), out int rows))
+            {
+                // Тухайн өндөрт инженерийн эгнээ (h > 700-д нормын ≤ 400 алхам BbBeamRebarPlan өөрөө хангана).
+                if (rows > 0) { p.SideRows = rows; p.SideMinH = 0; if (p.SideD <= 0) p.SideD = SideD > 0 ? SideD : 12; }
+                else p.SideMinH = h + 1;
+            }
+            if (SupportTopFrac > 0 && p.SupportTop)
+            {
+                // Сурсан урт = тулгуурын дээд арматурын бүтэн урт нүүрээс (давхцал дотор нь) — голын дээд нь дотогшоо давхцана.
+                p.SupportTopFrac = SupportTopFrac;
+                p.EndRoundNearest = SupportTopNearest;
+                p.EndStep = 50;
+                p.SpanTopLapInside = true;
+                if (SpanTopLap > 0) p.SpanTopLap = SpanTopLap;
+            }
+        }
+
+        /// <summary>Тулгуурын дээд арматурын дүрмийн хувилбарууд: хувь × бүхэлчлэх арга (50-аар).</summary>
+        public static readonly double[] SupportTopFracs = { 0.25, 0.3, 1.0 / 3 };
+
+        /// <summary>Дүрмээр нүүрээс урт: <paramref name="frac"/>·l, 50-аар ойрын эсвэл дээш.</summary>
+        public static double SupportTopLen(double l, double frac, bool nearest)
+        {
+            double v = frac * l / 50;
+            return (nearest ? Math.Round(v, MidpointRounding.AwayFromZero) : Math.Ceiling(v - 1e-9)) * 50;
         }
 
         public string Describe()
@@ -80,6 +115,9 @@ namespace MglBb.Core
             if (BentNByWidth.Count > 0) parts.Add("муруй " + string.Join(", ", BentNByWidth.OrderBy(kv => kv.Key).Select(kv => "b" + kv.Key + " → " + kv.Value + "Ø" + BentD)));
             if (Transition.HasValue) parts.Add(Transition.Value ? "100 → 150 → 200" : "100 → 200 (шилжилтгүй)");
             if (LoadPointBand.HasValue) parts.Add(LoadPointBand.Value > 0 ? "туслахын хажууд @100 зурвас " + F(LoadPointBand.Value) : "туслахын хажууд зурвасгүй");
+            if (SideRowsByH.Count > 0) parts.Add("хажуугийн эгнээ " + string.Join(", ", SideRowsByH.OrderBy(kv => kv.Key).Select(kv => "h" + kv.Key + " → " + kv.Value)));
+            if (SupportTopFrac > 0) parts.Add("тулгуурын дээд нүүрээс " + (Math.Abs(SupportTopFrac - 1.0 / 3) < 1e-6 ? "l/3" : SupportTopFrac.ToString("0.##", CultureInfo.InvariantCulture) + "l")
+                + (SupportTopNearest ? " (50-ийн ойрын)" : " (50-аар дээш)") + (SpanTopLap > 0 ? ", голынх " + F(SpanTopLap) + " давхцана" : ""));
             return string.Join("; ", parts) + ".";
         }
 
@@ -97,6 +135,8 @@ namespace MglBb.Core
                 { "coverTopByDir", CoverTopByDir.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv => (object)kv.Value) },
                 { "bentByWidth", BentNByWidth.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv => (object)kv.Value) },
                 { "types", TypeNames.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
+                { "supTopFrac", SupportTopFrac }, { "supTopNearest", SupportTopNearest }, { "spanTopLap", SpanTopLap },
+                { "sideRowsByH", SideRowsByH.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv => (object)kv.Value) },
             };
         }
 
@@ -124,6 +164,12 @@ namespace MglBb.Core
             foreach (var kv in BbJson.Obj(o, "bentByWidth") ?? new Dictionary<string, object>())
                 s.BentNByWidth[int.Parse(kv.Key, CultureInfo.InvariantCulture)] = (int)Convert.ToDouble(kv.Value, CultureInfo.InvariantCulture);
             foreach (var kv in BbJson.Obj(o, "types") ?? new Dictionary<string, object>()) if (kv.Value is string) s.TypeNames[kv.Key] = (string)kv.Value;
+            s.SupportTopFrac = BbJson.Num(o, "supTopFrac", 0);
+            foreach (double f in SupportTopFracs) if (Math.Abs(s.SupportTopFrac - f) < 1e-4) s.SupportTopFrac = f;   // JSON 6 оронтой (1/3)
+            s.SupportTopNearest = BbJson.Bool(o, "supTopNearest", false);
+            s.SpanTopLap = BbJson.Num(o, "spanTopLap", 0);
+            foreach (var kv in BbJson.Obj(o, "sideRowsByH") ?? new Dictionary<string, object>())
+                s.SideRowsByH[int.Parse(kv.Key, CultureInfo.InvariantCulture)] = (int)Convert.ToDouble(kv.Value, CultureInfo.InvariantCulture);
             return s;
         }
     }
@@ -188,6 +234,35 @@ namespace MglBb.Core
 
         public void Side(string chain, int d, string typeName) { chains.Add(chain); sideD.Add(d); Type("minor", d, typeName); }
 
+        readonly Dictionary<int, List<int>> sideRows = new Dictionary<int, List<int>>();
+
+        /// <summary>Нэг гинжийн хажуугийн арматурын эгнээний тоо (тал бүрд, 0 = байхгүй) өндрөөр.</summary>
+        public void SideRows(double h, int rows) { Add(sideRows, (int)(Math.Round(h / 50) * 50), rows); }
+
+        readonly List<double[]> supTop = new List<double[]>();
+        readonly List<double> spanLaps = new List<double>();
+
+        /// <summary>Тулгуурын дээд арматур: алгаслын цэвэр урт <paramref name="l"/>, нүүрээс урт <paramref name="ext"/> (мм).</summary>
+        public void SupportTop(double l, double ext) { if (l >= 1500 && ext > 0.05 * l && ext < 0.6 * l) supTop.Add(new[] { l, ext }); }
+
+        /// <summary>Голын дээд арматур тулгуурынхтай давхцсан урт (мм).</summary>
+        public void SpanTopLap(double lap) { if (lap >= 150 && lap <= 1500) spanLaps.Add(Math.Round(lap / 50) * 50); }
+
+        /// <summary>Хамгийн бага дундаж зөрүүтэй дүрэм (≥ 4 хэмжилт, дундаж зөрүү ≤ 100 мм; MODERN LIFE C 0.3l = 90, A ⌈l/3⌉ ≈ 20) — эс бөгөөс 0.</summary>
+        void BuildSupportTop(BbRebarStyle s)
+        {
+            if (supTop.Count < 4) return;
+            double best = double.MaxValue;
+            foreach (double f in BbRebarStyle.SupportTopFracs)
+                foreach (bool near in new[] { true, false })
+                {
+                    double err = supTop.Average(q => Math.Abs(BbRebarStyle.SupportTopLen(q[0], f, near) - q[1]));
+                    if (err < best - 1e-6) { best = err; s.SupportTopFrac = f; s.SupportTopNearest = near; }
+                }
+            if (best > 100) { s.SupportTopFrac = 0; s.SupportTopNearest = false; return; }
+            if (spanLaps.Count >= 4) s.SpanTopLap = Mode(spanLaps);
+        }
+
         /// <summary>Ажлын арматур (дээд / доод): «main» эсвэл (Ø ≤ 12, голын дээд) «minor».</summary>
         public void Main(string chain, int d, string typeName, bool minor) { chains.Add(chain); Type(minor ? "minor" : "main", d, typeName); }
 
@@ -224,6 +299,8 @@ namespace MglBb.Core
             if (transitionScore[0] + transitionScore[1] > 0) s.Transition = transitionScore[1] > transitionScore[0];
             if (bandScore[0] + bandScore[1] > 0) s.LoadPointBand = bandScore[1] > bandScore[0] ? 700 : 0;
             foreach (var kv in types) s.TypeNames[kv.Key] = Mode(kv.Value);
+            BuildSupportTop(s);
+            foreach (var kv in sideRows) if (kv.Value.Count >= 2) s.SideRowsByH[kv.Key] = Mode(kv.Value);
             return s;
         }
     }

@@ -234,10 +234,10 @@ namespace MglBb.Gate
                     // Тулгуурын нүүрээс 300 ба голын огтлолд дээд / доод ширхэг.
                     foreach (double x in new[] { sp.Lo + 300, (sp.Lo + sp.Hi) / 2 })
                     {
-                        int eTop = bars.Count(b => b[0] <= x && b[1] >= x && b[2] > H / 2), eBot = bars.Count(b => b[0] <= x && b[1] >= x && b[2] <= H / 2);
-                        // Жишээний хажуугийн арматур ч дээд / доод хагаст тоологдоно — манайхыг адил (хажуугийнх тал бүрд 1 ширхэг).
-                        int oTop = plan.Bars.Where(b => b.X0 <= x && b.X1 >= x && b.Z > H / 2).Sum(b => b.N);
-                        int oBot = plan.Bars.Where(b => b.X0 <= x && b.X1 >= x && b.Z <= H / 2).Sum(b => b.N);
+                        // Хажуугийн (0.2H…0.8H) арматурыг тоолохгүй — яг H/2 дээрх нь нэг талд нь дээд, нөгөөд нь доод болж зөрүү үүсгэж байв (2026-11-24).
+                        int eTop = bars.Count(b => b[0] <= x && b[1] >= x && b[2] >= 0.8 * H), eBot = bars.Count(b => b[0] <= x && b[1] >= x && b[2] <= 0.2 * H);
+                        int oTop = plan.Bars.Where(b => b.X0 <= x && b.X1 >= x && b.Z >= 0.8 * H).Sum(b => b.N);
+                        int oBot = plan.Bars.Where(b => b.X0 <= x && b.X1 >= x && b.Z <= 0.2 * H).Sum(b => b.N);
                         secDiff.Add(Math.Abs(oTop - eTop) + Math.Abs(oBot - eBot));
                         line.Append(" | x" + Math.Round(x) + " top " + eTop + "/" + oTop + " bot " + eBot + "/" + oBot);
                     }

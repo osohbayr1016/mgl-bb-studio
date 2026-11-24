@@ -113,6 +113,8 @@ namespace MglBb.RevitSide
                 XYZ l = fr.Local(q);
                 return new[] { Mm(l.X - it.S0), Mm(q.Z - it.Bottom), Mm(l.Z - it.Far) };
             };
+            var topRuns = new List<double[]>();   // x0, x1, y — тэнхлэгийн дагуух дээд арматур
+            var sideYs = new HashSet<double>();   // хажуугийн арматурын өндрүүд (20 мм-ээр)
             foreach (FamilyInstance m in it.Members)
                 foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, m).Where(x => !BbBeamRebarGen.IsOwn(x)))
                 {
@@ -159,9 +161,51 @@ namespace MglBb.RevitSide
                     if (sloped) { smp.Bent(key, B, nPos, d, bt.Name); continue; }
                     var along = segs.Where(s => Math.Abs(s[1][0] - s[0][0]) > 300 && Math.Abs(s[1][1] - s[0][1]) < 1).ToList();
                     if (along.Count == 0) continue;
-                    double y = along.OrderByDescending(s => Math.Abs(s[1][0] - s[0][0])).First()[0][1];
-                    if (y > 0.2 * H && y < 0.8 * H) smp.Side(key, d, bt.Name);
-                    else smp.Main(key, d, bt.Name, d <= 12 && y > 0.5 * H);
+                    double[][] lng = along.OrderByDescending(s => Math.Abs(s[1][0] - s[0][0])).First();
+                    double y = lng[0][1];
+                    if (y > 0.2 * H && y < 0.8 * H) { smp.Side(key, d, bt.Name); sideYs.Add(Math.Round(y / 20) * 20); }
+                    else
+                    {
+                        smp.Main(key, d, bt.Name, d <= 12 && y > 0.5 * H);
+                        if (y > 0.5 * H) topRuns.Add(new[] { Math.Min(lng[0][0], lng[1][0]), Math.Max(lng[0][0], lng[1][0]), y });
+                    }
+                }
+            SupportTopSamples(it, topRuns, smp);
+            // Ажлын арматуртай гинжид хажуугийн эгнээний тоо (байхгүй бол 0) — өндрөөр.
+            if (topRuns.Count > 0) smp.SideRows(H, sideYs.Count);
+        }
+
+        /// <summary>
+        /// Тулгуурын дээд арматурын урт (нүүрээс, тал бүрийн алгаслаар) ба голын дээдийн давхцал — 1-р эгнээний (хамгийн дээд ±15 мм) дээд
+        /// арматураар.  Тулгуурыг бүтэн дайрсан, алгаслын 5–60 %-д дуусдаг нь тулгуурынх; хоёр тулгуурын хооронд багтсан нь голынх.
+        /// </summary>
+        static void SupportTopSamples(BbBeamGenItem it, List<double[]> runs, BbRebarStyleSamples smp)
+        {
+            if (runs.Count == 0) return;
+            List<BbSupport> sup = BbBeamRebarPlan.MergeSupports(it.Input.Supports ?? new List<BbSupport>());
+            if (sup.Count < 2) return;
+            double zt = runs.Max(q => q[2]);
+            var top1 = runs.Where(q => q[2] > zt - 15).ToList();
+            for (int i = 0; i < sup.Count; i++)
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    int j = i + side;
+                    if (j < 0 || j >= sup.Count) continue;
+                    BbSupport s = sup[i];
+                    double lo = side < 0 ? sup[j].Hi : s.Hi, hi = side < 0 ? s.Lo : sup[j].Lo, l = hi - lo;
+                    if (l < 1500) continue;
+                    var ends = top1.Where(q => q[0] <= s.Lo + 1 && q[1] >= s.Hi - 1).Select(q => side < 0 ? s.Lo - q[0] : q[1] - s.Hi)
+                        .Where(e => e > 0.05 * l && e < 0.6 * l).OrderBy(e => e).ToList();
+                    if (ends.Count == 0) continue;
+                    double ext = ends[ends.Count / 2];
+                    smp.SupportTop(l, ext);
+                    // Голын дээд: энэ алгаслын дотор (тулгуурын нүүр хооронд) — тулгуурынхтай давхцсан урт.
+                    double end = side < 0 ? s.Lo - ext : s.Hi + ext;
+                    foreach (double[] q in runs.Where(q => q[0] > lo - 1 && q[1] < hi + 1))
+                    {
+                        double lap = side < 0 ? q[1] - end : end - q[0];
+                        smp.SpanTopLap(lap);
+                    }
                 }
         }
 

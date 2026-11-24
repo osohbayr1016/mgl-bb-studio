@@ -101,6 +101,52 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void LearnsSupportTopRuleFromEngineerBars()
+        {
+            // MODERN LIFE A (нүүр хоорондох l → нүүрээс): 5900 → 2000, 5150 → 1750, 5450 → 1850, 6250 → 2100 = ⌈l/3⌉ 50-аар; голынх 500 давхцана.
+            var a = new BbRebarStyleSamples();
+            a.Stirrup("ДН-1", 400, 600, 0, 8, "", 30, 30, 40, 100);
+            foreach (var q in new[] { new[] { 5900.0, 2000 }, new[] { 5150.0, 1750 }, new[] { 5450.0, 1850 }, new[] { 6250.0, 2100 }, new[] { 5250.0, 1800 } }) a.SupportTop(q[0], q[1]);
+            for (int i = 0; i < 5; i++) a.SpanTopLap(500);
+            BbRebarStyle sa = a.Build();
+            Assert.Near(1.0 / 3, sa.SupportTopFrac, 1e-9);
+            Assert.False(sa.SupportTopNearest, "дээш бүхэлчилнэ");
+            Assert.Near(500, sa.SpanTopLap, 1e-9);
+            BbBeamPreset p = BbBeamPreset.Company(400);
+            sa.Apply(p, 400, 600, 0);
+            BbBeamRebar r = BbBeamRebarPlan.Plan(Span(5900, 600, 500, 500), p);
+            Assert.Near(2000, r.Bars.Where(b => b.Role == BbRunRole.Top).Min(b => b.X1), 1e-6);
+            BbBarRun span = r.Bars.Single(b => b.Role == BbRunRole.SpanTop);
+            Assert.Near(1500, span.X0, 1e-6);
+            // MODERN LIFE C: 5350 → 1600, 6000 → 1900, 5200 → 1550, 4900 → 1400 … → 0.3l ойрын.
+            var c = new BbRebarStyleSamples();
+            c.Stirrup("ДН-1", 400, 500, 0, 8, "", 22, 22, 42, 100);
+            foreach (var q in new[] { new[] { 5350.0, 1600 }, new[] { 5200.0, 1550 }, new[] { 4900.0, 1450 }, new[] { 5950.0, 1800 }, new[] { 5500.0, 1650 } }) c.SupportTop(q[0], q[1]);
+            BbRebarStyle sc = c.Build();
+            Assert.Near(0.3, sc.SupportTopFrac, 1e-9);
+            Assert.True(sc.SupportTopNearest);
+            // Тогтворгүй (дүрэмд таарахгүй) бол сурахгүй.
+            var z = new BbRebarStyleSamples();
+            z.Stirrup("ДН-1", 400, 500, 0, 8, "", 22, 22, 42, 100);
+            foreach (var q in new[] { new[] { 5000.0, 700 }, new[] { 5000.0, 2900 }, new[] { 6000.0, 1000 }, new[] { 6000.0, 3500 } }) z.SupportTop(q[0], q[1]);
+            Assert.Near(0, z.Build().SupportTopFrac, 1e-9);
+            // JSON буцаалт.
+            BbRebarStyle back = BbRebarStyle.FromJson(BbJson.Parse(BbJson.Write(sa.ToJson())));
+            Assert.Near(1.0 / 3, back.SupportTopFrac, 1e-9);
+            Assert.Near(500, back.SpanTopLap, 1e-9);
+            // Хажуугийн эгнээ өндрөөр: A h600 → 1 (компанийн 250 алхмаар 2 байв); h500 → 0.
+            a.SideRows(600, 1); a.SideRows(600, 1); a.SideRows(500, 0); a.SideRows(500, 0);
+            BbRebarStyle s2 = a.Build();
+            BbBeamPreset p6 = BbBeamPreset.Company(400);
+            s2.Apply(p6, 400, 600, 0);
+            Assert.Eq(1, BbBeamRebarPlan.Plan(Span(5900, 600, 500, 500), p6).TieZ.Length);
+            BbBeamPreset p5 = BbBeamPreset.Company(400);
+            s2.Apply(p5, 400, 500, 0);
+            Assert.Eq(0, BbBeamRebarPlan.Plan(Span(5900, 500, 500, 500), p5).TieZ.Length);
+            Assert.Eq(1, BbRebarStyle.FromJson(BbJson.Parse(BbJson.Write(s2.ToJson()))).SideRowsByH[600]);
+        }
+
+        [Test]
         public static void Example4SupportTopAndHangerLap()
         {
             // Тулгуурын дээд нүүрээс 0.3l (MODERN LIFE C, 2026-11-24; ЖИШЭЭ-4 ДН-4 ⅓l = 2150 байв): 0.3·6450 = 1935 → 1950, голын 4Ø12 түүнтэй
