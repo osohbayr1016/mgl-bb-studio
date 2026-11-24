@@ -152,13 +152,13 @@ namespace MglBb.BeamRebar
             DockPanel.SetDock(opts, Dock.Top);
             _company = new RadioButton
             {
-                Content = "Рамын холбоост систем (strong column, ЖИШЭЭ-1/3)", IsChecked = book.Company, Margin = new Thickness(0, 4, 14, 4), VerticalAlignment = VerticalAlignment.Center,
+                Content = "Раман холбоост систем (GATEWAY A, ЖИШЭЭ-1/3)", IsChecked = book.Company, Margin = new Thickness(0, 4, 14, 4), VerticalAlignment = VerticalAlignment.Center,
                 ToolTip = "ЖИШЭЭ-1-ийн 80 дамнуруунаас сурсан: тулгуурын дээд ⅓l + 550, голд Ø12, 4 салаа хомут @100/@200, L төгсгөл, туслах дамнуруунд 3@50 + муруй.",
             };
             _code = new RadioButton
             {
-                Content = "Энгийн каркас (СП 52-101, ЖИШЭЭ-4)", IsChecked = !book.Company, Margin = new Thickness(0, 4, 18, 4), VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = "Нормын ердийн зарчим: тасралтгүй дээд / доод, тулгуурын ¼ нягт бүс, алхам 0.5h0 / 0.75h0.",
+                Content = "Энгийн рам (ЖИШЭЭ-4, MODERN LIFE)", IsChecked = !book.Company, Margin = new Thickness(0, 4, 18, 4), VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "Раман хэв маягаас тусдаа: дээд арматур зөвхөн тулгуурын дээр (⅓l), голд Ø12 500 давхцалтай; доод алгасал бүрт, баганын алс нүүрээс 100; захын L хөл бүтэн өндрөөр (дээд нь баганад доош); хажуугийн Ø12 h ≥ 550; хомут @100 тулгуураас ¼l, гол @200.",
             };
             opts.Children.Add(_company);
             opts.Children.Add(_code);

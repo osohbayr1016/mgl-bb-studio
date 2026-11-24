@@ -234,7 +234,13 @@ namespace MglBb.Ai
             BbRebarBook book = TaskDrawFlow.PrepareBook(doc, beams.Where(x => x.Skip == null).ToList(), cols.Where(x => x.Skip == null).ToList(), out string path);
             string styleErr2 = ApplyStyleArg(a, book);
             if (styleErr2 != null) return BbAiHttp.Error(styleErr2);
-            var summary = new List<object> { "хэв маяг: " + (BbBarLayoutStyle.Find(book.BarStyle)?.Name ?? "батлагдаагүй") };
+            // Каркасын систем (2026-11-24): «moment» = раман холбоост, «simple» = энгийн рам — дэвтэрт (төсөлд) хадгалагдана; заагаагүй бол дэвтрийнх.
+            string fs = Str(a, "frame_system");
+            if (fs == "simple") book.System = BbFrameSystem.Simple;
+            else if (fs == "moment") book.System = BbFrameSystem.Moment;
+            else if (!string.IsNullOrEmpty(fs)) return BbAiHttp.Error("frame_system = «moment» (раман холбоост) эсвэл «simple» (энгийн рам).");
+            var summary = new List<object> { book.System == BbFrameSystem.Simple ? "систем: энгийн рам (хэв маяг «" + BbBarLayoutStyle.SimpleName + "»)"
+                : "систем: раман холбоост, хэв маяг: " + (BbBarLayoutStyle.Find(book.BarStyle)?.Name ?? "батлагдаагүй") };
             if (Bool(a, "fill", true))
             {
                 BbLiraTask task = LoadTask(a, out string dir, out string err);

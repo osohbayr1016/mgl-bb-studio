@@ -545,5 +545,40 @@ namespace MglBb.Tests
             m = BbBeamRebarPlan.WideMain(new BbBarSpec(2, 25), adds4, 400, 304, true, r);
             Assert.Eq(2, m.N);                        // 400 өргөнд хамаарахгүй
         }
+
+        /// <summary>
+        /// Энгийн рам (MODERN LIFE C ДН-1 400×500, 3 алгасал, 2026-11-24): дээд арматур зөвхөн тулгуурын дээр + голд монтаж, доод алгасал бүрт
+        /// тулгуураар тасарна, захын L хөл бүтэн өндрөөр, h 500-д хажуугийн арматургүй, 4 саваа.  Раман систем өөр (дээд тасралтгүй байж болно).
+        /// </summary>
+        [Test]
+        public static void SimpleFrameBeamIsDetailedApartFromMomentFrame()
+        {
+            var beam = new BbBeamInput
+            {
+                Length = 18450, B = 400, H = 500,
+                Supports = new List<BbSupport> { new BbSupport(-250, 250), new BbSupport(5600, 6100), new BbSupport(12100, 12600), new BbSupport(17950, 18450) },
+            };
+            var book = new BbRebarBook { System = BbFrameSystem.Simple };
+            Assert.True(!book.Company);
+            BbBeamPreset p = book.Preset(null, 400, null, 500);
+            Assert.True(p.SupportTop, "энгийн рамд дээд арматур тулгуурын дээр");
+            BbBeamRebar r = BbBeamRebarPlan.Plan(beam, p);
+            double mid2 = 9100;
+            Assert.True(!r.Bars.Any(b => b.Role == BbRunRole.Top && b.X0 < mid2 && b.X1 > mid2), "голд үндсэн дээд арматур байх ёсгүй");
+            Assert.True(r.Bars.Any(b => b.Role == BbRunRole.SpanTop && b.X0 < mid2 && b.X1 > mid2), "голд монтаж дээд");
+            Assert.Eq(3, r.Bars.Count(b => b.Role == BbRunRole.Bottom));                     // алгасал бүрт
+            Assert.True(!r.Bars.Any(b => b.Role == BbRunRole.Side), "h 500-д хажуугийн арматургүй");
+            Assert.True(r.Bars.Where(b => b.Role == BbRunRole.Top || b.Role == BbRunRole.Bottom).All(b => b.N == 4));
+            BbBarRun topEnd = r.Bars.Where(b => b.Role == BbRunRole.Top).OrderBy(b => b.X0).First();
+            BbBarRun botEnd = r.Bars.Where(b => b.Role == BbRunRole.Bottom).OrderBy(b => b.X0).First();
+            Assert.True(topEnd.HookStart > 450, "дээд хөл баганад доош: " + topEnd.HookStart);
+            Assert.True(botEnd.HookStart > 350 && botEnd.HookStart < 420, "доод хөл дээд эгнээ хүртэл: " + botEnd.HookStart);
+            // h 600 — хажуугийн арматуртай.
+            BbBeamRebar r6 = BbBeamRebarPlan.Plan(new BbBeamInput { Length = beam.Length, B = 400, H = 600, Supports = beam.Supports }, book.Preset(null, 400, null, 600));
+            Assert.True(r6.Bars.Any(b => b.Role == BbRunRole.Side), "h 600-д хажуугийн арматур");
+            // Раман систем — компанийн бэлдэц (энгийн рамын хөлгүй).
+            BbBeamPreset pm = new BbRebarBook { System = BbFrameSystem.Moment }.Preset(null, 400, null, 500);
+            Assert.True(!pm.FullEndHooks && pm.BendEnds);
+        }
     }
 }

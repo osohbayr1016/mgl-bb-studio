@@ -5,6 +5,9 @@ using System.Linq;
 
 namespace MglBb.Core
 {
+    /// <summary>Каркасын систем: раман холбоост (Moment) / энгийн рам (Simple) — дамнурууны арматурчлал тусдаа замаар.</summary>
+    public enum BbFrameSystem { Moment, Simple }
+
     /// <summary>Нэг өргөн (ба өндрийн бүс)-ийн сурсан дүрэм: нэг үеийн ширхэг, дээд тасралтгүй (монтаж / үндсэн), 2-р үеийн ердийн тоо.</summary>
     public sealed class BbBarLayoutRow
     {
@@ -94,6 +97,16 @@ namespace MglBb.Core
         /// <summary>Батлагдсан файлыг ачаалах (Infra-аас App/Gate эхлэхэд онооно; IO нь анх хэрэг болоход л, нэг удаа).</summary>
         public static Action Loader;
         static bool _loaded;
+
+        /// <summary>Энгийн рамын батлагдсан хэв маягийн нэр.</summary>
+        public const string SimpleName = "Энгийн каркас";
+
+        /// <summary>Яг энэ нэртэй батлагдсан хэв маяг (анхдагч руу буцахгүй); байхгүй бол null.</summary>
+        public static BbBarLayoutStyle FindExact(string name)
+        {
+            if (!_loaded && Loader != null) { _loaded = true; try { Loader(); } catch { } }
+            return !string.IsNullOrWhiteSpace(name) && Approved.TryGetValue(name.Trim(), out BbBarLayoutStyle s) ? s : null;
+        }
 
         public static BbBarLayoutStyle Find(string name)
         {

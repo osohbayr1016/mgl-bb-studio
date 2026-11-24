@@ -119,14 +119,18 @@ def bb_rebar_fill(dir: str | None = None, marks: list[str] | None = None, save: 
 
 
 @mcp.tool()
-def bb_rebar_generate(marks: list[str] | None = None, all: bool = False, fill: bool = True, dir: str | None = None, style: str | None = None) -> dict[str, Any]:
+def bb_rebar_generate(marks: list[str] | None = None, all: bool = False, fill: bool = True, dir: str | None = None, style: str | None = None,
+                      frame_system: str | None = None) -> dict[str, Any]:
     """Create beam/column rebar in Revit, exactly like the «Даалгавраас зураг» button.
 
     marks: members to reinforce (max 60 per call) or all=true. fill: first fill empty book cells from the LIRA task.
     Unchanged bars are kept; members with manual rebar or whose regeneration would delete annotations are skipped and listed.
     Each member is its own undo step. style: approved bar-layout style (see bb_rebar_fill); saved in the project book.
+    frame_system: "moment" (раман холбоост) or "simple" (энгийн рам — support-only top bars, span bottom bars, full end hooks);
+    saved in the project book; omitted = the book's current system. Ask the engineer which system the building uses if unknown.
     """
-    return _call("bb_rebar_generate", {"marks": _marks(marks), "all": all, "fill": fill, "dir": dir, "style": style}, timeout=LONG)
+    return _call("bb_rebar_generate", {"marks": _marks(marks), "all": all, "fill": fill, "dir": dir, "style": style,
+                                       "frame_system": frame_system}, timeout=LONG)
 
 
 @mcp.tool()

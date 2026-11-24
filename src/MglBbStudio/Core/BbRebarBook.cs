@@ -176,12 +176,26 @@ namespace MglBb.Core
         public string BarStyle = "";
 
         /// <param name="h">Өндөр (хомутын Ø огтлолоор), <paramref name="dirDeg"/> = гинжийн чиглэл (дээд хамгаалах үе) — сурсан хэв маягт.</param>
+        /// <summary>
+        /// Каркасын систем (хэрэглэгч 2026-11-24: «раман холбоост системийн дамнуруу зөв, энгийн рам адилхан арматурчлах ёсгүй … салгая»):
+        /// <see cref="BbFrameSystem.Moment"/> = раман холбоост (<see cref="BbBeamPreset.Company"/> + GATEWAY A үеийн хэв маяг — өмнөх зам хэвээр),
+        /// <see cref="BbFrameSystem.Simple"/> = энгийн рам (<see cref="BbBeamPreset.Ordinary"/> + «Энгийн каркас» хэв маяг; раман хэв маягийг
+        /// ХЭЗЭЭ Ч давхарлахгүй).  <see cref="Company"/> туг (цонхны радио) = Moment.
+        /// </summary>
+        public BbFrameSystem System
+        {
+            get { return Company ? BbFrameSystem.Moment : BbFrameSystem.Simple; }
+            set { Company = value == BbFrameSystem.Moment; }
+        }
+
         public BbBeamPreset Preset(BbRebarRow row, double b, List<string> errors = null, double h = 0, double dirDeg = 0)
         {
-            BbBeamPreset p = Company ? BbBeamPreset.Company(b) : BbBeamPreset.Ordinary(b);
+            BbBeamPreset p = System == BbFrameSystem.Moment ? BbBeamPreset.Company(b) : BbBeamPreset.Ordinary(b);
             if (LearnStyle && Style != null) Style.Apply(p, b, h, dirDeg);
-            // Батлагдсан үеийн бүтэц (хэрэглэгч 2026-11-10) — төслийн сонгосон хэв маяг, сонгоогүй бол GATEWAY A.  Бичсэн утга дараа нь давуу.
-            BbBarLayoutStyle.Find(BarStyle)?.Apply(p, b, h);
+            // Батлагдсан үеийн бүтэц (хэрэглэгч 2026-11-10) — раман системд төслийн сонгосон хэв маяг (сонгоогүй бол GATEWAY A); энгийн рамд зөвхөн
+            // «Энгийн каркас» (раман хэв маяг дээд арматурыг тасралтгүй болгож энгийн рамыг раман шиг арматурчилж байв — MODERN LIFE C, 2026-11-24).
+            if (System == BbFrameSystem.Moment) BbBarLayoutStyle.Find(BarStyle)?.Apply(p, b, h);
+            else BbBarLayoutStyle.FindExact(BbBarLayoutStyle.SimpleName)?.Apply(p, b, h);
             p.Concrete = Concrete;
             p.Steel = Steel;
             p.TieHookDeg = TieHookDeg == 90 || TieHookDeg == 180 ? TieHookDeg : 135;

@@ -171,7 +171,7 @@ namespace MglBb.Gate
                 beams = beams.Where(b => set.Contains(BbGeom.Mark(b)));
             }
             List<BbBeamGenItem> items = BbBeamRebarGen.Collect(doc, beams).Where(x => x.Foreign > 0 && x.Skip == null).Take(limit).ToList();
-            var book = new BbRebarBook { Company = !(kv.TryGetValue("code", out string cd) && cd == "1") };
+            var book = new BbRebarBook { Company = !(kv.TryGetValue("code", out string cd) && cd == "1") && !(kv.TryGetValue("system", out string sy) && sy == "simple") };
             book.Style = Style(doc, kv, sb);
             var stirCnt = new List<double>(); var stirMax = new List<double>(); var stirPos = new List<double>(); var lenRatio = new List<double>(); var secDiff = new List<double>();
             sb.AppendLine("chains with example rebar: " + items.Count);
@@ -249,6 +249,9 @@ namespace MglBb.Gate
                 if (kv.TryGetValue("detail", out string dk2) && it.Key.StartsWith(dk2, StringComparison.Ordinal))
                 {
                     line.Append("\n    PART s0(chain)=" + Math.Round(BbGeom.ToMm(it.S0 - ch.S0)) + " B×H " + it.Input.B + "×" + H + " sup " + string.Join(" ", it.Input.Supports.Select(s => Math.Round(s.Lo) + ".." + Math.Round(s.Hi))));
+                    BbBeamPreset pp = BbBeamRebarGen.PresetFor(book, it, null, 0, BbBeamRebarPlan.SpanCount(it.Input));
+                    line.Append("\n    PRESET system " + book.System + " top " + pp.Top + " bot " + pp.Bottom + " spanTop " + pp.SpanTop + " supportTop " + pp.SupportTop + " maxPerLayer " + pp.MaxPerLayer + " side Ø" + pp.SideD + " h≥" + pp.SideMinH + " bendEnds " + pp.BendEnds + " botThrough " + pp.BottomThroughSupport + " lap " + pp.SpanTopLap);
+                    foreach (string w in plan.Warnings) line.Append("\n    WARN " + w);
                     foreach (BbBarRun b in plan.Bars)
                         line.Append("\n    OURBAR " + b.Role + " " + b.N + "Ø" + b.D + " x " + Math.Round(b.X0) + ".." + Math.Round(b.X1) + " z " + Math.Round(b.Z) + " hook " + Math.Round(b.HookStart) + "/" + Math.Round(b.HookEnd));
                     foreach (BbBentBar b in plan.Bent) line.Append("\n    OURBENT " + b.Y.Length + "Ø" + b.D + " x " + Math.Round(b.X0) + ".." + Math.Round(b.X1));

@@ -23,9 +23,10 @@ namespace MglBb.RevitSide
 
         public static void Apply(Document doc, string mark, IList<ViewSchedule> schedules, Func<List<string>> parts, List<string> notes)
         {
-            try { DropShapeFilters(schedules, notes, mark); } catch (Exception ex) { notes.Add(mark + ": хэсгийн тодорхойлолтын шүүлтүүр — " + ex.Message.Split('\n')[0]); }
+            // Хэрэглэгч 2026-11-24 (2026-11-11-ний «шулуун харагдах»-ыг сольсон; баганад 2026-11-17-ноос мөрдөж байсан): «дамнурууны хэсгийн тодорхойлолт
+            // дээр шулуун буюу 00 shape-тэй арматур харагдах ёсгүй» — Shape ≠ шулуун хэлбэр шүүлтүүр.
+            try { HideStraightShapes(doc, schedules, parts(), notes, mark); } catch (Exception ex) { notes.Add(mark + ": хэсгийн тодорхойлолтын шүүлтүүр — " + ex.Message.Split('\n')[0]); }
             try { SortByPos(schedules); } catch (Exception ex) { notes.Add(mark + ": түүврийн поз эрэмбэ — " + ex.Message.Split('\n')[0]); }
-            try { StraightImages(doc, mark, parts(), notes); } catch (Exception ex) { notes.Add(mark + ": шулуун арматурын зураг — " + ex.Message.Split('\n')[0]); }
             try { MemberCount(doc, mark, notes); } catch (Exception ex) { notes.Add(mark + ": " + CountParam + " — " + ex.Message.Split('\n')[0]); }
         }
 
@@ -34,19 +35,51 @@ namespace MglBb.RevitSide
             return (name ?? "").IndexOf("ТОДОРХОЙЛОЛТ", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
-        private static void DropShapeFilters(IList<ViewSchedule> schedules, List<string> notes, string mark)
+        /// <summary>
+        /// «ХЭСГИЙН ТОДОРХОЙЛОЛТ»-д шулуун арматур харагдахгүй: «00» хэлбэр ба гишүүний арматурт хэрэглэсэн бусад нэг хэрчимтэй хэлбэр бүрд Shape ≠
+        /// шүүлтүүр (Revit-ийн түүвэр ≤ 8 шүүлтүүр).  Байгаа шүүлтүүрийг хөндөхгүй.
+        /// </summary>
+        internal static void HideStraightShapes(Document doc, IList<ViewSchedule> schedules, List<string> parts, List<string> notes, string mark)
         {
+            var shapes = new Dictionary<long, string>();
+            Element s00 = new FilteredElementCollector(doc).OfClass(typeof(RebarShape)).FirstOrDefault(x => x.Name == "00");
+            if (s00 != null) shapes[s00.Id.Value] = s00.Name;
+            var set = new HashSet<string>(parts ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+            if (set.Count > 0)
+                foreach (Rebar r in new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>())
+                {
+                    if (!set.Contains(r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "")) continue;
+                    if (shapes.ContainsKey(r.GetShapeId().Value) || !IsStraight(doc, r)) continue;
+                    shapes[r.GetShapeId().Value] = doc.GetElement(r.GetShapeId())?.Name ?? "?";
+                }
+            if (shapes.Count == 0) return;
             foreach (ViewSchedule vs in schedules.Where(v => IsShapeSchedule(v.Name)))
             {
                 ScheduleDefinition d = vs.Definition;
-                for (int i = d.GetFilterCount() - 1; i >= 0; i--)
+                ScheduleFieldId fid = null;
+                for (int i = 0; i < d.GetFieldCount(); i++) if (d.GetField(i).ParameterId.Value == (long)BuiltInParameter.REBAR_SHAPE) fid = d.GetField(i).FieldId;
+                if (fid == null)
                 {
-                    ScheduleFilter f = d.GetFilter(i);
-                    long pid = d.GetField(f.FieldId)?.ParameterId?.Value ?? 0;
-                    if (pid != (long)BuiltInParameter.REBAR_SHAPE) continue;
-                    d.RemoveFilter(i);
-                    notes.Add(mark + ": «" + vs.Name + "» — Shape шүүлтүүрийг хасав (шулуун арматур харагдана).");
+                    SchedulableField sf = d.GetSchedulableFields().FirstOrDefault(x => x.ParameterId.Value == (long)BuiltInParameter.REBAR_SHAPE);
+                    if (sf == null) continue;
+                    ScheduleField f = d.AddField(sf);
+                    f.IsHidden = true;
+                    fid = f.FieldId;
                 }
+                var have = new HashSet<long>();
+                for (int i = 0; i < d.GetFilterCount(); i++)
+                {
+                    ScheduleFilter f0 = d.GetFilter(i);
+                    if (f0.FieldId == fid && f0.FilterType == ScheduleFilterType.NotEqual && f0.IsElementIdValue) have.Add(f0.GetElementIdValue().Value);
+                }
+                var added = new List<string>();
+                foreach (var kv in shapes)
+                {
+                    if (have.Contains(kv.Key) || d.GetFilterCount() >= 8) continue;
+                    d.AddFilter(new ScheduleFilter(fid, ScheduleFilterType.NotEqual, new ElementId(kv.Key)));
+                    added.Add(kv.Value);
+                }
+                if (added.Count > 0) notes.Add(mark + ": «" + vs.Name + "» — шулуун арматурыг (Shape ≠ " + string.Join(", ", added) + ") нуув.");
             }
         }
 

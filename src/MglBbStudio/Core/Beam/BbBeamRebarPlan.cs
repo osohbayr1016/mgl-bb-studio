@@ -130,6 +130,11 @@ namespace MglBb.Core
         public bool StraightBottomShort;
         /// <summary>Захын тулгуурын дээд хөл дамнуруунаас доош баганад орж болно (ЖИШЭЭ-4 ДН-3: хөл 500, дамнурууны доод нүүрээс доош).</summary>
         public bool TopHookIntoColumn;
+        /// <summary>
+        /// Энгийн рам (MODERN LIFE C инженерийн ДН-1, ТДН-1, 2026-11-24): захын тулгуурт L хөл бүтэн өндрөөр — дээд нь баганад доош дамнурууны доод
+        /// нүүрээс <see cref="TipHookClear"/>-ээр гарна (h 500: 489), доод нь дээд эгнээнээс <see cref="TipHookClear"/>-ээр доор дуусна (389).
+        /// </summary>
+        public bool FullEndHooks;
         /// <summary>Хажуугийн арматур огтлолын өндрөөр: 1 бол яг голд, n бол H/(n+1) алхмаар, дээд / доод ирмэгээс бүхэл (хэрэглэгч).</summary>
         public bool SideByHeight;
         /// <summary>Муруй арматурын доод хэвтээ туслахын доод нүүрт (тэнхлэг − d/2), дээд хэвтээ дээд эгнээний доор шууд (ЖИШЭЭ-4 ДН-3).</summary>
@@ -212,9 +217,10 @@ namespace MglBb.Core
             {
                 StirrupD = 8, S1 = 100, S2 = 200, Zones = 3, ZoneFrac = 0.25, ExampleZones = true, EndStep = 50, EndRoundNearest = true, FirstStirrup = 50,
                 Top = new BbBarSpec(n, 16), Bottom = new BbBarSpec(n, 16), SupportTop = true, SupportTopFrac = 1.0 / 3, SpanTop = new BbBarSpec(n, 12),
-                SpanTopLap = 500, SpanTopLapInside = true, Legs = 4, SideD = 12, SideMinH = 500, SidePitch = 300,
+                // Хажуугийн арматур h ≥ 550 (MODERN LIFE C: h 500-д байхгүй, h 600-д голд 2Ø12 — 2026-11-24; ЖИШЭЭ-4-ийн 500-г сольсон).
+                SpanTopLap = 500, SpanTopLapInside = true, Legs = 4, SideD = 12, SideMinH = 550, SidePitch = 300,
                 TipHookClear = 30, CantileverBottomTipHook = true, TieAtCover = true, BottomThroughSupport = 100,
-                NiceLengths = true, StraightBottomShort = true, TopHookIntoColumn = true, SideByHeight = true, BentOnSoffit = true,
+                NiceLengths = true, StraightBottomShort = true, TopHookIntoColumn = true, FullEndHooks = true, SideByHeight = true, BentOnSoffit = true,
                 BentTop = 500, BentFlatExtra = 150,
                 // Туслах дамнуруу тулсан газарт ЖИШЭЭ 3 шиг муруй арматур (+ 3@50 хомут); загвараас сурсан бол түүний тоо / Ø.
                 Bent = new BbBarSpec(b < 450 ? 3 : 5, 16),
@@ -423,7 +429,8 @@ namespace MglBb.Core
             double topCol = p.TopHookIntoColumn ? legMax + 600 : legMax;   // баганад орох хөлийн дээд хязгаар
             Func<int, double, int, string, double> topHookRaw = (end, straight, d, what) =>
                 end == 1 && contE ? (beam.ContinueTopEndTip ? Math.Max(0, legMax - (beam.ContinueTopEndH > 0 ? beam.H - beam.ContinueTopEndH : 0) - p.TipHookClear) : 0) : end == 0 && contS ? 0
-                : (end == 0 ? joinL : joinR) ? 0 : (end == 0 ? cantL : cantR) ? Math.Max(0, legMax - p.TipHookClear) : p.BendEnds ? checkL(legMax, straight, d, what) : EndHook(straight, d, p, topCol, what, r);
+                : (end == 0 ? joinL : joinR) ? 0 : (end == 0 ? cantL : cantR) ? Math.Max(0, legMax - p.TipHookClear) : p.BendEnds ? checkL(legMax, straight, d, what)
+                : p.FullEndHooks ? checkL(Math.Min(topCol, zTop + p.TipHookClear), straight, d, what) : EndHook(straight, d, p, topCol, what, r);
             Func<int, double, int, string, double> topHook = (end, straight, d, what) =>
             {
                 double h = topHookRaw(end, straight, d, what);
@@ -436,7 +443,8 @@ namespace MglBb.Core
                 (end == 0 ? joinL : joinR) ? 0
                 : (end == 0 ? cantL : cantR) ? (p.CantileverBottomTipHook && cantOnly ? tipLeg : 0)
                 : (end == 0 ? sbS : sbE) || (p.CantileverBottomTipHook && cantOnly) ? 0
-                : p.BendEnds ? checkL(Math.Min(legMax, p.BottomLeg > 0 ? p.BottomLeg : BbRebarCode.CeilTo(15 * d, 50)), straight, d, what) : EndHook(straight, d, p, legMax, what, r);
+                : p.BendEnds ? checkL(Math.Min(legMax, p.BottomLeg > 0 ? p.BottomLeg : BbRebarCode.CeilTo(15 * d, 50)), straight, d, what)
+                : p.FullEndHooks ? checkL(Math.Max(0, legMax - p.TipHookClear), straight, d, what) : EndHook(straight, d, p, legMax, what, r);
             Func<int, double, int, string, double> botHook = (end, straight, d, what) => nice(botHookRaw(end, straight, d, what), d, legMax);
             r.LapTop = p.Top.Any ? lap(p.Top.D) : 0;
             r.LapBottom = p.Bottom.Any ? lap(p.Bottom.D) : 0;
