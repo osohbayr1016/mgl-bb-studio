@@ -20,7 +20,12 @@ namespace MglBb.Generate
             IList<Element> hosts = it.Wall.Members.Cast<Element>().ToList();
             foreach (View v in r.Elevations.Cast<View>().Concat(r.Sections).Concat(r.Plans))
                 if (c.Roles.TryGetValue(v.Id.Value, out string role))
-                    BbPlates.AnnotateWall(c.Doc, v, role, it.Wall.ViewHosts.TryGetValue(v.Id.Value, out List<Element> vh) ? vh : hosts, c.Std.Plate, c.Rep, it.Mark, c.Opt.HideForeignRebar, c.Opt.NeighbourMiddle);
+                {
+                    IList<Element> vhosts = it.Wall.ViewHosts.TryGetValue(v.Id.Value, out List<Element> vh) ? vh : hosts;
+                    // Харагдац бүр тусдаа: нэг харагдацын алдаа зөвхөн тэр харагдацыг буцаана (хэрэглэгч 2026-11-24; dalai-23 AnnotateFlow.ViewIsolated).
+                    MglBb.Annotate.AnnotateFlow.ViewIsolated(c.Doc, v, c.Rep, Element, "тэмдэглэх",
+                        () => BbPlates.AnnotateWall(c.Doc, v, role, vhosts, c.Std.Plate, c.Rep, it.Mark, c.Opt.HideForeignRebar, c.Opt.NeighbourMiddle));
+                }
         }
 
         protected override void Tidy(DrawCtx c, GenerateFlow.Item it, BbGenResult r, List<View> all)
