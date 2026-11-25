@@ -164,6 +164,44 @@ namespace MglBb.Gate
                         sb.AppendLine("found " + shown);
                         break;
                     }
+                case "wallgroup":
+                    {
+                        // wallgroup:[mark=ЦХ-1];[dry=1] — ханын арматурыг «Бүлэглэл» × давхраар групп (BbWallGroups).  mark = тэр тэмдгийн ханууд, эс бөгөөс бүх загвар.
+                        var bars = kv.TryGetValue("mark", out string gm) && gm.Length > 0
+                            ? BbWallGroups.FromSelection(doc, new FilteredElementCollector(doc).OfClass(typeof(Wall)).Cast<Wall>().Where(w => BbGeom.Mark(w) == gm).Select(w => w.Id).ToList())
+                            : BbWallGroups.All(doc);
+                        BbWallGroups.Plan plan = BbWallGroups.Prepare(doc, bars);
+                        sb.AppendLine("bars " + bars.Count + " → groups " + plan.Buckets.Count + " (" + plan.Bars + " bars), regroup " + plan.RegroupGroups.Count + ", byMark " + plan.ByMark + ", noName " + plan.NoName + ", foreign " + plan.Foreign + ", owned " + plan.Owned);
+                        foreach (var b in plan.Buckets.Take(60)) sb.AppendLine("  " + b.Key + " · " + b.Value.Count);
+                        if (kv.ContainsKey("why"))
+                        {
+                            // Холилдсон бүлгүүдийн бүрэлдэхүүн: гишүүний ангилал / хостын төрөл / «Бүлэглэл» утга.
+                            var setIds = new HashSet<long>(bars.Select(r => r.Id.Value));
+                            foreach (long gid in bars.Where(r => r.GroupId != ElementId.InvalidElementId).Select(r => r.GroupId.Value).Distinct().Take(400))
+                            {
+                                if (!(doc.GetElement(new ElementId(gid)) is Group g)) continue;
+                                var mem = g.GetMemberIds();
+                                if (mem.All(m => setIds.Contains(m.Value))) continue;
+                                var hist = mem.Select(m => doc.GetElement(m)).GroupBy(e => e is Autodesk.Revit.DB.Structure.Rebar rb ? "Rebar@" + (doc.GetElement(rb.GetHostId())?.GetType().Name ?? "?") : (e?.Category?.Name ?? e?.GetType().Name ?? "?"))
+                                              .Select(x => x.Key + "×" + x.Count());
+                                var vals = mem.Select(m => doc.GetElement(m) as Autodesk.Revit.DB.Structure.Rebar).Where(r => r != null).Select(r => r.LookupParameter(BbWallGroups.GroupParam)?.AsString() ?? "").Distinct().Take(5);
+                                sb.AppendLine("  mixed «" + g.GroupType.Name + "» " + string.Join(", ", hist) + " | Бүлэглэл: " + string.Join(", ", vals) + (g.GroupId != ElementId.InvalidElementId ? " | nested" : ""));
+                            }
+                        }
+                        if (!kv.ContainsKey("dry"))
+                        {
+                            var gn = new List<string>();
+                            using (var t = new Transaction(doc, "MGL ББ: ханын групп"))
+                            {
+                                t.Start();
+                                var made = BbWallGroups.Apply(doc, plan, gn);
+                                sb.AppendLine("made " + made.Count + " · " + t.Commit());
+                                foreach (string m in made.Take(60)) sb.AppendLine("  + " + m);
+                            }
+                            foreach (string n in gn) sb.AppendLine("  note " + n);
+                        }
+                        break;
+                    }
                 case "wallschedsheets":
                     {
                         // wallschedsheets:mark=ЦХ-11 — тэмдгийн түүврүүд хаана (хуудас, цэг, хүрээ, мм), муфтын бичвэр.
