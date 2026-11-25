@@ -60,11 +60,11 @@ namespace MglBb.Flows
             if (all.Count == 0) { TaskDialog.Show("MGL ББ — Зураг шалгах", "Төсөлд хуудас алга."); return Result.Cancelled; }
             var dlg = new BbDialog("MGL ББ — Зураг шалгах", "Хэвлэхийн өмнөх шалгалт. Загварт юу ч өөрчлөхгүй; олдсон бүхэн «Асуудал – Шийдэл» Excel-д бичигдэнэ.");
             var scope = dlg.Combo("Хамрах хүрээ", new[] { picked != null ? "Сонгосон / идэвхтэй " + picked.Count + " хуудас" : "(хуудас сонгоогүй)", "Бүх " + all.Count + " хуудас" }, picked != null ? 0 : 1);
-            var cLayout = dlg.Check("Хуудаснаас гарсан, булангийн хүснэгт дээр давхцсан, хоорондоо давхцсан харагдац; хоосон түүвэр; хэмжээсгүй огтлол", true);
+            var cLayout = dlg.Check("Харагдацын байрлал, хоосон түүвэр, хэмжээсгүй огтлол", true, "Хуудаснаас гарсан, булангийн хүснэгт дээр эсвэл хоорондоо давхцсан харагдац; хоосон түүвэр; хэмжээс, шошгогүй огтлол.");
             cLayout.IsEnabled = false;
-            var cOver = dlg.Check("Шошго, хэмжээсийн бичвэр, тэнхлэгийн дугуйн давхцал", true);
-            var cRebar = dlg.Check("Шошгогүй арматур, түүвэрт ороогүй арматур, бетоноос гарсан арматур (удаан)", picked != null);
-            dlg.Note("Ижил тэмдэгтэй өөр огтлолтой гишүүнийг үргэлж шалгана.  Revit хуудас бүрийг дахин зурдаг тул хуудас бүрд 2–5 секунд орно — бүх хуудсыг шалгахад хэдэн арван минут болж магадгүй.");
+            var cOver = dlg.Check("Шошго, хэмжээсийн бичвэрийн давхцал", true, "Шошго, хэмжээсийн бичвэр, тэмдэглэл, тэнхлэгийн дугуй хоорондоо давхцсан эсэх.");
+            var cRebar = dlg.Check("Арматур: шошгогүй, түүвэрт ороогүй, бетоноос гарсан (удаан)", picked != null);
+            dlg.Note("Нэг давхарт ижил тэмдэгтэй өөр огтлолтой багана, ханыг үргэлж шалгана.  Revit хуудас бүрийг дахин зурдаг тул хуудас бүрд 2–5 секунд орно — бүх хуудсыг шалгахад хэдэн арван минут болж магадгүй.");
             if (!dlg.Show(CheckCommon.Owner(uidoc))) return Result.Cancelled;
             List<ViewSheet> sheets = scope.SelectedIndex == 0 && picked != null ? picked : all;
             BbQaScan.Result r = BbQaScan.Run(doc, sheets, cRebar.IsChecked == true, cOver.IsChecked == true);
@@ -238,8 +238,8 @@ namespace MglBb.Flows
             ICollection<ElementId> sel = uidoc.Selection.GetElementIds();
             var dlg = new BbDialog("MGL ББ — Арматурын мөргөлдөөн", (sel.Count > 0 ? "Сонгосон " + sel.Count + " элемент ба тэдгээрт шүргэсэн гишүүдийн" : "Бүх загварын") +
                 " арматурын саваанууд бие биеэ нэвтэрсэн эсэхийг шалгана (шүргэлт мөргөлдөөн биш).");
-            var cross = dlg.Check("Зөвхөн өөр гишүүний арматурууд хооронд (багана ↔ дамнурууны зангилаа)", true, "Унтраавал нэг гишүүн доторх арматурууд хоорондоо ч шалгагдана.");
-            var mk = dlg.Check("Хамгийн их мөргөлдөөнтэй 3 зангилааны 3D харагдац үүсгэх", true);
+            var cross = dlg.Check("Зөвхөн өөр гишүүний арматурууд хооронд (зангилаа)", true, "Унтраавал нэг гишүүн доторх арматурууд хоорондоо ч шалгагдана.");
+            var mk = dlg.Check("Хамгийн муу 3 зангилааны 3D харагдац үүсгэх", true);
             if (!dlg.Show(CheckCommon.Owner(uidoc))) return Result.Cancelled;
             Res r = Compute(doc, sel, cross.IsChecked == true);
             List<BbIssue> issues = Issues(r);
@@ -431,7 +431,7 @@ namespace MglBb.Flows
             List<string> sheets = BbStale.Sheets(rows);
             var dlg = new BbDialog("MGL ББ — Хуучирсан зураг", "Зураг гаргаснаас хойш гишүүн эсвэл арматур нь өөрчлөгдсөн " + rows.Count + " тэмдэг, " + sheets.Count + " хуудас:", 620);
             dlg.List(rows.Select(r => r.Entry.Kind + " " + r.Entry.Mark + " — " + r.Reason + " · хуудас " + (r.Entry.Sheets.Count > 0 ? string.Join(", ", r.Entry.Sheets) : "-") + " · гаргасан " + r.Entry.When), 220);
-            var cRev = dlg.Check("Эдгээр хуудсанд Revision нэмэх («Арматур өөрчлөгдсөн»)", false);
+            var cRev = dlg.Check("Эдгээр хуудсанд Revision нэмэх", false, "«Арматур өөрчлөгдсөн: …» тайлбартай шинэ Revision.");
             dlg.Note("«Дахин гаргах» — гишүүдийг сонгоод «Ажлын зураг үүсгэх»-ийг нээнэ. «Шинэ гэж тэмдэглэх» — зургийг гараар зассан бол бүртгэлийг шинэчилнэ.");
             dlg.OkButton.Content = "Дахин гаргах";
             dlg.ResultButton("Шинэ гэж тэмдэглэх", 2);
@@ -505,14 +505,14 @@ namespace MglBb.Flows
                 "Гараар арматурласан суурьт хүрэхгүй; өмнө энэ хэрэгслээр үүсгэснээ солино.", 560);
             var pick = dlg.Picker(foots.Select(f => f.Text + (f.Own > 0 ? " · өмнө үүсгэсэн " + f.Own : f.Existing > 0 ? " · гараар " + f.Existing + " (алгасна)" : "")), 180);
             pick.SelectAll();
-            var auto = dlg.Check("Диаметрийг суурийн өндрөөс автоматаар (h ≤ 600: Ø12, ≤ 1000: Ø14, түүнээс дээш Ø16 + дээд тор)", true);
+            var auto = dlg.Check("Диаметрийг суурийн өндрөөс автоматаар", true, "h ≤ 600: Ø12, ≤ 1000: Ø14, түүнээс дээш Ø16 + дээд тор Ø12 @200.");
             var dx = dlg.Combo("X чигийн саваа Ø", Dias, 1);
             var sx = dlg.Combo("X чигийн алхам, мм", Steps, 3);
             var dy = dlg.Combo("Y чигийн саваа Ø", Dias, 1);
             var sy = dlg.Combo("Y чигийн алхам, мм", Steps, 3);
             var leg = dlg.Combo("Үзүүрийн дээш хөл, мм", Legs, 0);
             var top = dlg.Check("Дээд тор (Ø12 @200)", false);
-            var prep = dlg.Check("Бэлтгэл бетонтой (доод хамгаалалтын үе 40 мм; үгүй бол 70 мм)", true);
+            var prep = dlg.Check("Бэлтгэл бетонтой (доод үе 40 мм; үгүй бол 70 мм)", true);
             if (!dlg.Show(CheckCommon.Owner(uidoc))) return Result.Cancelled;
             var chosen = foots.Where((f, i) => pick.SelectedItems.Contains(pick.Items[i])).ToList();
             if (chosen.Count == 0) return Result.Cancelled;
