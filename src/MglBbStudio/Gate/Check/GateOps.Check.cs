@@ -98,6 +98,36 @@ namespace MglBb.Gate
                         if (kv.ContainsKey("xlsx")) BbXlsx.Write(Path.Combine(outDir, "ascheck.xlsx"), new List<BbXlsx.Sheet> { BbAsCheck.Sheet(rows, "As") });
                         break;
                     }
+                case "checkui":
+                    {
+                        // checkui:cmd=qa|quantity|clash|stale|snapshot|footing|guide|ascheck[;ids=…|marks=…][;active=<харагдац / хуудасны нэр>]
+                        // — хэрэгслийн ЖИНХЭНЭ цонхыг нээнэ (ui-drive.ps1 товчийг дарна, зургийг авна).
+                        UIDocument ud = app.ActiveUIDocument;
+                        List<ElementId> pick = IdsArg(doc, kv);
+                        if (kv.TryGetValue("sheets", out string shn))
+                            pick.AddRange(CheckCommon.AllSheets(doc).Where(x => shn.Split('|').Contains(x.SheetNumber)).Select(x => x.Id));
+                        ud.Selection.SetElementIds(pick);
+                        if (kv.TryGetValue("active", out string avn))
+                        {
+                            View av = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(x => !x.IsTemplate && (x.Name == avn || (x is ViewSheet vs0 && vs0.SheetNumber == avn)));
+                            if (av != null) ud.ActiveView = av;
+                        }
+                        Result res;
+                        switch (kv.TryGetValue("cmd", out string cmd) ? cmd : "")
+                        {
+                            case "qa": res = QaFlow.Run(ud); break;
+                            case "quantity": res = QuantityFlow.Run(ud); break;
+                            case "clash": res = ClashFlow.Run(ud); break;
+                            case "stale": res = StaleFlow.Run(ud); break;
+                            case "snapshot": res = SnapshotFlow.Run(ud); break;
+                            case "footing": res = FootingFlow.Run(ud); break;
+                            case "guide": res = GuideFlow.Run(ud); break;
+                            case "ascheck": res = AsCheckFlow.Run(ud); break;
+                            default: return "cmd=qa|quantity|clash|stale|snapshot|footing|guide|ascheck";
+                        }
+                        sb.AppendLine("result " + res + " selected " + pick.Count + " active «" + ud.ActiveView?.Name + "»");
+                        break;
+                    }
                 case "asdump":
                     {
                         // asdump:id=<дамнурууны Id>;x=<м, эхнээс> — тэр огтлолыг огтолсон тэнхлэг дагуух саваа бүр: Ø, өндөр (хайрцгийн төвөөс), хажуу, хост.

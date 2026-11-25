@@ -21,7 +21,30 @@ namespace MglBb.RevitSide
         public static string TraceFile;
         static void Trace(string line) { if (TraceFile != null) try { File.AppendAllText(TraceFile, DateTime.Now.ToString("HH:mm:ss.fff") + " " + line + Environment.NewLine); } catch { } }
 
-        public static string Version { get { return typeof(BbSnapScan).Assembly.GetName().Version?.ToString() ?? ""; } }
+        /// <summary>
+        /// Суусан хувилбар = DLL-ийн хавтасны нэр (…\versions\0.2.0.277\MglBbStudio.dll); туршилтаар (bytes-ээс) ачаалсан бол
+        /// csproj-ийн хувилбар + «dev».
+        /// </summary>
+        public static string Version
+        {
+            get
+            {
+                try
+                {
+                    string loc = typeof(BbSnapScan).Assembly.Location;
+                    if (!string.IsNullOrEmpty(loc))
+                    {
+                        string dir = Path.GetFileName(Path.GetDirectoryName(loc));
+                        if (System.Text.RegularExpressions.Regex.IsMatch(dir ?? "", @"^\d+(\.\d+){2,3}$")) return dir;
+                    }
+                    object[] at = typeof(BbSnapScan).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false);
+                    string v = at.Length > 0 ? ((System.Reflection.AssemblyInformationalVersionAttribute)at[0]).InformationalVersion : "";
+                    int plus = v.IndexOf('+');
+                    return (plus > 0 ? v.Substring(0, plus) : v) + " dev";
+                }
+                catch { return ""; }
+            }
+        }
 
         /// <param name="sheetMarks">Байвал: нэрэнд нь эдгээр тэмдгийн аль нэг (үгийн хилтэй) орсон хуудсууд л.</param>
         public static BbSnapshot Capture(Document doc, bool overlaps = false, ICollection<string> sheetNumbers = null, ICollection<string> sheetMarks = null)
