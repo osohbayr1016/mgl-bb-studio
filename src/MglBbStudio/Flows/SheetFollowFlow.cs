@@ -32,7 +32,7 @@ namespace MglBb.SheetFollow
             if (plan.Problem != null) { TaskDialog.Show(Title, plan.Problem); return Result.Cancelled; }
             if (plan.Candidates.Count == 0)
             {
-                TaskDialog.Show(Title, "«" + src.SheetNumber + "» загварын харагдацтай ижил нэртэй өөр тэмдгийн (" + plan.Prefix + "-…) харагдац / түүвэр олдсонгүй.");
+                TaskDialog.Show(Title, "«" + src.SheetNumber + "» загварын харагдацтай ижил нэртэй өөр тэмдгийн (" + plan.Prefix + ") харагдац / түүвэр олдсонгүй.");
                 return Result.Cancelled;
             }
 

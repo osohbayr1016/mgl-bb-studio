@@ -1089,6 +1089,63 @@ namespace MglBb.Gate
                 case "bgsheetcopy":
                     sb.Append(GateBgSheets.Run(doc, op, kv));
                     break;
+                case "viewlist":
+                    {
+                        // viewlist:rx=<regex> — харагдац / түүврийн нэр, хуудас (хуудас дагахын туршилтад).
+                        var vrx = new System.Text.RegularExpressions.Regex(kv.TryGetValue("rx", out string vr) ? vr : ".");
+                        var vOn = new Dictionary<long, string>();
+                        foreach (ViewSheet vsh in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>())
+                            foreach (ElementId vid in vsh.GetAllPlacedViews()) vOn[vid.Value] = vsh.SheetNumber;
+                        foreach (View vv in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(x => !x.IsTemplate && vrx.IsMatch(x.Name)).OrderBy(x => x.Name).Take(400))
+                            sb.AppendLine(vv.Id.Value + " " + vv.ViewType + " «" + vv.Name + "» " + (vOn.TryGetValue(vv.Id.Value, out string vsn) ? vsn : "-"));
+                        break;
+                    }
+                case "sheetdel":
+                    {
+                        // sheetdel:no=5-2|5-3;commit=1 — ТУРШИЛТЫН хуулбар дээр хуудас устгах (харагдацууд нь чөлөөлөгдөнө).
+                        using (var dt = new Transaction(doc, "gate sheetdel"))
+                        {
+                            dt.Start();
+                            var dnos = new HashSet<string>((kv.TryGetValue("no", out string dn) ? dn : "").Split('|'));
+                            foreach (ViewSheet dsh in new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => dnos.Contains(x.SheetNumber)).ToList())
+                            { sb.AppendLine("устгав " + dsh.SheetNumber); doc.Delete(dsh.Id); }
+                            if (kv.TryGetValue("commit", out string dc) && dc == "1") sb.AppendLine("commit " + dt.Commit()); else dt.RollBack();
+                        }
+                        break;
+                    }
+                case "sheetmk":
+                    {
+                        // sheetmk:views=id|id;sch=id|id;no=T-1;name=…;commit=1 — туршилтын загвар хуудас: харагдацууд нэг эгнээнд, түүвэр доор нь.
+                        using (var mt = new Transaction(doc, "gate sheetmk"))
+                        {
+                            mt.Start();
+                            ElementId tb = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsElementType().FirstElementId();
+                            ViewSheet ms = ViewSheet.Create(doc, tb);
+                            try { ms.SheetNumber = kv.TryGetValue("no", out string mno) ? mno : "T-1"; } catch { }
+                            if (kv.TryGetValue("name", out string mnm)) ms.Name = mnm;
+                            double mx = 0.15;
+                            foreach (string mid in (kv.TryGetValue("views", out string mvs) ? mvs : "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                Viewport mvp = Viewport.Create(doc, ms.Id, new ElementId(long.Parse(mid)), new XYZ(mx, 1.4, 0));
+                                doc.Regenerate();
+                                Outline mo = mvp.GetBoxOutline();
+                                double w = mo.MaximumPoint.X - mo.MinimumPoint.X;
+                                mvp.SetBoxCenter(new XYZ(mx + w / 2, 1.4 - (mo.MaximumPoint.Y - mo.MinimumPoint.Y) / 2, 0));
+                                mx += w + 0.05;
+                            }
+                            double sx = 0.15;
+                            foreach (string mid in (kv.TryGetValue("sch", out string mss) ? mss : "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+                            {
+                                ScheduleSheetInstance si = ScheduleSheetInstance.Create(doc, ms.Id, new ElementId(long.Parse(mid)), new XYZ(sx, 0.6, 0));
+                                doc.Regenerate();
+                                BoundingBoxXYZ sbb = si.get_BoundingBox(ms);
+                                sx += (sbb != null ? sbb.Max.X - sbb.Min.X : 0.5) + 0.05;
+                            }
+                            sb.AppendLine("sheet " + ms.SheetNumber + " «" + ms.Name + "» vps " + ms.GetAllViewports().Count);
+                            if (kv.TryGetValue("commit", out string mc) && mc == "1") sb.AppendLine("commit " + mt.Commit()); else mt.RollBack();
+                        }
+                        break;
+                    }
                 case "sheetfollow":
                     {
                         // sheetfollow:src=<хуудасны дугаар>[;marks=БГ-5|БГ-6][;commit=1] — «Хуудас дагах» (BbSheetFollow); marks-гүй бол хуудсанд ороогүй бүгд.
