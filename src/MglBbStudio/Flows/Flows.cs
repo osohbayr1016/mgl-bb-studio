@@ -683,6 +683,18 @@ namespace MglBb.Generate
                     _g.Issues.AddRange(_g.Rep.Issues);
                     _g.Notes.AddRange(_g.Rep.Notes);
                     _g.Notes.AddRange(PreNotes);
+                    // Үүссэн хуудсуудын тэмдэглэгээний давхцал → «Асуудал – Шийдэл» (2026-11-25).  Загварт юу ч үлдээхгүй; алдаа нь ажлын дүнг эвдэхгүй.
+                    if (_onSheet && Doc.IsValidObject && !Doc.IsModifiable && _g.CreatedSheets.Count > 0)
+                    {
+                        try
+                        {
+                            var sw = Stopwatch.StartNew();
+                            var rs = RevitSide.BbSheetOverlap.Check(Doc, _g.CreatedSheets.Where(x => x != null && x.IsValidObject));
+                            int n = RevitSide.BbSheetOverlap.ToIssues(rs, _g.Issues);
+                            _g.Notes.Add("Давхцал шалгах: " + rs.Count + " харагдац, давхцал " + n + " · " + sw.ElapsedMilliseconds + " ms.");
+                        }
+                        catch (Exception ex) { _g.Notes.Add("Давхцал шалгах — " + ex.Message.Split((char)10)[0]); }
+                    }
                 }
                 return _g;
             }

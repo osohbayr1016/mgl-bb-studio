@@ -2520,6 +2520,50 @@ namespace MglBb.Gate
                 case "dimdump":
                     sb.Append(GateDims.DimDump(doc, kv));
                     break;
+                case "overlaps":
+                    {
+                        // overlaps:sheets=7-53|5-7 (эсвэл all) [;dump=1] — хуудсан дээрх тэмдэглэгээний давхцал; dump = хайрцгууд хуудасны мм-ээр (зураг дээр давхарлаж шалгах).
+                        string shArg = kv.TryGetValue("sheets", out string sha) ? sha : "all";
+                        var allSheets = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().ToList();
+                        var pick = shArg == "all" ? allSheets : allSheets.Where(x => shArg.Split('|').Contains(x.SheetNumber)).ToList();
+                        var sw0 = System.Diagnostics.Stopwatch.StartNew();
+                        MglBb.RevitSide.BbSheetOverlap.Debug = kv.ContainsKey("dbg") ? new List<string>() : null;
+                        List<MglBb.RevitSide.BbSheetOverlap.ViewResult> rs;
+                        try { rs = MglBb.RevitSide.BbSheetOverlap.Check(doc, pick); }
+                        finally { foreach (string dl in MglBb.RevitSide.BbSheetOverlap.Debug ?? new List<string>()) sb.AppendLine("  DIMDBG\t" + dl); MglBb.RevitSide.BbSheetOverlap.Debug = null; }
+                        sb.AppendLine("sheets " + pick.Count + " views " + rs.Count + " clashes " + rs.Sum(x => x.Clashes.Count) + " · " + sw0.ElapsedMilliseconds + " ms" + (MglBb.RevitSide.BbSheetOverlapLog.Last.Length > 0 ? " · " + MglBb.RevitSide.BbSheetOverlapLog.Last : ""));
+                        foreach (var r in rs)
+                        {
+                            sb.AppendLine("VIEW\t" + (r.Sheet?.SheetNumber ?? "-") + "\t" + r.View.Name + "\tboxes " + r.Boxes.Count + " (tag " + r.Boxes.Count(b => b.Kind == "tag") + ", dim " + r.Boxes.Count(b => b.Kind == "dim") + ", text " + r.Boxes.Count(b => b.Kind == "text") + ", bubble " + r.Boxes.Count(b => b.Kind == "bubble") + ")\tclashes " + r.Clashes.Count);
+                            foreach (var c in r.Clashes.OrderByDescending(x => x.Depth).Take(kv.ContainsKey("dump") ? 500 : 12)) sb.AppendLine("  CLASH\t" + MglBb.Core.BbOverlap.Describe(c) + "\t" + c.A.Id + "\t" + c.B.Id);
+                            if (!kv.ContainsKey("dump") || r.Sheet == null) continue;
+                            // Хуудасны мм: viewport-ын хайрцгийн төв ↔ харагдацын crop-ын төв (цаасан мм).
+                            Viewport vp = r.Sheet.GetAllViewports().Select(x => doc.GetElement(x) as Viewport).FirstOrDefault(x => x != null && x.ViewId == r.View.Id);
+                            if (vp == null) continue;
+                            // Харагдацын цаасан (u, v) → загвар → проекц → хуудас (BbSheets.Content-ийн аргаар).
+                            Transform mp = Transform.Identity;
+                            try { var tws = r.View.GetModelToProjectionTransforms(); if (tws != null && tws.Count > 0) mp = tws[0].GetModelToProjectionTransform(); } catch { }
+                            Transform ps = vp.GetProjectionToSheetTransform();
+                            double k = 304.8 / Math.Max(1, r.View.Scale);
+                            View rv = r.View;
+                            Func<double, double, XYZ> toSheet = (u, w) => ps.OfPoint(mp.OfPoint(rv.Origin + rv.RightDirection * (u / k) + rv.UpDirection * (w / k))) * 304.8;
+                            var ci = System.Globalization.CultureInfo.InvariantCulture;
+                            // Зураг экспорт title block-ийн хүрээгээр — түүний зүүн доод булан = зургийн (0, 0).
+                            foreach (Element tbe in new FilteredElementCollector(doc, r.Sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType())
+                            {
+                                BoundingBoxXYZ tbb = tbe.get_BoundingBox(r.Sheet);
+                                if (tbb == null) continue;
+                                sb.AppendLine("  TB\t" + r.Sheet.SheetNumber + "\t" + (tbb.Min.X * 304.8).ToString("0.0", ci) + "\t" + (tbb.Min.Y * 304.8).ToString("0.0", ci) + "\t" + (tbb.Max.X * 304.8).ToString("0.0", ci) + "\t" + (tbb.Max.Y * 304.8).ToString("0.0", ci));
+                                break;
+                            }
+                            foreach (var b in r.Boxes)
+                            {
+                                XYZ a = toSheet(b.U0, b.V0), c2 = toSheet(b.U1, b.V1);
+                                sb.AppendLine("  BOX\t" + r.Sheet.SheetNumber + "\t" + b.Kind + "\t" + Math.Min(a.X, c2.X).ToString("0.0", ci) + "\t" + Math.Min(a.Y, c2.Y).ToString("0.0", ci) + "\t" + Math.Max(a.X, c2.X).ToString("0.0", ci) + "\t" + Math.Max(a.Y, c2.Y).ToString("0.0", ci) + "\t" + b.Id + "\t" + (b.Text ?? "").Replace('\t', ' ').Replace('\n', ' '));
+                            }
+                        }
+                        break;
+                    }
                 case "annosnap":
                     {
                         // annosnap — БҮХ харагдацын (хуудас, харагдац) өөрийн элементийн тоо ба id-ийн хэш + хуудасны viewport-ууд: ажлын өмнө / дараа
