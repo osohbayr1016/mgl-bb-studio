@@ -1085,6 +1085,10 @@ namespace MglBb.Gate
                 case "colreg":
                     sb.Append(GateColReg.Run(doc, kv));
                     break;
+                case "bgsheetdump":
+                case "bgsheetcopy":
+                    sb.Append(GateBgSheets.Run(doc, op, kv));
+                    break;
                 case "colgen":
                     sb.Append(GateCols.ColGen(doc, kv));
                     break;
