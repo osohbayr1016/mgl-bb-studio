@@ -425,6 +425,8 @@ namespace MglBb.Core
         // ЖИШЭЭ-1: хуудасны дугаарын ЦУВРАЛ төрөл бүрд (4- багана 87, 5- дамнуруу 124, 6- хана 57, 7- хучилт 67) ба Project Browser-ийн
         // бүлэглэлтийн параметр («* Type Designator» = «5 - ДАМНУРУУ» г.м.).  Параметр = «нэр=утга|нэр=утга».
         public string BeamSheetPrefix = "5-";
+        /// <summary>Үүсгэлтийн төгсгөлд энэ удаагийн шошгыг давхцлаас зөөх (≤6 мм), 2026-11-25.  Инженерийн / бусдын шошгонд хүрэхгүй.</summary>
+        public bool OverlapAutoFix = true;
         public string ColumnSheetPrefix = "4-";
         public string WallSheetPrefix = "6-";
         public string SlabSheetPrefix = "7-";

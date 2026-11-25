@@ -2532,6 +2532,26 @@ namespace MglBb.Gate
                         try { rs = MglBb.RevitSide.BbSheetOverlap.Check(doc, pick); }
                         finally { foreach (string dl in MglBb.RevitSide.BbSheetOverlap.Debug ?? new List<string>()) sb.AppendLine("  DIMDBG\t" + dl); MglBb.RevitSide.BbSheetOverlap.Debug = null; }
                         sb.AppendLine("sheets " + pick.Count + " views " + rs.Count + " clashes " + rs.Sum(x => x.Clashes.Count) + " · " + sw0.ElapsedMilliseconds + " ms" + (MglBb.RevitSide.BbSheetOverlapLog.Last.Length > 0 ? " · " + MglBb.RevitSide.BbSheetOverlapLog.Last : ""));
+                        if (kv.ContainsKey("fix"))
+                        {
+                            // fix=1 (зөвхөн harness хуулбар дээр): хуудсуудын БҮХ шошго зөөгдөж болно гэж үзээд зөөнө, дараа нь дахин шалгана.
+                            var sw1 = System.Diagnostics.Stopwatch.StartNew();
+                            var fnotes = new List<string>();
+                            MglBb.RevitSide.BbSheetOverlap.Debug = new List<string>();
+                            int moved;
+                            try { moved = MglBb.RevitSide.BbSheetOverlap.Fix(doc, rs, new HashSet<long>(), fnotes); }
+                            finally { foreach (string dl in MglBb.RevitSide.BbSheetOverlap.Debug) sb.AppendLine("  " + dl); MglBb.RevitSide.BbSheetOverlap.Debug = null; }
+                            long tFix = sw1.ElapsedMilliseconds;
+                            foreach (string fn in fnotes) sb.AppendLine("  FIXNOTE\t" + fn);
+                            int mem = rs.Sum(x => x.Clashes.Count);
+                            var before0 = rs.SelectMany(x => x.Boxes).Where(b => b.Kind == "tag").ToDictionary(b => b.Id, b => b);
+                            rs = MglBb.RevitSide.BbSheetOverlap.Check(doc, pick);
+                            // Санах ойн хайрцаг ↔ Revit-ээс дахин хэмжсэн: зөрүү ≤ 0.1 мм байх ёстой.
+                            foreach (var b in rs.SelectMany(x => x.Boxes).Where(b => b.Kind == "tag"))
+                                if (before0.TryGetValue(b.Id, out var a) && (Math.Abs(a.U0 - b.U0) > 0.1 || Math.Abs(a.V0 - b.V0) > 0.1))
+                                    sb.AppendLine("  BOXDIFF\t" + b.Id + "\tmem " + a.U0.ToString("0.0") + "," + a.V0.ToString("0.0") + "\trevit " + b.U0.ToString("0.0") + "," + b.V0.ToString("0.0"));
+                            sb.AppendLine("FIX moved " + moved + " · fix " + tFix + " ms · in-memory clashes " + mem + " · recheck " + (sw1.ElapsedMilliseconds - tFix) + " ms → clashes " + rs.Sum(x => x.Clashes.Count));
+                        }
                         foreach (var r in rs)
                         {
                             sb.AppendLine("VIEW\t" + (r.Sheet?.SheetNumber ?? "-") + "\t" + r.View.Name + "\tboxes " + r.Boxes.Count + " (tag " + r.Boxes.Count(b => b.Kind == "tag") + ", dim " + r.Boxes.Count(b => b.Kind == "dim") + ", text " + r.Boxes.Count(b => b.Kind == "text") + ", bubble " + r.Boxes.Count(b => b.Kind == "bubble") + ")\tclashes " + r.Clashes.Count);

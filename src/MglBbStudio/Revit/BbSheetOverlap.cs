@@ -251,6 +251,84 @@ namespace MglBb.RevitSide
 
         private static T Safe<T>(Func<T> f) { try { return f(); } catch { return default(T); } }
 
+        /// <summary>Баримтын бүх шошгоны id (үүсгэлтийн ӨМНӨ) — энэ удаагийн шинэ шошгыг ялгахад.</summary>
+        public static HashSet<long> TagIds(Document doc)
+        {
+            var s = new HashSet<long>();
+            try { foreach (ElementId id in new FilteredElementCollector(doc).OfClass(typeof(IndependentTag)).ToElementIds()) s.Add(id.Value); } catch { }
+            return s;
+        }
+
+        /// <summary>
+        /// Давхцсан ШИНЭ шошгыг (<paramref name="before"/>-д байгаагүй, өөрийн эзэмшилд) <see cref="BbOverlap.PlanMoves"/>-ын шилжилтээр зөөнө (хэрэглэгч
+        /// 2026-11-25 «эхэл»).  Нэг Transaction, шошго бүр SubTransaction — алдсан нэг нь зөвхөн өөрөө буцна.  Хэмжээс, бичвэр, бөмбөлөг, инженерийн шошго
+        /// хөдлөхгүй.  Зөөсөн шошгоны тоо.  Transaction-гүй үед дуудна.
+        /// </summary>
+        public static int Fix(Document doc, List<ViewResult> rs, HashSet<long> before, List<string> notes)
+        {
+            if (doc.IsReadOnly || doc.IsModifiable || before == null) return 0;
+            var plan = new List<Tuple<View, IndependentTag, BbInkMove>>();
+            foreach (ViewResult r in rs.Where(x => x.Clashes.Count > 0))
+            {
+                var tags = new Dictionary<long, IndependentTag>();
+                foreach (BbInkBox b in r.Boxes.Where(x => x.Kind == "tag" && !before.Contains(x.Id)))
+                {
+                    try
+                    {
+                        if (!(doc.GetElement(new ElementId(b.Id)) is IndependentTag tg) || tg.Pinned) continue;
+                        if (doc.IsWorkshared && WorksharingUtils.GetCheckoutStatus(doc, tg.Id) != CheckoutStatus.OwnedByCurrentUser) continue;
+                        tags[b.Id] = tg;
+                    }
+                    catch { }
+                }
+                if (tags.Count == 0) continue;
+                foreach (BbInkMove m in BbOverlap.PlanMoves(r.Boxes, x => x.Kind == "tag" && tags.ContainsKey(x.Id)))
+                    plan.Add(Tuple.Create(r.View, tags[m.Box.Id], m));
+            }
+            if (plan.Count == 0) return 0;
+            int n = 0, bad = 0;
+            using (var t = new Transaction(doc, "MGL ББ: давхцсан шошго зөөх"))
+            {
+                t.Start();
+                FailureHandlingOptions fho = t.GetFailureHandlingOptions();
+                fho.SetFailuresPreprocessor(new BbSwallowWarnings());
+                t.SetFailureHandlingOptions(fho);
+                foreach (var p in plan)
+                {
+                    using (var st = new SubTransaction(doc))
+                    {
+                        try
+                        {
+                            st.Start();
+                            View v = p.Item1;
+                            double k = Math.Max(1, v.Scale) / 304.8;
+                            XYZ d = (v.RightDirection * p.Item3.DU + v.UpDirection * p.Item3.DV) * k;
+                            p.Item2.TagHeadPosition = p.Item2.TagHeadPosition + d;
+                            st.Commit(); n++;
+                            Debug?.Add("MOVED\t" + p.Item2.Id.Value + "\t" + v.Name + "\tdu " + p.Item3.DU.ToString("0.00") + "\tdv " + p.Item3.DV.ToString("0.00"));
+                        }
+                        catch { if (st.HasStarted() && !st.HasEnded()) st.RollBack(); bad++; Unshift(p.Item3); }
+                    }
+                }
+                if (t.Commit() != TransactionStatus.Committed)
+                {
+                    foreach (var p in plan) Unshift(p.Item3);
+                    n = 0; notes?.Add("Давхцсан шошго зөөх — гүйлгээ бүтсэнгүй.");
+                }
+            }
+            if (bad > 0) notes?.Add("Давхцсан шошго зөөх: " + bad + " шошго зөөгдсөнгүй (буцаав).");
+            // Хайрцгууд PlanMoves-оор аль хэдийн шилжсэн (бүтэлгүйг нь буцаасан) — Revit-ээс дахин хэмжилгүй давхцлыг шинэчилнэ (13 с → мс).
+            foreach (ViewResult r in rs) r.Clashes = BbOverlap.Find(r.Boxes).Where(c => !(c.A.Kind == "bubble" && c.B.Kind == "bubble")).ToList();
+            return n;
+        }
+
+        private static void Unshift(BbInkMove m)
+        {
+            if (m == null || m.Box == null) return;
+            m.Box.U0 -= m.DU; m.Box.U1 -= m.DU; m.Box.V0 -= m.DV; m.Box.V1 -= m.DV;
+            m.DU = m.DV = 0;
+        }
+
         /// <summary>Асуудлын жагсаалтад: харагдац бүрд нэг Warning (давхцлын тоо + эхний 4 жишээ).</summary>
         public static int ToIssues(List<ViewResult> rs, List<BbIssue> issues)
         {

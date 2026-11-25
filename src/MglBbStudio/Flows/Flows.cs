@@ -655,7 +655,11 @@ namespace MglBb.Generate
                 // Муфтны тэмдгийн анхны үүсгэмлийг батлагдсан family-аар (EditFamily бүлэг дотор ажилладаггүй тул ажил эхлэхээс өмнө).
                 try { BbCouplerFamily.Upgrade(doc, PreNotes); } catch { }
                 Doc = doc; Items = items; _std = std; _opt = opt; _annotate = annotate; _onSheet = onSheet; _schedules = schedules;
+                // Үүсгэлтийн өмнөх шошгонууд — давхцал засахад эдгээрт (инженерийн, өмнөх ажлын) хүрэхгүй.
+                if (onSheet && (std?.Sheet?.OverlapAutoFix ?? true)) _tagsBefore = RevitSide.BbSheetOverlap.TagIds(doc);
             }
+
+            private readonly HashSet<long> _tagsBefore;
 
             public GenRun Progress { get { return _g; } }
             public bool OnSheet { get { return _onSheet; } }
@@ -689,9 +693,19 @@ namespace MglBb.Generate
                         try
                         {
                             var sw = Stopwatch.StartNew();
-                            var rs = RevitSide.BbSheetOverlap.Check(Doc, _g.CreatedSheets.Where(x => x != null && x.IsValidObject));
+                            var sheets = _g.CreatedSheets.Where(x => x != null && x.IsValidObject).ToList();
+                            var rs = RevitSide.BbSheetOverlap.Check(Doc, sheets);
+                            int found = rs.Sum(r => r.Clashes.Count), moved = 0;
+                            long tCheck = sw.ElapsedMilliseconds;
+                            // Энэ удаагийн шошгыг зөөж салгаад (≤6 мм) дахин шалгана — үлдсэн нь л асуудалд (хэрэглэгч 2026-11-25 «эхэл»).
+                            if (found > 0 && _tagsBefore != null && (_std?.Sheet?.OverlapAutoFix ?? true))
+                            {
+                                try { moved = RevitSide.BbSheetOverlap.Fix(Doc, rs, _tagsBefore, _g.Notes); }
+                                catch (Exception ex) { _g.Notes.Add("Давхцсан шошго зөөх — " + ex.Message.Split((char)10)[0]); }
+                            }
                             int n = RevitSide.BbSheetOverlap.ToIssues(rs, _g.Issues);
-                            _g.Notes.Add("Давхцал шалгах: " + rs.Count + " харагдац, давхцал " + n + " · " + sw.ElapsedMilliseconds + " ms.");
+                            _g.Notes.Add("Давхцал шалгах: " + rs.Count + " харагдац, давхцал " + found + (moved > 0 ? ", " + moved + " шошго зөөв → үлдсэн " + n : "") +
+                                " · шалгах " + tCheck + " ms, нийт " + sw.ElapsedMilliseconds + " ms.");
                         }
                         catch (Exception ex) { _g.Notes.Add("Давхцал шалгах — " + ex.Message.Split((char)10)[0]); }
                     }
