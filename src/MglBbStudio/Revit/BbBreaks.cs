@@ -112,7 +112,7 @@ namespace MglBb.RevitSide
 
             var left = new List<BbYSpan>();
             var right = new List<BbYSpan>();
-            foreach (Element fl in Floors(doc, crop))
+            foreach (Element fl in Floors(doc, v, crop))
             {
                 foreach (Solid so in Solids(fl))
                 {
@@ -154,8 +154,8 @@ namespace MglBb.RevitSide
             double inset = ms.BreakInsetPaperMm * sc * Mm, mask = ms.BreakMaskPaperMm * sc * Mm;
             var beams = new List<double[]>();
             var cols = new List<double[]>();
-            foreach (Element e in InViewDepth(doc, crop, BuiltInCategory.OST_StructuralFraming)) if (Extent(e, inv, crop, out double[] b)) beams.Add(b);
-            foreach (Element e in InViewDepth(doc, crop, BuiltInCategory.OST_StructuralColumns)) if (Extent(e, inv, crop, out double[] c)) cols.Add(c);
+            foreach (Element e in InViewDepth(doc, v, crop, BuiltInCategory.OST_StructuralFraming)) if (Extent(e, inv, crop, out double[] b)) beams.Add(b);
+            foreach (Element e in InViewDepth(doc, v, crop, BuiltInCategory.OST_StructuralColumns)) if (Extent(e, inv, crop, out double[] c)) cols.Add(c);
             List<BbBreakSpot> spots = BbBreakPlan.ElevationSpots(crop.Min.X, crop.Max.X, crop.Min.Y, crop.Max.Y, beams, cols, inset, mask, 1 * Mm, 20 * Mm, 2 * Mm);
             return PlaceSpots(doc, v, sym, spots, inset, rep, mark);
         }
@@ -212,7 +212,7 @@ namespace MglBb.RevitSide
             var right = new List<BbYSpan>();
             var top = new List<BbYSpan>();
             var bottom = new List<BbYSpan>();
-            foreach (var kb in GeneralBoxes(doc, crop))
+            foreach (var kb in GeneralBoxes(doc, v, crop))
             {
                 List<Solid> sol = Solids(kb.Key).ToList();
                 if (sol.Count == 0) continue;
@@ -280,18 +280,18 @@ namespace MglBb.RevitSide
         }
 
         /// <summary>Ерөнхий break line-ын элементүүд ба тэдний харагдацын хүрээ [x0, x1, y0, y1] (gate оношлогоонд ч).</summary>
-        internal static List<KeyValuePair<Element, double[]>> GeneralBoxes(Document doc, BoundingBoxXYZ crop)
+        internal static List<KeyValuePair<Element, double[]>> GeneralBoxes(Document doc, View v, BoundingBoxXYZ crop)
         {
             Transform inv = crop.Transform.Inverse;
             var res = new List<KeyValuePair<Element, double[]>>();
             foreach (BuiltInCategory cat in GeneralCats)
-                foreach (Element e in InViewDepth(doc, crop, cat))
+                foreach (Element e in InViewDepth(doc, v, crop, cat))
                     if (Extent(e, inv, crop, out double[] b)) res.Add(new KeyValuePair<Element, double[]>(e, b));
             return res;
         }
 
         /// <summary>Харагдацын гүний мужтай (crop-ын Z) огтлолцох тэр ангиллын элементүүд (crop-оос хажуу тийш 1 фут илүү — ирмэгийг дайрсныг олох).</summary>
-        private static IEnumerable<Element> InViewDepth(Document doc, BoundingBoxXYZ crop, BuiltInCategory cat)
+        private static IEnumerable<Element> InViewDepth(Document doc, View v, BoundingBoxXYZ crop, BuiltInCategory cat)
         {
             Transform t = crop.Transform;
             var pts = new List<XYZ>();
@@ -300,7 +300,36 @@ namespace MglBb.RevitSide
                     foreach (double z in new[] { crop.Min.Z, crop.Max.Z })
                         pts.Add(t.OfPoint(new XYZ(x, y, z)));
             var ol = new Outline(new XYZ(pts.Min(p => p.X), pts.Min(p => p.Y), pts.Min(p => p.Z)), new XYZ(pts.Max(p => p.X), pts.Max(p => p.Y), pts.Max(p => p.Z)));
-            return new FilteredElementCollector(doc).OfCategory(cat).WhereElementIsNotElementType().WherePasses(new BoundingBoxIntersectsFilter(ol)).ToElements();
+            return Visible(v, new FilteredElementCollector(doc).OfCategory(cat).WhereElementIsNotElementType().WherePasses(new BoundingBoxIntersectsFilter(ol)).ToElements());
+        }
+
+        /// <summary>
+        /// Харагдацад нуугдсан элементэд break line тавихгүй (хэрэглэгч 2026-11-25: «гараар hide хийсэн элемент дээр break line тавиад байна»):
+        /// Hide in View (элемент / ангилал) ба харагдацын filter-ийн visibility унтраасан элементийг хасна.
+        /// </summary>
+        internal static List<Element> Visible(View v, IEnumerable<Element> els)
+        {
+            var res = new List<Element>();
+            if (v == null) { res.AddRange(els); return res; }
+            var off = new List<ParameterFilterElement>();
+            try
+            {
+                foreach (ElementId fid in v.GetFilters())
+                    if (!v.GetFilterVisibility(fid) && v.Document.GetElement(fid) is ParameterFilterElement pf) off.Add(pf);
+            }
+            catch { }
+            foreach (Element e in els)
+            {
+                try
+                {
+                    if (e.IsHidden(v)) continue;
+                    if (e.Category != null && v.CanCategoryBeHidden(e.Category.Id) && v.GetCategoryHidden(e.Category.Id)) continue;
+                    if (off.Any(pf => { try { return pf.GetCategories().Contains(e.Category?.Id) && (pf.GetElementFilter()?.PassesFilter(e) ?? true); } catch { return false; } })) continue;
+                }
+                catch { }
+                res.Add(e);
+            }
+            return res;
         }
 
         /// <summary>Элементийн хүрээ харагдацын (crop) координатад [x0, x1, y0, y1]; гүний муж crop-той огтлолцохгүй бол false.</summary>
@@ -388,7 +417,7 @@ namespace MglBb.RevitSide
             return placed;
         }
 
-        private static IEnumerable<Element> Floors(Document doc, BoundingBoxXYZ crop)
+        private static IEnumerable<Element> Floors(Document doc, View v, BoundingBoxXYZ crop)
         {
             Transform t = crop.Transform;
             var pts = new List<XYZ>();
@@ -397,8 +426,8 @@ namespace MglBb.RevitSide
                     foreach (double z in new[] { crop.Min.Z, crop.Max.Z })
                         pts.Add(t.OfPoint(new XYZ(x, y, z)));
             var ol = new Outline(new XYZ(pts.Min(p => p.X), pts.Min(p => p.Y), pts.Min(p => p.Z)), new XYZ(pts.Max(p => p.X), pts.Max(p => p.Y), pts.Max(p => p.Z)));
-            return new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).WhereElementIsNotElementType()
-                .WherePasses(new BoundingBoxIntersectsFilter(ol)).ToElements();
+            return Visible(v, new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_Floors).WhereElementIsNotElementType()
+                .WherePasses(new BoundingBoxIntersectsFilter(ol)).ToElements());
         }
 
         private static IEnumerable<Solid> Solids(Element e)

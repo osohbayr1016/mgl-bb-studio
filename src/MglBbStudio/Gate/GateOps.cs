@@ -1674,11 +1674,19 @@ namespace MglBb.Gate
                                 try { smp = BbLearner.Classify(doc, v); } catch { }
                                 var rep = new BbAnnoReport();
                                 BbMemberStandard ms = smp != null ? std.For(smp.Kind) : std.Beam;
+                                if (kv.TryGetValue("hide", out string hid))   // hide=id,id — харагдацад гараар нуусныг дуурайна (бүлэгтэй хамт буцна)
+                                    using (var th = new Transaction(doc, "gate hide"))
+                                    {
+                                        th.Start();
+                                        v.HideElements(hid.Split(',').Select(x => new ElementId(long.Parse(x.Trim()))).ToList());
+                                        th.Commit();
+                                        sb.AppendLine("  hidden " + hid);
+                                    }
                                 int n = BbBreaks.General(doc, v, ms, rep, smp?.Mark ?? "", out List<BbBreakSpot> sp);
                                 Transform inv = v.CropBox.Transform.Inverse;
                                 BoundingBoxXYZ cb = v.CropBox;
                                 if (kv.ContainsKey("dump"))
-                                    foreach (var kb in BbBreaks.GeneralBoxes(doc, cb))
+                                    foreach (var kb in BbBreaks.GeneralBoxes(doc, v, cb))
                                         sb.AppendLine("    " + kb.Key.Category?.Name + " " + BbGeom.Mark(kb.Key) + " " + kb.Key.Name + " [" + kb.Key.Id.Value + "] x " + BbGeom.ToMm(kb.Value[0]).ToString("0") + ".." + BbGeom.ToMm(kb.Value[1]).ToString("0")
                                             + " y " + BbGeom.ToMm(kb.Value[2]).ToString("0") + ".." + BbGeom.ToMm(kb.Value[3]).ToString("0"));
                                 sb.AppendLine("  crop x " + BbGeom.ToMm(cb.Min.X).ToString("0") + ".." + BbGeom.ToMm(cb.Max.X).ToString("0") + " y " + BbGeom.ToMm(cb.Min.Y).ToString("0") + ".." + BbGeom.ToMm(cb.Max.Y).ToString("0")
