@@ -23,7 +23,8 @@ namespace MglBb.RevitSide
 
         public static string Version { get { return typeof(BbSnapScan).Assembly.GetName().Version?.ToString() ?? ""; } }
 
-        public static BbSnapshot Capture(Document doc, bool overlaps = false, ICollection<string> sheetNumbers = null)
+        /// <param name="sheetMarks">Байвал: нэрэнд нь эдгээр тэмдгийн аль нэг (үгийн хилтэй) орсон хуудсууд л.</param>
+        public static BbSnapshot Capture(Document doc, bool overlaps = false, ICollection<string> sheetNumbers = null, ICollection<string> sheetMarks = null)
         {
             var s = new BbSnapshot { Model = doc.Title ?? "", Version = Version, When = DateTime.Now.ToString("yyyy-MM-dd HH:mm") };
             var ci = CultureInfo.InvariantCulture;
@@ -44,7 +45,8 @@ namespace MglBb.RevitSide
             Timing.Add("anno " + sw.ElapsedMilliseconds); sw.Restart();
             Trace("anno done");
             var sheets = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => !x.IsPlaceholder)
-                .Where(x => sheetNumbers == null || sheetNumbers.Count == 0 || sheetNumbers.Contains(x.SheetNumber)).OrderBy(x => x.SheetNumber, StringComparer.Ordinal).ToList();
+                .Where(x => sheetNumbers == null || sheetNumbers.Count == 0 || sheetNumbers.Contains(x.SheetNumber))
+                .Where(x => sheetMarks == null || sheetMarks.Count == 0 || sheetMarks.Any(m => BbSchedules.TokenIndex(x.Name ?? "", m) >= 0)).OrderBy(x => x.SheetNumber, StringComparer.Ordinal).ToList();
             var ix = new BbQaScan.SheetIndex(doc);
             var over = new Dictionary<long, int>();
             if (overlaps)

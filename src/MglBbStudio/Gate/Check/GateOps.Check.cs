@@ -98,12 +98,12 @@ namespace MglBb.Gate
                 case "snapsave":
                 case "snapcmp":
                     {
-                        // snapsave:file=<json>[;over=1][;sheets=…] — эталон хадгалах.  snapcmp:file=<json>[;over=1][;kg=0.5][;pos=3] — эталонтой тулгах.
+                        // snapsave:file=<json>[;over=1][;sheets=…|bymarks=Б-1|ДН-1] — эталон хадгалах (bymarks = нэрэнд тэмдэг орсон хуудсууд).  snapcmp:file=<json>[;over=1][;kg=0.5][;pos=3] — эталонтой тулгах.
                         if (!kv.TryGetValue("file", out string fp)) return "file=<json> хэрэгтэй";
                         var sw = System.Diagnostics.Stopwatch.StartNew();
                         BbSnapScan.TraceFile = kv.ContainsKey("trace") ? Path.Combine(outDir, "snaptrace.txt") : null;
                         BbSnapshot now;
-                        try { now = BbSnapScan.Capture(doc, kv.ContainsKey("over"), kv.TryGetValue("sheets", out string sn) ? sn.Split('|') : null); }
+                        try { now = BbSnapScan.Capture(doc, kv.ContainsKey("over"), kv.TryGetValue("sheets", out string sn) ? sn.Split('|') : null, kv.TryGetValue("bymarks", out string bm) ? bm.Split('|').Select(x => x.Trim()).ToList() : null); }
                         finally { BbSnapScan.TraceFile = null; }
                         sb.AppendLine("members " + now.Members.Count + " sheets " + now.Sheets.Count + " views " + now.Sheets.Sum(x => x.Views.Count) + " kg " + now.Members.Sum(m => m.Kg).ToString("0.0", ci) + " · " + sw.ElapsedMilliseconds + " ms");
                         sb.AppendLine("TIMING " + string.Join(" · ", BbSnapScan.Timing));
@@ -174,6 +174,43 @@ namespace MglBb.Gate
                         // guide[:file=<html>] — хэрэглэгчийн заавар (ribbon + алтан дүрэм).
                         string p = GuideFlow.Write(kv.TryGetValue("file", out string gf) ? gf : Path.Combine(outDir, "guide.html"));
                         sb.AppendLine("guide " + p + " " + new FileInfo(p).Length + " bytes");
+                        break;
+                    }
+                case "ribbonimg":
+                    {
+                        // ribbonimg[:file=<png>][;panel=Шүүлт] — ЭНЭ DLL-ийн ribbon-ы бүтцийг (дүрс + нэр) зураг болгоно (суусан хувилбараас хамаарахгүй).
+                        string png = kv.TryGetValue("file", out string rf) ? rf : Path.Combine(outDir, "ribbon.png");
+                        var panels = MglBb.Infra.RibbonLayout.Build().Where(x => !kv.TryGetValue("panel", out string pn) || x.Title == pn).ToList();
+                        var rowsOf = panels.Select(x => x.Items.SelectMany(i => i.Buttons).ToList()).ToList();
+                        int cell = 150, rowH = 44, w = Math.Max(1, panels.Count) * cell, h = 30 + rowsOf.Max(r => r.Count) * rowH + 10;
+                        var dv = new System.Windows.Media.DrawingVisual();
+                        using (System.Windows.Media.DrawingContext dc = dv.RenderOpen())
+                        {
+                            dc.DrawRectangle(System.Windows.Media.Brushes.White, null, new System.Windows.Rect(0, 0, w, h));
+                            var tf = new System.Windows.Media.Typeface("Segoe UI");
+                            Func<string, double, System.Windows.Media.Brush, System.Windows.Media.FormattedText> ft = (t, sz, br) =>
+                                new System.Windows.Media.FormattedText(t, System.Globalization.CultureInfo.InvariantCulture, System.Windows.FlowDirection.LeftToRight, tf, sz, br, 1.0);
+                            for (int pi = 0; pi < panels.Count; pi++)
+                            {
+                                dc.DrawText(ft(panels[pi].Title, 13, System.Windows.Media.Brushes.Black), new System.Windows.Point(pi * cell + 6, 6));
+                                for (int bi = 0; bi < rowsOf[pi].Count; bi++)
+                                {
+                                    MglBb.Infra.RibbonLayout.Btn b = rowsOf[pi][bi];
+                                    var img = MglBb.Infra.Icons.Draw(b.Icon, 32, panels[pi].Color, b.Letter);
+                                    if (img != null) dc.DrawImage(img, new System.Windows.Rect(pi * cell + 6, 30 + bi * rowH, 32, 32));
+                                    dc.DrawText(ft(b.Short, 10.5, System.Windows.Media.Brushes.Black), new System.Windows.Point(pi * cell + 44, 30 + bi * rowH + 8));
+                                }
+                            }
+                        }
+                        var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap(w, h, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                        bmp.Render(dv);
+                        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+                        using (FileStream fs = File.Create(png)) enc.Save(fs);
+                        sb.AppendLine("ribbon " + png + " panels " + panels.Count + " buttons " + rowsOf.Sum(r => r.Count) + " painters " + rowsOf.SelectMany(r => r).Count(b => MglBb.Infra.Icons.Keys.Contains(b.Icon)));
+                        foreach (var b in rowsOf.SelectMany(r => r).Where(b => !MglBb.Infra.Icons.Keys.Contains(b.Icon))) sb.AppendLine("NOICON\t" + b.Name + "\t" + b.Icon);
+                        // Команд бүр энэ DLL-д байгаа эсэх.
+                        foreach (var b in rowsOf.SelectMany(r => r)) if (typeof(GateOps).Assembly.GetType(b.Command) == null) sb.AppendLine("NOCOMMAND\t" + b.Name + "\t" + b.Command);
                         break;
                     }
                 default:
