@@ -18,7 +18,7 @@
 - Хөдөлгүүрийн `RfSectionStore` (Extensible Storage `com.revitmcp`) хуваалцагдана — огтлолыг аль ч plugin-оор дахин тэмдэглэхэд өмнөхийг солино.
   Дэлгээс, хана, хучилтын тэмдэглэгээ = ӨӨРИЙН бүртгэл `Infra/BbAnnoStore.cs` (schema `5e0b9c37-…`, vendor `MGLE`) — дахин ажиллуулахад
   зөвхөн энэ хэрэгслийн тавьсныг солино, гараар тавьсныг хөндөхгүй.
-- Үндсэн plugin-тэй ажиллах үеийн ЦОРЫН ГАНЦ холбоос: лиценз (`Infra/MainPlugin.cs`, reflection → `RevitMcpAddin.Licensing.LicenseGate.Ensure`).
+- Лиценз: дотоод сүлжээний гарын үсэгтэй жагсаалт (`Infra/MainPlugin.cs`, `Core/BbLicense.cs`) — үндсэн plugin шаардахгүй (2026-11-25).
 - Хөдөлгүүрийн хуулбар `src/Engine` (жагсаалт `engine-files.txt`, шинэчлэх `tools/sync-engine.ps1`).
 
 ## Бүтэц

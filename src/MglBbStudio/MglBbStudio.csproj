@@ -8,7 +8,7 @@
       • үндсэн plugin-ий «хөдөлгүүр» кодыг (арматурын огтлол/дэлгээсийн хэмжээс, шошго, MRA) ../Engine-д ХУУЛБАРЛАСАН
         (эх: mgl-e-c, engine-files.txt + tools/sync-engine.ps1) — энэ assembly-д эмхэтгэнэ, үндсэн plugin-д огт нөлөөгүй;
       • тохиргоо %APPDATA%\MGL\BbStudio\-д (үндсэн plugin-ий %APPDATA%\RevitMcpAddin\-ийг хөндөхгүй);
-      • лиценз = үндсэн plugin-ий LicenseGate (reflection-оор) — үндсэн plugin ачаалагдаагүй бол командууд ажиллахгүй;
+      • лиценз = дотоод сүлжээний гарын үсэгтэй жагсаалт (Infra/MainPlugin.cs, Core/BbLicense.cs) — үндсэн plugin шаардахгүй;
       • JSON/XLSX нь гадны сангүй.  System.Text.Json-ийг Revit 2024 (net48)-д ЗОРИУД ачаалахгүй (Infra/StjShim.cs) — үндсэн plugin-ий
         ачаалдаг хувилбартай нэг процесст мөргөлдөхгүйн тулд.
 

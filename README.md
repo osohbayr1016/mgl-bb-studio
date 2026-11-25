@@ -21,7 +21,9 @@
 
 - Өөр assembly (`MglBbStudio.dll`), AddInId (`b6d2f1a4-3c8e-4e7b-9a51-0f2c7d8e9a13`), манифест (`MglBbStudio.addin`), ribbon таб «MGL ББ».
 - Үндсэн MGL plugin-ий файл, тохиргоог хөндөхгүй. Өгөгдөл `%APPDATA%\MGL\BbStudio`, DLL `%LOCALAPPDATA%\MGL\BbStudio`.
-- Үндсэн plugin-тэй холбоо ганцхан: **лиценз** (`Infra/MainPlugin.cs` → reflection-оор `RevitMcpAddin.Licensing.LicenseGate.Ensure`).
+- **Лиценз** (2026-11-25-нөөс үндсэн plugin-оос хамааралгүй): компанийн сервер дээрх гарын үсэгтэй жагсаалт
+  `\\192.168.0.157\02.structure\_MGL_BB_License\bb.lic` (хэрэглэгч + компьютер), офлайн 7 хоног — `Infra/MainPlugin.cs`, `Core/BbLicense.cs`.
+  Олгох: `tools/bb-license` (нууц түлхүүр репод биш, `BB tootsoo\GalynUs_License\bb\`, скрипт «BB лиценз шинэчлэх.ps1»).
   Тиймээс Revit-д үндсэн MGL plugin суусан, нэвтэрсэн байх ёстой.
 
 ## Бүтэц

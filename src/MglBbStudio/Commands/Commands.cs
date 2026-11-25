@@ -6,7 +6,7 @@ using MglBb.Infra;
 
 namespace MglBb.Commands
 {
-    /// <summary>Бүх командын нийтлэг эхлэл: лиценз (үндсэн plugin-оор), баримт нээлттэй эсэх, барьж авсан алдааг ойлгомжтой хэлэх.</summary>
+    /// <summary>Бүх командын нийтлэг эхлэл: лиценз (дотоод сүлжээ, Infra/MainPlugin.cs), баримт нээлттэй эсэх, барьж авсан алдааг ойлгомжтой хэлэх.</summary>
     internal static class CommandGuard
     {
         public static bool Begin(ExternalCommandData data, out UIDocument uidoc)

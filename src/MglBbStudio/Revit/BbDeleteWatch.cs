@@ -120,10 +120,10 @@ namespace MglBb.RevitSide
             catch { }
         }
 
-        /// <summary>Үндсэн plugin байхгүй бол чимээгүй унтарна; лицензийг сессэд нэг л удаа шалгана.</summary>
+        /// <summary>Лицензгүй бол чимээгүй унтарна (дотоод сүлжээний лиценз); сессэд нэг л удаа шалгана.</summary>
         private static bool Licensed()
         {
-            if (_licensed == null) _licensed = (MainPlugin.NoLicense || MainPlugin.Find() != null) && MainPlugin.EnsureLicensed();
+            if (_licensed == null) _licensed = MainPlugin.EnsureLicensed(silent: true);
             return _licensed.Value;
         }
 
