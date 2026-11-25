@@ -35,11 +35,15 @@ namespace MglBb.BeamRebar
             Add(new TextBlock { Text = text, Foreground = Brushes.Gray }, 8, 8);
         }
 
-        void Add(UIElement e, double x, double y) { SetLeft(e, x); SetTop(e, y); Children.Add(e); }
+        /// <summary>Зурах газар: null = энэ canvas; баганын огтлолыг томруулахад тайрсан дэд canvas (<see cref="ShowColumn"/>).</summary>
+        Panel _into;
+        Panel Target { get { return _into ?? this; } }
+
+        void Add(UIElement e, double x, double y) { SetLeft(e, x); SetTop(e, y); Target.Children.Add(e); }
 
         void Line(double x0, double y0, double x1, double y1, Brush b, double w = 1)
         {
-            Children.Add(new WLine { X1 = x0, Y1 = y0, X2 = x1, Y2 = y1, Stroke = b, StrokeThickness = w });
+            Target.Children.Add(new WLine { X1 = x0, Y1 = y0, X2 = x1, Y2 = y1, Stroke = b, StrokeThickness = w });
         }
 
         void Box(double x0, double y0, double x1, double y1, Brush fill, Brush stroke)
@@ -189,20 +193,70 @@ namespace MglBb.BeamRebar
         {
             x = y = 0;
             if (_cIn == null || _cK <= 0) return false;
+            if (_secW > 0 && !InSectionArea(pt)) return false;          // томруулсан огтлол тайрсан хүрээнээс гадуур
             x = (pt.X - _cOx) / _cK; y = (pt.Y - _cOy) / _cK;
             if (_cIn.Round) return Math.Sqrt(Math.Pow(x - _cIn.B / 2, 2) + Math.Pow(y - _cIn.H / 2, 2)) <= _cIn.B / 2;
             return x >= 0 && y >= 0 && x <= _cIn.B && y <= _cIn.H;
         }
 
+        // ── Огтлолыг томруулах (хэрэглэгч 2026-11-25 «scroll хийж баганын огтлолд ойртож хардаг болго»): дугуй — курсорын цэгийг төв болгож ×1…×12;
+        // дунд товчоор чирж шилжүүлнэ; дунд товчоор давхар дарвал бүтэн харагдана.  Өөр мөр (багана) сонговол бүтэн рүү буцна.
+        double _zoom = 1, _panX, _panY, _kBase, _secW;
+        BbColumnInput _zoomFor;
+        Action _redraw;
+        Point? _panFrom;
+        double _panX0, _panY0;
+
+        bool InSectionArea(Point pt) { return _cIn != null && pt.X >= 0 && pt.X <= _secW && pt.Y >= 22; }
+
+        protected override void OnMouseWheel(System.Windows.Input.MouseWheelEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            Point pt = e.GetPosition(this);
+            if (_redraw == null || _kBase <= 0 || !InSectionArea(pt)) return;
+            double mx = (pt.X - _cOx) / _cK, my = (pt.Y - _cOy) / _cK;
+            double z = Math.Max(1, Math.Min(12, _zoom * (e.Delta > 0 ? 1.25 : 0.8)));
+            if (Math.Abs(z - _zoom) < 1e-9) { e.Handled = true; return; }
+            _zoom = z;
+            if (_zoom <= 1 + 1e-9) { _zoom = 1; _panX = _panY = 0; }
+            else { double k = _kBase * _zoom; _panX = pt.X - mx * k - 20; _panY = pt.Y - my * k - 30; }
+            _redraw();
+            e.Handled = true;
+        }
+
         protected override void OnMouseDown(System.Windows.Input.MouseButtonEventArgs e)
         {
             base.OnMouseDown(e);
-            if (ToSection(e.GetPosition(this), out double x, out double y)) { SectionClick?.Invoke(x, y, e.ChangedButton); e.Handled = true; }
+            Point pt = e.GetPosition(this);
+            if (e.ChangedButton == System.Windows.Input.MouseButton.Middle && InSectionArea(pt))
+            {
+                if (e.ClickCount >= 2) { _zoom = 1; _panX = _panY = 0; _panFrom = null; _redraw?.Invoke(); }
+                else { _panFrom = pt; _panX0 = _panX; _panY0 = _panY; CaptureMouse(); }
+                e.Handled = true;
+                return;
+            }
+            if (ToSection(pt, out double x, out double y)) { SectionClick?.Invoke(x, y, e.ChangedButton); e.Handled = true; }
+        }
+
+        protected override void OnMouseUp(System.Windows.Input.MouseButtonEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (e.ChangedButton == System.Windows.Input.MouseButton.Middle && _panFrom != null) { _panFrom = null; ReleaseMouseCapture(); e.Handled = true; }
         }
 
         protected override void OnMouseMove(System.Windows.Input.MouseEventArgs e)
         {
             base.OnMouseMove(e);
+            if (_panFrom != null && e.MiddleButton == System.Windows.Input.MouseButtonState.Pressed && _redraw != null)
+            {
+                Point cur = e.GetPosition(this);
+                _panX = _panX0 + cur.X - _panFrom.Value.X;
+                _panY = _panY0 + cur.Y - _panFrom.Value.Y;
+                if (_zoom <= 1 + 1e-9) _zoom = 1.0000001;      // бүтэн үед ч чирж болно (дараагийн дугуй бүтэн рүү буцаана)
+                _redraw();
+                Cursor = System.Windows.Input.Cursors.SizeAll;
+                return;
+            }
             bool inside = ToSection(e.GetPosition(this), out double x, out double y);
             Cursor = GhostD > 0 && inside ? System.Windows.Input.Cursors.Cross : inside ? System.Windows.Input.Cursors.Hand : null;
             if (_ghost == null) return;
@@ -210,7 +264,7 @@ namespace MglBb.BeamRebar
             if (GhostD <= 0 || !inside) return;
             double rr = Math.Max(2, GhostD / 2.0 * _cK);
             _ghost.Width = _ghost.Height = 2 * rr;
-            SetLeft(_ghost, _cOx + x * _cK - rr); SetTop(_ghost, _cOy + y * _cK - rr);
+            SetLeft(_ghost, _cOx + x * _cK - rr); SetTop(_ghost, _cOy - 22 + y * _cK - rr);      // сүүдэр огтлолын дэд canvas-д (дээрээс 22)
         }
 
         /// <summary>Огтлол дахь (x, y)-д хамгийн ойр савааны индекс (<see cref="ColumnPlan"/>-ийн Bars), дэлгэц дээр ≤ 8 px эсвэл савааны радиус; үгүй бол −1.</summary>
@@ -233,17 +287,24 @@ namespace MglBb.BeamRebar
         public void ShowColumn(BbColumnInput c, BbColumnPreset p, string title, double selX = double.NaN, double selY = double.NaN, string hint = null)
         {
             Children.Clear();
+            _redraw = () => ShowColumn(c, p, title, selX, selY, hint);
+            if (!ReferenceEquals(c, _zoomFor)) { _zoomFor = c; _zoom = 1; _panX = _panY = 0; }
             BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
             ColumnPlan = r;
             _cIn = c;
             double W = Math.Max(400, ActualWidth > 0 ? ActualWidth : 900), H = Height;
             int nExtra = r.Bars.Count(b => b.Extra);
-            Label(title + " — " + (c.Round ? "Ø" + Math.Round(c.B) : Math.Round(c.B) + "×" + Math.Round(c.H)) + ", " + (r.Bars.Count - nExtra) + "Ø" + r.D
-                + (nExtra > 0 ? " + " + string.Join(" + ", r.Bars.Where(b => b.Extra).GroupBy(b => b.D).Select(g => g.Count() + "Ø" + g.Key)) + " нэмсэн" : "")
-                + ", хомут Ø" + r.TieD + " @" + r.S + (r.Warnings.Count > 0 ? "   ⚠ " + r.Warnings.Count : ""), 8, 4, null, 12);
-            double k = Math.Min((W * 0.56 - 30) / c.B, (H - 50 - (hint != null ? 34 : 0)) / c.H);
-            double ox = 20, oy = 30;
-            _cOx = ox; _cOy = oy; _cK = k;
+            double kBase = Math.Min((W * 0.56 - 30) / c.B, (H - 50 - (hint != null ? 34 : 0)) / c.H);
+            double k = kBase * _zoom;
+            double ox = 20 + _panX, oy = 30 + _panY;
+            _cOx = ox; _cOy = oy; _cK = k; _kBase = kBase;
+            // Огтлол тайрсан дэд canvas-д (томруулахад баруун талын босоо зураг, гарчиг дээр гарахгүй).
+            _secW = W * 0.62;
+            var sec = new Canvas { Width = _secW, Height = H - 22 - (hint != null ? 34 : 0), ClipToBounds = true, IsHitTestVisible = false };
+            SetLeft(sec, 0); SetTop(sec, 22);
+            Children.Add(sec);
+            _into = sec;
+            oy -= 22;                                                // дэд canvas-ын координат
             if (c.Round) Add(new WEllipse { Width = c.B * k, Height = c.B * k, Fill = Concrete, Stroke = Brushes.Gray, StrokeThickness = 1 }, ox, oy);
             else Box(ox, oy, ox + c.B * k, oy + c.H * k, Concrete, Brushes.Gray);
             foreach (BbTieShape s in r.Shapes)
@@ -255,12 +316,16 @@ namespace MglBb.BeamRebar
                 {
                     var pg = new Polygon { Stroke = Tie, StrokeThickness = 1.2 };
                     foreach (double[] q in s.Pts) pg.Points.Add(new Point(ox + q[0] * k, oy + q[1] * k));
-                    Children.Add(pg);
+                    Target.Children.Add(pg);
                 }
                 else if (s.Closed) Box(ox + s.X0 * k, oy + s.Y0 * k, ox + s.X1 * k, oy + s.Y1 * k, null, Tie);
                 else Line(ox + s.X0 * k, oy + s.Y0 * k, ox + s.X1 * k, oy + s.Y1 * k, Tie, 1.2);
             }
             foreach (BbColumnBar b in r.Bars) Dot(ox + b.X * k, oy + b.Y * k, Math.Max(2, (b.D > 0 ? b.D : r.D) / 2.0 * k), b.Extra ? Minor : b.Group == 0 ? TopBar : BotBar);
+            // Томруулсан үед савааны Ø ба тэнхлэг хоорондын зай.
+            if (_zoom >= 2.5)
+                foreach (BbColumnBar b in r.Bars)
+                    Label("Ø" + (b.D > 0 ? b.D : r.D), ox + b.X * k + (b.D > 0 ? b.D : r.D) / 2.0 * k + 2, oy + b.Y * k - 7, Brushes.DimGray, 10);
             foreach (double[] a in r.AddStarters)
             {
                 double rr = Math.Max(3, r.D / 2.0 * k + 2);
@@ -272,10 +337,19 @@ namespace MglBb.BeamRebar
                 Add(new WEllipse { Width = 2 * rr, Height = 2 * rr, Stroke = Brushes.Black, StrokeThickness = 2 }, ox + selX * k - rr, oy + selY * k - rr);
             }
             _ghost = new WEllipse { Fill = new SolidColorBrush(Color.FromArgb(120, 0xFF, 0x8C, 0x00)), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
-            Children.Add(_ghost);
+            Add(_ghost, 0, 0);
+            _into = null;
+            oy += 22;
+            Label(title + " — " + (c.Round ? "Ø" + Math.Round(c.B) : Math.Round(c.B) + "×" + Math.Round(c.H)) + ", " + (r.Bars.Count - nExtra) + "Ø" + r.D
+                + (nExtra > 0 ? " + " + string.Join(" + ", r.Bars.Where(b => b.Extra).GroupBy(b => b.D).Select(g => g.Count() + "Ø" + g.Key)) + " нэмсэн" : "")
+                + ", хомут Ø" + r.TieD + " @" + r.S + (r.Warnings.Count > 0 ? "   ⚠ " + r.Warnings.Count : ""), 8, 4, null, 12);
+            Add(new TextBlock
+            {
+                Text = _zoom > 1 + 1e-6 ? "×" + _zoom.ToString("0.0") + "  ·  дунд товч — чирэх, давхар дарвал бүтэн" : "Хулганы дугуй — томруулах",
+                FontSize = 10, Foreground = Brushes.Gray, Background = new SolidColorBrush(Color.FromArgb(210, 255, 255, 255)), Padding = new Thickness(3, 0, 3, 0), IsHitTestVisible = false,
+            }, 4, 22 + sec.Height - 15);
             if (hint != null)
-                Add(new TextBlock { Text = hint, FontSize = 11, Foreground = Brushes.DimGray, TextWrapping = TextWrapping.Wrap, MaxWidth = Math.Max(160, W * 0.58 - 8) }, 8, oy + c.H * k + 4);
-
+                Add(new TextBlock { Text = hint, FontSize = 11, Foreground = Brushes.DimGray, TextWrapping = TextWrapping.Wrap, MaxWidth = Math.Max(160, W * 0.58 - 8) }, 8, H - 34);
             // Босоо: 0…Height + дээш; бүлэг тус бүрийн нэг ширхэг.
             double zmin = Math.Min(0, r.Bars.Concat(r.NewStarters).Min(b => b.Path.Min(q => q[2]))), zmax = Math.Max(c.Height, r.Bars.Max(b => b.Path.Max(q => q[2])));
             double left = W * 0.64, kz = (H - 40) / (zmax - zmin), kxy = Math.Min(kz, (W * 0.3) / Math.Max(c.B, c.H));
