@@ -37,7 +37,10 @@ namespace MglBb.Gate
                         // qa[:sheets=5-1|5-2][;rebar=1][;over=1][;budget=120] — зураг шалгах; үр дүн мөр бүрээр (Excel бичихгүй).
                         var all = CheckCommon.AllSheets(doc);
                         var pick = kv.TryGetValue("sheets", out string sa) && sa != "all" ? all.Where(x => sa.Split('|').Contains(x.SheetNumber)).ToList() : all;
-                        BbQaScan.Result r = BbQaScan.Run(doc, pick, kv.ContainsKey("rebar"), kv.ContainsKey("over"), kv.TryGetValue("budget", out string bs) ? double.Parse(bs, ci) : 120);
+                        BbQaScan.Debug = kv.ContainsKey("untag") ? new List<string>() : null;
+                        BbQaScan.Result r;
+                        try { r = BbQaScan.Run(doc, pick, kv.ContainsKey("rebar"), kv.ContainsKey("over"), kv.TryGetValue("budget", out string bs) ? double.Parse(bs, ci) : 120); }
+                        finally { foreach (string dl in BbQaScan.Debug ?? new List<string>()) sb.AppendLine("RB\t" + dl); BbQaScan.Debug = null; }
                         sb.AppendLine("sheets " + r.Sheets + " views " + r.Views + " issues " + r.Issues.Count + " (error " + r.Issues.Count(i => i.Severity == BbSeverity.Error) + ", warning " + r.Issues.Count(i => i.Severity == BbSeverity.Warning) + ") overlaps " + r.Overlaps);
                         foreach (string n in r.Notes) sb.AppendLine("NOTE\t" + n);
                         foreach (var g in r.Issues.GroupBy(i => (i.Key ?? "").Split('|').Skip(i.Key.StartsWith("qa|") ? 1 : 0).FirstOrDefault())) sb.AppendLine("KIND\t" + g.Key + "\t" + g.Count());
@@ -146,6 +149,73 @@ namespace MglBb.Gate
                 case "footing":
                     {
                         // footing[:ids=…][;dx=12;sx=200;dy=12;sy=200][;leg=300][;top=1][;auto=1][;dry=1] — тусдаа суурийн тор.
+                        // make=1: загварт суурь байхгүй бол туршилтын суурийг (эхний Structural Foundation төрлөөр) байрлуулж үүсгээд бүгдийг буцаана.
+                        if (kv.ContainsKey("make"))
+                        {
+                            using (var tgm0 = new TransactionGroup(doc, "MGL ББ: суурийн туршилт (бүгд буцна)"))
+                            {
+                            tgm0.Start();
+                            var syms = new FilteredElementCollector(doc).OfClass(typeof(FamilySymbol)).OfCategory(BuiltInCategory.OST_StructuralFoundation).Cast<FamilySymbol>().ToList();
+                            if (kv.TryGetValue("family", out string famPath))
+                                using (var tl = new Transaction(doc, "туршилтын family"))
+                                {
+                                    tl.Start();
+                                    bool ok = doc.LoadFamily(famPath, out Family fam);
+                                    tl.Commit();
+                                    sb.AppendLine("family loaded " + ok + " " + (fam?.Name ?? "-"));
+                                    if (fam != null) syms = fam.GetFamilySymbolIds().Select(x => doc.GetElement(x) as FamilySymbol).Where(x => x != null).ToList();
+                                }
+                            sb.AppendLine("foundation types " + syms.Count + ": " + string.Join(" | ", syms.Take(8).Select(x => x.FamilyName + " : " + x.Name)));
+                            if (syms.Count == 0) { tgm0.RollBack(); break; }
+                            Level lv0 = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().OrderBy(x => x.Elevation).First();
+                            using (var tgm = new TransactionGroup(doc, "MGL ББ: суурийн туршилт"))
+                            {
+                                tgm.Start();
+                                var made = new List<ElementId>();
+                                using (var t = new Transaction(doc, "туршилтын суурь"))
+                                {
+                                    t.Start();
+                                    MglBb.Flows.FlowCommon.Swallow(t);
+                                    int k = 0;
+                                    foreach (FamilySymbol fs in syms.Take(kv.TryGetValue("n", out string mn) ? int.Parse(mn) : 3))
+                                    {
+                                        try
+                                        {
+                                            if (!fs.IsActive) fs.Activate();
+                                            FamilyInstance fi = doc.Create.NewFamilyInstance(new XYZ(-300 - 20 * k++, -300, lv0.Elevation), fs, lv0, Autodesk.Revit.DB.Structure.StructuralType.Footing);
+                                            made.Add(fi.Id);
+                                        }
+                                        catch (Exception ex) { sb.AppendLine("  " + fs.Name + ": байрлуулж чадсангүй — " + ex.Message.Split('\n')[0]); }
+                                    }
+                                    t.Commit();
+                                }
+                                List<BbFootingGen.Footing> mf = BbFootingGen.Find(doc, made);
+                                sb.AppendLine("made " + made.Count + " hosts " + mf.Count);
+                                Func<string, double, double> num2 = (k2, def) => kv.TryGetValue(k2, out string v2) ? double.Parse(v2, ci) : def;
+                                var spec2 = new BbFootingSpec { DiaX = num2("dx", 12), StepX = num2("sx", 200), DiaY = num2("dy", 12), StepY = num2("sy", 200), Leg = num2("leg", 0), Top = kv.ContainsKey("top"), CoverBottom = num2("cover", 40) };
+                                string notes2 = FootingFlow.Execute(doc, mf, spec2, kv.ContainsKey("auto"), out int created2);
+                                sb.AppendLine("created " + created2);
+                                sb.AppendLine(notes2);
+                                foreach (BbFootingGen.Footing f in mf)
+                                    foreach (Autodesk.Revit.DB.Structure.Rebar r in BbBeamRebarGen.RebarsOf(doc, f.E))
+                                    {
+                                        double outMm = BbQaScan.Outside(doc, r, out double tot);
+                                        BoundingBoxXYZ rb = r.get_BoundingBox(null), hb = f.E.get_BoundingBox(null);
+                                        sb.AppendLine("  BAR\t" + f.Text + " fill " + f.Fill.ToString("0.00", ci) + "\tØ" + BbRebarScan.Dia(doc, r, new Dictionary<long, double>()).ToString("0", ci) + "\tn " + r.Quantity + "\tL " + tot.ToString("0", ci) + "\toutside " + outMm.ToString("0", ci) +
+                                            "\tcover x " + ((rb.Min.X - hb.Min.X) * 304.8).ToString("0", ci) + "/" + ((hb.Max.X - rb.Max.X) * 304.8).ToString("0", ci) + " y " + ((rb.Min.Y - hb.Min.Y) * 304.8).ToString("0", ci) + "/" + ((hb.Max.Y - rb.Max.Y) * 304.8).ToString("0", ci) +
+                                            " z " + ((rb.Min.Z - hb.Min.Z) * 304.8).ToString("0", ci) + "/" + ((hb.Max.Z - rb.Max.Z) * 304.8).ToString("0", ci));
+                                    }
+                                // Дахин ажиллуулахад өмнөхөө солих ёстой (давхардахгүй).
+                                int before = mf.Sum(f => BbBeamRebarGen.RebarsOf(doc, f.E).Count());
+                                FootingFlow.Execute(doc, BbFootingGen.Find(doc, made), spec2, kv.ContainsKey("auto"), out int created3);
+                                int after = mf.Sum(f => BbBeamRebarGen.RebarsOf(doc, f.E).Count());
+                                sb.AppendLine("rerun: sets " + before + " → " + after + " (created " + created3 + ")");
+                                tgm.RollBack();
+                            }
+                            tgm0.RollBack();
+                            }
+                            break;
+                        }
                         List<BbFootingGen.Footing> foots = BbFootingGen.Find(doc, IdsArg(doc, kv));
                         sb.AppendLine("footings " + foots.Count);
                         foreach (BbFootingGen.Footing f in foots.Take(40)) sb.AppendLine("FOOT\t" + f.E.Id.Value + "\t" + f.Text + "\trebar " + f.Existing + " own " + f.Own);
@@ -163,7 +233,7 @@ namespace MglBb.Gate
                                 foreach (Autodesk.Revit.DB.Structure.Rebar r in BbBeamRebarGen.RebarsOf(doc, f.E))
                                 {
                                     double outMm = BbQaScan.Outside(doc, r, out double tot);
-                                    sb.AppendLine("  BAR\t" + f.Text + "\tØ" + BbRebarScan.Dia(doc, r, new Dictionary<long, double>()).ToString("0", ci) + "\tn " + r.Quantity + "\tL " + tot.ToString("0", ci) + "\toutside " + outMm.ToString("0", ci));
+                                    sb.AppendLine("  BAR\t" + f.Text + " fill " + f.Fill.ToString("0.00", ci) + "\tØ" + BbRebarScan.Dia(doc, r, new Dictionary<long, double>()).ToString("0", ci) + "\tn " + r.Quantity + "\tL " + tot.ToString("0", ci) + "\toutside " + outMm.ToString("0", ci));
                                 }
                             if (kv.ContainsKey("dry")) tg.RollBack(); else tg.Assimilate();
                         }

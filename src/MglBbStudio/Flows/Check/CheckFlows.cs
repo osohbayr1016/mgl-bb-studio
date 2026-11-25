@@ -92,7 +92,9 @@ namespace MglBb.Flows
                 case "nosched": return "Хоосон түүвэр";
                 case "nodim": return "Хэмжээсгүй огтлол";
                 case "notag": return "Шошгогүй арматур";
-                case "dupmark": return "Ижил тэмдэг, өөр огтлол";
+                case "notagview": return "Шошгогүй огтлол";
+                case "bind": return "Үдээсийн зайд орсон";
+                case "dupmark": return "Нэг давхарт ижил тэмдэг, өөр огтлол";
                 case "sched": return "Түүвэрт ороогүй арматур";
                 case "outside": return "Бетоноос гарсан арматур";
                 case "overlap": return "Тэмдэглэгээний давхцал";

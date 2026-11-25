@@ -273,24 +273,52 @@ namespace MglBb.Tests
         public static void QaFlagsOffSheetStampAndOverlaps()
         {
             var sh = new BbQaSheet { Number = "5-1", Name = "ДН-1", W = 420, H = 297 };
-            sh.Views.Add(new BbQaView { Id = 1, Name = "ДН-1 дэлгээс", Kind = "elevation", X0 = 30, Y0 = 150, X1 = 430, Y1 = 280, RebarSets = 10, Dims = 5, Tags = 9, UntaggedSets = 1 });
-            sh.Views.Add(new BbQaView { Id = 2, Name = "1-1", Kind = "section", X0 = 30, Y0 = 60, X1 = 90, Y1 = 140, RebarSets = 6, Dims = 0, UntaggedSets = 6 });
-            sh.Views.Add(new BbQaView { Id = 3, Name = "2-2", Kind = "section", X0 = 80, Y0 = 60, X1 = 140, Y1 = 140, RebarSets = 6, Dims = 4 });
+            sh.Views.Add(new BbQaView { Id = 1, Name = "ДН-1 дэлгээс", Kind = "section", X0 = 30, Y0 = 150, X1 = 430, Y1 = 280, RebarSets = 10, Dims = 5, Tags = 9 });
+            sh.Views.Add(new BbQaView { Id = 2, Name = "1-1", Kind = "section", X0 = 30, Y0 = 60, X1 = 100, Y1 = 140, RebarSets = 6, Dims = 0, Tags = 0 });
+            sh.Views.Add(new BbQaView { Id = 3, Name = "2-2", Kind = "section", X0 = 80, Y0 = 60, X1 = 150, Y1 = 140, RebarSets = 6, Dims = 4, Tags = 5 });
             sh.Views.Add(new BbQaView { Id = 4, Name = "201 ДН-1", IsSchedule = true, X0 = 260, Y0 = 20, X1 = 410, Y1 = 120, ScheduleRows = 0 });
+            sh.Views.Add(new BbQaView { Id = 5, Name = "зүүн", Kind = "plan", X0 = 8, Y0 = 200, X1 = 28, Y1 = 290 });
             var q = BbQa.Sheet(sh);
-            Assert.True(q.Any(x => x.Severity == BbSeverity.Error && x.View == "ДН-1 дэлгээс" && x.Problem.Contains("баруун талд 15 мм")));
+            Assert.True(q.Any(x => x.Severity == BbSeverity.Error && x.View == "ДН-1 дэлгээс" && x.Problem.Contains("баруун талд 10 мм")));
             Assert.True(q.Any(x => x.View == "1-1" && x.Problem.Contains("хэмжээс алга")));
-            Assert.True(q.Any(x => x.View == "1-1" && x.Severity == BbSeverity.Warning && x.Problem.Contains("6 / 6")));
-            Assert.True(q.Any(x => x.View == "ДН-1 дэлгээс" && x.Severity == BbSeverity.Info && x.Problem.Contains("1 / 10")));
-            Assert.True(q.Any(x => x.Problem.Contains("«1-1» ба «2-2»") && x.Problem.Contains("10×80")));
+            Assert.True(q.Any(x => x.View == "1-1" && x.Problem.Contains("шошго алга")));
+            Assert.True(q.Any(x => x.Problem.Contains("«1-1» ба «2-2»") && x.Problem.Contains("20×80")));
             Assert.True(q.Any(x => x.View == "201 ДН-1" && x.Problem.Contains("булангийн хүснэгт")));
             Assert.True(q.Any(x => x.View == "201 ДН-1" && x.Problem.Contains("хоосон")));
+            Assert.True(q.Any(x => x.View == "зүүн" && x.Problem.Contains("үдээсийн зайд 12 мм")));
             Assert.Eq(q.Count, q.Select(x => x.Key).Distinct().Count(), "түлхүүр давхардахгүй");
-            // Цэвэр хуудас.
-            var ok = new BbQaSheet { Number = "5-2", W = 420, H = 297 };
-            ok.Views.Add(new BbQaView { Name = "a", Kind = "section", X0 = 30, Y0 = 60, X1 = 200, Y1 = 280, RebarSets = 4, Dims = 3 });
-            Assert.Eq(0, BbQa.Sheet(ok).Count);
+            // Инженерийн янзалсан хуудас: түүврүүд шүргэж (хайрцаг 4 мм давхцсан), хүрээний дотор ирмэгт тулсан, булангийн хүснэгтийн дээр суусан — дохио өгөхгүй.
+            var ok = new BbQaSheet { Number = "4-1", W = 420, H = 297 };
+            ok.Views.Add(new BbQaView { Name = "a", Kind = "section", X0 = 22, Y0 = 60, X1 = 200, Y1 = 290, RebarSets = 4, Dims = 3, Tags = 6 });
+            ok.Views.Add(new BbQaView { Name = "201", IsSchedule = true, X0 = 247, Y0 = 44, X1 = 417, Y1 = 120, ScheduleRows = 9 });
+            ok.Views.Add(new BbQaView { Name = "202", IsSchedule = true, X0 = 247, Y0 = 116, X1 = 417, Y1 = 180, ScheduleRows = 5 });
+            ok.Views.Add(new BbQaView { Name = "b", Kind = "section", X0 = 192, Y0 = 200, X1 = 250, Y1 = 290, RebarSets = 4, Dims = 3, Tags = 2 });
+            Assert.Eq(0, BbQa.Sheet(ok).Count, string.Join("; ", BbQa.Sheet(ok).Select(x => x.Problem)));
             Assert.Eq(1, BbQa.Sheet(new BbQaSheet { Number = "9" }).Count);
+        }
+
+        [Test]
+        public static void QaUntaggedIsPerSheetAndRespectsSharedPositions()
+        {
+            var sh = new BbQaSheet { Number = "4-1" };
+            var elev = new BbQaView { Name = "дэлгээс", Kind = "section" };
+            var sec = new BbQaView { Name = "1-1", Kind = "section" };
+            foreach (long id in new long[] { 1, 2, 3, 4, 5 }) elev.Visible.Add(id);
+            foreach (long id in new long[] { 1, 2, 3 }) sec.Visible.Add(id);
+            elev.Tagged.Add(1); sec.Tagged.Add(2);
+            sh.Views.Add(elev); sh.Views.Add(sec);
+            // 3 ба 1 нэг байрлал (шошго 1 хоёуланг төлөөлнө); 4 байрлалгүй, 5 өөр байрлал → 2 олонлог шошгогүй.
+            var pos = new Dictionary<long, string> { { 1, "Б-1|7" }, { 2, "Б-1|8" }, { 3, "Б-1|7" }, { 5, "Б-1|9" } };
+            BbIssue i = BbQa.Untagged(sh, id => pos.TryGetValue(id, out string p) ? p : "");
+            Assert.True(i != null && i.Problem.Contains("2 / 5") && i.Problem.Contains("Id 4, 5"), i?.Problem);
+            // Өөр хуудсанд шошготой (4) ба түүнтэй ижил байрлалтай нь тоологдохгүй.
+            BbIssue i2 = BbQa.Untagged(sh, id => pos.TryGetValue(id, out string p) ? p : "", null, new long[] { 4, 99 });
+            Assert.True(i2 != null && i2.Problem.Contains("1 / 5") && i2.Problem.Contains("Id 5"), i2?.Problem);
+            // Зөвхөн өөрийн гишүүний арматур (1…3) — бүгд шошготой / ижил байрлалтай.
+            Assert.Eq(null, BbQa.Untagged(sh, id => pos.TryGetValue(id, out string p) ? p : "", id => id <= 3));
+            elev.Tagged.Add(4); sec.Tagged.Add(5);
+            Assert.Eq(null, BbQa.Untagged(sh, id => pos.TryGetValue(id, out string p) ? p : ""));
+            Assert.Eq(null, BbQa.Untagged(new BbQaSheet { Number = "x" }, null));
         }
 
         [Test]
@@ -298,11 +326,13 @@ namespace MglBb.Tests
         {
             var ms = new List<BbQaMember>
             {
-                new BbQaMember { Id = 1, Category = "Багана", Mark = "Б-1", Type = "600x600" },
-                new BbQaMember { Id = 2, Category = "Багана", Mark = "Б-1", Type = "600x600" },
-                new BbQaMember { Id = 3, Category = "Багана", Mark = "Б-2", Type = "600x600" },
-                new BbQaMember { Id = 4, Category = "Багана", Mark = " Б-2", Type = "500x500" },
-                new BbQaMember { Id = 5, Category = "Дамнуруу", Mark = "Б-2", Type = "300x500" },
+                // Б-1: давхар шилжихэд огтлол өөрчлөгдсөн — хэвийн.
+                new BbQaMember { Id = 1, Category = "Багана", Mark = "Б-1", Type = "800x800", Level = "1" },
+                new BbQaMember { Id = 2, Category = "Багана", Mark = "Б-1", Type = "600x600", Level = "2" },
+                // Б-2: нэг давхарт хоёр өөр огтлол — алдаа.
+                new BbQaMember { Id = 3, Category = "Багана", Mark = "Б-2", Type = "600x600", Level = "1" },
+                new BbQaMember { Id = 4, Category = "Багана", Mark = " Б-2", Type = "500x500", Level = "1" },
+                new BbQaMember { Id = 5, Category = "Дамнуруу", Mark = "Б-2", Type = "300x500", Level = "1" },
             };
             var d = BbQa.DuplicateMarks(ms);
             Assert.Eq(1, d.Count);
@@ -311,7 +341,8 @@ namespace MglBb.Tests
             BbIssue i = BbQa.ScheduleMismatch("Б-1", "4-1", new long[] { 1, 2, 3 }, new long[] { 1 });
             Assert.True(i != null && i.Problem.Contains("2 / 3"));
             Assert.Eq(null, BbQa.OutsideConcrete("Б-1", 7, 25, 40, 4000));
-            Assert.True(BbQa.OutsideConcrete("Б-1", 7, 25, 300, 4000) != null);
+            Assert.Eq(BbSeverity.Warning, BbQa.OutsideConcrete("Б-1", 7, 25, 300, 4000).Severity);
+            Assert.Eq(BbSeverity.Error, BbQa.OutsideConcrete("Б-1", 7, 25, 3000, 4000).Severity);
             Assert.Eq(null, BbQa.ThinCover("Б-1", 7, 25, 24, 25));
             Assert.Eq(BbSeverity.Warning, BbQa.ThinCover("Б-1", 7, 25, 15, 25).Severity);
             Assert.Eq(BbSeverity.Error, BbQa.ThinCover("Б-1", 7, 25, 5, 25).Severity);

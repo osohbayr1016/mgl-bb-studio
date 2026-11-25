@@ -14,6 +14,8 @@ namespace MglBb.RevitSide
     internal static class BbFootingGen
     {
         public const string Tag = BbBeamRebarGen.Tag + " foot";
+        /// <summary>Үүнээс бага дүүргэлттэй биеийг (хөндий) арматурлахгүй.</summary>
+        public const double MinFill = 0.6;
         const double Mm = 304.8;
 
         internal sealed class Footing
@@ -23,6 +25,8 @@ namespace MglBb.RevitSide
             /// <summary>Улны төв (дэлхийн координат, фут) ба орон нутгийн X / Y чиг.</summary>
             public XYZ Origin, X, Y;
             public double A, B, H;   // мм
+            /// <summary>Биеийн эзлэхүүн / гадна хайрцгийн эзлэхүүн: 1 = тэгш өнцөгт; шаталсан ≈ 0.6–0.95; хөндий (лифтний худаг) бага.</summary>
+            public double Fill = 1;
             public int Existing, Own;
             public string Text { get { return (Mark.Length > 0 ? Mark : "Id " + E.Id.Value) + " — " + A.ToString("0") + "×" + B.ToString("0") + "×" + H.ToString("0"); } }
         }
@@ -45,8 +49,11 @@ namespace MglBb.RevitSide
                     bx = bx.Normalize(); by = new XYZ(-bx.Y, bx.X, 0);
                     double x0 = double.MaxValue, x1 = double.MinValue, y0 = double.MaxValue, y1 = double.MinValue, z0 = double.MaxValue, z1 = double.MinValue;
                     int pts = 0;
+                    double vol = 0;
                     GeometryElement ge = fi.get_Geometry(new Options { DetailLevel = ViewDetailLevel.Medium });
                     foreach (Solid s in Solids(ge))
+                    {
+                        vol += s.Volume;
                         foreach (Edge ed in s.Edges)
                             foreach (XYZ p in ed.Tessellate())
                             {
@@ -54,11 +61,14 @@ namespace MglBb.RevitSide
                                 x0 = Math.Min(x0, u); x1 = Math.Max(x1, u); y0 = Math.Min(y0, v); y1 = Math.Max(y1, v); z0 = Math.Min(z0, p.Z); z1 = Math.Max(z1, p.Z);
                                 pts++;
                             }
+                    }
                     if (pts == 0) continue;
+                    double box = (x1 - x0) * (y1 - y0) * (z1 - z0);
                     var f = new Footing
                     {
                         E = fi, Mark = (BbGeom.Mark(fi) ?? "").Trim(), X = bx, Y = by, A = (x1 - x0) * Mm, B = (y1 - y0) * Mm, H = (z1 - z0) * Mm,
                         Origin = bx * ((x0 + x1) / 2) + by * ((y0 + y1) / 2) + XYZ.BasisZ * z0,
+                        Fill = box > 1e-9 ? vol / box : 1,
                     };
                     foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, fi)) { f.Existing++; if (IsOwn(r)) f.Own++; }
                     res.Add(f);
@@ -95,6 +105,9 @@ namespace MglBb.RevitSide
             };
             s.A = f.A; s.B = f.B; s.H = f.H;
             if (auto && spec != null) { s.Leg = spec.Leg; s.CoverBottom = spec.CoverBottom; s.CoverSide = spec.CoverSide; }
+            // Хөндий бие (лифтний худаг г.м.) тусдаа суурь биш — тор нь хоосон зайд орно.
+            if (f.Fill < MinFill) { o.Notes.Add(f.Text + ": тэгш өнцөгт суурь биш (бие нь гадна хайрцгийн " + (f.Fill * 100).ToString("0") + " %) — алгаслаа."); return o; }
+            if (f.Fill < 0.97) o.Notes.Add(f.Text + ": шаталсан / налуу бие (гадна хайрцгийн " + (f.Fill * 100).ToString("0") + " %) — торыг улны хэмжээгээр тавилаа, шалгана уу.");
             var warn = new List<string>();
             List<BbFootSet> sets = BbFootingPlan.Build(s, warn);
             foreach (string w in warn) o.Notes.Add(f.Text + ": " + w);

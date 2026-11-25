@@ -9,13 +9,13 @@ namespace MglBb.Core
     public sealed class BbQaView
     {
         public long Id = -1;
-        public string Name = "", Kind = "";     // section / elevation / plan / schedule / other
+        public string Name = "", Kind = "";     // section / plan / schedule / other
         public bool IsSchedule;
         /// <summary>Хуудасны мм (хүрээний зүүн доод булангаас).</summary>
         public double X0, Y0, X1, Y1;
-        public int Tags, Dims, RebarSets, UntaggedSets, ScheduleRows = -1;
-        /// <summary>Шошгогүй арматурын эхний хэдэн Id (жагсаалтад).</summary>
-        public readonly List<long> Untagged = new List<long>();
+        public int Tags, Dims, RebarSets, ScheduleRows = -1;
+        /// <summary>Харагдацад харагдаж буй арматурын олонлогууд ба шошго / MRA-тай нь (хуудасны түвшний шалгалтад).</summary>
+        public readonly HashSet<long> Visible = new HashSet<long>(), Tagged = new HashSet<long>();
     }
 
     public sealed class BbQaSheet
@@ -30,20 +30,24 @@ namespace MglBb.Core
     public sealed class BbQaMember
     {
         public long Id;
-        public string Category = "", Mark = "", Type = "", Size = "";
+        public string Category = "", Mark = "", Type = "", Size = "", Level = "";
         public int RebarSets;
     }
 
     /// <summary>
     /// Зургийн чанарын шалгалт (хэвлэхийн өмнө): хуудаснаас гарсан / давхцсан харагдац, хэмжээсгүй огтлол, шошгогүй арматур,
-    /// хоосон түүвэр, ижил тэмдэгтэй өөр огтлол, түүвэр ↔ загварын арматурын зөрүү.  Үр дүн = «Асуудал – Шийдэл»-ийн мөрүүд.
+    /// хоосон түүвэр, нэг давхарт ижил тэмдэгтэй өөр огтлол, түүвэр ↔ загварын арматурын зөрүү.  Үр дүн = «Асуудал – Шийдэл»-ийн мөрүүд.
+    /// Босгууд GATEWAY C-ийн инженерийн гараар янзалсан хуудсууд (4-1 … 4-3) дээр худал дохио өгөхгүй байхаар тохируулагдсан
+    /// (2026-11-25): түүврийн хайрцаг харагдахаасаа 2–4 мм том, түүврүүд хоорондоо ба булангийн хүснэгттэй шүргэж байрладаг.
     /// </summary>
     public static class BbQa
     {
-        /// <summary>Хүрээний дотор тал: зүүн 20, бусад 5 мм (ГОСТ хүрээ).</summary>
-        public const double MarginLeft = 20, Margin = 5;
+        /// <summary>Зүүн талын үдээсийн зай (ГОСТ хүрээ 20 мм) — үүнээс 3 мм-ээс илүү дотогш орвол анхааруулна.</summary>
+        public const double MarginLeft = 20;
         /// <summary>Булангийн хүснэгтийн бүс (баруун доод), мм — CLAUDE.md-д хэмжсэн.</summary>
-        public const double StampW = 172, StampH = 48;
+        public const double StampW = 172, StampH = 48, Margin = 5;
+        /// <summary>Давхцал гэж үзэх хамгийн бага гүн (хоёр чигт), мм — хайрцгийн илүү зай, шүргэлтийг тоохгүй.</summary>
+        public const double MinOverlap = 15;
         public const string Tool = "Зураг шалгах";
 
         static string N(double v) { return v.ToString("0", CultureInfo.InvariantCulture); }
@@ -64,41 +68,39 @@ namespace MglBb.Core
             bool frame = sh.W > 50 && sh.H > 50;
             foreach (BbQaView v in sh.Views)
             {
+                string what = v.IsSchedule ? "Түүвэр" : "Харагдац";
                 if (frame)
                 {
-                    double l = MarginLeft - v.X0, b = Margin - v.Y0, r = v.X1 - (sh.W - Margin), t = v.Y1 - (sh.H - Margin);
+                    // Хүрээний ГАДНА ирмэгээс гарсан = алдаа (хэвлэхэд тасарна).
+                    double l = -v.X0, b = -v.Y0, r = v.X1 - sh.W, t = v.Y1 - sh.H;
                     double worst = Math.Max(Math.Max(l, b), Math.Max(r, t));
                     if (worst > 1.0)
                     {
                         string side = worst == l ? "зүүн" : worst == b ? "доод" : worst == r ? "баруун" : "дээд";
-                        res.Add(Issue(BbSeverity.Error, sh, v, "off", (v.IsSchedule ? "Түүвэр" : "Харагдац") + " хуудасны хүрээнээс " + side + " талд " + N(worst) + " мм гарсан.",
-                            "Харагдацыг дотогш зөөх, crop-ыг багасгах эсвэл масштабыг өөрчлөх."));
+                        res.Add(Issue(BbSeverity.Error, sh, v, "off", what + " хуудаснаас " + side + " талд " + N(worst) + " мм гарсан.", "Дотогш зөөх, crop-ыг багасгах эсвэл масштабыг өөрчлөх."));
                     }
-                    // Булангийн хүснэгт дээр давхцсан (2 мм-ээс их).
+                    else if (v.X0 < MarginLeft - 3)
+                        res.Add(Issue(BbSeverity.Warning, sh, v, "bind", what + " зүүн талын үдээсийн зайд " + N(MarginLeft - v.X0) + " мм орсон.", "Баруун тийш зөөх."));
                     double ox = Math.Min(v.X1, sh.W - Margin) - Math.Max(v.X0, sh.W - Margin - StampW), oy = Math.Min(v.Y1, Margin + StampH) - Math.Max(v.Y0, Margin);
-                    if (ox > 2 && oy > 2)
-                        res.Add(Issue(BbSeverity.Warning, sh, v, "stamp", (v.IsSchedule ? "Түүвэр" : "Харагдац") + " булангийн хүснэгт дээр " + N(ox) + "×" + N(oy) + " мм давхцсан.", "Булангийн хүснэгтээс зайлуулж байрлуулах."));
+                    if (ox > MinOverlap && oy > MinOverlap)
+                        res.Add(Issue(BbSeverity.Warning, sh, v, "stamp", what + " булангийн хүснэгт дээр " + N(ox) + "×" + N(oy) + " мм давхцсан.", "Булангийн хүснэгтээс зайлуулж байрлуулах."));
                 }
                 if (v.IsSchedule)
                 {
                     if (v.ScheduleRows == 0) res.Add(Issue(BbSeverity.Warning, sh, v, "nosched", "Түүвэр хоосон (мөргүй).", "Түүврийн шүүлтүүр (Partition / тэмдэг) зөв эсэхийг шалгах."));
                     continue;
                 }
-                bool detail = v.Kind == "section" || v.Kind == "elevation";
-                if (detail && v.RebarSets > 0 && v.Dims == 0)
+                if (v.Kind == "section" && v.RebarSets > 0 && v.Dims == 0)
                     res.Add(Issue(BbSeverity.Warning, sh, v, "nodim", "Арматуртай огтлол / дэлгээсэд хэмжээс алга.", "«Стандартаар тэмдэглэх»-ийг ажиллуулах."));
-                if (v.UntaggedSets > 0 && v.Kind != "other")
-                    res.Add(Issue(v.UntaggedSets == v.RebarSets && v.RebarSets > 2 ? BbSeverity.Warning : BbSeverity.Info, sh, v, "notag",
-                        "Шошгогүй арматур " + v.UntaggedSets + " / " + v.RebarSets + " олонлог" + (v.Untagged.Count > 0 ? " (Id " + string.Join(", ", v.Untagged.Take(5)) + (v.UntaggedSets > 5 ? " …" : "") + ")" : "") + ".",
-                        "Шошго / MRA нэмэх, эсвэл энэ харагдацад хамаагүй бол арматурыг нуух."));
+                if (v.Kind == "section" && v.RebarSets > 0 && v.Tags == 0)
+                    res.Add(Issue(BbSeverity.Warning, sh, v, "notagview", "Арматуртай огтлол / дэлгээсэд шошго алга.", "«Стандартаар тэмдэглэх»-ийг ажиллуулах."));
             }
-            // Харагдацууд хоорондоо давхцсан (түүврүүд хоорондоо ч): хоёр тал тус бүр 3 мм-ээс их.
             for (int i = 0; i < sh.Views.Count; i++)
                 for (int j = i + 1; j < sh.Views.Count; j++)
                 {
                     BbQaView a = sh.Views[i], b = sh.Views[j];
                     double ox = Math.Min(a.X1, b.X1) - Math.Max(a.X0, b.X0), oy = Math.Min(a.Y1, b.Y1) - Math.Max(a.Y0, b.Y0);
-                    if (ox > 3 && oy > 3)
+                    if (ox > MinOverlap && oy > MinOverlap)
                         res.Add(new BbIssue
                         {
                             Tool = Tool, Severity = BbSeverity.Warning, Sheet = sh.Number, View = a.Name, ViewId = a.Id,
@@ -109,20 +111,46 @@ namespace MglBb.Core
             return res;
         }
 
-        /// <summary>Ижил тэмдэгтэй ч өөр төрөл / огтлолтой гишүүд (нэг ангилалд).</summary>
+        /// <summary>
+        /// Хуудасны аль ч харагдацад шошгогүй арматур.  Нэг байрлалын дугаартай (<paramref name="posOf"/>) өөр олонлог шошготой бол
+        /// тоохгүй (нэг шошго ижил байрлалын хэд хэдэн олонлогийг төлөөлдөг).
+        /// </summary>
+        /// <param name="own">Байвал: зөвхөн энэ хуудасны гишүүний арматур (хөрш гишүүний харагдаж буй арматурыг тоохгүй).</param>
+        /// <param name="taggedElsewhere">Байвал: төслийн өөр харагдацад (өөр хуудсанд) шошготой арматурууд — олон хуудастай гишүүнд.</param>
+        public static BbIssue Untagged(BbQaSheet sh, Func<long, string> posOf, Func<long, bool> own = null, ICollection<long> taggedElsewhere = null)
+        {
+            var visible = new HashSet<long>(sh.Views.SelectMany(v => v.Visible).Where(id => own == null || own(id)));
+            if (visible.Count == 0) return null;
+            var tagged = new HashSet<long>(sh.Views.SelectMany(v => v.Tagged));
+            if (taggedElsewhere != null) tagged.UnionWith(taggedElsewhere);
+            var taggedPos = new HashSet<string>(tagged.Select(id => posOf != null ? posOf(id) : null).Where(p => !string.IsNullOrEmpty(p)), StringComparer.Ordinal);
+            var miss = visible.Where(id => !tagged.Contains(id)).Where(id => { string p = posOf != null ? posOf(id) : null; return string.IsNullOrEmpty(p) || !taggedPos.Contains(p); }).OrderBy(id => id).ToList();
+            if (miss.Count == 0) return null;
+            return new BbIssue
+            {
+                Tool = Tool, Severity = BbSeverity.Warning, Sheet = sh.Number, ViewId = sh.Id, ElementId = miss[0],
+                Problem = "Аль ч харагдацад шошгогүй арматур " + miss.Count + " / " + visible.Count + " олонлог (Id " + string.Join(", ", miss.Take(6)) + (miss.Count > 6 ? " …" : "") + ").",
+                Proposal = "Шошго / MRA нэмэх, эсвэл энэ хуудсанд хамаагүй бол нуух.", Key = "qa|notag|" + sh.Number,
+            };
+        }
+
+        /// <summary>Нэг давхарт ижил тэмдэгтэй ч өөр төрөл / огтлолтой гишүүд (нэг ангилалд).  Давхар шилжихэд огтлол өөрчлөгдөх нь хэвийн.</summary>
         public static List<BbIssue> DuplicateMarks(IEnumerable<BbQaMember> members)
         {
             var res = new List<BbIssue>();
-            foreach (var g in (members ?? Enumerable.Empty<BbQaMember>()).Where(m => !string.IsNullOrWhiteSpace(m.Mark)).GroupBy(m => m.Category + "|" + m.Mark.Trim()))
+            // Зөвхөн багана, хана: дамнурууны тэмдэг = олон алгаслын ГИНЖ (алгасал бүр өөр огтлолтой), хучилт / суурийн тэмдэг = түвшин
+            // (нэг түвшинд өөр зузаантай хавтангууд) — GATEWAY C дээр хэмжсэн, тэдгээрийг шалгахгүй.
+            foreach (var g in (members ?? Enumerable.Empty<BbQaMember>()).Where(m => !string.IsNullOrWhiteSpace(m.Mark) && (m.Category == "Багана" || m.Category == "Хана"))
+                .GroupBy(m => m.Category + "|" + m.Mark.Trim() + "|" + m.Level))
             {
                 var kinds = g.Select(m => (m.Type + " " + m.Size).Trim()).Distinct(StringComparer.Ordinal).ToList();
                 if (kinds.Count < 2) continue;
                 BbQaMember f = g.First();
                 res.Add(new BbIssue
                 {
-                    Tool = Tool, Severity = BbSeverity.Error, Member = f.Mark.Trim(), ElementId = f.Id,
-                    Problem = f.Category + " «" + f.Mark.Trim() + "» тэмдэг " + kinds.Count + " өөр төрөлд: " + string.Join("; ", kinds.Take(4)) + (kinds.Count > 4 ? " …" : "") + " (" + g.Count() + " гишүүн).",
-                    Proposal = "Өөр огтлолтой гишүүнд өөр тэмдэг өгөх.", Key = "qa|dupmark|" + f.Category + "|" + f.Mark.Trim(),
+                    Tool = Tool, Severity = BbSeverity.Warning, Member = f.Mark.Trim(), ElementId = f.Id,
+                    Problem = f.Category + " «" + f.Mark.Trim() + "»" + (f.Level.Length > 0 ? " (" + f.Level + ")" : "") + " тэмдэг нэг давхарт " + kinds.Count + " өөр төрөлд: " + string.Join("; ", kinds.Take(4)) + (kinds.Count > 4 ? " …" : "") + " (" + g.Count() + " гишүүн).",
+                    Proposal = "Өөр огтлолтой гишүүнд өөр тэмдэг өгөх.", Key = "qa|dupmark|" + f.Category + "|" + f.Mark.Trim() + "|" + f.Level,
                 });
             }
             return res;
@@ -146,13 +174,13 @@ namespace MglBb.Core
             };
         }
 
-        /// <summary>Бетоноос гадна гарсан арматур: <paramref name="outsideMm"/> = бетоны гадна байгаа тэнхлэгийн урт.</summary>
+        /// <summary>Бетоноос гадна гарсан арматур: <paramref name="outsideMm"/> = бетоны гадна байгаа тэнхлэгийн урт.  Талаас илүү нь гадна бол алдаа.</summary>
         public static BbIssue OutsideConcrete(string mark, long rebarId, double dia, double outsideMm, double totalMm)
         {
             if (outsideMm < Math.Max(30, 2 * dia)) return null;
             return new BbIssue
             {
-                Tool = Tool, Severity = BbSeverity.Error, Member = mark ?? "", ElementId = rebarId,
+                Tool = Tool, Severity = totalMm > 0 && outsideMm > totalMm / 2 ? BbSeverity.Error : BbSeverity.Warning, Member = mark ?? "", ElementId = rebarId,
                 Problem = "Арматур Ø" + dia.ToString("0.#", CultureInfo.InvariantCulture) + " (Id " + rebarId + ") бетоноос гадна " + N(outsideMm) + " мм (нийт " + N(totalMm) + " мм-ээс).",
                 Proposal = "Савааны урт, байрлал, хостыг шалгах.", Key = "qa|outside|" + rebarId,
             };

@@ -19,6 +19,8 @@ namespace MglBb.RevitSide
         }
 
         const double Mm = 304.8;
+        /// <summary>Туршилт: хуудас бүрийн харагдах арматурын жагсаалт (gate qa untag=1); ажил дээр null.</summary>
+        internal static List<string> Debug;
 
         /// <summary>
         /// Хуудас бүрийн хүрээ ба түүврийн байрлалууд — баримтын түвшнээс OwnerViewId-аар.  Хуудсаар шүүсэн collector хуудасны бүх
@@ -97,20 +99,73 @@ namespace MglBb.RevitSide
             return qs;
         }
 
-        /// <summary>Харагдацад харагдаж буй арматурын олонлог ба шошго / MRA-гүй нь.</summary>
+        /// <summary>Харагдацад харагдаж буй арматурын олонлогууд ба шошго / MRA-тай нь (харагдацаар шүүсэн collector — удаан).</summary>
         static void CountRebar(Document doc, View v, BbQaView qv)
         {
             try
             {
-                var rebars = new FilteredElementCollector(doc, v.Id).OfClass(typeof(Rebar)).ToElementIds().Select(x => x.Value).ToList();
-                qv.RebarSets = rebars.Count;
-                if (rebars.Count == 0) return;
-                var tagged = new HashSet<long>();
-                foreach (IndependentTag t in new FilteredElementCollector(doc, v.Id).OfClass(typeof(IndependentTag)).Cast<IndependentTag>())
-                    try { foreach (ElementId id in t.GetTaggedLocalElementIds()) tagged.Add(id.Value); } catch { }
-                foreach (long id in rebars) if (!tagged.Contains(id)) { qv.UntaggedSets++; if (qv.Untagged.Count < 8) qv.Untagged.Add(id); }
+                foreach (ElementId id in new FilteredElementCollector(doc, v.Id).OfClass(typeof(Rebar)).ToElementIds()) qv.Visible.Add(id.Value);
+                qv.RebarSets = qv.Visible.Count;
+                // Шошготой эсэхийг төслийн бүх шошгоноос (TaggedAll) — дуудагч нэг удаа цуглуулна.
             }
             catch { }
+        }
+
+        /// <summary>
+        /// Арматурын байрлалын түлхүүр: Partition + дугаар; дугаар хоосон бол төрөл + хэлбэр + урт (ижил саваа = ижил байрлал) —
+        /// нэг шошго ижил байрлалын олонлогуудыг төлөөлнө.
+        /// </summary>
+        static string PosOf(Document doc, long id)
+        {
+            try
+            {
+                Rebar r = doc.GetElement(new ElementId(id)) as Rebar;
+                if (r == null) return "";
+                string part = (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").Trim();
+                Parameter np = r.get_Parameter(BuiltInParameter.REBAR_NUMBER);
+                string n = (np?.AsString() ?? np?.AsValueString() ?? "").Trim();
+                if (n.Length > 0) return part + "|" + n;
+                double len = r.get_Parameter(BuiltInParameter.REBAR_ELEM_LENGTH)?.AsDouble() ?? 0;
+                return part + "|t" + r.GetTypeId().Value + "|s" + r.GetShapeId().Value + "|L" + Math.Round(len * Mm / 5);
+            }
+            catch { return ""; }
+        }
+
+        /// <summary>Арматурын хостын тэмдэг хуудасны нэрэнд байгаа эсэх (хуудасны нэрэнд ямар ч гишүүний тэмдэг олдохгүй бол бүгд «өөрийн»).</summary>
+        static Func<long, bool> OwnOf(Document doc, BbQaSheet qs)
+        {
+            var cache = new Dictionary<long, bool>();
+            var hostOk = new Dictionary<long, bool>();
+            Func<long, bool> f = id =>
+            {
+                if (cache.TryGetValue(id, out bool ok)) return ok;
+                ok = false;
+                try
+                {
+                    Rebar r = doc.GetElement(new ElementId(id)) as Rebar;
+                    long hid = r != null ? r.GetHostId().Value : -1;
+                    if (!hostOk.TryGetValue(hid, out ok))
+                    {
+                        string mark = hid >= 0 ? (BbGeom.Mark(doc.GetElement(new ElementId(hid))) ?? "").Trim() : "";
+                        hostOk[hid] = ok = mark.Length > 0 && BbSchedules.TokenIndex(qs.Name ?? "", mark) >= 0;
+                    }
+                }
+                catch { }
+                cache[id] = ok;
+                return ok;
+            };
+            // Хуудасны нэрэнд тааруулах тэмдэг огт байхгүй бол шүүхгүй.
+            bool any = qs.Views.SelectMany(v => v.Visible).Any(f);
+            return any ? f : (Func<long, bool>)null;
+        }
+
+        /// <summary>Төслийн аль нэг харагдацад шошго / MRA-тай арматурууд (баримтын түвшнээс — харагдацыг дахин тооцохгүй).</summary>
+        public static HashSet<long> TaggedAll(Document doc)
+        {
+            var res = new HashSet<long>();
+            foreach (IndependentTag t in new FilteredElementCollector(doc).OfClass(typeof(IndependentTag)).Cast<IndependentTag>())
+                try { foreach (ElementId id in t.GetTaggedLocalElementIds()) res.Add(id.Value); } catch { }
+            return res;
         }
 
         /// <summary>Харагдац бүрийн шошго, хэмжээсийн тоо (баримтын түвшнээс OwnerViewId-аар — харагдацыг дахин тооцохгүй).</summary>
@@ -139,7 +194,7 @@ namespace MglBb.RevitSide
             {
                 string mark = (BbGeom.Mark(e) ?? "").Trim();
                 if (mark.Length == 0) continue;
-                res.Add(new BbQaMember { Id = e.Id.Value, Category = BbRebarScan.CategoryName(e), Mark = mark, Type = doc.GetElement(e.GetTypeId())?.Name ?? "", RebarSets = BbGeom.RebarCount(e) });
+                res.Add(new BbQaMember { Id = e.Id.Value, Category = BbRebarScan.CategoryName(e), Mark = mark, Type = doc.GetElement(e.GetTypeId())?.Name ?? "", Level = BbRebarScan.LevelOf(doc, e)?.Name ?? "", RebarSets = BbGeom.RebarCount(e) });
             }
             return res;
         }
@@ -152,6 +207,9 @@ namespace MglBb.RevitSide
             Dictionary<long, int[]> anno = AnnoIndex(doc);
             var ix = new SheetIndex(doc);
             var read = new List<BbQaSheet>();
+            HashSet<long> taggedAll = null;
+            var posCache = new Dictionary<long, string>();
+            Func<long, string> pos = id => { if (!posCache.TryGetValue(id, out string pv)) posCache[id] = pv = PosOf(doc, id); return pv; };
             foreach (ViewSheet sh in sheets.Where(s => s != null && s.IsValidObject && !s.IsPlaceholder))
             {
                 BbQaSheet qs;
@@ -160,6 +218,24 @@ namespace MglBb.RevitSide
                 read.Add(qs);
                 res.Sheets++; res.Views += qs.Views.Count(v => !v.IsSchedule);
                 res.Issues.AddRange(BbQa.Sheet(qs));
+                if (rebarChecks)
+                {
+                    if (taggedAll == null) taggedAll = TaggedAll(doc);
+                    foreach (BbQaView qv in qs.Views) foreach (long id in qv.Visible) if (taggedAll.Contains(id)) qv.Tagged.Add(id);
+                    BbIssue un = BbQa.Untagged(qs, pos, OwnOf(doc, qs), taggedAll);
+                    if (un != null) res.Issues.Add(un);
+                }
+                if (rebarChecks && Debug != null)
+                {
+                    var tg = new HashSet<long>(qs.Views.SelectMany(v => v.Tagged));
+                    foreach (long id in qs.Views.SelectMany(v => v.Visible).Distinct().OrderBy(x => x))
+                    {
+                        Rebar r = doc.GetElement(new ElementId(id)) as Rebar;
+                        Element h = r != null ? doc.GetElement(r.GetHostId()) : null;
+                        Debug.Add(qs.Number + "\t" + id + "\t" + (tg.Contains(id) ? "TAG" : "---") + "\tpos " + PosOf(doc, id) + "\thost " + (h != null ? BbRebarScan.CategoryName(h) + " " + BbGeom.Mark(h) : "-") + "\tn " + (r?.Quantity ?? 0) +
+                            "\tshape " + (r != null ? doc.GetElement(r.GetShapeId())?.Name : "") + "\tviews " + string.Join(",", qs.Views.Where(v => v.Visible.Contains(id)).Select(v => v.Name.Length > 14 ? v.Name.Substring(v.Name.Length - 14) : v.Name)));
+                    }
+                }
             }
             List<BbQaMember> members = Members(doc);
             res.Issues.AddRange(BbQa.DuplicateMarks(members));
