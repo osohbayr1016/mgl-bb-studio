@@ -186,9 +186,9 @@ namespace MglBb.RevitSide
 
         internal static string Timing = "";
 
-        static ElementId Hook(Rebar r, int e) { try { return r.GetHookTypeId(e); } catch { return ElementId.InvalidElementId; } }
+        internal static ElementId Hook(Rebar r, int e) { try { return r.GetHookTypeId(e); } catch { return ElementId.InvalidElementId; } }
 
-        static bool Left(Rebar r, int e)
+        internal static bool Left(Rebar r, int e)
         {
 #if REVIT2027
             try { return r.GetTerminationOrientation(e) == RebarTerminationOrientation.Left; } catch { return true; }
@@ -197,7 +197,7 @@ namespace MglBb.RevitSide
 #endif
         }
 
-        static double Rot(Rebar r, int e)
+        internal static double Rot(Rebar r, int e)
         {
 #if REVIT2027
             try { return r.GetTerminationRotationAngle(e); } catch { return 0; }
@@ -206,7 +206,7 @@ namespace MglBb.RevitSide
 #endif
         }
 
-        static void SetRot(Rebar r, int e, double a)
+        internal static void SetRot(Rebar r, int e, double a)
         {
             if (Math.Abs(a) < 1e-6 || Hook(r, e) == ElementId.InvalidElementId) return;
 #if REVIT2027
@@ -216,7 +216,7 @@ namespace MglBb.RevitSide
 #endif
         }
 
-        static Rebar Create(Document doc, RebarStyle style, RebarBarType bt, ElementId h0, ElementId h1, Element host, XYZ norm, IList<Curve> curves, bool left0, bool left1)
+        internal static Rebar Create(Document doc, RebarStyle style, RebarBarType bt, ElementId h0, ElementId h1, Element host, XYZ norm, IList<Curve> curves, bool left0, bool left1)
         {
             try
             {
@@ -242,7 +242,7 @@ namespace MglBb.RevitSide
         };
 
         /// <summary>Хэрэглэгчийн / төслийн параметрүүд (Бүлэглэл, # Тоо ширхэг, Арматурын үүрэг …) ба Partition, Comments, Mark.</summary>
-        static void CopyParams(Rebar from, Rebar to)
+        internal static void CopyParams(Rebar from, Rebar to)
         {
             foreach (Parameter p in from.Parameters)
             {
@@ -265,7 +265,7 @@ namespace MglBb.RevitSide
         }
 
         /// <summary>Хуучин олонлогийн харагдац бүрийн харуулалтыг (Эхний / Дунд / …) шинэд — «Сонгосон» бол «Дунд».</summary>
-        static void CopyPresentation(Document doc, Rebar r, List<Rebar> made)
+        internal static void CopyPresentation(Document doc, Rebar r, List<Rebar> made)
         {
             foreach (View v in new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>())
             {

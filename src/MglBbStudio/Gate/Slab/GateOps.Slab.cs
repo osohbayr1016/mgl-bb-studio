@@ -195,6 +195,94 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "ffprobe":
+                    {
+                        // ffprobe:ids=a|b — олонлогуудын саваа бүрийн бүрэн тэнхлэгээр (дэгээ, нугалаа орно) нэг free-form олонлог үүсгээд параметрийг хэвлэнэ (буцаана).
+                        var rs = kv["ids"].Split('|').Select(x => doc.GetElement(new ElementId(long.Parse(x.Trim()))) as Autodesk.Revit.DB.Structure.Rebar).Where(x => x != null).ToList();
+                        var loops = new List<CurveLoop>();
+                        foreach (var r in rs)
+                            for (int k = 0; k < r.NumberOfBarPositions; k++)
+                            {
+                                var cz = r.GetTransformedCenterlineCurves(false, false, false, Autodesk.Revit.DB.Structure.MultiplanarOption.IncludeOnlyPlanarCurves, k);
+                                var cl = new CurveLoop(); foreach (Curve c in cz) cl.Append(c); loops.Add(cl);
+                            }
+                        using (var t = new Transaction(doc, "ffprobe"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            var bt = doc.GetElement(rs[0].GetTypeId()) as Autodesk.Revit.DB.Structure.RebarBarType;
+                            string err = "";
+#if REVIT2027
+                            var ffr = Autodesk.Revit.DB.Structure.Rebar.CreateFreeForm(doc, bt, doc.GetElement(rs[0].GetHostId()), loops, Autodesk.Revit.DB.Structure.RebarStyle.Standard);
+                            var nr = ffr.Rebar; err = ffr.Error.ToString();
+#else
+                            var nr = Autodesk.Revit.DB.Structure.Rebar.CreateFreeForm(doc, bt, doc.GetElement(rs[0].GetHostId()), loops, out Autodesk.Revit.DB.Structure.RebarFreeFormValidationResult vr); err = vr.ToString();
+#endif
+                            sb.AppendLine("err " + err + " rebar " + (nr == null ? "null" : "#" + nr.Id.Value + " n " + nr.NumberOfBarPositions + " qty " + nr.Quantity + " shape «" + doc.GetElement(nr.GetShapeId())?.Name + "» layout " + nr.LayoutRule));
+                            if (nr != null)
+                            {
+                                doc.Regenerate();
+                                foreach (string pn in new[] { "Bar Length", "Total Bar Length", "Quantity", "Shape", "Распределение", "Rebar Shape" })
+                                {
+                                    var pp = nr.LookupParameter(pn);
+                                    if (pp != null) sb.AppendLine("  " + pn + " = " + (pp.StorageType == StorageType.Double ? (pp.AsDouble() * 304.8).ToString("0") : pp.AsValueString() ?? pp.AsString()));
+                                }
+                                for (int k = 0; k < nr.NumberOfBarPositions; k++) sb.AppendLine("  bar " + k + " L " + (nr.GetCenterlineCurves(false, false, false, Autodesk.Revit.DB.Structure.MultiplanarOption.IncludeOnlyPlanarCurves, k).Sum(c => c.Length) * 304.8).ToString("0"));
+                                try { sb.AppendLine("  hook0 " + nr.GetHookTypeId(0).Value); } catch (Exception ex) { sb.AppendLine("  hook ! " + ex.Message.Split((char)10)[0]); }
+                                sb.AppendLine("  shapeDriven " + nr.IsRebarShapeDriven() + " freeForm " + nr.IsRebarFreeForm());
+                            }
+                            t.RollBack();
+                        }
+                        break;
+                    }
+                case "merge":
+                case "mergeui":
+                    {
+                        // merge:ids=<арматур|хучилт>|…[;small=3][;all=1][;var=1][;diff=300][;dry=1]  /  mergeui:…;png=<файл> — «Нэгтгэх» (BbRebarMergeGen).
+                        var o = new BbMergeOptions();
+                        if (kv.TryGetValue("small", out string sm)) o.SmallMax = int.Parse(sm);
+                        if (kv.TryGetValue("diff", out string df)) o.MaxDiff = double.Parse(df, CultureInfo.InvariantCulture);
+                        o.MergeAll = kv.ContainsKey("all"); o.Variable = kv.ContainsKey("var");
+                        var els = kv["ids"].Split('|').Select(x => doc.GetElement(new ElementId(long.Parse(x.Trim())))).Where(x => x != null);
+                        var infos = BbRebarMergeGen.ReadAll(doc, MglBb.Flows.MergeFlow.Collect(doc, els));
+                        if (op == "mergeui") { MglBb.Flows.MergeFlow.Snapshot(infos, o, kv["png"]); sb.AppendLine("png " + kv["png"]); break; }
+                        var okI = infos.Where(x => x.Why == null).ToList();
+                        var groups = BbRebarMerge.Plan(okI.Select(x => x.M).ToList(), o);
+                        sb.AppendLine("sets " + infos.Count + " readable " + okI.Count + " small " + okI.Count(x => x.M.Count <= o.SmallMax) + " groups " + groups.Count + " (from " + groups.Sum(g => g.Sets.Count) + ", var " + groups.Count(g => g.Varying) + ")");
+                        foreach (var why in infos.Where(x => x.Why != null).GroupBy(x => x.Why)) sb.AppendLine("  skip " + why.Count() + ": " + why.Key);
+                        if (kv.ContainsKey("diag"))
+                            foreach (var x in okI.Where(x => x.M.Count <= o.SmallMax))
+                            {
+                                // Хамгийн ойр (хөндлөн) олонлог — ижил түлхүүр ба ямар ч түлхүүрээр.
+                                Func<BbMergeSet, double> gapTo = q => Math.Min(Math.Abs(q.C[0] - x.M.C[x.M.Count - 1]), Math.Abs(x.M.C[0] - q.C[q.Count - 1]));
+                                var near = okI.Where(q => q != x && Math.Abs(q.Axis.DotProduct(x.Axis)) > 0.999).OrderBy(q => gapTo(q.M)).FirstOrDefault();
+                                var same = okI.Where(q => q != x && q.M.Key == x.M.Key).OrderBy(q => gapTo(q.M)).FirstOrDefault();
+                                Func<BbRebarMergeGen.Info, string> d = q => q == null ? "-" : "#" + q.R.Id.Value + " n" + q.M.Count + " gap " + gapTo(q.M).ToString("0") + " lo " + q.M.Lo[0].ToString("0") + " hi " + q.M.Hi[0].ToString("0") + " step " + q.M.Step.ToString("0") + (q.M.Key == x.M.Key ? " samekey" : " key " + q.M.Key);
+                                sb.AppendLine("  SMALL #" + x.R.Id.Value + " n" + x.M.Count + " c " + x.M.C[0].ToString("0") + " lo " + x.M.Lo[0].ToString("0") + " hi " + x.M.Hi[0].ToString("0") + " key " + x.M.Key);
+                                sb.AppendLine("     near " + d(near));
+                                sb.AppendLine("     same " + d(same));
+                            }
+                        foreach (var g in groups.Take(kv.ContainsKey("list") ? 500 : 15)) sb.AppendLine("  " + string.Join("+", g.Sets.Select(i => okI[i].M.Count)) + " → " + g.Count + (g.Varying ? " var" : " L=" + (g.Hi - g.Lo).ToString("0") + " short " + g.Shorten.ToString("0")) + " #" + okI[g.Sets[0]].R.Id.Value);
+                        using (var t = new Transaction(doc, "MGL ББ: нэгтгэх"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            var notes = new List<string>();
+                            var made = new List<ElementId>();
+                            var sw = System.Diagnostics.Stopwatch.StartNew();
+                            sb.AppendLine(BbRebarMergeGen.Run(doc, infos, o, notes, made) + " · " + sw.ElapsedMilliseconds + " ms");
+                            foreach (string n in notes.Distinct().Take(30)) sb.AppendLine("  ! " + n);
+                            foreach (ElementId id in made.Take(kv.ContainsKey("list") ? 500 : 6))
+                            {
+                                var nr = doc.GetElement(id) as Autodesk.Revit.DB.Structure.Rebar;
+                                if (nr == null) continue;
+                                sb.AppendLine("  new #" + id.Value + " n=" + nr.NumberOfBarPositions + " varying=" + BbSlabRebarGen.IsVarying(nr) + " pos «" + nr.LookupParameter(BbRebarPos.Param)?.AsString() + "» part «" + nr.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() + "»"
+                                    + " first " + BbSlabRebarGen.EndCoord(nr, 0, 0).ToString("0") + ".." + BbSlabRebarGen.EndCoord(nr, 1, 0).ToString("0") + " last " + BbSlabRebarGen.EndCoord(nr, 0, nr.NumberOfBarPositions - 1).ToString("0") + ".." + BbSlabRebarGen.EndCoord(nr, 1, nr.NumberOfBarPositions - 1).ToString("0"));
+                            }
+                            sb.AppendLine((kv.ContainsKey("dry") ? t.RollBack() : t.Commit()).ToString());
+                        }
+                        break;
+                    }
                 case "slabbars":
                     {
                         // slabbars — тэмдэгтэй хучилт бүрийн загвар дахь арматур: олонлог, нийт саваа (Quantity) — төлөвлөгөөтэй (slabmesh dry) тулгахад.

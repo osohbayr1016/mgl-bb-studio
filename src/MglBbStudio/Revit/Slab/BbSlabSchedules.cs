@@ -110,6 +110,7 @@ namespace MglBb.RevitSide
             foreach (Floor f in floors)
                 foreach (Autodesk.Revit.DB.Structure.Rebar r in BbBeamRebarGen.RebarsOf(doc, f))
                 {
+                    if (BbSlabRebarGen.IsVarying(r)) return true;   // free-form («Нэгтгэх»-ийн хувьсах) орно
 #if REVIT2027 || REVIT2026
                     try { var acc = r.GetShapeDrivenAccessor(); if (acc != null && acc.UseRebarConstraintsToProduceVaryingBars) return true; } catch { }
 #else

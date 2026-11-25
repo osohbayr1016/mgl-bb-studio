@@ -480,6 +480,18 @@ namespace MglBb.Commands
         }
     }
 
+    /// <summary>«Нэгтгэх»: Шатлахын эсрэг — жижиг (1–3 ширхэг) олонлогуудыг зэргэлдээтэй нь нэгтгэнэ (хэрэглэгч 2026-11-25).</summary>
+    [Transaction(TransactionMode.Manual)]
+    public sealed class MergeCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return Flows.MergeFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Нэгтгэх", ex); }
+        }
+    }
+
     [Transaction(TransactionMode.Manual)]
     public sealed class HostFixCommand : IExternalCommand
     {

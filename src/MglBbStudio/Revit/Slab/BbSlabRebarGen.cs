@@ -1058,6 +1058,8 @@ namespace MglBb.RevitSide
         /// <summary>Олонлог «урт нь хувьсах» эсэх (R26/27: accessor-ийн шинж; өмнөх хувилбарт Rebar.DistributionType).</summary>
         public static bool IsVarying(Rebar r)
         {
+            // «Нэгтгэх»-ийн хувьсах олонлог = free-form (саваа бүр өөрийн уртаар) — мөн хувьсах гэж тооцно.
+            try { if (r.IsRebarFreeForm() && r.NumberOfBarPositions > 1) return true; } catch { }
 #if REVIT2027 || REVIT2026
             try { var acc = r.GetShapeDrivenAccessor(); return acc != null && acc.UseRebarConstraintsToProduceVaryingBars; } catch { return false; }
 #else
