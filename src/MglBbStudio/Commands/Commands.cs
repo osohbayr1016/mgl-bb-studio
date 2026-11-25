@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
@@ -442,6 +442,64 @@ namespace MglBb.Commands
                 return Result.Succeeded;
             }
             catch (Exception ex) { return CommandGuard.Fail("Арматур групп", ex); }
+        }
+    }
+
+    /// <summary>
+    /// «Ханын групп»: ханын арматурыг «Бүлэглэл» × давхраар Revit групп болгоно (хэрэглэгч 2026-11-25).  Хүрээ: сонголт (хана / арматур / бүлэг),
+    /// сонгоогүй бол идэвхтэй харагдац эсвэл бүх загвар.  Хэрэгжүүлэхээс өмнө тоог харуулж баталгаажуулна.
+    /// </summary>
+    [Transaction(TransactionMode.Manual)]
+    public sealed class WallGroupCommand : IExternalCommand
+    {
+        const string Title = "MGL ББ — Ханын групп";
+
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try
+            {
+                Document doc = uidoc.Document;
+                System.Collections.Generic.List<Autodesk.Revit.DB.Structure.Rebar> bars;
+                string scope;
+                var sel = uidoc.Selection.GetElementIds();
+                if (sel.Count > 0) { bars = RevitSide.BbWallGroups.FromSelection(doc, sel); scope = "сонгосон элемент"; }
+                else
+                {
+                    var td = new TaskDialog(Title) { MainInstruction = "Ханын арматурыг «Бүлэглэл» × давхраар групп болгох хүрээ:", CommonButtons = TaskDialogCommonButtons.Cancel };
+                    td.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Идэвхтэй харагдац", "«" + uidoc.ActiveView.Name + "»-д харагдах ханын арматур (хуудас бол түүн дээрх харагдацууд).");
+                    td.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Бүх загвар", "Төслийн хананд хостлогдсон бүх арматур.");
+                    TaskDialogResult tr = td.Show();
+                    if (tr == TaskDialogResult.CommandLink1) { bars = RevitSide.BbWallGroups.InView(doc, uidoc.ActiveView); scope = "идэвхтэй харагдац"; }
+                    else if (tr == TaskDialogResult.CommandLink2) { bars = RevitSide.BbWallGroups.All(doc); scope = "бүх загвар"; }
+                    else return Result.Cancelled;
+                }
+                if (bars.Count == 0) { TaskDialog.Show(Title, "Хүрээнд (" + scope + ") ханын арматур олдсонгүй."); return Result.Cancelled; }
+                RevitSide.BbWallGroups.Plan plan = RevitSide.BbWallGroups.Prepare(doc, bars);
+                if (plan.Buckets.Count == 0) { TaskDialog.Show(Title, "Групп болгох ханын арматур алга (" + bars.Count + " арматурын «Бүлэглэл» / Mark хоосон, эсвэл эзэмшилгүй)."); return Result.Cancelled; }
+                var preview = System.Linq.Enumerable.ToList(System.Linq.Enumerable.Select(System.Linq.Enumerable.Take(plan.Buckets, 25), kv => kv.Key + " · " + kv.Value.Count));
+                if (plan.Buckets.Count > 25) preview.Add("… бас " + (plan.Buckets.Count - 25));
+                var ok = new TaskDialog(Title)
+                {
+                    MainInstruction = plan.Buckets.Count + " групп, " + plan.Bars + " арматур (" + scope + ")",
+                    MainContent = string.Join("\n", preview) + (plan.RegroupGroups.Count > 0 ? "\n\nОдоогийн " + plan.RegroupGroups.Count + " ханын группийг задалж дахин бүлэглэнэ." : ""),
+                    CommonButtons = TaskDialogCommonButtons.Ok | TaskDialogCommonButtons.Cancel,
+                };
+                if (ok.Show() != TaskDialogResult.Ok) return Result.Cancelled;
+                var notes = new System.Collections.Generic.List<string>();
+                System.Collections.Generic.List<string> made;
+                using (var t = new Transaction(doc, "MGL ББ: ханын групп"))
+                {
+                    t.Start();
+                    made = RevitSide.BbWallGroups.Apply(doc, plan, notes);
+                    if (made.Count == 0) { t.RollBack(); TaskDialog.Show(Title, "Групп үүссэнгүй.\n" + string.Join("\n", notes)); return Result.Cancelled; }
+                    t.Commit();
+                }
+                // BB quiet dialogs: цэвэр дууссан бол цонхгүй.
+                if (notes.Count > 0) TaskDialog.Show(Title, made.Count + " групп үүсэв.\n\n" + string.Join("\n", notes));
+                return Result.Succeeded;
+            }
+            catch (Exception ex) { return CommandGuard.Fail("Ханын групп", ex); }
         }
     }
 

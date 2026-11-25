@@ -307,6 +307,13 @@ namespace MglBb.Infra
                 p.Rect(p.Dash, 0.0, 0.0, 1.0, 1.0);
                 foreach (double y in new[] { 0.3, 0.5, 0.7 }) p.Line(p.Accent, 0.18, y, 0.82, y);
             },
+            ["wallgroup"] = p =>
+            {
+                // Хоёр давхрын хана (босоо саваа), давхар бүр тасархай хүрээтэй групп.
+                p.Rect(p.Dash, 0.05, 0.02, 0.9, 0.44);
+                p.Rect(p.Dash, 0.05, 0.54, 0.9, 0.44);
+                foreach (double x in new[] { 0.25, 0.5, 0.75 }) { p.Line(p.Accent, x, 0.08, x, 0.40); p.Line(p.Accent, x, 0.60, x, 0.92); }
+            },
             ["slabopen"] = p =>
             {
                 // Хавтан, нээлхий, түүнийг хүрээлэх саваа.
