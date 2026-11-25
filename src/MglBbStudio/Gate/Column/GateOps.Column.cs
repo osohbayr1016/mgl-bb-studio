@@ -1089,6 +1089,27 @@ namespace MglBb.Gate
                 case "bgsheetcopy":
                     sb.Append(GateBgSheets.Run(doc, op, kv));
                     break;
+                case "sheetfollow":
+                    {
+                        // sheetfollow:src=<хуудасны дугаар>[;marks=БГ-5|БГ-6][;commit=1] — «Хуудас дагах» (BbSheetFollow); marks-гүй бол хуудсанд ороогүй бүгд.
+                        ViewSheet fsrc = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().FirstOrDefault(x => x.SheetNumber == kv["src"]);
+                        if (fsrc == null) { sb.AppendLine("хуудас алга"); break; }
+                        BbSheetFollow.Plan fp = BbSheetFollow.Analyze(doc, fsrc);
+                        sb.AppendLine("prefix " + fp.Prefix + " src " + string.Join(",", fp.SrcMarks) + " roles " + fp.TemplateRoles + (fp.Problem != null ? " ! " + fp.Problem : ""));
+                        foreach (var g in fp.Candidates) sb.AppendLine("  " + g.Mark + " " + g.Roles + "/" + fp.TemplateRoles + " sheet " + (g.OnSheet ?? "-") + " : " + string.Join(" | ", g.Items.Select(e => e.Name)));
+                        var fm = kv.TryGetValue("marks", out string fms) ? fms.Split('|').ToList() : fp.Candidates.Where(g => g.OnSheet == null).Select(g => g.Mark).ToList();
+                        using (var ft = new Transaction(doc, "gate sheetfollow"))
+                        {
+                            ft.Start();
+                            var flog = new GateFailLog(); { FailureHandlingOptions fo = ft.GetFailureHandlingOptions(); fo.SetFailuresPreprocessor(flog); ft.SetFailureHandlingOptions(fo); }
+                            BbSheetFollow.Result fr = BbSheetFollow.Place(doc, fp, fm);
+                            sb.AppendLine("placed " + fr.Placed + " failed " + fr.Failed);
+                            foreach (string s9 in fr.Sheets) sb.AppendLine("  SHEET " + s9);
+                            foreach (string s9 in fr.Notes) sb.AppendLine("  NOTE " + s9);
+                            if (kv.TryGetValue("commit", out string fc) && fc == "1") { sb.AppendLine("commit " + ft.Commit()); foreach (string fl in flog.Lines.Take(20)) sb.AppendLine("  FAIL " + fl); } else ft.RollBack();
+                        }
+                        break;
+                    }
                 case "colgen":
                     sb.Append(GateCols.ColGen(doc, kv));
                     break;

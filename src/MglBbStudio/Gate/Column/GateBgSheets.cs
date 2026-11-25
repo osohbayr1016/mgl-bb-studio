@@ -249,4 +249,19 @@ namespace MglBb.Gate
             return sb.ToString();
         }
     }
+
+    /// <summary>Gate: гүйлгээний алдаа / анхааруулгыг бичиж авна (анхааруулгыг устгана).</summary>
+    internal sealed class GateFailLog : IFailuresPreprocessor
+    {
+        public readonly List<string> Lines = new List<string>();
+        public FailureProcessingResult PreprocessFailures(FailuresAccessor fa)
+        {
+            foreach (FailureMessageAccessor m in fa.GetFailureMessages())
+            {
+                Lines.Add(m.GetSeverity() + ": " + m.GetDescriptionText() + " [" + string.Join(",", m.GetFailingElementIds().Select(i => i.Value)) + "]");
+                if (m.GetSeverity() == FailureSeverity.Warning) fa.DeleteWarning(m);
+            }
+            return FailureProcessingResult.Continue;
+        }
+    }
 }

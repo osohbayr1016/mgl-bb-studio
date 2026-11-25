@@ -287,6 +287,17 @@ namespace MglBb.Commands
     }
 
     [Transaction(TransactionMode.Manual)]
+    public sealed class SheetFollowCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return SheetFollow.SheetFollowFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Хуудас дагах", ex); }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
     public sealed class TitleTopCommand : IExternalCommand
     {
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)

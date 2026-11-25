@@ -221,6 +221,13 @@ namespace MglBb.Infra
                 p.Fill(p.Orange, 0.0, 0.14, 0.5, 0.14);
                 p.Arrow(p.Pen, 0.88, 0.95, 0.88, 0.08, 0.18);
             },
+            ["sheetfollow"] = p =>
+            {
+                p.Rect(p.Pen, 0.0, 0.0, 0.55, 0.7);
+                p.Fill(p.Orange, 0.08, 0.1, 0.18, 0.2);
+                p.Rect(p.Pen, 0.45, 0.3, 0.55, 0.7);
+                p.Fill(p.Orange, 0.53, 0.4, 0.18, 0.2);
+            },
             ["endsym"] = p =>
             {
                 p.Line(p.Pen, 0.18, 0.5, 0.82, 0.5);
