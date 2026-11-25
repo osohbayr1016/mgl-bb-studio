@@ -10,8 +10,8 @@ using MglBb.RevitSide;
 namespace MglBb.PartitionHide
 {
     /// <summary>
-    /// «Partition-аар нуух»: идэвхтэй харагдац, идэвхтэй хуудасны харагдацууд, эсвэл Project Browser-оос сонгосон харагдац / хуудсууд —
-    /// хамааралгүй арматурыг хостоор биш Partition-аар нуудаг болгоно (хэрэглэгч 2026-11-20).  Зөвхөн эдгээр харагдацыг засна.
+    /// «Partition-аар нуух»: зөвхөн идэвхтэй харагдац (эсвэл хуудсан дээр ганцаар сонгосон viewport-ын харагдац) —
+    /// хамааралгүй арматурыг хостоор биш Partition-аар нуудаг болгоно (хэрэглэгч 2026-11-20; 2026-11-25 «зөвхөн тухайн харагдац»).
     /// </summary>
     internal static class PartitionHideFlow
     {
@@ -20,26 +20,22 @@ namespace MglBb.PartitionHide
         public static Result Run(UIDocument uidoc)
         {
             Document doc = uidoc.Document;
+            // Зөвхөн ТУХАЙН харагдац (хэрэглэгч 2026-11-25): сонголт, хуудасны бүх харагдац, Project Browser-ийн олон харагдацыг авахаа больсон.
+            View one = FlowCommon.CurrentViewOnly(uidoc);
             var views = new List<View>();
-            void AddView(View v)
-            {
-                if (v == null || v.IsTemplate) return;
-                if (v is ViewSheet s) { foreach (ElementId id in s.GetAllPlacedViews()) AddView(doc.GetElement(id) as View); return; }
-                if (!views.Any(x => x.Id == v.Id)) views.Add(v);
-            }
-            foreach (ElementId id in uidoc.Selection.GetElementIds()) AddView(doc.GetElement(id) as View);
-            if (views.Count == 0) AddView(uidoc.ActiveView);
-            views = views.Where(v => v.ViewType == ViewType.Section || v.ViewType == ViewType.Detail || v.ViewType == ViewType.FloorPlan
-                                     || v.ViewType == ViewType.EngineeringPlan || v.ViewType == ViewType.Elevation || v.ViewType == ViewType.ThreeD).ToList();
+            if (one != null && (one.ViewType == ViewType.Section || one.ViewType == ViewType.Detail || one.ViewType == ViewType.FloorPlan
+                                || one.ViewType == ViewType.EngineeringPlan || one.ViewType == ViewType.Elevation || one.ViewType == ViewType.ThreeD))
+                views.Add(one);
             if (views.Count == 0)
             {
-                TaskDialog.Show(Title, "Арматурын харагдац (огтлол, дэлгээс, төлөвлөгөө) нээх эсвэл хуудас / харагдацаа Project Browser-оос сонгоно уу.");
+                TaskDialog.Show(Title, "Арматурын харагдацаа (огтлол, дэлгээс, төлөвлөгөө) нээгээд дахин дарна уу.  Хуудсан дээр бол тэр харагдацын viewport-ыг ганцааранг нь сонгоно.  " +
+                                       "Энэ хэрэгсэл зөвхөн тухайн нэг харагдацад ажиллана.");
                 return Result.Cancelled;
             }
 
             var ask = new TaskDialog(Title)
             {
-                MainInstruction = views.Count + " харагдацыг Partition-аар нуудаг болгох уу?",
+                MainInstruction = "«" + views[0].Name + "» харагдацыг Partition-аар нуудаг болгох уу?",
                 MainContent = "Харагдацын нэрэн дэх гишүүний тэмдгээр (ДН-1, Б-2, ЦХ-3, хучилтын тэмдэг …) тухайн гишүүний Partition-тай арматур л харагдана.  " +
                               "Бусад арматур filter-ээр нуугдана — хост солигдсон ч харагдах байдал өөрчлөгдөхгүй.  Хуучин дүрмээр хост өөр учраас нуугдсан, " +
                               "Partition нь энэ гишүүнийх арматурыг дахин харуулна; таны гараар нуусан гишүүний арматурыг хөндөхгүй.  Partition хоосон арматур нуугдана.  " +

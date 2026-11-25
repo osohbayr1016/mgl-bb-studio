@@ -61,6 +61,24 @@ namespace MglBb.Flows
             catch (Exception ex) { TaskDialog.Show("MGL ББ", "Нээж чадсангүй: " + ex.Message + Environment.NewLine + path); }
         }
 
+        /// <summary>
+        /// «Зөвхөн тухайн харагдац» (хэрэглэгч 2026-11-25): идэвхтэй харагдац; хуудас идэвхтэй бол ганцаар сонгосон viewport-ын харагдац.
+        /// Олон сонголт, хуудасны бүх харагдац, төслийн бүх харагдац руу ХЭЗЭЭ Ч тархахгүй.  Олдохгүй бол null.
+        /// </summary>
+        public static View CurrentViewOnly(UIDocument uidoc)
+        {
+            Document doc = uidoc.Document;
+            View av = uidoc.ActiveView;
+            if (av is ViewSheet)
+            {
+                var sel = uidoc.Selection.GetElementIds().Select(id => doc.GetElement(id)).ToList();
+                if (sel.Count != 1 || !(sel[0] is Viewport vp)) return null;
+                View inner = doc.GetElement(vp.ViewId) as View;
+                return inner == null || inner.IsTemplate ? null : inner;
+            }
+            return av == null || av.IsTemplate ? null : av;
+        }
+
         public static void Swallow(Transaction t)
         {
             FailureHandlingOptions fho = t.GetFailureHandlingOptions();
