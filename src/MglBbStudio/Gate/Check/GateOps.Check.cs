@@ -246,6 +246,13 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "skyline":
+                    {
+                        // skyline:on=0|1 — дамнурууны огтлолыг шаталж байрлуулах оролдлогыг унтраах / асаах (хуучин үр дүнтэй харьцуулахад).
+                        Environment.SetEnvironmentVariable("MGL_BB_NO_SKYLINE", kv.TryGetValue("on", out string so) && so == "0" ? "1" : null);
+                        sb.AppendLine("skyline " + BbSheets.Skyline);
+                        break;
+                    }
                 case "asdump":
                     {
                         // asdump:id=<дамнурууны Id>;x=<м, эхнээс> — тэр огтлолыг огтолсон тэнхлэг дагуух саваа бүр: Ø, өндөр (хайрцгийн төвөөс), хажуу, хост.

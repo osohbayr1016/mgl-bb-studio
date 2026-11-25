@@ -297,6 +297,9 @@ namespace MglBb.Flows
                     v.SetCategoryOverrides(new ElementId(bc), ogs);
             }
             catch { }
+            // Түвшин, тэнхлэгийн шугам 3D деталд илүү (GATEWAY C Б-2-ийн зураг дээр «Давхар B1» шугам зангилааг дайрч байв).
+            foreach (BuiltInCategory bc in new[] { BuiltInCategory.OST_Levels, BuiltInCategory.OST_Grids })
+                try { ElementId cid = new ElementId(bc); if (v.CanCategoryBeHidden(cid)) v.SetCategoryHidden(cid, true); } catch { }
             return v;
         }
 

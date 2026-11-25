@@ -19,6 +19,11 @@ namespace MglBb.RevitSide
 
         [ThreadStatic] private static bool _reserve;
         [ThreadStatic] private static bool _narrow;
+        /// <summary>
+        /// Дамнурууны огтлолыг «тэнгэрийн шугам» (skyline)-аар: шинэ огтлол хамгийн өндөр чөлөөт зайд — намхан огтлолын ДООРХ зайг ч ашиглана.
+        /// Мөр мөрөөр тавихад багтаагүй үед л асна (GATEWAY A ДДН-13: 5 огтлол нэг мөрөнд, доор нь 100 мм хоосон атал 6 дахь нь шинэ хуудас руу).
+        /// </summary>
+        [ThreadStatic] private static bool _skyline;
 
         /// <summary>
         /// Эхлээд ЖИШЭЭ-1 шиг баруун талд хүснэгтийн (түүвэр) зурвастай; нэг хуудсанд багтахгүй бол буцааж БҮТЭН өргөнөөр (хуудас цөөн).
@@ -36,32 +41,72 @@ namespace MglBb.RevitSide
                 Number(doc, res, secs, kind == BbMemberKind.Wall);
                 return res;
             }
-            foreach (bool narrow in new[] { true, false })
+            bool beam = kind == BbMemberKind.Beam || kind == BbMemberKind.BeamAux;
+            // Оролдлогууд: (нарийн зурвас, мөрөөр) → (өргөн зурвас, мөрөөр) → дамнуруунд мөн skyline-аар.  Нэг хуудсанд багтсан эхнийх нь үлдэнэ.
+            var tries = new List<bool[]> { new[] { true, false }, new[] { false, false } };
+            if (beam && Skyline) { tries.Add(new[] { true, true }); tries.Add(new[] { false, true }); }
+            foreach (bool[] tr in tries)
                 using (var st = new SubTransaction(doc))
                 {
                     st.Start();
                     _reserve = true;
-                    _narrow = narrow;
+                    _narrow = tr[0];
+                    _skyline = tr[1];
                     var i1 = new List<BbIssue>();
                     var n1 = new List<string>();
-                    res = PlaceOnce(doc, mark, kind, elevs, secs, std, i1, n1);
-                    _narrow = false;
+                    try { res = PlaceOnce(doc, mark, kind, elevs, secs, std, i1, n1); }
+                    finally { _narrow = false; _skyline = false; }
                     if (res.Count <= 1)
                     {
                         st.Commit();
                         issues.AddRange(i1);
                         notes.AddRange(n1);
+                        if (tr[1] && res.Count > 0) notes.Add(mark + ": огтлолуудыг намхан огтлолын доорх зайд шаталж байрлуулснаар нэг хуудсанд багтлаа.");
                         Number(doc, res, secs, kind == BbMemberKind.Wall);
                         return res;
                     }
                     st.RollBack();
                 }
             _reserve = false;
+            // Түүврийн зурвасгүй: дамнуруунд мөрөөр ба skyline-аар хоёуланг туршиж, цөөн хуудастайг нь үлдээнэ (тэнцүү бол хуучин мөрөөр).
+            if (beam && Skyline)
+            {
+                int rowCount;
+                using (var st = new SubTransaction(doc))
+                {
+                    st.Start();
+                    rowCount = PlaceOnce(doc, mark, kind, elevs, secs, std, new List<BbIssue>(), new List<string>()).Count;
+                    st.RollBack();
+                }
+                if (rowCount > 1)
+                    using (var st = new SubTransaction(doc))
+                    {
+                        st.Start();
+                        _skyline = true;
+                        var i2 = new List<BbIssue>();
+                        var n2 = new List<string>();
+                        try { res = PlaceOnce(doc, mark, kind, elevs, secs, std, i2, n2); }
+                        finally { _skyline = false; }
+                        if (res.Count < rowCount)
+                        {
+                            st.Commit();
+                            issues.AddRange(i2);
+                            notes.AddRange(n2);
+                            notes.Add(mark + ": огтлолуудыг шаталж байрлуулснаар " + rowCount + " биш " + res.Count + " хуудсанд багтлаа (түүвэр дараагийн хуудсанд).");
+                            Number(doc, res, secs, false);
+                            return res;
+                        }
+                        st.RollBack();
+                    }
+            }
             res = PlaceOnce(doc, mark, kind, elevs, secs, std, issues, notes);
-            if (res.Count > 0) notes.Add(mark + ": хүснэгтийн (түүвэр) зурвасгүйгээр бүтэн өргөнөөр байрлуулав — түүврийг зайтай хэсэгт/дараагийн хуудсанд.");
+            if (res.Count > 0) notes.Add(mark + ": хүснэгтийн (түүвэр) зурвасгүйгээр бүтэн өргөнөөр байрлуулав — түүврийг зайтай хэсэгт/дараагийн хуудсанд гараар байрлуулна.");
             Number(doc, res, secs, kind == BbMemberKind.Wall);
             return res;
         }
+
+        /// <summary>Дамнурууны огтлолыг шаталж байрлуулах (skyline) оролдлогыг зөвшөөрөх — gate-ээс унтрааж хуучин үр дүнтэй харьцуулна.</summary>
+        internal static bool Skyline { get { return Environment.GetEnvironmentVariable("MGL_BB_NO_SKYLINE") != "1"; } }
 
         /// <summary>
         /// Харагдацын (viewport) дугаар.  <paramref name="global"/> (хана, хэрэглэгч 2026-11-20): огтлолын дугаар тухайн бүтээцийн БҮХ хуудсанд нэвт (1, 2, 3 …) —
@@ -407,11 +452,39 @@ namespace MglBb.RevitSide
             private double _x, _rowTop, _rowH;
             private bool _started;
 
-            public Shelf(double x0, double x1, double top, double bottom) { X0 = x0; X1 = x1; Top = top; Bottom = bottom; _x = x0; _rowTop = top; }
+            private readonly bool _sky;
+            /// <summary>Skyline: {x0, x1, y} — тэр зурвасын одоогийн чөлөөт дээд ирмэг.</summary>
+            private readonly List<double[]> _segs = new List<double[]>();
+
+            public Shelf(double x0, double x1, double top, double bottom)
+            {
+                X0 = x0; X1 = x1; Top = top; Bottom = bottom; _x = x0; _rowTop = top;
+                _sky = _skyline;
+                _segs.Add(new[] { x0, x1, top });
+            }
+
+            /// <summary>Хамгийн өндөр (тэнцүү бол зүүн) чөлөөт байрлал; зурвасын эхлэл бүрээс туршина.</summary>
+            private bool Find(double w, double h, out double px, out double py)
+            {
+                px = py = 0;
+                bool ok = false;
+                double bestY = double.MinValue;
+                foreach (double[] s in _segs)
+                {
+                    double x = s[0];
+                    if (x + w > X1 + 1e-9) continue;
+                    double y = double.MaxValue;
+                    foreach (double[] t in _segs) if (t[0] < x + w - 1e-9 && t[1] > x + 1e-9) y = Math.Min(y, t[2]);
+                    if (y - h < Bottom - 1e-9) continue;
+                    if (y > bestY + 1e-9) { bestY = y; px = x; py = y; ok = true; }
+                }
+                return ok;
+            }
 
             public bool Fit(double w, double h, double gap)
             {
                 if (w > X1 - X0) return false;
+                if (_sky) return Find(w, h, out double fx, out double fy);
                 double x = _x, rowTop = _rowTop;
                 if (_started && x + w > X1) { rowTop -= _rowH + gap; }
                 return rowTop - h >= Bottom;
@@ -419,6 +492,24 @@ namespace MglBb.RevitSide
 
             public void Place(double w, double h, double gap, out double px, out double py)
             {
+                if (_sky)
+                {
+                    // Багтахгүй үед (дуудагч сүүлийн бүсийг албадан сонгосон): зүүн захад, хамгийн доод чөлөөт ирмэгээс.
+                    if (!Find(w, h, out px, out py)) { px = X0; py = _segs.Min(t => t[2]); }
+                    double a = px, b = Math.Min(X1, px + w + gap), ny = py - h - gap;
+                    var next = new List<double[]>();
+                    foreach (double[] t in _segs)
+                    {
+                        if (t[1] <= a + 1e-9 || t[0] >= b - 1e-9) { next.Add(t); continue; }
+                        if (t[0] < a - 1e-9) next.Add(new[] { t[0], a, t[2] });
+                        if (t[1] > b + 1e-9) next.Add(new[] { b, t[1], t[2] });
+                    }
+                    next.Add(new[] { a, b, ny });
+                    _segs.Clear();
+                    _segs.AddRange(next.OrderBy(t => t[0]));
+                    _started = true;
+                    return;
+                }
                 if (_started && _x + w > X1) { _x = X0; _rowTop -= _rowH + gap; _rowH = 0; }
                 px = _x;
                 py = _rowTop;
