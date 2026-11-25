@@ -15,7 +15,8 @@ namespace MglBb.RevitSide
         {
             public readonly List<BbIssue> Issues = new List<BbIssue>();
             public readonly List<string> Notes = new List<string>();
-            public int Sheets, Views, Overlaps;
+            public int Sheets, Views, Overlaps, Cached;
+            public bool Stopped;
         }
 
         const double Mm = 304.8;
@@ -115,7 +116,7 @@ namespace MglBb.RevitSide
         /// Арматурын байрлалын түлхүүр: Partition + дугаар; дугаар хоосон бол төрөл + хэлбэр + урт (ижил саваа = ижил байрлал) —
         /// нэг шошго ижил байрлалын олонлогуудыг төлөөлнө.
         /// </summary>
-        static string PosOf(Document doc, long id)
+        internal static string PosOf(Document doc, long id)
         {
             try
             {
@@ -200,9 +201,16 @@ namespace MglBb.RevitSide
         }
 
         /// <param name="rebarChecks">Харагдац бүрийн шошгогүй арматур, түүвэр ↔ загвар, бетоноос гарсан арматур (удаан).</param>
-        public static Result Run(Document doc, IList<ViewSheet> sheets, bool rebarChecks, bool overlaps, double budgetSec = 120)
+        /// <param name="progress">(дугаар, нийт, хуудас) → false бол зогсооно.</param>
+        /// <param name="cache">Байвал: хээ нь өөрчлөгдөөгүй хуудасны өмнөх үр дүнг ашиглаж, шинээр шалгасныг хадгална.</param>
+        public static Result Run(Document doc, IList<ViewSheet> sheets, bool rebarChecks, bool overlaps, double budgetSec = 120, Func<int, int, string, bool> progress = null, BbQaCache cache = null)
         {
             var res = new Result();
+            var fresh = new List<ViewSheet>();
+            var list = sheets.Where(s => s != null && s.IsValidObject && !s.IsPlaceholder).ToList();
+            List<BbQaMember> members = Members(doc);
+            BbQaSig sigs = cache != null ? new BbQaSig(doc, members, rebarChecks, overlaps) : null;
+            int sIdx = 0;
             var sw = Stopwatch.StartNew();
             Dictionary<long, int[]> anno = AnnoIndex(doc);
             var ix = new SheetIndex(doc);
@@ -210,8 +218,17 @@ namespace MglBb.RevitSide
             HashSet<long> taggedAll = null;
             var posCache = new Dictionary<long, string>();
             Func<long, string> pos = id => { if (!posCache.TryGetValue(id, out string pv)) posCache[id] = pv = PosOf(doc, id); return pv; };
-            foreach (ViewSheet sh in sheets.Where(s => s != null && s.IsValidObject && !s.IsPlaceholder))
+            foreach (ViewSheet sh in list)
             {
+                sIdx++;
+                if (progress != null && !progress(sIdx, list.Count, sh.SheetNumber + " — " + sh.Name)) { res.Stopped = true; res.Notes.Add("Зогсоосон — " + (sIdx - 1) + " / " + list.Count + " хуудас шалгагдсан."); break; }
+                string sig = null;
+                if (cache != null)
+                {
+                    sig = sigs.Of(sh, ix, anno);
+                    if (cache.TryGet(sh.SheetNumber ?? "", sig, out List<BbIssue> old)) { res.Issues.AddRange(old); res.Sheets++; res.Cached++; continue; }
+                }
+                int i0 = res.Issues.Count;
                 BbQaSheet qs;
                 try { qs = Read(doc, sh, anno, rebarChecks && sw.Elapsed.TotalSeconds < budgetSec, ix); }
                 catch (Exception ex) { res.Notes.Add("Хуудас " + sh.SheetNumber + " уншигдсангүй — " + ex.Message.Split('\n')[0]); continue; }
@@ -236,9 +253,17 @@ namespace MglBb.RevitSide
                             "\tshape " + (r != null ? doc.GetElement(r.GetShapeId())?.Name : "") + "\tviews " + string.Join(",", qs.Views.Where(v => v.Visible.Contains(id)).Select(v => v.Name.Length > 14 ? v.Name.Substring(v.Name.Length - 14) : v.Name)));
                     }
                 }
+                if (overlaps)
+                {
+                    try { res.Overlaps += BbSheetOverlap.ToIssues(BbSheetOverlap.Check(doc, new[] { sh }), res.Issues); }
+                    catch (Exception ex) { res.Notes.Add("Давхцал шалгах " + sh.SheetNumber + " — " + ex.Message.Split('\n')[0]); }
+                }
+                fresh.Add(sh);
+                if (cache != null) cache.Put(sh.SheetNumber ?? "", sig, res.Issues.Skip(i0).ToList(), DateTime.Now);
             }
-            List<BbQaMember> members = Members(doc);
+            int markFrom = res.Issues.Count;
             res.Issues.AddRange(BbQa.DuplicateMarks(members));
+            int dupTo = res.Issues.Count;
 
             if (rebarChecks)
             {
@@ -249,7 +274,7 @@ namespace MglBb.RevitSide
                 foreach (var g in members.Where(m => m.RebarSets > 0).GroupBy(m => m.Mark))
                 {
                     if (sw.Elapsed.TotalSeconds > budgetSec) { res.Notes.Add("Хугацаа хэтэрсэн — түүврийн шалгалт дутуу (" + budgetSec + " с)."); break; }
-                    var mine = sheets.Where(s => BbSchedules.TokenIndex(s.Name ?? "", g.Key) >= 0).ToList();
+                    var mine = fresh.Where(s => BbSchedules.TokenIndex(s.Name ?? "", g.Key) >= 0).ToList();
                     if (mine.Count == 0) continue;
                     marksOnSheets.Add(g.Key);
                     var allMine = all.Where(s => BbSchedules.TokenIndex(s.Name ?? "", g.Key) >= 0).ToList();
@@ -294,22 +319,18 @@ namespace MglBb.RevitSide
                         {
                             double total, outside = Outside(doc, r, out total);
                             BbIssue iss = BbQa.OutsideConcrete(m.Mark, r.Id.Value, BbRebarScan.Dia(doc, r, _dia), outside, total);
-                            if (iss != null) res.Issues.Add(iss);
+                            if (iss != null) { iss.Sheet = fresh.FirstOrDefault(s => BbSchedules.TokenIndex(s.Name ?? "", m.Mark) >= 0)?.SheetNumber ?? ""; res.Issues.Add(iss); }
                         }
                         catch { }
                     }
                 }
                 res.Notes.Add("Бетоноос гарсан эсэхийг шалгасан арматур: " + checkedBars + " олонлог.");
             }
-            if (overlaps)
-            {
-                try
-                {
-                    var rs = BbSheetOverlap.Check(doc, sheets);
-                    res.Overlaps = BbSheetOverlap.ToIssues(rs, res.Issues);
-                }
-                catch (Exception ex) { res.Notes.Add("Давхцал шалгах — " + ex.Message.Split('\n')[0]); }
-            }
+            // Тэмдгийн түвшний олдворыг (түүвэр, бетоноос гарсан) тухайн хуудасны санах ойд нэмнэ.
+            if (cache != null)
+                foreach (BbIssue iss in res.Issues.Skip(dupTo))
+                    if (!string.IsNullOrEmpty(iss.Sheet) && cache.Sheets.TryGetValue(iss.Sheet, out BbQaCache.Entry ce)) ce.Issues.Add(iss);
+            if (res.Cached > 0) res.Notes.Add("Өөрчлөгдөөгүй тул өмнөх үр дүнг ашигласан хуудас: " + res.Cached + ".");
             _solids.Clear(); _dia.Clear();
             res.Notes.Add("Шалгасан: " + res.Sheets + " хуудас, " + res.Views + " харагдац · " + sw.Elapsed.TotalSeconds.ToString("0.0") + " с.");
             return res;

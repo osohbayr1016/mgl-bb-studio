@@ -154,13 +154,15 @@ namespace MglBb.RevitSide
             var res = new List<BbBarSeg>();
             var dia = new Dictionary<long, double>();
             var marks = new Dictionary<long, string>();
+            var cats = new Dictionary<long, string>();
             foreach (Rebar r in rebars)
             {
                 try
                 {
                     double d = Dia(doc, r, dia);
                     long hid = r.GetHostId().Value;
-                    if (!marks.TryGetValue(hid, out string mark)) { Element h = doc.GetElement(r.GetHostId()); marks[hid] = mark = h != null ? (BbGeom.Mark(h) ?? "").Trim() : ""; }
+                    if (!marks.TryGetValue(hid, out string mark)) { Element h = doc.GetElement(r.GetHostId()); marks[hid] = mark = h != null ? (BbGeom.Mark(h) ?? "").Trim() : ""; cats[hid] = h != null ? CategoryName(h) : ""; }
+                    string cat = cats.TryGetValue(hid, out string cv) ? cv : "";
                     List<int> pos = Positions(r).ToList();
                     if (!everyBar && pos.Count > 2) pos = new List<int> { pos[0], pos[pos.Count - 1] };
                     foreach (int k in pos)
@@ -168,7 +170,7 @@ namespace MglBb.RevitSide
                         {
                             IList<XYZ> pts = c is Line ? new List<XYZ> { c.GetEndPoint(0), c.GetEndPoint(1) } : c.Tessellate();
                             for (int i = 1; i < pts.Count; i++)
-                                res.Add(new BbBarSeg(r.Id.Value, hid, d, pts[i - 1].X * 304.8, pts[i - 1].Y * 304.8, pts[i - 1].Z * 304.8, pts[i].X * 304.8, pts[i].Y * 304.8, pts[i].Z * 304.8, mark, k));
+                                res.Add(new BbBarSeg(r.Id.Value, hid, d, pts[i - 1].X * 304.8, pts[i - 1].Y * 304.8, pts[i - 1].Z * 304.8, pts[i].X * 304.8, pts[i].Y * 304.8, pts[i].Z * 304.8, mark, k) { Cat = cat });
                         }
                 }
                 catch { }

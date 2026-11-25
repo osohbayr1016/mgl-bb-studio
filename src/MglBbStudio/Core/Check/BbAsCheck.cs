@@ -59,6 +59,8 @@ namespace MglBb.Core
         public sealed class Cut
         {
             public double Top, Bottom, Side, Total;
+            /// <summary>Огтлолыг огтолсон саваа бүр: {өндөр v, хажуу s (side өгөөгүй бол 0), Ø}, мм — цэвэр зайн шалгалтад.</summary>
+            public readonly List<double[]> Hits = new List<double[]>();
             public readonly Dictionary<double, int> TopBars = new Dictionary<double, int>(), BottomBars = new Dictionary<double, int>(), AllBars = new Dictionary<double, int>();
             public static string Text(Dictionary<double, int> bars)
             {
@@ -95,6 +97,7 @@ namespace MglBb.Core
                 cut.Total += a;
                 cut.AllBars[d] = (cut.AllBars.TryGetValue(d, out int n0) ? n0 : 0) + 1;
                 hits.Add(new[] { v, d });
+                cut.Hits.Add(new[] { v, side != null ? px * side[0] + py * side[1] + pz * side[2] : 0, d });
             }
             // Дээд / доод ажлын арматур = тухайн хагасын хамгийн гадна давхаргаас LayerBand доторх саваанууд (2 давхарга хүртэл);
             // түүнээс дотогш байгаа нь хажуугийн (хийцийн) арматур.  GATEWAY C ДН-2-11 (550×1200): Ø25 ±528…548, хажуугийн Ø12 ±96…334.

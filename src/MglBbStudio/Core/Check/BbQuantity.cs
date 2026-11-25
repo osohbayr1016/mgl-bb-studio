@@ -122,6 +122,25 @@ namespace MglBb.Core
             return sh;
         }
 
+        /// <summary>Үе шатаар захиалга: давхар бүрийн арматурыг тусад нь тайрахад хэрэгтэй шилбэ (давхар × диаметр) — цутгалтын дарааллаар авахад.</summary>
+        public static BbXlsx.Sheet LevelOrderSheet(IList<BbBarItem> items, double stockMm)
+        {
+            var sh = new BbXlsx.Sheet { Name = "Захиалга давхраар", Title = "ДАВХАР БҮРИЙН ЗАХИАЛГА — " + N(stockMm / 1000, "0.##") + " м шилбэ (давхар бүрийг тусад нь тайрахад)", BoldLast = true };
+            sh.Header.AddRange(new[] { "Давхар", "Диаметр", "Тайрах саваа, ш", "Шилбэ, ш", "Захиалах жин, кг", "Цэвэр жин, кг", "Хаягдал, %" });
+            sh.Widths.AddRange(new double[] { 26, 10, 14, 10, 15, 13, 11 });
+            foreach (int c in new[] { 2, 3, 4, 5, 6 }) sh.Numeric.Add(c);
+            sh.Left.Add(0);
+            double ok = 0, nk = 0; int bars = 0, pcs = 0;
+            foreach (var g in items.OrderBy(x => x.LevelZ).GroupBy(x => x.Level))
+                foreach (BbCutPlan p in BbStock.Plan(CutItems(g), stockMm))
+                {
+                    sh.Rows.Add(new List<string> { g.Key.Length > 0 ? g.Key : "(тодорхойгүй)", "Ø" + N(p.Dia, "0.#"), p.Pieces.ToString(), p.StockBars.ToString(), N(p.OrderKg, "0.0"), N(p.NetKg, "0.0"), N(p.WastePct, "0.0") });
+                    ok += p.OrderKg; nk += p.NetKg; bars += p.StockBars; pcs += p.Pieces;
+                }
+            sh.Rows.Add(new List<string> { "НИЙТ", "", pcs.ToString(), bars.ToString(), N(ok, "0.0"), N(nk, "0.0"), N(ok > 0 ? 100 * (ok - nk) / ok : 0, "0.0") });
+            return sh;
+        }
+
         /// <summary>Excel-ийн хуудсууд: диаметрээр, давхраар, ангиллаар, тэмдгээр, гулзайлтын хүснэгт, захиалга, тайралтын схем.</summary>
         public static List<BbXlsx.Sheet> Sheets(IList<BbBarItem> items, IList<BbCutPlan> plans, string model)
         {
@@ -165,6 +184,8 @@ namespace MglBb.Core
                 double ok = plans.Sum(p => p.OrderKg), nk = plans.Sum(p => p.NetKg);
                 os.Rows.Add(new List<string> { "НИЙТ", plans.Sum(p => p.Pieces).ToString(), plans.Sum(p => p.StockBars).ToString(), N(ok, "0.0"), N(nk, "0.0"), N(ok > 0 ? 100 * (ok - nk) / ok : 0, "0.0"), N(plans.Sum(p => p.ReusableMm) / 1000, "0.0"), plans.Sum(p => p.Spliced).ToString() });
                 res.Add(os);
+
+                res.Add(LevelOrderSheet(items, stock));
 
                 var cs = new BbXlsx.Sheet { Name = "Тайралт", Title = "ТАЙРАЛТЫН СХЕМ — " + N(stock / 1000, "0.##") + " м шилбэ" };
                 cs.Header.AddRange(new[] { "Диаметр", "Шилбэ, ш", "Нэг шилбэнээс тайрах, мм", "Үлдэгдэл, мм" });

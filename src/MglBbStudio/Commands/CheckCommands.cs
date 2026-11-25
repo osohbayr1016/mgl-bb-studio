@@ -94,4 +94,59 @@ namespace MglBb.Commands
             catch (Exception ex) { return CommandGuard.Fail("Заавар", ex); }
         }
     }
+
+    [Transaction(TransactionMode.Manual)]
+    public sealed class PrintCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return Flows.PrintFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Хэвлэх", ex); }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public sealed class SheetListCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return Flows.SheetListFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Зургийн жагсаалт", ex); }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public sealed class JointViewCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return Flows.JointViewFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Зангилааны 3D", ex); }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public sealed class NormCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return Flows.NormFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Нормын шалгалт", ex); }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
+    public sealed class SettingsPackCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return Flows.SettingsPackFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Тохиргоо зөөх", ex); }
+        }
+    }
 }

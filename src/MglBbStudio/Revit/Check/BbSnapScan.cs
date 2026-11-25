@@ -136,7 +136,30 @@ namespace MglBb.RevitSide
         }
 
         public static string BaselinePath(Document doc) { return Path.Combine(Paths.Root, "baseline", ModelKey(doc) + ".json"); }
-        public static string StalePath(Document doc) { return Path.Combine(Paths.Root, "stale", ModelKey(doc) + ".json"); }
+        /// <summary>
+        /// «Хуучирсан зураг»-ийн бүртгэл: workshared бол central-ийн хавтасны <c>_MGL_BB\stale</c> дотор (багийн бүх хүн нэг бүртгэлтэй) —
+        /// бичиж болохгүй бол (эсвэл workshared биш) өөрийн %APPDATA%-д.
+        /// </summary>
+        public static string StalePath(Document doc)
+        {
+            string local = Path.Combine(Paths.Root, "stale", ModelKey(doc) + ".json");
+            try
+            {
+                if (!doc.IsWorkshared || doc.IsDetached) return local;
+                ModelPath mp = doc.GetWorksharingCentralModelPath();
+                string cp = mp != null ? ModelPathUtils.ConvertModelPathToUserVisiblePath(mp) : null;
+                if (string.IsNullOrEmpty(cp) || !Path.IsPathRooted(cp)) return local;
+                string dir = Path.Combine(Path.GetDirectoryName(cp), "_MGL_BB", "stale");
+                Directory.CreateDirectory(dir);
+                string probe = Path.Combine(dir, ".w" + Environment.UserName);
+                File.WriteAllText(probe, ""); File.Delete(probe);
+                string shared = Path.Combine(dir, ModelKey(doc) + ".json");
+                // Анх удаа: өөрийн хуучин бүртгэлийг хуваалцсан газарт хуулна.
+                if (!File.Exists(shared) && File.Exists(local)) File.Copy(local, shared);
+                return shared;
+            }
+            catch { return local; }
+        }
 
         // ── Хуучирсан зураг ───────────────────────────────────────────────────────
 

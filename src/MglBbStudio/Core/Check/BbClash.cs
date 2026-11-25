@@ -14,6 +14,8 @@ namespace MglBb.Core
         public double Dia;
         public double Ax, Ay, Az, Bx, By, Bz;
         public string Mark = "";
+        /// <summary>Хостын ангилал («Багана», «Суурь» …) — шүүлтэд.</summary>
+        public string Cat = "";
         public BbBarSeg() { }
         public BbBarSeg(long id, long host, double dia, double ax, double ay, double az, double bx, double by, double bz, string mark = "", int bar = 0)
         { Id = id; HostId = host; Dia = dia; Ax = ax; Ay = ay; Az = az; Bx = bx; By = by; Bz = bz; Mark = mark ?? ""; Bar = bar; }

@@ -9,9 +9,13 @@ namespace MglBb.Commands
     /// <summary>Бүх командын нийтлэг эхлэл: лиценз (дотоод сүлжээ, Infra/MainPlugin.cs), баримт нээлттэй эсэх, барьж авсан алдааг ойлгомжтой хэлэх.</summary>
     internal static class CommandGuard
     {
+        /// <summary>Сүүлд команд ажилласан загвар (алдааны тайланд).</summary>
+        internal static string LastModel = "";
+
         public static bool Begin(ExternalCommandData data, out UIDocument uidoc)
         {
             uidoc = data?.Application?.ActiveUIDocument;
+            try { LastModel = uidoc?.Document?.Title ?? ""; } catch { }
             if (uidoc == null || uidoc.Document == null)
             {
                 TaskDialog.Show("MGL ББ", "Revit-д төсөл нээгээгүй байна.");
@@ -33,7 +37,10 @@ namespace MglBb.Commands
                 MainContent = ex.Message,
                 ExpandedContent = ex.ToString(),
             };
-            td.Show();
+            // Алдааны тайлан (хувилбар, загвар, дуудлагын мөр) — хөгжүүлэгчид дамжуулахад (2026-11-25).
+            string rep = Flows.ErrorReport.Write(tool, ex, LastModel);
+            if (rep != null) { td.FooterText = "Алдааны тайлан: " + rep; td.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Алдааны тайлангийн хавтас нээх"); td.CommonButtons = TaskDialogCommonButtons.Close; }
+            if (td.Show() == TaskDialogResult.CommandLink1 && rep != null) Flows.FlowCommon.Open(System.IO.Path.GetDirectoryName(rep));
             return Result.Failed;
         }
     }

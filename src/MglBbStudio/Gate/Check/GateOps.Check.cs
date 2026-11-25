@@ -39,8 +39,12 @@ namespace MglBb.Gate
                         var pick = kv.TryGetValue("sheets", out string sa) && sa != "all" ? all.Where(x => sa.Split('|').Contains(x.SheetNumber)).ToList() : all;
                         BbQaScan.Debug = kv.ContainsKey("untag") ? new List<string>() : null;
                         BbQaScan.Result r;
-                        try { r = BbQaScan.Run(doc, pick, kv.ContainsKey("rebar"), kv.ContainsKey("over"), kv.TryGetValue("budget", out string bs) ? double.Parse(bs, ci) : 120); }
+                        BbQaCache qc = kv.ContainsKey("cache") ? BbCheckStore.LoadQa(doc) : null;
+                        if (kv.ContainsKey("clearcache")) qc = new BbQaCache();
+                        var swq = System.Diagnostics.Stopwatch.StartNew();
+                        try { r = BbQaScan.Run(doc, pick, kv.ContainsKey("rebar"), kv.ContainsKey("over"), kv.TryGetValue("budget", out string bs) ? double.Parse(bs, ci) : 120, null, qc); }
                         finally { foreach (string dl in BbQaScan.Debug ?? new List<string>()) sb.AppendLine("RB\t" + dl); BbQaScan.Debug = null; }
+                        if (qc != null) { BbCheckStore.SaveQa(doc, qc); sb.AppendLine("cache " + BbCheckStore.QaCachePath(doc) + " cached " + r.Cached + " of " + r.Sheets + " · " + swq.ElapsedMilliseconds + " ms"); }
                         sb.AppendLine("sheets " + r.Sheets + " views " + r.Views + " issues " + r.Issues.Count + " (error " + r.Issues.Count(i => i.Severity == BbSeverity.Error) + ", warning " + r.Issues.Count(i => i.Severity == BbSeverity.Warning) + ") overlaps " + r.Overlaps);
                         foreach (string n in r.Notes) sb.AppendLine("NOTE\t" + n);
                         foreach (var g in r.Issues.GroupBy(i => (i.Key ?? "").Split('|').Skip(i.Key.StartsWith("qa|") ? 1 : 0).FirstOrDefault())) sb.AppendLine("KIND\t" + g.Key + "\t" + g.Count());
@@ -69,7 +73,15 @@ namespace MglBb.Gate
                 case "clash":
                     {
                         // clash[:ids=…|marks=…][;same=1][;view=1][;dump=1] — арматурын мөргөлдөөн; view=1 → 3D харагдац (буцаана: dry=1).
-                        ClashFlow.Res r = ClashFlow.Compute(doc, IdsArg(doc, kv), !kv.ContainsKey("same"));
+                        BbClashFilter cf = null;
+                        if (kv.ContainsKey("mindepth") || kv.ContainsKey("mindia") || kv.ContainsKey("nofn") || kv.ContainsKey("ok"))
+                        {
+                            cf = new BbClashFilter { MinDepth = kv.TryGetValue("mindepth", out string md) ? double.Parse(md, ci) : 3, MinDia = kv.TryGetValue("mindia", out string mdi) ? double.Parse(mdi, ci) : 0, SkipFoundation = kv.ContainsKey("nofn") };
+                            if (kv.ContainsKey("ok")) foreach (string k0 in BbCheckStore.LoadClashOk(doc)) cf.Approved.Add(k0);
+                        }
+                        ClashFlow.Res r = ClashFlow.Compute(doc, IdsArg(doc, kv), !kv.ContainsKey("same"), cf);
+                        if (cf != null) sb.AppendLine("filtered " + r.Filtered + " approved spots " + r.ApprovedSpots);
+                        if (kv.ContainsKey("markok")) sb.AppendLine("marked ok " + BbCheckStore.AddClashOk(doc, r.Spots) + " → " + BbCheckStore.ClashOkPath(doc));
                         sb.AppendLine("sets " + r.Sets + " segs " + r.Segs + " clashes " + r.Clashes.Count + " spots " + r.Spots.Count + " · " + r.Seconds.ToString("0.0", ci) + " s");
                         foreach (BbClashSpot s in r.Spots.Take(kv.ContainsKey("dump") ? 500 : 15))
                         {
@@ -123,9 +135,96 @@ namespace MglBb.Gate
                             case "footing": res = FootingFlow.Run(ud); break;
                             case "guide": res = GuideFlow.Run(ud); break;
                             case "ascheck": res = AsCheckFlow.Run(ud); break;
+                            case "print": PrintFlow.FolderForTest = kv.TryGetValue("dir", out string pdir) ? pdir : null; PrintFlow.TypeForTest = kv.TryGetValue("type", out string ptt) ? int.Parse(ptt) : -1; try { res = PrintFlow.Run(ud); } finally { PrintFlow.FolderForTest = null; PrintFlow.TypeForTest = -1; } break;
+                            case "jointview": res = JointViewFlow.Run(ud); break;
+                            case "norm": res = NormFlow.Run(ud); break;
+                            case "pack": res = SettingsPackFlow.Run(ud); break;
                             default: return "cmd=qa|quantity|clash|stale|snapshot|footing|guide|ascheck";
                         }
                         sb.AppendLine("result " + res + " selected " + pick.Count + " active «" + ud.ActiveView?.Name + "»");
+                        break;
+                    }
+                case "print":
+                    {
+                        // print:sheets=4-1|4-2[;pdf=1][;one=1][;dwg=1][;dir=<хавтас>] — PDF / DWG гаргана.
+                        var allp = CheckCommon.AllSheets(doc);
+                        var pk = allp.Where(x => (kv.TryGetValue("sheets", out string ps) ? ps : "").Split('|').Contains(x.SheetNumber)).ToList();
+                        string dir = kv.TryGetValue("dir", out string pd) ? pd : Path.Combine(outDir, "print");
+                        var notes = new List<string>();
+                        var swp = System.Diagnostics.Stopwatch.StartNew();
+                        int n = PrintFlow.Export(doc, pk, dir, kv.ContainsKey("pdf"), kv.ContainsKey("one"), kv.ContainsKey("dwg"), notes);
+                        sb.AppendLine("sheets " + pk.Count + " files " + n + " · " + swp.ElapsedMilliseconds + " ms · " + dir);
+                        foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories)) sb.AppendLine("FILE\t" + f.Substring(dir.Length) + "\t" + new FileInfo(f).Length);
+                        foreach (string nt in notes) sb.AppendLine("NOTE\t" + nt);
+                        break;
+                    }
+                case "sheetlist":
+                    {
+                        // sheetlist[:dry=1] — зургийн жагсаалтын түүвэр.
+                        using (var t = new Transaction(doc, "MGL ББ: зургийн жагсаалт"))
+                        {
+                            t.Start();
+                            ViewSchedule vs = SheetListFlow.Ensure(doc, out bool created);
+                            doc.Regenerate();
+                            TableSectionData body = vs.GetTableData().GetSectionData(SectionType.Body);
+                            sb.AppendLine("schedule «" + vs.Name + "» created " + created + " fields " + vs.Definition.GetFieldCount() + " rows " + body.NumberOfRows + " cols " + body.NumberOfColumns);
+                            for (int rr = 0; rr < Math.Min(5, body.NumberOfRows); rr++)
+                                sb.AppendLine("  " + string.Join(" | ", Enumerable.Range(0, body.NumberOfColumns).Select(cc => vs.GetCellText(SectionType.Body, rr, cc))));
+                            sb.AppendLine(kv.ContainsKey("dry") ? "" + t.RollBack() : "" + t.Commit());
+                        }
+                        break;
+                    }
+                case "jointview":
+                    {
+                        // jointview:marks=Б-2[;dry=1] — баганын зангилаануудын 3D харагдац.
+                        List<JointViewFlow.Joint> js = JointViewFlow.Find(doc, IdsArg(doc, kv));
+                        sb.AppendLine("joints " + js.Count);
+                        foreach (var j in js.Take(30)) sb.AppendLine("  JOINT\t" + j.Name);
+                        if (js.Count == 0) break;
+                        using (var t = new Transaction(doc, "MGL ББ: зангилааны 3D"))
+                        {
+                            t.Start();
+                            foreach (var j in js.Take(kv.TryGetValue("n", out string jn) ? int.Parse(jn) : 2))
+                            {
+                                View3D v = JointViewFlow.Make(doc, j);
+                                sb.AppendLine("  VIEW\t" + (v?.Name ?? "-") + "\tsection box " + (v != null && v.IsSectionBoxActive));
+                                if (v != null && kv.ContainsKey("img")) { doc.Regenerate(); sb.AppendLine("  img " + ExportImage(doc, v, outDir)); }
+                            }
+                            sb.AppendLine(kv.ContainsKey("dry") ? "" + t.RollBack() : "" + t.Commit());
+                        }
+                        break;
+                    }
+                case "norm":
+                    {
+                        // norm[:ids=…|marks=…][;cover=1][;budget=300] — μ, цэвэр зай, хамгаалалтын үе.
+                        var swn = System.Diagnostics.Stopwatch.StartNew();
+                        List<ElementId> nid = IdsArg(doc, kv);
+                        List<BbIssue> iss = BbNormScan.Run(doc, nid, out int nm);
+                        sb.AppendLine("members " + nm + " issues " + iss.Count + " · " + swn.ElapsedMilliseconds + " ms");
+                        if (kv.ContainsKey("cover"))
+                        {
+                            var notes = new List<string>();
+                            swn.Restart();
+                            IEnumerable<Element> hosts = nid.Count > 0 ? nid.Select(i => doc.GetElement(i)).Where(e => e != null) : BbRebarScan.Hosts(doc);
+                            List<BbIssue> ci2 = NormFlow.Cover(doc, hosts, kv.TryGetValue("budget", out string nb) ? double.Parse(nb, ci) : 300, notes);
+                            sb.AppendLine("cover issues " + ci2.Count + " · " + swn.ElapsedMilliseconds + " ms " + string.Join("; ", notes));
+                            iss.AddRange(ci2);
+                        }
+                        foreach (var g in iss.GroupBy(x => (x.Key ?? "").Split('|').Take(2).Aggregate((a2, b2) => a2 + "|" + b2))) sb.AppendLine("KIND\t" + g.Key + "\t" + g.Count());
+                        foreach (BbIssue x in iss.Take(kv.ContainsKey("dump") ? 5000 : 30)) sb.AppendLine("ISSUE\t" + x.Severity + "\t" + x.Member + "\t" + x.ElementId + "\t" + x.Problem);
+                        break;
+                    }
+                case "pack":
+                    {
+                        // pack:export=<zip>[;root=<хавтас>]  эсвэл  pack:import=<zip>;root=<хавтас> — тохиргооны багц (root өгөөгүй бол жинхэнэ тохиргоо — зөвхөн export).
+                        string rootDir = kv.TryGetValue("root", out string prt) ? prt : Paths.Root;
+                        if (kv.TryGetValue("export", out string pex)) sb.AppendLine("exported " + SettingsPackFlow.Export(rootDir, pex) + " files → " + pex + " " + new FileInfo(pex).Length + " bytes");
+                        if (kv.TryGetValue("import", out string pim))
+                        {
+                            if (!kv.ContainsKey("root")) return "import-д root=<туршилтын хавтас> заавал (жинхэнэ тохиргоог gate-ээс дарж бичихгүй)";
+                            Directory.CreateDirectory(rootDir);
+                            sb.AppendLine("imported " + SettingsPackFlow.Import(rootDir, pim, out string bk) + " files → " + rootDir + " backup " + bk);
+                        }
                         break;
                     }
                 case "asdump":

@@ -106,7 +106,7 @@ namespace MglBb.Tests
             Assert.Eq(3, c.Count(x => Math.Abs(x.Dia - 12) < 1e-9));
             Assert.Eq(12, c.Single(x => Math.Abs(x.Dia - 25) < 1e-9).Count);
             var sheets = BbQuantity.Sheets(Bars(), BbStock.Plan(c), "тест");
-            Assert.Eq(7, sheets.Count);
+            Assert.Eq(8, sheets.Count);
             Assert.True(sheets.All(s => s.Rows.All(r => r.Count == s.Header.Count)), "мөр бүрийн нүдний тоо толгойтой тэнцүү");
         }
 
@@ -385,6 +385,77 @@ namespace MglBb.Tests
             Assert.Eq(null, BbQa.ThinCover("Б-1", 7, 25, 24, 25));
             Assert.Eq(BbSeverity.Warning, BbQa.ThinCover("Б-1", 7, 25, 15, 25).Severity);
             Assert.Eq(BbSeverity.Error, BbQa.ThinCover("Б-1", 7, 25, 5, 25).Severity);
+        }
+
+        // ── Шүүлтүүр, санах ой, норм ───────────────────────────────────────────────
+        [Test]
+        public static void ClashFilterByDepthDiameterFoundationAndApproved()
+        {
+            System.Func<double, double, string, string, double, double, BbBarClash> mk = (da, db, ca, cb, depth, x) =>
+                new BbBarClash { A = new BbBarSeg { Dia = da, Cat = ca, Mark = "A" }, B = new BbBarSeg { Dia = db, Cat = cb, Mark = "B" }, Depth = depth, X = x, Y = 0, Z = 3000 };
+            var all = new List<BbBarClash> { mk(25, 25, "Багана", "Дамнуруу", 12, 0), mk(10, 10, "Багана", "Дамнуруу", 12, 5000), mk(28, 28, "Багана", "Суурь", 20, 10000), mk(25, 25, "Багана", "Дамнуруу", 4, 15000) };
+            var f = new BbClashFilter { MinDepth = 5, MinDia = 12, SkipFoundation = true };
+            var kept = f.Apply(all);
+            Assert.Eq(1, kept.Count);
+            Assert.Near(0, kept[0].X, 1e-9);
+            Assert.Eq(3, new BbClashFilter { MinDepth = 5 }.Apply(all).Count);
+            var spots = BbClash.Spots(all);
+            Assert.Eq(4, spots.Count);
+            var g = new BbClashFilter();
+            g.Approved.Add(BbClashFilter.SpotKey(spots[0]));
+            Assert.Eq(3, g.Open(spots, out int ok).Count);
+            Assert.Eq(1, ok);
+            Assert.Eq(BbClashFilter.SpotKey(100, 200, 3100), BbClashFilter.SpotKey(240, 10, 2900), "500 мм-ийн тор");
+        }
+
+        [Test]
+        public static void QaCacheReusesUnchangedSheets()
+        {
+            var c = new BbQaCache();
+            var now = new DateTime(2026, 11, 25, 21, 0, 0);
+            c.Put("4-1", "sigA", new[] { new BbIssue { Tool = "Зураг шалгах", Severity = BbSeverity.Error, Sheet = "4-1", View = "v", Problem = "гарсан", Key = "qa|off|4-1|v", ElementId = 7, ViewId = 9 } }, now);
+            c.Put("4-2", "sigB", new BbIssue[0], now);
+            c = BbQaCache.FromJson(BbJson.Parse(BbJson.Write(c.ToJson(), false)));
+            Assert.True(c.TryGet("4-1", "sigA", out List<BbIssue> a) && a.Count == 1 && a[0].Severity == BbSeverity.Error && a[0].Key == "qa|off|4-1|v" && a[0].ElementId == 7);
+            Assert.True(c.TryGet("4-2", "sigB", out List<BbIssue> b) && b.Count == 0, "асуудалгүй хуудас ч санагдана");
+            Assert.False(c.TryGet("4-1", "sigCHANGED", out a));
+            Assert.False(c.TryGet("9-9", "sigA", out a));
+            a = null; c.TryGet("4-1", "sigA", out a); a[0].Problem = "өөрчилсөн";
+            c.TryGet("4-1", "sigA", out List<BbIssue> again);
+            Assert.Eq("гарсан", again[0].Problem, "санах ойн хуулбар өөрчлөгдөхгүй");
+        }
+
+        [Test]
+        public static void NormChecksRatioAndClearSpacing()
+        {
+            // Багана 600×600, 8Ø25 = 3927 мм² → μ 1.09 %: зөв.  4Ø12 = 452 → 0.13 % < 0.2.
+            Assert.Eq(0, BbNorm.Check("Багана", 600, 600, 8 * BbAsCheck.BarArea(25), null).Count);
+            var low = BbNorm.Check("Багана", 600, 600, 4 * BbAsCheck.BarArea(12), null);
+            Assert.True(low.Count == 1 && low[0].Code == "mumin" && low[0].Severity == BbSeverity.Error);
+            Assert.True(BbNorm.Check("Дамнуруу", 300, 500, 6000, null).Any(x => x.Code == "mumax"));
+            // Цэвэр зай: Ø25 хоёр саваа тэнхлэгээр 40 мм → цэвэр 15 < 25; 60 мм → 35 зөв; шүргэсэн (давхцал) хосыг тоохгүй.
+            var tight = new List<double[]> { new double[] { -250, -100, 25 }, new double[] { -250, -60, 25 }, new double[] { -250, 100, 25 } };
+            var f = BbNorm.Check("Дамнуруу", 400, 600, 3 * BbAsCheck.BarArea(25), tight);
+            Assert.True(f.Any(x => x.Code == "clear" && x.Text.Contains("15 мм")), string.Join("; ", f.Select(x => x.Text)));
+            var okb = new List<double[]> { new double[] { -250, -100, 25 }, new double[] { -250, -40, 25 }, new double[] { -250, -15, 25 } };
+            Assert.False(BbNorm.Check("Дамнуруу", 400, 600, 3 * BbAsCheck.BarArea(25), okb).Any(x => x.Code == "clear"), "−40 ба −15: шүргэсэн хос; −100 ↔ −40: цэвэр 35");
+        }
+
+        [Test]
+        public static void LevelOrderPlansEachStoreySeparately()
+        {
+            var items = new List<BbBarItem>
+            {
+                new BbBarItem { Level = "1", LevelZ = 0, Dia = 25, LengthMm = 7000, Count = 1 }, new BbBarItem { Level = "2", LevelZ = 3300, Dia = 25, LengthMm = 5000, Count = 1 },
+            };
+            // Нийтээр тайрвал 7000 + 5000 = нэг шилбэ; давхар бүрээр тусад нь = 2 шилбэ.
+            Assert.Eq(1, BbStock.Plan(BbQuantity.CutItems(items))[0].StockBars);
+            var sh = BbQuantity.LevelOrderSheet(items, 12000);
+            Assert.Eq(3, sh.Rows.Count);
+            Assert.Eq("1", sh.Rows[0][0]);
+            Assert.Eq("2", sh.Rows[2][3], "нийт шилбэ");
+            Assert.True(sh.Rows.All(r => r.Count == sh.Header.Count));
+            Assert.Eq(8, BbQuantity.Sheets(items, BbStock.Plan(BbQuantity.CutItems(items)), "т").Count);
         }
 
         // ── Суурь ──────────────────────────────────────────────────────────────────

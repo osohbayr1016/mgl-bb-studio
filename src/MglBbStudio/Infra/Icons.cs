@@ -457,6 +457,43 @@ namespace MglBb.Infra
                 p.Line(p.Accent, 0.12, 0.82, 0.88, 0.82);
                 foreach (double x in new[] { 0.2, 0.4, 0.6, 0.8 }) p.Circle(null, x, 0.74, 0.04, p.Orange);
             },
+            ["print"] = p =>
+            {
+                // Хэвлэгч: дээрээс хуудас орж, доороос гарна.
+                p.Rect(p.Pen, 0.24, 0.0, 0.52, 0.3);
+                p.Rect(p.Pen, 0.04, 0.3, 0.92, 0.4);
+                p.Rect(p.Accent, 0.24, 0.58, 0.52, 0.42);
+                p.Line(p.Thin, 0.34, 0.74, 0.66, 0.74); p.Line(p.Thin, 0.34, 0.86, 0.66, 0.86);
+            },
+            ["sheetlist"] = p =>
+            {
+                p.Sheet(0.12, 0.0, 0.76, 1.0);
+                foreach (double y in new[] { 0.4, 0.58, 0.76 }) { p.Circle(null, 0.28, y, 0.04, p.Orange); p.Line(p.Thin, 0.4, y, 0.74, y); }
+            },
+            ["joint3d"] = p =>
+            {
+                // Багана + дамнурууны зангилаа, изометр.
+                p.Rect(p.Pen, 0.36, 0.0, 0.28, 1.0);
+                p.Poly(p.Pen, true, null, 0.0, 0.3, 0.36, 0.3, 0.36, 0.56, 0.0, 0.56);
+                p.Poly(p.Pen, true, null, 0.64, 0.3, 1.0, 0.3, 1.0, 0.56, 0.64, 0.56);
+                p.Circle(p.Accent, 0.5, 0.43, 0.17);
+            },
+            ["norm"] = p =>
+            {
+                // Огтлол + хэмжих тэмдэг (цэвэр зай).
+                p.Rect(p.Pen, 0.1, 0.1, 0.8, 0.8);
+                foreach (double x in new[] { 0.3, 0.5, 0.7 }) p.Circle(null, x, 0.72, 0.07, p.White);
+                p.Line(p.Accent, 0.37, 0.5, 0.43, 0.5); p.Line(p.Accent, 0.37, 0.42, 0.37, 0.58); p.Line(p.Accent, 0.43, 0.42, 0.43, 0.58);
+                p.Poly(p.Accent, false, null, 0.56, 0.3, 0.66, 0.4, 0.84, 0.2);
+            },
+            ["pack"] = p =>
+            {
+                // Хайрцаг + дээш / доош сум.
+                p.Rect(p.Pen, 0.08, 0.42, 0.84, 0.54);
+                p.Line(p.Thin, 0.08, 0.6, 0.92, 0.6);
+                p.Line(p.Accent, 0.36, 0.02, 0.36, 0.34); p.Poly(p.Accent, false, null, 0.24, 0.14, 0.36, 0.02, 0.48, 0.14);
+                p.Line(p.Accent, 0.66, 0.02, 0.66, 0.34); p.Poly(p.Accent, false, null, 0.54, 0.22, 0.66, 0.34, 0.78, 0.22);
+            },
             ["ratio"] = p =>
             {
                 p.Circle(p.Pen, 0.22, 0.22, 0.16);

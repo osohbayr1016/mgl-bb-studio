@@ -62,37 +62,22 @@ namespace MglBb.Flows
             List<ViewSheet> all = CheckCommon.AllSheets(doc);
             if (all.Count == 0) { TaskDialog.Show("MGL ББ — Зураг шалгах", "Төсөлд хуудас алга."); return Result.Cancelled; }
             var dlg = new BbDialog("MGL ББ — Зураг шалгах", "Хэвлэхийн өмнөх шалгалт. Загварт юу ч өөрчлөхгүй; олдсон бүхэн «Асуудал – Шийдэл» Excel-д бичигдэнэ.", 640);
-            // Хуудсаа сонгоно (хэрэглэгч 2026-11-25): төрлөөр (дугаарын цуврал) нэг дор, эсвэл жагсаалтаас гараар (Ctrl / Shift, хайлт).
-            List<BbSheetType> types = BbSheetType.Group(all.Select(x => new KeyValuePair<string, string>(x.SheetNumber ?? "", x.Name ?? "")).ToList());
-            var typeItems = new List<string> { "(гараар сонгоно)", picked != null ? "Сонгосон / идэвхтэй " + picked.Count + " хуудас" : "(Revit-д хуудас сонгоогүй)", "Бүх " + all.Count + " хуудас" };
-            typeItems.AddRange(types.Select(t => t.Label));
-            var scope = dlg.Combo("Төрлөөр сонгох", typeItems, picked != null ? 1 : 0);
-            var list = dlg.Picker(all.Select(x => x.SheetNumber + " — " + x.Name), 230, true);
-            Action applyType = () =>
-            {
-                int k = scope.SelectedIndex;
-                if (k <= 0) return;
-                var want = new HashSet<int>();
-                if (k == 1) { if (picked != null) foreach (ViewSheet ps in picked) { int ix = all.FindIndex(x => x.Id == ps.Id); if (ix >= 0) want.Add(ix); } }
-                else if (k == 2) for (int q = 0; q < all.Count; q++) want.Add(q);
-                else foreach (int q in types[k - 3].Indexes) want.Add(q);
-                list.SelectedItems.Clear();
-                foreach (int q in want) list.SelectedItems.Add(list.Items[q]);
-                if (want.Count > 0) list.ScrollIntoView(list.Items[want.Min()]);
-            };
-            scope.SelectionChanged += (s0, e0) => applyType();
-            applyType();
-            if (TypeForTest >= 0 && TypeForTest < typeItems.Count) scope.SelectedIndex = TypeForTest;
+            var pick = new SheetPicker(dlg, all, picked, 230, TypeForTest);
             var cLayout = dlg.Check("Харагдацын байрлал, хоосон түүвэр, хэмжээсгүй огтлол", true, "Хуудаснаас гарсан, булангийн хүснэгт дээр эсвэл хоорондоо давхцсан харагдац; хоосон түүвэр; хэмжээс, шошгогүй огтлол.");
             cLayout.IsEnabled = false;
             var cOver = dlg.Check("Шошго, хэмжээсийн бичвэрийн давхцал", true, "Шошго, хэмжээсийн бичвэр, тэмдэглэл, тэнхлэгийн дугуй хоорондоо давхцсан эсэх.");
             var cRebar = dlg.Check("Арматур: шошгогүй, түүвэрт ороогүй, бетоноос гарсан (удаан)", picked != null);
-            dlg.Note("Нэг давхарт ижил тэмдэгтэй өөр огтлолтой багана, ханыг үргэлж шалгана.  Revit хуудас бүрийг дахин зурдаг тул хуудас бүрд 2–5 секунд орно — бүх хуудсыг шалгахад хэдэн арван минут болж магадгүй.");
+            var cAgain = dlg.Check("Өөрчлөгдөөгүй хуудсыг ч дахин шалгах", false, "Анхдагчаар: өмнө шалгаснаас хойш харагдац, тэмдэглэгээ, арматур нь өөрчлөгдөөгүй хуудсын үр дүнг дахин ашиглана.");
+            dlg.Note("Нэг давхарт ижил тэмдэгтэй өөр огтлолтой багана, ханыг үргэлж шалгана.  Шинээр шалгах хуудас бүрд 2–5 секунд; явцын цонхноос зогсоож болно.");
             if (!dlg.Show(CheckCommon.Owner(uidoc))) return Result.Cancelled;
-            var sheets = new List<ViewSheet>();
-            for (int q = 0; q < all.Count; q++) if (list.SelectedItems.Contains(list.Items[q])) sheets.Add(all[q]);
+            List<ViewSheet> sheets = pick.Selected();
             if (sheets.Count == 0) { TaskDialog.Show("MGL ББ — Зураг шалгах", "Шалгах хуудас сонгоогүй байна."); return Result.Cancelled; }
-            BbQaScan.Result r = BbQaScan.Run(doc, sheets, cRebar.IsChecked == true, cOver.IsChecked == true);
+            BbQaCache cache = cAgain.IsChecked == true ? new BbQaCache() : BbCheckStore.LoadQa(doc);
+            if (cAgain.IsChecked == true) { BbQaCache keep = BbCheckStore.LoadQa(doc); foreach (var kv in keep.Sheets) if (!sheets.Any(x => x.SheetNumber == kv.Key)) cache.Sheets[kv.Key] = kv.Value; }
+            BbQaScan.Result r;
+            using (var pr = new CheckProgress("MGL ББ — Зураг шалгах", CheckCommon.Owner(uidoc)))
+                r = BbQaScan.Run(doc, sheets, cRebar.IsChecked == true, cOver.IsChecked == true, 86400, pr.Step, cache);
+            BbCheckStore.SaveQa(doc, cache);
             string path = BbStore.WriteIssues(doc, r.Issues, out string err);
             int e = r.Issues.Count(i => i.Severity == BbSeverity.Error), w = r.Issues.Count(i => i.Severity == BbSeverity.Warning), inf = r.Issues.Count(i => i.Severity == BbSeverity.Info);
             var sb = new StringBuilder();
@@ -188,10 +173,12 @@ namespace MglBb.Flows
             public List<BbBarClash> Clashes = new List<BbBarClash>();
             public List<BbClashSpot> Spots = new List<BbClashSpot>();
             public int Sets, Segs;
+            /// <summary>Шүүлтүүрээр хасагдсан хос ба инженерийн зөвшөөрсөн зангилааны тоо.</summary>
+            public int Filtered, ApprovedSpots;
             public double Seconds;
         }
 
-        public static Res Compute(Document doc, ICollection<ElementId> ids, bool crossHostOnly)
+        public static Res Compute(Document doc, ICollection<ElementId> ids, bool crossHostOnly, BbClashFilter filter = null)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             List<Rebar> rebars = BbRebarScan.Rebars(doc, ids);
@@ -216,7 +203,14 @@ namespace MglBb.Flows
             List<BbBarSeg> segs = BbRebarScan.Segs(doc, rebars);
             var res = new Res { Sets = rebars.Count, Segs = segs.Count };
             res.Clashes = BbClash.Find(segs, !crossHostOnly);
+            if (filter != null) { int n0 = res.Clashes.Count; res.Clashes = filter.Apply(res.Clashes); res.Filtered = n0 - res.Clashes.Count; }
             res.Spots = BbClash.Spots(res.Clashes);
+            if (filter != null && filter.Approved.Count > 0)
+            {
+                res.Spots = filter.Open(res.Spots, out res.ApprovedSpots);
+                var keep = new HashSet<BbBarClash>(res.Spots.SelectMany(x => x.Clashes));
+                res.Clashes = res.Clashes.Where(keep.Contains).ToList();
+            }
             res.Seconds = sw.Elapsed.TotalSeconds;
             return res;
         }
@@ -264,13 +258,26 @@ namespace MglBb.Flows
             var dlg = new BbDialog("MGL ББ — Арматурын мөргөлдөөн", (sel.Count > 0 ? "Сонгосон " + sel.Count + " элемент ба тэдгээрт шүргэсэн гишүүдийн" : "Бүх загварын") +
                 " арматурын саваанууд бие биеэ нэвтэрсэн эсэхийг шалгана (шүргэлт мөргөлдөөн биш).");
             var cross = dlg.Check("Зөвхөн өөр гишүүний арматурууд хооронд (зангилаа)", true, "Унтраавал нэг гишүүн доторх арматурууд хоорондоо ч шалгагдана.");
+            string[] depths = { "3", "5", "10", "15" };
+            var dep = dlg.Combo("Хамгийн бага нэвтрэлт, мм", depths, 1);
+            string[] dias = { "бүгд", "12", "16", "20", "25" };
+            var dia = dlg.Combo("Аль нэг саваа ≥ Ø", dias, 0);
+            var noFn = dlg.Check("Суурийн (хавтан суурийн) арматуртай мөргөлдөөнийг тоохгүй", true, "Баганын гаргалгаа суурийн тортой давхцах нь загварт түгээмэл; талбайд саваа зайлуулж тавьдаг.");
+            HashSet<string> okSpots = BbCheckStore.LoadClashOk(doc);
+            var useOk = dlg.Check("Өмнө «зөвшөөрсөн» " + okSpots.Count + " зангилааг алгасах", okSpots.Count > 0);
+            var addOk = dlg.Check("Энэ удаа олдсон бүх зангилааг «зөвшөөрсөн» гэж тэмдэглэх", false, "Шалгаж үзээд асуудалгүй гэж шийдсэн бол: дараагийн удаа эдгээр зангилаа жагсаалтад гарахгүй.");
             var mk = dlg.Check("Хамгийн муу 3 зангилааны 3D харагдац үүсгэх", true);
             if (!dlg.Show(CheckCommon.Owner(uidoc))) return Result.Cancelled;
-            Res r = Compute(doc, sel, cross.IsChecked == true);
+            var filter = new BbClashFilter { MinDepth = double.Parse(depths[Math.Max(0, dep.SelectedIndex)], CultureInfo.InvariantCulture), MinDia = dia.SelectedIndex <= 0 ? 0 : double.Parse(dias[dia.SelectedIndex], CultureInfo.InvariantCulture), SkipFoundation = noFn.IsChecked == true };
+            if (useOk.IsChecked == true) foreach (string k in okSpots) filter.Approved.Add(k);
+            Res r = Compute(doc, sel, cross.IsChecked == true, filter);
+            int marked = addOk.IsChecked == true ? BbCheckStore.AddClashOk(doc, r.Spots) : 0;
             List<BbIssue> issues = Issues(r);
             string path = BbStore.WriteIssues(doc, issues, out string err);
             var sb = new StringBuilder();
             sb.AppendLine("Шалгасан: " + r.Sets + " олонлог, " + r.Segs + " хэрчим · " + r.Seconds.ToString("0.0") + " с.");
+            if (r.Filtered > 0 || r.ApprovedSpots > 0) sb.AppendLine("Шүүлтүүрээр хасагдсан: " + r.Filtered + " хос; зөвшөөрсөн тул алгассан зангилаа: " + r.ApprovedSpots + ".");
+            if (marked > 0) sb.AppendLine(marked + " зангилааг «зөвшөөрсөн» гэж тэмдэглэлээ (" + BbCheckStore.ClashOkPath(doc) + ").");
             foreach (BbClashSpot s in r.Spots.Take(10)) sb.AppendLine("• " + (s.Marks.Length > 0 ? s.Marks : "(тэмдэггүй)") + ": " + s.Clashes.Count + " хос, " + s.MaxDepth.ToString("0") + " мм хүртэл нэвтэрсэн");
             View3D first = null;
             if (r.Spots.Count > 0 && mk.IsChecked == true)
