@@ -42,6 +42,8 @@ namespace MglBb.Core
         public const double LowTol = 0.02;
         /// <summary>Хэт илүү: шаардлагатайгаас энэ дахин их.</summary>
         public const double HighFactor = 2.0;
+        /// <summary>Гадна давхаргаас энэ зайд (мм) байгаа саваанууд ажлын арматурт тооцогдоно (хоёр дахь давхарга орно).</summary>
+        public const double LayerBand = 100;
 
         public static double BarArea(double dMm) { return Math.PI * dMm * dMm / 4; }
 
@@ -73,6 +75,7 @@ namespace MglBb.Core
         {
             var cut = new Cut();
             var seen = new HashSet<string>(StringComparer.Ordinal);
+            var hits = new List<double[]>();   // {v, Ø}
             foreach (BbBarSeg s in segs ?? Enumerable.Empty<BbBarSeg>())
             {
                 double dx = s.Bx - s.Ax, dy = s.By - s.Ay, dz = s.Bz - s.Az, len = Math.Sqrt(dx * dx + dy * dy + dz * dz);
@@ -91,8 +94,18 @@ namespace MglBb.Core
                 double a = BarArea(s.Dia), d = Math.Round(s.Dia, 1);
                 cut.Total += a;
                 cut.AllBars[d] = (cut.AllBars.TryGetValue(d, out int n0) ? n0 : 0) + 1;
-                if (v > h / 6) { cut.Top += a; cut.TopBars[d] = (cut.TopBars.TryGetValue(d, out int n) ? n : 0) + 1; }
-                else if (v < -h / 6) { cut.Bottom += a; cut.BottomBars[d] = (cut.BottomBars.TryGetValue(d, out int n) ? n : 0) + 1; }
+                hits.Add(new[] { v, d });
+            }
+            // Дээд / доод ажлын арматур = тухайн хагасын хамгийн гадна давхаргаас LayerBand доторх саваанууд (2 давхарга хүртэл);
+            // түүнээс дотогш байгаа нь хажуугийн (хийцийн) арматур.  GATEWAY C ДН-2-11 (550×1200): Ø25 ±528…548, хажуугийн Ø12 ±96…334.
+            var up2 = hits.Where(x => x[0] > 1e-6).ToList();
+            var dn2 = hits.Where(x => x[0] < -1e-6).ToList();
+            double vTop = up2.Count > 0 ? up2.Max(x => x[0]) : 0, vBot = dn2.Count > 0 ? dn2.Min(x => x[0]) : 0;
+            foreach (double[] x in hits)
+            {
+                double a = BarArea(x[1]);
+                if (x[0] > 1e-6 && x[0] >= vTop - LayerBand) { cut.Top += a; cut.TopBars[x[1]] = (cut.TopBars.TryGetValue(x[1], out int n) ? n : 0) + 1; }
+                else if (x[0] < -1e-6 && x[0] <= vBot + LayerBand) { cut.Bottom += a; cut.BottomBars[x[1]] = (cut.BottomBars.TryGetValue(x[1], out int n) ? n : 0) + 1; }
                 else cut.Side += a;
             }
             return cut;

@@ -180,6 +180,27 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void SectionCutSideBarsAndSecondLayer()
+        {
+            // GATEWAY C ДН-2-11 (550×1200, төв 0): дээд 6Ø25 v=+528, 2-р давхарга 2Ø25 v=+470, доод 6Ø25 v=−548, хажуугийн Ø12 v=311, 96, −119, −334.
+            var segs = new List<BbBarSeg>();
+            int id = 0;
+            System.Action<double, double, int> row = (v, d, n) => { id++; for (int i = 0; i < n; i++) segs.Add(new BbBarSeg(id, 5, d, -3000, -200 + 80 * i, v, 3000, -200 + 80 * i, v, "ДН-2-11", i)); };
+            row(528, 25, 6); row(470, 25, 2); row(-548, 25, 6);
+            foreach (double v in new double[] { 311, 96, -119, -334 }) row(v, 12, 2);
+            var cut = BbAsCheck.Section(segs, new double[] { 0, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 0, 1 }, 1200);
+            Assert.Eq("8Ø25", BbAsCheck.Cut.Text(cut.TopBars));
+            Assert.Eq("6Ø25", BbAsCheck.Cut.Text(cut.BottomBars));
+            Assert.Near(8 * BbAsCheck.BarArea(12), cut.Side, 1e-6, "хажуугийн Ø12 ажлын арматурт орохгүй");
+            // Дээд саваа огтлолын төвөөс бага зэрэг дээр (хавтангийн дор суусан дамнуруу) ч дээд гэж тооцогдоно.
+            segs.Clear(); id = 0;
+            row(103, 25, 6); row(-323, 25, 6); row(-111, 12, 4);
+            cut = BbAsCheck.Section(segs, new double[] { 0, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 0, 1 }, 750);
+            Assert.Eq("6Ø25", BbAsCheck.Cut.Text(cut.TopBars));
+            Assert.Eq("6Ø25", BbAsCheck.Cut.Text(cut.BottomBars));
+        }
+
+        [Test]
         public static void AsJudgeLowHighOk()
         {
             Assert.Eq(BbAsStatus.Ok, BbAsCheck.Judge(1000, 1000));

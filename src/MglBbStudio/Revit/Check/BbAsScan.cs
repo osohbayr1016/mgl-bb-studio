@@ -23,6 +23,8 @@ namespace MglBb.RevitSide
         {
             public Element E;
             public BoundingBoxXYZ Box;
+            /// <summary>Дамнурууны тэнхлэг (нэгж); багана / муруй бол null.</summary>
+            public XYZ Axis;
             public List<BbBarSeg> Segs = new List<BbBarSeg>();
         }
 
@@ -43,7 +45,10 @@ namespace MglBb.RevitSide
                 foreach (Element e in new FilteredElementCollector(doc).OfCategory(c).WhereElementIsNotElementType())
                 {
                     BoundingBoxXYZ bb = e.get_BoundingBox(null);
-                    if (bb != null) hosts[e.Id.Value] = new Host { E = e, Box = bb };
+                    if (bb == null) continue;
+                    var hs = new Host { E = e, Box = bb };
+                    if (c == BuiltInCategory.OST_StructuralFraming && e.Location is LocationCurve lc0 && lc0.Curve is Line l0 && l0.Length > 1e-3) hs.Axis = (l0.GetEndPoint(1) - l0.GetEndPoint(0)).Normalize();
+                    hosts[e.Id.Value] = hs;
                 }
             var rebars = new FilteredElementCollector(doc).OfClass(typeof(Rebar)).Cast<Rebar>().Where(r => hosts.ContainsKey(r.GetHostId().Value)).ToList();
             foreach (BbBarSeg s in BbRebarScan.Segs(doc, rebars)) hosts[s.HostId].Segs.Add(s);
@@ -52,7 +57,8 @@ namespace MglBb.RevitSide
 
             var liraBeams = task.Beams.ToList();
             var liraCols = task.Columns.ToList();
-            int beamsMatched = 0, colsMatched = 0;
+            int beamsMatched = 0, colsMatched = 0, bare = 0, bareMarks = 0;
+            var colRows = new List<BbAsRow>();
 
             foreach (Host h in hosts.Values.Where(x => x.E.Category.Id.Value == (long)BuiltInCategory.OST_StructuralFraming))
             {
@@ -68,8 +74,11 @@ namespace MglBb.RevitSide
                 double zc = (h.Box.Min.Z + h.Box.Max.Z) / 2, hh = (h.Box.Max.Z - h.Box.Min.Z) * Mm;
                 // Өргөн: хайрцгийн булангуудыг хажуу чигт тусгаж (тэнхлэг дагуу бол яг; ташуу бол их гарна — LIRA-ийн B-ээр хязгаарлана).
                 double w = Math.Abs(side.X) * (h.Box.Max.X - h.Box.Min.X) + Math.Abs(side.Y) * (h.Box.Max.Y - h.Box.Min.Y);
-                var near = withBars.Where(x => Touch(x.Box, h.Box, 0.2)).SelectMany(x => x.Segs).ToList();
-                if (near.Count == 0 && liraBeams.Count == 0) continue;
+                // Зөвхөн энэ дамнуруу ба түүнтэй параллель (гинжийн залгаа) дамнурууны арматур: баганын хомутын хэвтээ хөл, хөндлөн
+                // дамнурууны хомут тэнхлэгтэй параллель тул тоонд орчихдог байв (GATEWAY C ДН-1-9: «6Ø25 + 15Ø10»).
+                var near = withBars.Where(x => x == h || (x.Axis != null && Math.Abs(x.Axis.DotProduct(axis)) > 0.95 && Touch(x.Box, h.Box, 0.2))).SelectMany(x => x.Segs).ToList();
+                // Арматурлаагүй дамнуруу (өөрт нь ч, залгаа гишүүдэд ч арматур алга) — мөр гаргахгүй, тоолно.
+                if (near.Count == 0) { bare++; continue; }
 
                 BbAsRow worstTop = null, worstBot = null;
                 bool any = false;
@@ -131,9 +140,19 @@ namespace MglBb.RevitSide
                 }
                 if (worst == null) continue;
                 colsMatched++;
-                rows.Add(worst);
+                colRows.Add(worst);
             }
-            note += Environment.NewLine + "LIRA-тай тааруулсан: дамнуруу " + beamsMatched + ", багана " + colsMatched + ".";
+            // Багана: ижил тэмдэгтэй баганаас зөвхөн нэг эгнээг арматурладаг (алтан дүрэм) — тэмдэг × давхар бүрд шаардлагатай As = тэр
+            // тэмдгийн бүх баганын LIRA-ийн их нь, тавигдсан = арматуртай баганынх.  Тэмдэггүй баганыг тус тусад нь.
+            foreach (var g in colRows.GroupBy(r => r.Mark.Length > 0 ? r.Mark + "|" + r.Level : "id" + r.Id))
+            {
+                BbAsRow req = g.OrderByDescending(r => r.Required).First();
+                BbAsRow prov = g.Where(r => r.Provided > 1e-6).OrderByDescending(r => r.Provided).FirstOrDefault();
+                if (prov == null) { bareMarks++; continue; }
+                rows.Add(BbAsCheck.Row(prov.Id, prov.Kind, prov.Mark, prov.Level, prov.Where + (g.Count() > 1 ? " · " + g.Count() + " баганын их нь" : ""), req.Required, prov.Provided, prov.Bars));
+            }
+            note += Environment.NewLine + "LIRA-тай тааруулсан: дамнуруу " + beamsMatched + ", багана " + colsMatched + "." +
+                (bare + bareMarks > 0 ? "  Арматурлаагүй тул алгассан: дамнуруу " + bare + ", баганын тэмдэг × давхар " + bareMarks + "." : "");
             return rows;
         }
 

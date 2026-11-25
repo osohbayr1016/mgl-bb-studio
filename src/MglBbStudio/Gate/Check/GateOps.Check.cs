@@ -98,6 +98,38 @@ namespace MglBb.Gate
                         if (kv.ContainsKey("xlsx")) BbXlsx.Write(Path.Combine(outDir, "ascheck.xlsx"), new List<BbXlsx.Sheet> { BbAsCheck.Sheet(rows, "As") });
                         break;
                     }
+                case "asdump":
+                    {
+                        // asdump:id=<дамнурууны Id>;x=<м, эхнээс> — тэр огтлолыг огтолсон тэнхлэг дагуух саваа бүр: Ø, өндөр (хайрцгийн төвөөс), хажуу, хост.
+                        FamilyInstance fb = doc.GetElement(new ElementId(long.Parse(kv["id"]))) as FamilyInstance;
+                        Line ln = (fb.Location as LocationCurve).Curve as Line;
+                        XYZ a0 = ln.GetEndPoint(0), ax = (ln.GetEndPoint(1) - a0).Normalize(), sd = new XYZ(-ax.Y, ax.X, 0).Normalize();
+                        BoundingBoxXYZ hb = fb.get_BoundingBox(null);
+                        double xx = double.Parse(kv["x"], ci) / 0.3048, zc0 = (hb.Min.Z + hb.Max.Z) / 2;
+                        XYZ o = a0 + ax * xx;
+                        sb.AppendLine("beam " + fb.Id.Value + " «" + fb.Name + "» L " + (ln.Length * 304.8).ToString("0", ci) + " bbox z " + (hb.Min.Z * 304.8).ToString("0", ci) + " … " + (hb.Max.Z * 304.8).ToString("0", ci) +
+                            " (h " + ((hb.Max.Z - hb.Min.Z) * 304.8).ToString("0", ci) + ") loc z " + (a0.Z * 304.8).ToString("0", ci));
+                        var bbf = new BoundingBoxIntersectsFilter(new Outline(hb.Min, hb.Max), 0.2);
+                        var rebs = new List<Autodesk.Revit.DB.Structure.Rebar>();
+                        foreach (Element n in new FilteredElementCollector(doc).WherePasses(bbf).WhereElementIsNotElementType())
+                        {
+                            try { if (n.Category == null || !Autodesk.Revit.DB.Structure.RebarHostData.IsValidHost(n)) continue; } catch { continue; }
+                            rebs.AddRange(BbBeamRebarGen.RebarsOf(doc, n));
+                        }
+                        foreach (BbBarSeg g in BbRebarScan.Segs(doc, rebs))
+                        {
+                            var A = new XYZ(g.Ax, g.Ay, g.Az) / 304.8; var B = new XYZ(g.Bx, g.By, g.Bz) / 304.8;
+                            XYZ d = B - A; double len = d.GetLength();
+                            if (len < 1e-6 || Math.Abs(d.DotProduct(ax)) / len < 0.866) continue;
+                            double ta = (A - o).DotProduct(ax), tb = (B - o).DotProduct(ax);
+                            if (ta * tb > 0) continue;
+                            XYZ pt = A + d * (ta / (ta - tb));
+                            Element hh2 = doc.GetElement(new ElementId(g.HostId));
+                            sb.AppendLine("  BAR\t" + g.Id + ":" + g.Bar + "\tØ" + g.Dia.ToString("0", ci) + "\tv " + ((pt.Z - zc0) * 304.8).ToString("0", ci) + "\ts " + ((pt - o).DotProduct(sd) * 304.8).ToString("0", ci) +
+                                "\thost " + g.HostId + " " + (hh2?.Category?.Name ?? "") + " " + g.Mark);
+                        }
+                        break;
+                    }
                 case "snapsave":
                 case "snapcmp":
                     {
@@ -130,7 +162,24 @@ namespace MglBb.Gate
                             sb.AppendLine("recorded " + n + " → " + BbSnapScan.StalePath(doc));
                             break;
                         }
+                        // touch=<тэмдэг>: тэр тэмдгийн нэг арматурыг устгаж (бүгд буцна) илрүүлэлтийг шалгана.
+                        TransactionGroup tgs = null;
+                        if (kv.TryGetValue("touch", out string tm))
+                        {
+                            tgs = new TransactionGroup(doc, "MGL ББ: хуучирсан зургийн туршилт (буцна)");
+                            tgs.Start();
+                            using (var t = new Transaction(doc, "туршилт: арматур устгах"))
+                            {
+                                t.Start();
+                                Element host = BbRebarScan.Hosts(doc).Where(e => (BbGeom.Mark(e) ?? "").Trim() == tm).OrderByDescending(BbGeom.RebarCount).FirstOrDefault();
+                                Autodesk.Revit.DB.Structure.Rebar rb = host != null ? BbBeamRebarGen.RebarsOf(doc, host).FirstOrDefault() : null;
+                                sb.AppendLine("touch " + tm + ": host " + (host?.Id.Value ?? -1) + " delete rebar " + (rb?.Id.Value ?? -1));
+                                if (rb != null) doc.Delete(rb.Id);
+                                t.Commit();
+                            }
+                        }
                         List<BbStaleRow> rows = StaleFlow.Find(doc, out BbStaleBook book, out Dictionary<string, Element> first);
+                        if (tgs != null) tgs.RollBack();
                         sb.AppendLine("entries " + book.Entries.Count + " stale " + rows.Count + " sheets " + string.Join(",", BbStale.Sheets(rows)));
                         foreach (BbStaleRow r in rows) sb.AppendLine("STALE\t" + r.Entry.Key + "\t" + r.Reason + "\t" + string.Join(",", r.Entry.Sheets) + "\t" + r.Entry.When);
                         if (kv.ContainsKey("rev") && rows.Count > 0)
