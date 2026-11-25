@@ -15,13 +15,23 @@ namespace MglBb.RevitSide
     {
         const double Mm = 304.8;
 
+        /// <summary>Сүүлийн Capture-ийн алхам бүрийн хугацаа, мс (gate-д).</summary>
+        public static readonly List<string> Timing = new List<string>();
+        /// <summary>Туршилт: алхам бүрийг энэ файлд шууд бичнэ (гацсан газрыг олоход); ажил дээр null.</summary>
+        public static string TraceFile;
+        static void Trace(string line) { if (TraceFile != null) try { File.AppendAllText(TraceFile, DateTime.Now.ToString("HH:mm:ss.fff") + " " + line + Environment.NewLine); } catch { } }
+
         public static string Version { get { return typeof(BbSnapScan).Assembly.GetName().Version?.ToString() ?? ""; } }
 
         public static BbSnapshot Capture(Document doc, bool overlaps = false, ICollection<string> sheetNumbers = null)
         {
             var s = new BbSnapshot { Model = doc.Title ?? "", Version = Version, When = DateTime.Now.ToString("yyyy-MM-dd HH:mm") };
             var ci = CultureInfo.InvariantCulture;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            Timing.Clear();
             List<BbBarItem> items = BbRebarScan.Items(doc, BbRebarScan.Rebars(doc, null));
+            Timing.Add("items " + sw.ElapsedMilliseconds); sw.Restart();
+            Trace("items done");
             foreach (var g in items.GroupBy(x => x.Category + "|" + x.Mark).OrderBy(x => x.Key, StringComparer.Ordinal))
             {
                 BbBarItem f = g.First();
@@ -29,38 +39,47 @@ namespace MglBb.RevitSide
                 foreach (var d in g.GroupBy(x => Math.Round(x.Dia, 1))) m.KgByDia[d.Key.ToString("0.#", ci)] = d.Sum(x => x.Kg);
                 s.Members.Add(m);
             }
+            Timing.Add("group " + sw.ElapsedMilliseconds); sw.Restart();
             Dictionary<long, int[]> anno = BbQaScan.AnnoIndex(doc);
+            Timing.Add("anno " + sw.ElapsedMilliseconds); sw.Restart();
+            Trace("anno done");
             var sheets = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => !x.IsPlaceholder)
                 .Where(x => sheetNumbers == null || sheetNumbers.Count == 0 || sheetNumbers.Contains(x.SheetNumber)).OrderBy(x => x.SheetNumber, StringComparer.Ordinal).ToList();
+            var ix = new BbQaScan.SheetIndex(doc);
             var over = new Dictionary<long, int>();
             if (overlaps)
                 try { foreach (var r in BbSheetOverlap.Check(doc, sheets)) over[r.View.Id.Value] = r.Clashes.Count; } catch { }
+            Timing.Add("index+overlap " + sw.ElapsedMilliseconds + " sheets " + sheets.Count); sw.Restart();
+            long tFrame = 0, tBox = 0, tSched = 0;
+            var sw2 = new System.Diagnostics.Stopwatch();
             foreach (ViewSheet sh in sheets)
             {
                 var ss = new BbSnapSheet { Number = sh.SheetNumber ?? "", Name = sh.Name ?? "" };
-                double fx = 0, fy = 0;
-                foreach (Element tb in new FilteredElementCollector(doc, sh.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType())
-                {
-                    BoundingBoxXYZ bb = tb.get_BoundingBox(sh);
-                    if (bb != null) { fx = bb.Min.X * Mm; fy = bb.Min.Y * Mm; break; }
-                }
+                sw2.Restart();
+                Trace("sheet " + ss.Number);
+                ix.Frame(sh, out double fx, out double fy, out double fw0, out double fh0);
+                tFrame += sw2.ElapsedMilliseconds; sw2.Restart();
                 foreach (ElementId vpId in sh.GetAllViewports())
                 {
                     if (!(doc.GetElement(vpId) is Viewport vp) || !(doc.GetElement(vp.ViewId) is View v)) continue;
                     var sv = new BbSnapView { Name = v.Name ?? "", Type = v.ViewType.ToString(), Scale = v.Scale };
+                    Trace("  view " + sv.Name + " " + sv.Type);
                     if (anno.TryGetValue(v.Id.Value, out int[] c)) { sv.Tags = c[0]; sv.Dims = c[1]; sv.Texts = c[2]; sv.Mras = c[3]; }
                     if (over.TryGetValue(v.Id.Value, out int oc)) sv.Overlaps = oc;
                     try { Outline o = vp.GetBoxOutline(); sv.X0 = o.MinimumPoint.X * Mm - fx; sv.Y0 = o.MinimumPoint.Y * Mm - fy; sv.X1 = o.MaximumPoint.X * Mm - fx; sv.Y1 = o.MaximumPoint.Y * Mm - fy; } catch { }
                     ss.Views.Add(sv);
                 }
+                tBox += sw2.ElapsedMilliseconds; sw2.Restart();
                 ss.Views.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
-                foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+                foreach (ScheduleSheetInstance si in ix.Of(sh))
                 {
-                    try { if (!si.IsTitleblockRevisionSchedule) ss.Schedules.Add(doc.GetElement(si.ScheduleId)?.Name ?? ""); } catch { }
+                    try { ss.Schedules.Add(doc.GetElement(si.ScheduleId)?.Name ?? ""); } catch { }
                 }
                 ss.Schedules.Sort(StringComparer.Ordinal);
+                tSched += sw2.ElapsedMilliseconds;
                 s.Sheets.Add(ss);
             }
+            Timing.Add("sheets " + sw.ElapsedMilliseconds + " (frame " + tFrame + ", viewports " + tBox + ", schedules " + tSched + ")");
             return s;
         }
 

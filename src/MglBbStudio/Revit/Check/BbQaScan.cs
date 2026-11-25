@@ -20,24 +20,55 @@ namespace MglBb.RevitSide
 
         const double Mm = 304.8;
 
-        /// <summary>Хүрээний (title block) хайрцаг хуудасны координатаар, мм.  Хүрээгүй бол false.</summary>
-        static bool Frame(Document doc, ViewSheet sh, out double x0, out double y0, out double w, out double h)
+        /// <summary>
+        /// Хуудас бүрийн хүрээ ба түүврийн байрлалууд — баримтын түвшнээс OwnerViewId-аар.  Хуудсаар шүүсэн collector хуудасны бүх
+        /// харагдацыг дахин тооцдог (GATEWAY C: 10 минутаас их) тул ХЭРЭГЛЭХГҮЙ.
+        /// </summary>
+        internal sealed class SheetIndex
         {
-            x0 = y0 = w = h = 0;
-            foreach (Element tb in new FilteredElementCollector(doc, sh.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType())
+            public readonly Dictionary<long, List<Element>> Frames = new Dictionary<long, List<Element>>();
+            public readonly Dictionary<long, List<ScheduleSheetInstance>> Schedules = new Dictionary<long, List<ScheduleSheetInstance>>();
+
+            public SheetIndex(Document doc)
             {
-                BoundingBoxXYZ bb = tb.get_BoundingBox(sh);
-                if (bb == null) continue;
-                x0 = bb.Min.X * Mm; y0 = bb.Min.Y * Mm; w = (bb.Max.X - bb.Min.X) * Mm; h = (bb.Max.Y - bb.Min.Y) * Mm;
-                return true;
+                foreach (Element tb in new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType())
+                {
+                    long ov;
+                    try { ov = tb.OwnerViewId.Value; } catch { continue; }
+                    if (!Frames.TryGetValue(ov, out List<Element> l)) Frames[ov] = l = new List<Element>();
+                    l.Add(tb);
+                }
+                foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+                {
+                    long ov;
+                    try { if (si.IsTitleblockRevisionSchedule) continue; ov = si.OwnerViewId.Value; } catch { continue; }
+                    if (!Schedules.TryGetValue(ov, out List<ScheduleSheetInstance> l)) Schedules[ov] = l = new List<ScheduleSheetInstance>();
+                    l.Add(si);
+                }
             }
-            return false;
+
+            public IEnumerable<ScheduleSheetInstance> Of(ViewSheet sh) { return Schedules.TryGetValue(sh.Id.Value, out List<ScheduleSheetInstance> l) ? l : Enumerable.Empty<ScheduleSheetInstance>(); }
+
+            /// <summary>Хүрээний (title block) хайрцаг хуудасны координатаар, мм.  Хүрээгүй бол false.</summary>
+            public bool Frame(ViewSheet sh, out double x0, out double y0, out double w, out double h)
+            {
+                x0 = y0 = w = h = 0;
+                if (!Frames.TryGetValue(sh.Id.Value, out List<Element> l)) return false;
+                foreach (Element tb in l)
+                {
+                    BoundingBoxXYZ bb = tb.get_BoundingBox(sh);
+                    if (bb == null) continue;
+                    x0 = bb.Min.X * Mm; y0 = bb.Min.Y * Mm; w = (bb.Max.X - bb.Min.X) * Mm; h = (bb.Max.Y - bb.Min.Y) * Mm;
+                    return true;
+                }
+                return false;
+            }
         }
 
-        public static BbQaSheet Read(Document doc, ViewSheet sh, Dictionary<long, int[]> annoByView, bool rebar)
+        public static BbQaSheet Read(Document doc, ViewSheet sh, Dictionary<long, int[]> annoByView, bool rebar, SheetIndex ix)
         {
             var qs = new BbQaSheet { Id = sh.Id.Value, Number = sh.SheetNumber ?? "", Name = sh.Name ?? "" };
-            Frame(doc, sh, out double fx, out double fy, out double fw, out double fh);
+            ix.Frame(sh, out double fx, out double fy, out double fw, out double fh);
             qs.W = fw; qs.H = fh;
             foreach (ElementId vpId in sh.GetAllViewports())
             {
@@ -49,11 +80,10 @@ namespace MglBb.RevitSide
                 if (rebar && qv.Kind != "other") CountRebar(doc, v, qv);
                 qs.Views.Add(qv);
             }
-            foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+            foreach (ScheduleSheetInstance si in ix.Of(sh))
             {
                 try
                 {
-                    if (si.IsTitleblockRevisionSchedule) continue;
                     ViewSchedule vs = doc.GetElement(si.ScheduleId) as ViewSchedule;
                     if (vs == null) continue;
                     var qv = new BbQaView { Id = vs.Id.Value, Name = vs.Name ?? "", Kind = "schedule", IsSchedule = true };
@@ -120,11 +150,12 @@ namespace MglBb.RevitSide
             var res = new Result();
             var sw = Stopwatch.StartNew();
             Dictionary<long, int[]> anno = AnnoIndex(doc);
+            var ix = new SheetIndex(doc);
             var read = new List<BbQaSheet>();
             foreach (ViewSheet sh in sheets.Where(s => s != null && s.IsValidObject && !s.IsPlaceholder))
             {
                 BbQaSheet qs;
-                try { qs = Read(doc, sh, anno, rebarChecks && sw.Elapsed.TotalSeconds < budgetSec); }
+                try { qs = Read(doc, sh, anno, rebarChecks && sw.Elapsed.TotalSeconds < budgetSec, ix); }
                 catch (Exception ex) { res.Notes.Add("Хуудас " + sh.SheetNumber + " уншигдсангүй — " + ex.Message.Split('\n')[0]); continue; }
                 read.Add(qs);
                 res.Sheets++; res.Views += qs.Views.Count(v => !v.IsSchedule);
@@ -149,11 +180,10 @@ namespace MglBb.RevitSide
                     var scheduled = new HashSet<long>();
                     bool any = false;
                     foreach (ViewSheet s in allMine)
-                        foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc, s.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+                        foreach (ScheduleSheetInstance si in ix.Of(s))
                         {
                             try
                             {
-                                if (si.IsTitleblockRevisionSchedule) continue;
                                 long sid = si.ScheduleId.Value;
                                 if (!schedIds.TryGetValue(sid, out HashSet<long> ids))
                                 {

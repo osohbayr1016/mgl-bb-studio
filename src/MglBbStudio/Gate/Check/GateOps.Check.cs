@@ -101,8 +101,12 @@ namespace MglBb.Gate
                         // snapsave:file=<json>[;over=1][;sheets=…] — эталон хадгалах.  snapcmp:file=<json>[;over=1][;kg=0.5][;pos=3] — эталонтой тулгах.
                         if (!kv.TryGetValue("file", out string fp)) return "file=<json> хэрэгтэй";
                         var sw = System.Diagnostics.Stopwatch.StartNew();
-                        BbSnapshot now = BbSnapScan.Capture(doc, kv.ContainsKey("over"), kv.TryGetValue("sheets", out string sn) ? sn.Split('|') : null);
+                        BbSnapScan.TraceFile = kv.ContainsKey("trace") ? Path.Combine(outDir, "snaptrace.txt") : null;
+                        BbSnapshot now;
+                        try { now = BbSnapScan.Capture(doc, kv.ContainsKey("over"), kv.TryGetValue("sheets", out string sn) ? sn.Split('|') : null); }
+                        finally { BbSnapScan.TraceFile = null; }
                         sb.AppendLine("members " + now.Members.Count + " sheets " + now.Sheets.Count + " views " + now.Sheets.Sum(x => x.Views.Count) + " kg " + now.Members.Sum(m => m.Kg).ToString("0.0", ci) + " · " + sw.ElapsedMilliseconds + " ms");
+                        sb.AppendLine("TIMING " + string.Join(" · ", BbSnapScan.Timing));
                         if (op == "snapsave") { BbSnapScan.Save(now, fp); sb.AppendLine("saved " + fp); break; }
                         BbSnapshot was = BbSnapScan.Load(fp);
                         var o = new BbSnapshot.Options();

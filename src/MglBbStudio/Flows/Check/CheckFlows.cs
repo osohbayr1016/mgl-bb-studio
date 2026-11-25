@@ -64,7 +64,7 @@ namespace MglBb.Flows
             cLayout.IsEnabled = false;
             var cOver = dlg.Check("Шошго, хэмжээсийн бичвэр, тэнхлэгийн дугуйн давхцал", true);
             var cRebar = dlg.Check("Шошгогүй арматур, түүвэрт ороогүй арматур, бетоноос гарсан арматур (удаан)", picked != null);
-            dlg.Note("Ижил тэмдэгтэй өөр огтлолтой гишүүнийг үргэлж шалгана.");
+            dlg.Note("Ижил тэмдэгтэй өөр огтлолтой гишүүнийг үргэлж шалгана.  Revit хуудас бүрийг дахин зурдаг тул хуудас бүрд 2–5 секунд орно — бүх хуудсыг шалгахад хэдэн арван минут болж магадгүй.");
             if (!dlg.Show(CheckCommon.Owner(uidoc))) return Result.Cancelled;
             List<ViewSheet> sheets = scope.SelectedIndex == 0 && picked != null ? picked : all;
             BbQaScan.Result r = BbQaScan.Run(doc, sheets, cRebar.IsChecked == true, cOver.IsChecked == true);
@@ -314,21 +314,29 @@ namespace MglBb.Flows
             Document doc = uidoc.Document;
             string path = BbSnapScan.BaselinePath(doc);
             bool has = File.Exists(path);
+            BbSnapshot was = null;
+            if (has) { try { was = BbSnapScan.Load(path); } catch { has = false; } }
+            List<ViewSheet> picked = CheckCommon.PickedSheets(uidoc);
+            List<ViewSheet> all = CheckCommon.AllSheets(doc);
             var dlg = new BbDialog("MGL ББ — Эталон", "Загварын арматур (тэмдэг бүрийн олонлог, саваа, жин) ба хуудсуудын зохиомжийг (харагдац, масштаб, шошго / хэмжээсийн тоо, байрлал) " +
                 "хадгалж, дараа нь одоогийн төлөвтэй тулгана. Юу өөрчлөгдсөнийг жагсаана; загварт юу ч өөрчлөхгүй." + Environment.NewLine +
-                (has ? "Эталон: " + File.GetLastWriteTime(path).ToString("yyyy-MM-dd HH:mm") : "Эталон хадгалаагүй байна."));
+                (has ? "Эталон: " + was.When + " · хувилбар " + was.Version + " · " + was.Members.Count + " тэмдэг, " + was.Sheets.Count + " хуудас." : "Эталон хадгалаагүй байна."));
+            var scope = dlg.Combo("Шинэ эталоны хуудсууд", new[] { picked != null ? "Сонгосон / идэвхтэй " + picked.Count + " хуудас" : "Хуудасгүй (зөвхөн арматур)", "Бүх " + all.Count + " хуудас (хуудас бүрд 2–5 с)" }, 0);
             var over = dlg.Check("Тэмдэглэгээний давхцлыг ч тоолох (удаан)", false);
+            dlg.Note("Тулгахад эталонд орсон хуудсууд л шалгагдана; арматур үргэлж бүх загвараар.");
             dlg.OkButton.Content = has ? "Эталонтой тулгах" : "Эталон хадгалах";
             if (has) dlg.ResultButton("Эталон шинээр хадгалах", 2);
             if (!dlg.Show(CheckCommon.Owner(uidoc))) return Result.Cancelled;
-            BbSnapshot now = BbSnapScan.Capture(doc, over.IsChecked == true);
             if (!has || dlg.ResultCode == 2)
             {
-                BbSnapScan.Save(now, path);
-                TaskDialog.Show("MGL ББ — Эталон", "Эталон хадгалагдлаа: " + now.Members.Count + " тэмдэг, " + now.Sheets.Count + " хуудас." + Environment.NewLine + path);
+                // Хуудасгүй эталон: байхгүй дугаараар шүүж хуудсыг алгасна.
+                ICollection<string> nums = scope.SelectedIndex == 1 ? null : picked != null ? picked.Select(x => x.SheetNumber).ToList() : new List<string> { "\u0001" };
+                BbSnapshot snap = BbSnapScan.Capture(doc, over.IsChecked == true, nums);
+                BbSnapScan.Save(snap, path);
+                TaskDialog.Show("MGL ББ — Эталон", "Эталон хадгалагдлаа: " + snap.Members.Count + " тэмдэг, " + snap.Sheets.Count + " хуудас." + Environment.NewLine + path);
                 return Result.Succeeded;
             }
-            BbSnapshot was = BbSnapScan.Load(path);
+            BbSnapshot now = BbSnapScan.Capture(doc, over.IsChecked == true, was.Sheets.Count > 0 ? was.Sheets.Select(x => x.Number).ToList() : new List<string> { "\u0001" });
             List<BbSnapDiff> d = BbSnapshot.Compare(was, now);
             string rep = Path.Combine(Path.GetDirectoryName(path), BbSnapScan.ModelKey(doc) + "_зөрүү_" + DateTime.Now.ToString("yyyyMMdd_HHmm") + ".txt");
             try { File.WriteAllLines(rep, new[] { "Эталон " + was.When + " (" + was.Version + ") ↔ одоо " + now.When + " (" + now.Version + ")" }.Concat(d.Select(x => x.ToString())), new UTF8Encoding(true)); } catch { rep = null; }
