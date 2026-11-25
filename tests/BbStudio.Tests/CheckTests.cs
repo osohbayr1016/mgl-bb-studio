@@ -1,0 +1,368 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using MglBb.Core;
+
+namespace MglBb.Tests
+{
+    /// <summary>2026-11-25-ны нэмэлт хэрэгслүүд: тайралт, зарцуулалт, мөргөлдөөн, As тулгалт, эталон, хуучирсан зураг, зураг шалгах, суурь.</summary>
+    public static class CheckTests
+    {
+        // ── Тайралт ────────────────────────────────────────────────────────────────
+        [Test]
+        public static void StockPacksPiecesIntoBars()
+        {
+            // 4 × 6000 → 2 шилбэ хаягдалгүй; 3 × 5000 → 2 шилбэ (5000+5000, 5000).
+            var p = BbStock.Plan(new[] { new BbCutItem(16, 6000, 4) })[0];
+            Assert.Eq(2, p.StockBars);
+            Assert.Near(0, p.WasteMm, 1e-6);
+            Assert.Eq(1, p.Patterns.Count);
+            Assert.Eq(2, p.Patterns[0].Repeat);
+            Assert.Eq("2×6000", p.Patterns[0].Text);
+            var q = BbStock.Plan(new[] { new BbCutItem(16, 5000, 3) })[0];
+            Assert.Eq(2, q.StockBars);
+            Assert.Near(2000 + 7000, q.WasteMm, 1e-6);
+            Assert.Near(7000, q.ReusableMm - 2000, 1e-6, "хоёр үлдэгдэл хоёулаа ≥ 1000");
+        }
+
+        [Test]
+        public static void StockFillsGapsWithShortPieces()
+        {
+            // 7000 + 5000 = 12000, 4000×3 = 12000 → 2 шилбэ, хаягдал 0 (best-fit).
+            var p = BbStock.Plan(new[] { new BbCutItem(12, 7000, 1), new BbCutItem(12, 5000, 1), new BbCutItem(12, 4000, 3) })[0];
+            Assert.Eq(2, p.StockBars);
+            Assert.Near(0, p.WasteMm, 1e-6);
+            Assert.Eq(5, p.Pieces);
+        }
+
+        [Test]
+        public static void StockSplitsLongBarsWithLap()
+        {
+            // 20 м Ø20, lap 40d = 800: 12000 + (20000 + 800 − 12000) = 12000 + 8800.
+            List<double> parts = BbStock.Split(20000, 12000, 800);
+            Assert.Eq(2, parts.Count);
+            Assert.Near(12000, parts[0], 1e-6);
+            Assert.Near(8800, parts[1], 1e-6);
+            var p = BbStock.Plan(new[] { new BbCutItem(20, 20000, 2) })[0];
+            Assert.Eq(2, p.Spliced);
+            Assert.Eq(4, p.Pieces);
+            Assert.Eq(4, p.StockBars);
+            Assert.Eq(1, BbStock.Split(12000, 12000, 800).Count);
+        }
+
+        [Test]
+        public static void StockGroupsByDiameter()
+        {
+            var plans = BbStock.Plan(new[] { new BbCutItem(25, 3000, 4), new BbCutItem(12, 3000, 4), new BbCutItem(12, 0, 5) });
+            Assert.Eq(2, plans.Count);
+            Assert.Near(12, plans[0].Dia, 1e-9);
+            Assert.Eq(1, plans[1].StockBars);
+            Assert.True(plans[1].OrderKg > plans[0].OrderKg, "Ø25 хүнд");
+        }
+
+        // ── Зарцуулалт ─────────────────────────────────────────────────────────────
+        static List<BbBarItem> Bars()
+        {
+            return new List<BbBarItem>
+            {
+                new BbBarItem { Id = 1, Category = "Багана", Mark = "Б-1", Level = "1 давхар", LevelZ = 0, Dia = 25, LengthMm = 4000, Count = 8, Shape = "00", Pos = "1" },
+                new BbBarItem { Id = 2, Category = "Багана", Mark = "Б-1", Level = "1 давхар", LevelZ = 0, Dia = 10, LengthMm = 1800, Count = 30, Shape = "Хомут", Segs = "A=400, B=400", Pos = "2" },
+                new BbBarItem { Id = 3, Category = "Дамнуруу", Mark = "ДН-1", Level = "2 давхар", LevelZ = 3300, Dia = 25, LengthMm = 4000, Count = 4, Shape = "00", Pos = "1" },
+                new BbBarItem { Id = 4, Category = "Хучилт", Mark = "Х-1", Level = "2 давхар", LevelZ = 3300, Dia = 12, LengthMm = 3000, Count = 3, TotalMm = 9300, Lengths = new List<double> { 2900, 3100, 3300 } },
+            };
+        }
+
+        [Test]
+        public static void QuantityTotalsByDiameterAndLevel()
+        {
+            var bars = Bars();
+            var d = BbQuantity.ByDiameter(bars);
+            Assert.Eq(3, d.Count);
+            Assert.Near(10, d[0].Dia, 1e-9);
+            Assert.Eq(12, d[2].Bars);
+            Assert.Near(48, d[2].LengthM, 1e-9);
+            Assert.Near(BbRebarRatio.Kg(25, 48), d[2].Kg, 1e-6);
+            var lv = BbQuantity.Pivot(bars, x => x.Level);
+            Assert.Eq(2, lv.Count);
+            Assert.Eq("1 давхар", lv[0].Key);
+            Assert.Near(BbRebarRatio.Kg(25, 16) + BbRebarRatio.Kg(12, 9.3), lv[1].Value.Values.Sum(), 1e-6);
+        }
+
+        [Test]
+        public static void BendingMergesSameBarsAcrossMembers()
+        {
+            var b = BbQuantity.Bending(Bars());
+            // Ø25 4000 «00» — багана + дамнуруу нэг мөрт (12 ш); хувьсах урттай олонлог тусдаа мөр.
+            var r25 = b.Single(x => Math.Abs(x.Dia - 25) < 1e-9);
+            Assert.Eq(12, r25.Count);
+            Assert.True(r25.Marks.Contains("Б-1") && r25.Marks.Contains("ДН-1"));
+            Assert.Eq(3, b.Count);
+        }
+
+        [Test]
+        public static void CutItemsUseEachBarOfVaryingSets()
+        {
+            var c = BbQuantity.CutItems(Bars());
+            Assert.Eq(3, c.Count(x => Math.Abs(x.Dia - 12) < 1e-9));
+            Assert.Eq(12, c.Single(x => Math.Abs(x.Dia - 25) < 1e-9).Count);
+            var sheets = BbQuantity.Sheets(Bars(), BbStock.Plan(c), "тест");
+            Assert.Eq(7, sheets.Count);
+            Assert.True(sheets.All(s => s.Rows.All(r => r.Count == s.Header.Count)), "мөр бүрийн нүдний тоо толгойтой тэнцүү");
+        }
+
+        // ── Мөргөлдөөн ─────────────────────────────────────────────────────────────
+        [Test]
+        public static void SegmentDistanceCases()
+        {
+            var a = new BbBarSeg(1, 1, 20, 0, 0, 0, 1000, 0, 0);
+            Assert.Near(50, BbClash.SegDist(a, new BbBarSeg(2, 2, 20, 500, -300, 50, 500, 300, 50), out double[] m), 1e-6, "зөрсөн хоёр шулуун");
+            Assert.Near(500, m[0], 1e-6);
+            Assert.Near(25, m[2], 1e-6);
+            Assert.Near(30, BbClash.SegDist(a, new BbBarSeg(3, 2, 20, 200, 30, 0, 800, 30, 0), out m), 1e-6, "параллель");
+            Assert.Near(100, BbClash.SegDist(a, new BbBarSeg(4, 2, 20, 1100, 0, 0, 1500, 0, 0), out m), 1e-6, "нэг шулуун дээр, зайтай");
+        }
+
+        [Test]
+        public static void ClashFoundOnlyWhenBarsPenetrate()
+        {
+            var segs = new List<BbBarSeg>
+            {
+                new BbBarSeg(1, 10, 25, 0, 0, 0, 3000, 0, 0, "ДН-1"),
+                new BbBarSeg(2, 20, 25, 1500, -500, 5, 1500, 500, 5, "Б-1"),        // тэнхлэгийн зай 5 → 20 мм нэвтэрсэн
+                new BbBarSeg(3, 20, 10, 2500, -500, 17.5, 2500, 500, 17.5, "Б-1"),  // шүргэлт (зай = (25+10)/2) → мөргөлдөөн биш
+                new BbBarSeg(4, 10, 25, 0, 800, 0, 3000, 800, 0, "ДН-1"),           // хол
+            };
+            var c = BbClash.Find(segs);
+            Assert.Eq(1, c.Count);
+            Assert.Near(20, c[0].Depth, 1e-6);
+            Assert.Near(1500, c[0].X, 1e-6);
+            Assert.True(BbClash.Describe(c[0]).Contains("нэвтэрсэн"));
+            // Зөвхөн өөр хост: 1 ↔ 2 өөр хост хэвээр.
+            Assert.Eq(1, BbClash.Find(segs, sameHost: false).Count);
+            segs[1].HostId = 10;
+            Assert.Eq(0, BbClash.Find(segs, sameHost: false).Count);
+        }
+
+        [Test]
+        public static void ClashesGroupIntoJointSpots()
+        {
+            var cl = new List<BbBarClash>
+            {
+                new BbBarClash { A = new BbBarSeg { Mark = "ДН-1", Dia = 25 }, B = new BbBarSeg { Mark = "Б-1", Dia = 25 }, X = 0, Y = 0, Z = 3000, Depth = 10 },
+                new BbBarClash { A = new BbBarSeg { Mark = "ДН-2", Dia = 25 }, B = new BbBarSeg { Mark = "Б-1", Dia = 25 }, X = 300, Y = 100, Z = 3100, Depth = 18 },
+                new BbBarClash { A = new BbBarSeg { Mark = "ДН-1", Dia = 25 }, B = new BbBarSeg { Mark = "Б-2", Dia = 25 }, X = 6000, Y = 0, Z = 3000, Depth = 7 },
+            };
+            var s = BbClash.Spots(cl);
+            Assert.Eq(2, s.Count);
+            Assert.Eq(2, s[0].Clashes.Count);
+            Assert.Near(18, s[0].MaxDepth, 1e-9);
+            Assert.True(s[0].Marks.Contains("Б-1") && s[0].Marks.Contains("ДН-2"));
+        }
+
+        // ── As тулгалт ─────────────────────────────────────────────────────────────
+        [Test]
+        public static void SectionCutCountsTopAndBottomBars()
+        {
+            // Дамнуруу X тэнхлэгээр, 400×600, төв (0,0,0): дээд 3Ø25 (z=+250), доод 2Ø20 (z=−250), хажуу 2Ø12 (z=0), хомут (хөндлөн).
+            var segs = new List<BbBarSeg>();
+            for (int i = 0; i < 3; i++) segs.Add(new BbBarSeg(1, 5, 25, -3000, -150 + 150 * i, 250, 3000, -150 + 150 * i, 250, "ДН-1", i));
+            for (int i = 0; i < 2; i++) segs.Add(new BbBarSeg(2, 5, 20, -3000, -150 + 300 * i, -250, 3000, -150 + 300 * i, -250, "ДН-1", i));
+            for (int i = 0; i < 2; i++) segs.Add(new BbBarSeg(3, 5, 12, -3000, -170 + 340 * i, 0, 3000, -170 + 340 * i, 0, "ДН-1", i));
+            segs.Add(new BbBarSeg(4, 5, 10, 0, -170, -270, 0, -170, 270, "ДН-1"));
+            segs.Add(new BbBarSeg(5, 5, 25, 1000, 0, 250, 3000, 0, 250, "ДН-1"));     // тулгуурын нэмэлт — x=0 огтлолд хүрэхгүй
+            var cut = BbAsCheck.Section(segs, new double[] { 0, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 0, 1 }, 600);
+            Assert.Near(3 * BbAsCheck.BarArea(25), cut.Top, 1e-6);
+            Assert.Near(2 * BbAsCheck.BarArea(20), cut.Bottom, 1e-6);
+            Assert.Near(2 * BbAsCheck.BarArea(12), cut.Side, 1e-6);
+            Assert.Eq("3Ø25", BbAsCheck.Cut.Text(cut.TopBars));
+            var atSupport = BbAsCheck.Section(segs, new double[] { 2000, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 0, 1 }, 600);
+            Assert.Near(4 * BbAsCheck.BarArea(25), atSupport.Top, 1e-6);
+        }
+
+        [Test]
+        public static void AsJudgeLowHighOk()
+        {
+            Assert.Eq(BbAsStatus.Ok, BbAsCheck.Judge(1000, 1000));
+            Assert.Eq(BbAsStatus.Ok, BbAsCheck.Judge(1000, 985), "2 % доторх зөрүү");
+            Assert.Eq(BbAsStatus.Low, BbAsCheck.Judge(1000, 900));
+            Assert.Eq(BbAsStatus.High, BbAsCheck.Judge(1000, 2100));
+            Assert.Eq(BbAsStatus.NoRebar, BbAsCheck.Judge(1000, 0));
+            Assert.Eq(BbAsStatus.NoRequired, BbAsCheck.Judge(0, 500));
+            var rows = new List<BbAsRow> { BbAsCheck.Row(1, "Дамнуруу", "ДН-1", "2", "тулгуур 1, дээд", 1500, 1473, "3Ø25"), BbAsCheck.Row(2, "Дамнуруу", "ДН-2", "2", "алгасал 1, доод", 1000, 628, "2Ø20") };
+            var sh = BbAsCheck.Sheet(rows, "т");
+            Assert.Eq("ДН-2", sh.Rows[0][1], "дутуу нь эхэнд");
+            Assert.Eq("ДУТУУ", sh.Rows[0][8]);
+        }
+
+        // ── Эталон ─────────────────────────────────────────────────────────────────
+        static BbSnapshot Snap()
+        {
+            var s = new BbSnapshot { Model = "тест", Version = "0.2.0.278", When = "2026-11-25" };
+            var m = new BbSnapMember { Category = "Багана", Mark = "Б-1", Elements = 3, Sets = 12, Bars = 96, Kg = 850.4 };
+            m.KgByDia["25"] = 700; m.KgByDia["10"] = 150.4;
+            s.Members.Add(m);
+            var sh = new BbSnapSheet { Number = "4-1", Name = "Б-1 багана" };
+            sh.Schedules.Add("201 Б-1");
+            sh.Views.Add(new BbSnapView { Name = "Б-1 дэлгээс", Type = "Section", Scale = 50, Tags = 20, Dims = 14, Mras = 6, Texts = 2, X0 = 30, Y0 = 60, X1 = 130, Y1 = 280 });
+            s.Sheets.Add(sh);
+            return s;
+        }
+
+        [Test]
+        public static void SnapshotRoundTripsAndComparesClean()
+        {
+            BbSnapshot a = Snap();
+            BbSnapshot b = BbSnapshot.FromJson(BbJson.Parse(BbJson.Write(a.ToJson())));
+            Assert.Eq("Б-1", b.Members[0].Mark);
+            Assert.Near(150.4, b.Members[0].KgByDia["10"], 1e-9);
+            Assert.Near(280, b.Sheets[0].Views[0].Y1, 1e-9);
+            Assert.Eq(0, BbSnapshot.Compare(a, b).Count);
+        }
+
+        [Test]
+        public static void SnapshotReportsRebarAndLayoutChanges()
+        {
+            BbSnapshot a = Snap(), b = Snap();
+            b.Members[0].Bars = 94; b.Members[0].Kg = 842; b.Members[0].KgByDia["25"] = 691.6;
+            b.Sheets[0].Views[0].Scale = 25; b.Sheets[0].Views[0].Tags = 18; b.Sheets[0].Views[0].X0 += 10; b.Sheets[0].Views[0].X1 += 10;
+            b.Sheets[0].Schedules.Clear();
+            b.Sheets.Add(new BbSnapSheet { Number = "4-2", Name = "Б-2" });
+            var d = BbSnapshot.Compare(a, b);
+            Assert.True(d.Any(x => x.Severity == 2 && x.Text.Contains("савааны тоо 96 → 94")));
+            Assert.True(d.Any(x => x.Severity == 2 && x.Text.Contains("жин")));
+            Assert.True(d.Any(x => x.Severity == 2 && x.Text.Contains("масштаб 1:50 → 1:25")));
+            Assert.True(d.Any(x => x.Severity == 2 && x.Text.Contains("түүвэр алга")));
+            Assert.True(d.Any(x => x.Severity == 1 && x.Text.Contains("шошго 20 → 18")));
+            Assert.True(d.Any(x => x.Severity == 1 && x.Text.Contains("шилжсэн")));
+            Assert.True(d.Any(x => x.Severity == 0 && x.Where == "Хуудас 4-2"));
+            Assert.Eq(2, d[0].Severity, "алдаа эхэнд");
+            // Алга болсон тэмдэг, хуудас.
+            b.Members.Clear(); b.Sheets.RemoveAt(0);
+            d = BbSnapshot.Compare(a, b);
+            Assert.True(d.Any(x => x.Where == "Багана Б-1" && x.Text.StartsWith("алга болсон")));
+            Assert.True(d.Any(x => x.Where == "Хуудас 4-1" && x.Text.StartsWith("алга болсон")));
+        }
+
+        // ── Хуучирсан зураг ────────────────────────────────────────────────────────
+        [Test]
+        public static void StaleFindsChangedAndDeletedMembers()
+        {
+            string p1 = BbStale.Print(new[] { "geom 400x600", "bar 1", "bar 2" }), p1b = BbStale.Print(new[] { "bar 2", "geom 400x600", "bar 1" });
+            Assert.Eq(p1, p1b, "эрэмбэ хамаарахгүй");
+            Assert.Eq(3, BbStale.PartCount(p1));
+            var book = new BbStaleBook();
+            var now = new DateTime(2026, 11, 25, 10, 0, 0);
+            book.Put(101, "ДН-1", "beam", p1, new[] { "5-1", "5-2" }, now);
+            book.Put(102, "ДН-2", "beam", p1, new[] { "5-3" }, now);
+            book.Put(103, "Б-1", "column", p1, new[] { "4-1" }, now);
+            book = BbStaleBook.FromJson(BbJson.Parse(BbJson.Write(book.ToJson())));
+            var cur = new Dictionary<long, string> { { 101, p1 }, { 102, BbStale.Print(new[] { "geom 400x600", "bar 1", "bar 2", "bar 3" }) } };
+            var rows = BbStale.Find(book, cur);
+            Assert.Eq(2, rows.Count);
+            Assert.True(rows.Any(r => r.Entry.Mark == "ДН-2" && !r.Gone && r.Reason.Contains("+1")));
+            Assert.True(rows.Any(r => r.Entry.Mark == "Б-1" && r.Gone));
+            Assert.Eq("4-1,5-3", string.Join(",", BbStale.Sheets(rows)));
+            // Дахин гаргахад хээ шинэчлэгдэнэ, хуудас хоосон өгвөл өмнөх хуудсууд хэвээр.
+            book.Put(102, "ДН-2", "beam", cur[102], null, now);
+            Assert.Eq(1, BbStale.Find(book, cur).Count);
+            Assert.Eq("5-3", book.Find(102).Sheets[0]);
+        }
+
+        // ── Зураг шалгах ───────────────────────────────────────────────────────────
+        [Test]
+        public static void QaFlagsOffSheetStampAndOverlaps()
+        {
+            var sh = new BbQaSheet { Number = "5-1", Name = "ДН-1", W = 420, H = 297 };
+            sh.Views.Add(new BbQaView { Id = 1, Name = "ДН-1 дэлгээс", Kind = "elevation", X0 = 30, Y0 = 150, X1 = 430, Y1 = 280, RebarSets = 10, Dims = 5, Tags = 9, UntaggedSets = 1 });
+            sh.Views.Add(new BbQaView { Id = 2, Name = "1-1", Kind = "section", X0 = 30, Y0 = 60, X1 = 90, Y1 = 140, RebarSets = 6, Dims = 0, UntaggedSets = 6 });
+            sh.Views.Add(new BbQaView { Id = 3, Name = "2-2", Kind = "section", X0 = 80, Y0 = 60, X1 = 140, Y1 = 140, RebarSets = 6, Dims = 4 });
+            sh.Views.Add(new BbQaView { Id = 4, Name = "201 ДН-1", IsSchedule = true, X0 = 260, Y0 = 20, X1 = 410, Y1 = 120, ScheduleRows = 0 });
+            var q = BbQa.Sheet(sh);
+            Assert.True(q.Any(x => x.Severity == BbSeverity.Error && x.View == "ДН-1 дэлгээс" && x.Problem.Contains("баруун талд 15 мм")));
+            Assert.True(q.Any(x => x.View == "1-1" && x.Problem.Contains("хэмжээс алга")));
+            Assert.True(q.Any(x => x.View == "1-1" && x.Severity == BbSeverity.Warning && x.Problem.Contains("6 / 6")));
+            Assert.True(q.Any(x => x.View == "ДН-1 дэлгээс" && x.Severity == BbSeverity.Info && x.Problem.Contains("1 / 10")));
+            Assert.True(q.Any(x => x.Problem.Contains("«1-1» ба «2-2»") && x.Problem.Contains("10×80")));
+            Assert.True(q.Any(x => x.View == "201 ДН-1" && x.Problem.Contains("булангийн хүснэгт")));
+            Assert.True(q.Any(x => x.View == "201 ДН-1" && x.Problem.Contains("хоосон")));
+            Assert.Eq(q.Count, q.Select(x => x.Key).Distinct().Count(), "түлхүүр давхардахгүй");
+            // Цэвэр хуудас.
+            var ok = new BbQaSheet { Number = "5-2", W = 420, H = 297 };
+            ok.Views.Add(new BbQaView { Name = "a", Kind = "section", X0 = 30, Y0 = 60, X1 = 200, Y1 = 280, RebarSets = 4, Dims = 3 });
+            Assert.Eq(0, BbQa.Sheet(ok).Count);
+            Assert.Eq(1, BbQa.Sheet(new BbQaSheet { Number = "9" }).Count);
+        }
+
+        [Test]
+        public static void QaDuplicateMarksAndScheduleMismatch()
+        {
+            var ms = new List<BbQaMember>
+            {
+                new BbQaMember { Id = 1, Category = "Багана", Mark = "Б-1", Type = "600x600" },
+                new BbQaMember { Id = 2, Category = "Багана", Mark = "Б-1", Type = "600x600" },
+                new BbQaMember { Id = 3, Category = "Багана", Mark = "Б-2", Type = "600x600" },
+                new BbQaMember { Id = 4, Category = "Багана", Mark = " Б-2", Type = "500x500" },
+                new BbQaMember { Id = 5, Category = "Дамнуруу", Mark = "Б-2", Type = "300x500" },
+            };
+            var d = BbQa.DuplicateMarks(ms);
+            Assert.Eq(1, d.Count);
+            Assert.Eq("Б-2", d[0].Member);
+            Assert.Eq(null, BbQa.ScheduleMismatch("Б-1", "4-1", new long[] { 1, 2, 3 }, new long[] { 3, 2, 1, 9 }));
+            BbIssue i = BbQa.ScheduleMismatch("Б-1", "4-1", new long[] { 1, 2, 3 }, new long[] { 1 });
+            Assert.True(i != null && i.Problem.Contains("2 / 3"));
+            Assert.Eq(null, BbQa.OutsideConcrete("Б-1", 7, 25, 40, 4000));
+            Assert.True(BbQa.OutsideConcrete("Б-1", 7, 25, 300, 4000) != null);
+            Assert.Eq(null, BbQa.ThinCover("Б-1", 7, 25, 24, 25));
+            Assert.Eq(BbSeverity.Warning, BbQa.ThinCover("Б-1", 7, 25, 15, 25).Severity);
+            Assert.Eq(BbSeverity.Error, BbQa.ThinCover("Б-1", 7, 25, 5, 25).Severity);
+        }
+
+        // ── Суурь ──────────────────────────────────────────────────────────────────
+        [Test]
+        public static void FootingBottomMeshBothWays()
+        {
+            var s = BbFootingSpec.Auto(2400, 1800, 500);
+            Assert.Near(12, s.DiaX, 1e-9);
+            Assert.False(s.Top);
+            var w = new List<string>();
+            var sets = BbFootingPlan.Build(s, w);
+            Assert.Eq(2, sets.Count);
+            BbFootSet x = sets[0], y = sets[1];
+            // X саваа: урт 2400 − 2·40 = 2320, Б талд (1800 − 80 − 12) / 200 → 9 саваа.
+            Assert.Near(2320, x.LengthMm, 1e-6);
+            Assert.Eq(9, x.Count);
+            Assert.Near(46, x.Points[0][2], 1e-6, "доод үе 40 + d/2");
+            Assert.Near(-800, x.Points[0][1], 1e-6, "эхний саваа төвөөс −(n−1)·s/2");
+            Assert.Near(1720, y.LengthMm, 1e-6);
+            Assert.Eq(12, y.Count);
+            Assert.Near(58, y.Points[0][2], 1e-6, "Y саваа X-ийн дээр");
+            Assert.Eq(0, w.Count, string.Join("; ", w));
+            Assert.True(BbFootingPlan.Summary(sets).Contains("9Ø12"));
+        }
+
+        [Test]
+        public static void FootingLegsTopMeshAndWarnings()
+        {
+            var s = BbFootingSpec.Auto(3000, 3000, 1200);
+            Assert.True(s.Top);
+            Assert.Near(16, s.DiaX, 1e-9);
+            s.Leg = 300;
+            var w = new List<string>();
+            var sets = BbFootingPlan.Build(s, w);
+            Assert.Eq(4, sets.Count);
+            Assert.Eq(4, sets[0].Points.Count, "хөлтэй саваа 4 цэг");
+            Assert.Near(300, sets[0].Points[0][2] - sets[0].Points[1][2], 1e-6);
+            Assert.Eq(2, sets[2].Points.Count, "дээд тор шулуун");
+            Assert.True(sets[2].Points[0][2] > 1100);
+            // Ø16 @200 = 1005 мм²/м < 0.1 % · 1000 · 1152 = 1152 → анхааруулга.
+            Assert.True(w.Any(x => x.Contains("μ ≥ 0.1")), string.Join("; ", w));
+            var thin = new BbFootingSpec { A = 1500, B = 1500, H = 300, DiaX = 8, DiaY = 8, StepX = 250, StepY = 250 };
+            w.Clear();
+            BbFootingPlan.Build(thin, w);
+            Assert.True(w.Any(x => x.Contains("200 мм-ээс их")) && w.Any(x => x.Contains("Ø10-аас бага")));
+            w.Clear();
+            Assert.Eq(0, BbFootingPlan.Build(new BbFootingSpec { A = 100, B = 100, H = 100 }, w).Count);
+            Assert.Eq(1, w.Count);
+        }
+    }
+}
