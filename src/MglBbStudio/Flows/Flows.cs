@@ -695,6 +695,8 @@ namespace MglBb.Generate
                         }
                         catch (Exception ex) { _g.Notes.Add("Давхцал шалгах — " + ex.Message.Split((char)10)[0]); }
                     }
+                    // Гаргасан тэмдгүүдийн гишүүн + арматурын төлөвийг бүртгэнэ — «Хуучирсан зураг» (2026-11-25).  Загварт юу ч бичихгүй (файл).
+                    if (_onSheet && Doc.IsValidObject) MglBb.Flows.StaleFlow.AfterGenerate(Doc, Items.Select(i => i.Mark), _g.Notes);
                 }
                 return _g;
             }

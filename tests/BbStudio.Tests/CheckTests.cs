@@ -252,20 +252,20 @@ namespace MglBb.Tests
             Assert.Eq(3, BbStale.PartCount(p1));
             var book = new BbStaleBook();
             var now = new DateTime(2026, 11, 25, 10, 0, 0);
-            book.Put(101, "ДН-1", "beam", p1, new[] { "5-1", "5-2" }, now);
-            book.Put(102, "ДН-2", "beam", p1, new[] { "5-3" }, now);
-            book.Put(103, "Б-1", "column", p1, new[] { "4-1" }, now);
+            book.Put("b|ДН-1", 101, "ДН-1", "beam", p1, new[] { "5-1", "5-2" }, now);
+            book.Put("b|ДН-2", 102, "ДН-2", "beam", p1, new[] { "5-3" }, now);
+            book.Put("c|Б-1", 103, "Б-1", "column", p1, new[] { "4-1" }, now);
             book = BbStaleBook.FromJson(BbJson.Parse(BbJson.Write(book.ToJson())));
-            var cur = new Dictionary<long, string> { { 101, p1 }, { 102, BbStale.Print(new[] { "geom 400x600", "bar 1", "bar 2", "bar 3" }) } };
+            var cur = new Dictionary<string, string> { { "b|ДН-1", p1 }, { "b|ДН-2", BbStale.Print(new[] { "geom 400x600", "bar 1", "bar 2", "bar 3" }) } };
             var rows = BbStale.Find(book, cur);
             Assert.Eq(2, rows.Count);
             Assert.True(rows.Any(r => r.Entry.Mark == "ДН-2" && !r.Gone && r.Reason.Contains("+1")));
             Assert.True(rows.Any(r => r.Entry.Mark == "Б-1" && r.Gone));
             Assert.Eq("4-1,5-3", string.Join(",", BbStale.Sheets(rows)));
             // Дахин гаргахад хээ шинэчлэгдэнэ, хуудас хоосон өгвөл өмнөх хуудсууд хэвээр.
-            book.Put(102, "ДН-2", "beam", cur[102], null, now);
+            book.Put("b|ДН-2", 102, "ДН-2", "beam", cur["b|ДН-2"], null, now);
             Assert.Eq(1, BbStale.Find(book, cur).Count);
-            Assert.Eq("5-3", book.Find(102).Sheets[0]);
+            Assert.Eq("5-3", book.Find("b|ДН-2").Sheets[0]);
         }
 
         // ── Зураг шалгах ───────────────────────────────────────────────────────────

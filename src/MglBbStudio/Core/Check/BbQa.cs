@@ -140,7 +140,7 @@ namespace MglBb.Core
             if (missing.Count == 0) return null;
             return new BbIssue
             {
-                Tool = Tool, Severity = BbSeverity.Error, Member = mark ?? "", Sheet = sheet ?? "", ElementId = missing[0],
+                Tool = Tool, Severity = BbSeverity.Warning, Member = mark ?? "", Sheet = sheet ?? "", ElementId = missing[0],
                 Problem = "Түүвэрт ороогүй арматур " + missing.Count + " / " + model.Count + " олонлог (Id " + string.Join(", ", missing.Take(5)) + (missing.Count > 5 ? " …" : "") + ").",
                 Proposal = "Арматурын Partition / «Эдлэхүүн дэх байрлал»-ыг шалгах, түүврийг дахин үүсгэх.", Key = "qa|sched|" + (mark ?? "") + "|" + (sheet ?? ""),
             };

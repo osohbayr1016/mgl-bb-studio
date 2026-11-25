@@ -1,0 +1,181 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
+using MglBb.Core;
+using MglBb.Flows;
+using MglBb.RevitSide;
+
+namespace MglBb.Gate
+{
+    /// <summary>Gate-ийн шалгалт / тооцооны үйлдлүүд (2026-11-25): qa, qty, clash, ascheck, snapsave, snapcmp, stale, footing, guide.</summary>
+    internal static partial class GateOps
+    {
+        static List<ElementId> IdsArg(Document doc, Dictionary<string, string> kv)
+        {
+            var ids = new List<ElementId>();
+            if (kv.TryGetValue("ids", out string s)) ids.AddRange(s.Split('|').Select(x => new ElementId(long.Parse(x.Trim()))));
+            if (kv.TryGetValue("marks", out string ms))
+            {
+                var want = new HashSet<string>(ms.Split('|').Select(x => x.Trim()), StringComparer.Ordinal);
+                ids.AddRange(BbRebarScan.Hosts(doc).Where(e => want.Contains((BbGeom.Mark(e) ?? "").Trim())).Select(e => e.Id));
+            }
+            return ids;
+        }
+
+        static string RunCheck(UIApplication app, Document doc, string op, string rest, string outDir, Dictionary<string, string> kv, StringBuilder sb)
+        {
+            var ci = CultureInfo.InvariantCulture;
+            switch (op)
+            {
+                case "qa":
+                    {
+                        // qa[:sheets=5-1|5-2][;rebar=1][;over=1][;budget=120] — зураг шалгах; үр дүн мөр бүрээр (Excel бичихгүй).
+                        var all = CheckCommon.AllSheets(doc);
+                        var pick = kv.TryGetValue("sheets", out string sa) && sa != "all" ? all.Where(x => sa.Split('|').Contains(x.SheetNumber)).ToList() : all;
+                        BbQaScan.Result r = BbQaScan.Run(doc, pick, kv.ContainsKey("rebar"), kv.ContainsKey("over"), kv.TryGetValue("budget", out string bs) ? double.Parse(bs, ci) : 120);
+                        sb.AppendLine("sheets " + r.Sheets + " views " + r.Views + " issues " + r.Issues.Count + " (error " + r.Issues.Count(i => i.Severity == BbSeverity.Error) + ", warning " + r.Issues.Count(i => i.Severity == BbSeverity.Warning) + ") overlaps " + r.Overlaps);
+                        foreach (string n in r.Notes) sb.AppendLine("NOTE\t" + n);
+                        foreach (var g in r.Issues.GroupBy(i => (i.Key ?? "").Split('|').Skip(i.Key.StartsWith("qa|") ? 1 : 0).FirstOrDefault())) sb.AppendLine("KIND\t" + g.Key + "\t" + g.Count());
+                        foreach (BbIssue i in r.Issues.Take(kv.ContainsKey("dump") ? 5000 : 60)) sb.AppendLine("ISSUE\t" + i.Severity + "\t" + i.Sheet + "\t" + i.View + "\t" + i.Member + "\t" + i.Problem);
+                        break;
+                    }
+                case "qty":
+                    {
+                        // qty[:ids=…|marks=…][;stock=12000][;xlsx=1] — зарцуулалт, тайралт.
+                        double stock = kv.TryGetValue("stock", out string ss) ? double.Parse(ss, ci) : BbStock.DefaultStockMm;
+                        QuantityFlow.Res r = QuantityFlow.Compute(doc, IdsArg(doc, kv), stock, kv.ContainsKey("xlsx"), Path.Combine(outDir, "qty.xlsx"));
+                        sb.AppendLine("sets " + r.Items.Count + " bars " + r.Items.Sum(x => x.Count) + " kg " + r.Items.Sum(x => x.Kg).ToString("0.0", ci) + (r.Path.Length > 0 ? " xlsx " + r.Path : "") + (r.Error.Length > 0 ? " ERR " + r.Error : ""));
+                        sb.Append(r.Summary);
+                        foreach (BbCutPlan p in r.Plans)
+                            foreach (BbCutPattern pt in p.Patterns.Take(kv.ContainsKey("dump") ? 500 : 3)) sb.AppendLine("CUT\tØ" + p.Dia.ToString("0.#", ci) + "\t" + pt.Repeat + "\t" + pt.Text + "\t" + pt.WasteMm.ToString("0", ci));
+                        // Тулгалт: Revit-ийн «Total Bar Length»-ийн нийлбэрээс тооцсон жин.
+                        double kg2 = 0;
+                        foreach (Autodesk.Revit.DB.Structure.Rebar rb in BbRebarScan.Rebars(doc, IdsArg(doc, kv)))
+                        {
+                            double d = BbRebarScan.Dia(doc, rb, new Dictionary<long, double>());
+                            kg2 += BbRebarRatio.Kg(d, UnitUtils.ConvertFromInternalUnits(rb.get_Parameter(BuiltInParameter.REBAR_ELEM_TOTAL_LENGTH)?.AsDouble() ?? 0, UnitTypeId.Meters));
+                        }
+                        sb.AppendLine("CHECK total-length kg " + kg2.ToString("0.0", ci));
+                        break;
+                    }
+                case "clash":
+                    {
+                        // clash[:ids=…|marks=…][;same=1][;view=1][;dump=1] — арматурын мөргөлдөөн; view=1 → 3D харагдац (буцаана: dry=1).
+                        ClashFlow.Res r = ClashFlow.Compute(doc, IdsArg(doc, kv), !kv.ContainsKey("same"));
+                        sb.AppendLine("sets " + r.Sets + " segs " + r.Segs + " clashes " + r.Clashes.Count + " spots " + r.Spots.Count + " · " + r.Seconds.ToString("0.0", ci) + " s");
+                        foreach (BbClashSpot s in r.Spots.Take(kv.ContainsKey("dump") ? 500 : 15))
+                        {
+                            sb.AppendLine("SPOT\t" + s.Marks + "\t" + s.Clashes.Count + "\t" + s.MaxDepth.ToString("0.0", ci) + "\t" + (s.X / 1000).ToString("0.00", ci) + "\t" + (s.Y / 1000).ToString("0.00", ci) + "\t" + (s.Z / 1000).ToString("0.00", ci));
+                            foreach (BbBarClash c in s.Clashes.OrderByDescending(x => x.Depth).Take(3)) sb.AppendLine("  CLASH\t" + c.A.Id + "\t" + c.B.Id + "\t" + BbClash.Describe(c));
+                        }
+                        if (kv.ContainsKey("view") && r.Spots.Count > 0)
+                            using (var t = new Transaction(doc, "MGL ББ: мөргөлдөөний 3D харагдац"))
+                            {
+                                t.Start();
+                                View3D v = ClashFlow.SpotView(doc, r.Spots[0], 1);
+                                sb.AppendLine("VIEW\t" + (v?.Name ?? "-") + "\t" + (v?.Id.Value ?? -1) + " · " + (kv.ContainsKey("dry") ? t.RollBack() : t.Commit()));
+                            }
+                        break;
+                    }
+                case "ascheck":
+                    {
+                        // ascheck:task=<хавтас эсвэл файл>[;ids=…|marks=…][;xlsx=1] — LIRA-ийн As ↔ тавигдсан арматур.
+                        if (!kv.TryGetValue("task", out string tp)) return "task=<Лира даалгаврын хавтас> хэрэгтэй";
+                        BbLiraTask task = BbLiraTask.Load(tp);
+                        List<BbAsRow> rows = BbAsScan.Run(doc, task, out string note, IdsArg(doc, kv));
+                        sb.AppendLine(note);
+                        sb.AppendLine("rows " + rows.Count + " · " + AsCheckFlow.Summary(rows));
+                        foreach (BbAsRow x in rows.OrderBy(x => x.Ratio).Take(kv.ContainsKey("dump") ? 5000 : 40))
+                            sb.AppendLine("ROW\t" + x.Kind + "\t" + x.Mark + "\t" + x.Id + "\t" + x.Where + "\t" + (x.Required / 100).ToString("0.00", ci) + "\t" + (x.Provided / 100).ToString("0.00", ci) + "\t" + x.Bars + "\t" + x.StatusText);
+                        if (kv.ContainsKey("xlsx")) BbXlsx.Write(Path.Combine(outDir, "ascheck.xlsx"), new List<BbXlsx.Sheet> { BbAsCheck.Sheet(rows, "As") });
+                        break;
+                    }
+                case "snapsave":
+                case "snapcmp":
+                    {
+                        // snapsave:file=<json>[;over=1][;sheets=…] — эталон хадгалах.  snapcmp:file=<json>[;over=1][;kg=0.5][;pos=3] — эталонтой тулгах.
+                        if (!kv.TryGetValue("file", out string fp)) return "file=<json> хэрэгтэй";
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        BbSnapshot now = BbSnapScan.Capture(doc, kv.ContainsKey("over"), kv.TryGetValue("sheets", out string sn) ? sn.Split('|') : null);
+                        sb.AppendLine("members " + now.Members.Count + " sheets " + now.Sheets.Count + " views " + now.Sheets.Sum(x => x.Views.Count) + " kg " + now.Members.Sum(m => m.Kg).ToString("0.0", ci) + " · " + sw.ElapsedMilliseconds + " ms");
+                        if (op == "snapsave") { BbSnapScan.Save(now, fp); sb.AppendLine("saved " + fp); break; }
+                        BbSnapshot was = BbSnapScan.Load(fp);
+                        var o = new BbSnapshot.Options();
+                        if (kv.TryGetValue("kg", out string kt)) o.KgTolPct = double.Parse(kt, ci);
+                        if (kv.TryGetValue("pos", out string pt2)) o.PosTolMm = o.SizeTolMm = double.Parse(pt2, ci);
+                        if (kv.TryGetValue("anno", out string at)) o.AnnoTol = int.Parse(at);
+                        List<BbSnapDiff> d = BbSnapshot.Compare(was, now, o);
+                        sb.AppendLine("baseline " + was.When + " " + was.Version + " → now " + now.Version + " · diffs " + d.Count + " (error " + d.Count(x => x.Severity == 2) + ", warn " + d.Count(x => x.Severity == 1) + ", new " + d.Count(x => x.Severity == 0) + ")");
+                        foreach (BbSnapDiff x in d.Take(kv.ContainsKey("dump") ? 5000 : 80)) sb.AppendLine("DIFF\t" + x);
+                        break;
+                    }
+                case "stale":
+                    {
+                        // stale[:record=all|marks=…][;rev=1][;dry=1] — хуучирсан зураг; record → одоогийн төлөвийг бүртгэх.
+                        if (kv.TryGetValue("record", out string rc))
+                        {
+                            int n = BbSnapScan.Record(doc, rc == "all" ? null : rc.Split('|').Select(x => x.Trim()).ToList(), !kv.ContainsKey("nosheets"));
+                            sb.AppendLine("recorded " + n + " → " + BbSnapScan.StalePath(doc));
+                            break;
+                        }
+                        List<BbStaleRow> rows = StaleFlow.Find(doc, out BbStaleBook book, out Dictionary<string, Element> first);
+                        sb.AppendLine("entries " + book.Entries.Count + " stale " + rows.Count + " sheets " + string.Join(",", BbStale.Sheets(rows)));
+                        foreach (BbStaleRow r in rows) sb.AppendLine("STALE\t" + r.Entry.Key + "\t" + r.Reason + "\t" + string.Join(",", r.Entry.Sheets) + "\t" + r.Entry.When);
+                        if (kv.ContainsKey("rev") && rows.Count > 0)
+                        {
+                            var notes = new List<string>();
+                            using (var tg = new TransactionGroup(doc, "MGL ББ: revision туршилт"))
+                            {
+                                tg.Start();
+                                int n = StaleFlow.AddRevision(doc, BbStale.Sheets(rows), "Арматур өөрчлөгдсөн (gate)", notes);
+                                sb.AppendLine("revision on " + n + " sheets" + (notes.Count > 0 ? " · " + string.Join("; ", notes) : ""));
+                                if (kv.ContainsKey("dry")) tg.RollBack(); else tg.Assimilate();
+                            }
+                        }
+                        break;
+                    }
+                case "footing":
+                    {
+                        // footing[:ids=…][;dx=12;sx=200;dy=12;sy=200][;leg=300][;top=1][;auto=1][;dry=1] — тусдаа суурийн тор.
+                        List<BbFootingGen.Footing> foots = BbFootingGen.Find(doc, IdsArg(doc, kv));
+                        sb.AppendLine("footings " + foots.Count);
+                        foreach (BbFootingGen.Footing f in foots.Take(40)) sb.AppendLine("FOOT\t" + f.E.Id.Value + "\t" + f.Text + "\trebar " + f.Existing + " own " + f.Own);
+                        if (kv.ContainsKey("list")) break;
+                        Func<string, double, double> num = (k, def) => kv.TryGetValue(k, out string v) ? double.Parse(v, ci) : def;
+                        var spec = new BbFootingSpec { DiaX = num("dx", 12), StepX = num("sx", 200), DiaY = num("dy", 12), StepY = num("sy", 200), Leg = num("leg", 0), Top = kv.ContainsKey("top"), CoverBottom = num("cover", 40) };
+                        using (var tg = new TransactionGroup(doc, "MGL ББ: суурь (gate)"))
+                        {
+                            tg.Start();
+                            string notes = FootingFlow.Execute(doc, foots, spec, kv.ContainsKey("auto"), out int created);
+                            sb.AppendLine("created " + created);
+                            sb.AppendLine(notes);
+                            // Үүссэнийг шалгана: суурь бүрийн арматур бетон дотор эсэх.
+                            foreach (BbFootingGen.Footing f in foots.Take(10))
+                                foreach (Autodesk.Revit.DB.Structure.Rebar r in BbBeamRebarGen.RebarsOf(doc, f.E))
+                                {
+                                    double outMm = BbQaScan.Outside(doc, r, out double tot);
+                                    sb.AppendLine("  BAR\t" + f.Text + "\tØ" + BbRebarScan.Dia(doc, r, new Dictionary<long, double>()).ToString("0", ci) + "\tn " + r.Quantity + "\tL " + tot.ToString("0", ci) + "\toutside " + outMm.ToString("0", ci));
+                                }
+                            if (kv.ContainsKey("dry")) tg.RollBack(); else tg.Assimilate();
+                        }
+                        break;
+                    }
+                case "guide":
+                    {
+                        // guide[:file=<html>] — хэрэглэгчийн заавар (ribbon + алтан дүрэм).
+                        string p = GuideFlow.Write(kv.TryGetValue("file", out string gf) ? gf : Path.Combine(outDir, "guide.html"));
+                        sb.AppendLine("guide " + p + " " + new FileInfo(p).Length + " bytes");
+                        break;
+                    }
+                default:
+                    return NotMine;
+            }
+            return null;
+        }
+    }
+}

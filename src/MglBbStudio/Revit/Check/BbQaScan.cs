@@ -1,0 +1,289 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
+using MglBb.Core;
+
+namespace MglBb.RevitSide
+{
+    /// <summary>«Зураг шалгах»: хуудас, харагдац, түүвэр, тэмдэг, арматурыг уншиж <see cref="BbQa"/>-д өгнө.  Загварт юу ч өөрчлөхгүй.</summary>
+    internal static class BbQaScan
+    {
+        internal sealed class Result
+        {
+            public readonly List<BbIssue> Issues = new List<BbIssue>();
+            public readonly List<string> Notes = new List<string>();
+            public int Sheets, Views, Overlaps;
+        }
+
+        const double Mm = 304.8;
+
+        /// <summary>Хүрээний (title block) хайрцаг хуудасны координатаар, мм.  Хүрээгүй бол false.</summary>
+        static bool Frame(Document doc, ViewSheet sh, out double x0, out double y0, out double w, out double h)
+        {
+            x0 = y0 = w = h = 0;
+            foreach (Element tb in new FilteredElementCollector(doc, sh.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType())
+            {
+                BoundingBoxXYZ bb = tb.get_BoundingBox(sh);
+                if (bb == null) continue;
+                x0 = bb.Min.X * Mm; y0 = bb.Min.Y * Mm; w = (bb.Max.X - bb.Min.X) * Mm; h = (bb.Max.Y - bb.Min.Y) * Mm;
+                return true;
+            }
+            return false;
+        }
+
+        public static BbQaSheet Read(Document doc, ViewSheet sh, Dictionary<long, int[]> annoByView, bool rebar)
+        {
+            var qs = new BbQaSheet { Id = sh.Id.Value, Number = sh.SheetNumber ?? "", Name = sh.Name ?? "" };
+            Frame(doc, sh, out double fx, out double fy, out double fw, out double fh);
+            qs.W = fw; qs.H = fh;
+            foreach (ElementId vpId in sh.GetAllViewports())
+            {
+                if (!(doc.GetElement(vpId) is Viewport vp) || !(doc.GetElement(vp.ViewId) is View v)) continue;
+                var qv = new BbQaView { Id = v.Id.Value, Name = v.Name ?? "", Kind = v is ViewSection ? "section" : v is ViewPlan ? "plan" : "other" };
+                try { Outline o = vp.GetBoxOutline(); qv.X0 = o.MinimumPoint.X * Mm - fx; qv.Y0 = o.MinimumPoint.Y * Mm - fy; qv.X1 = o.MaximumPoint.X * Mm - fx; qv.Y1 = o.MaximumPoint.Y * Mm - fy; } catch { }
+                if (v.ViewType == ViewType.Legend || v.ViewType == ViewType.DraftingView || v.ViewType == ViewType.ThreeD) qv.Kind = "other";
+                if (annoByView.TryGetValue(v.Id.Value, out int[] c)) { qv.Tags = c[0]; qv.Dims = c[1]; }
+                if (rebar && qv.Kind != "other") CountRebar(doc, v, qv);
+                qs.Views.Add(qv);
+            }
+            foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+            {
+                try
+                {
+                    if (si.IsTitleblockRevisionSchedule) continue;
+                    ViewSchedule vs = doc.GetElement(si.ScheduleId) as ViewSchedule;
+                    if (vs == null) continue;
+                    var qv = new BbQaView { Id = vs.Id.Value, Name = vs.Name ?? "", Kind = "schedule", IsSchedule = true };
+                    BoundingBoxXYZ bb = si.get_BoundingBox(sh);
+                    if (bb != null) { qv.X0 = bb.Min.X * Mm - fx; qv.Y0 = bb.Min.Y * Mm - fy; qv.X1 = bb.Max.X * Mm - fx; qv.Y1 = bb.Max.Y * Mm - fy; }
+                    try { qv.ScheduleRows = new FilteredElementCollector(doc, vs.Id).WhereElementIsNotElementType().GetElementCount(); } catch { qv.ScheduleRows = -1; }
+                    qs.Views.Add(qv);
+                }
+                catch { }
+            }
+            return qs;
+        }
+
+        /// <summary>Харагдацад харагдаж буй арматурын олонлог ба шошго / MRA-гүй нь.</summary>
+        static void CountRebar(Document doc, View v, BbQaView qv)
+        {
+            try
+            {
+                var rebars = new FilteredElementCollector(doc, v.Id).OfClass(typeof(Rebar)).ToElementIds().Select(x => x.Value).ToList();
+                qv.RebarSets = rebars.Count;
+                if (rebars.Count == 0) return;
+                var tagged = new HashSet<long>();
+                foreach (IndependentTag t in new FilteredElementCollector(doc, v.Id).OfClass(typeof(IndependentTag)).Cast<IndependentTag>())
+                    try { foreach (ElementId id in t.GetTaggedLocalElementIds()) tagged.Add(id.Value); } catch { }
+                foreach (long id in rebars) if (!tagged.Contains(id)) { qv.UntaggedSets++; if (qv.Untagged.Count < 8) qv.Untagged.Add(id); }
+            }
+            catch { }
+        }
+
+        /// <summary>Харагдац бүрийн шошго, хэмжээсийн тоо (баримтын түвшнээс OwnerViewId-аар — харагдацыг дахин тооцохгүй).</summary>
+        public static Dictionary<long, int[]> AnnoIndex(Document doc)
+        {
+            var res = new Dictionary<long, int[]>();
+            Action<Type, int> scan = (t, slot) =>
+            {
+                foreach (Element e in new FilteredElementCollector(doc).OfClass(t).WhereElementIsNotElementType())
+                {
+                    long ov;
+                    try { ov = e.OwnerViewId.Value; } catch { continue; }
+                    if (ov < 0) continue;
+                    if (!res.TryGetValue(ov, out int[] c)) res[ov] = c = new int[4];
+                    c[slot]++;
+                }
+            };
+            scan(typeof(IndependentTag), 0); scan(typeof(Dimension), 1); scan(typeof(TextNote), 2); scan(typeof(MultiReferenceAnnotation), 3);
+            return res;
+        }
+
+        public static List<BbQaMember> Members(Document doc)
+        {
+            var res = new List<BbQaMember>();
+            foreach (Element e in BbRebarScan.Hosts(doc))
+            {
+                string mark = (BbGeom.Mark(e) ?? "").Trim();
+                if (mark.Length == 0) continue;
+                res.Add(new BbQaMember { Id = e.Id.Value, Category = BbRebarScan.CategoryName(e), Mark = mark, Type = doc.GetElement(e.GetTypeId())?.Name ?? "", RebarSets = BbGeom.RebarCount(e) });
+            }
+            return res;
+        }
+
+        /// <param name="rebarChecks">Харагдац бүрийн шошгогүй арматур, түүвэр ↔ загвар, бетоноос гарсан арматур (удаан).</param>
+        public static Result Run(Document doc, IList<ViewSheet> sheets, bool rebarChecks, bool overlaps, double budgetSec = 120)
+        {
+            var res = new Result();
+            var sw = Stopwatch.StartNew();
+            Dictionary<long, int[]> anno = AnnoIndex(doc);
+            var read = new List<BbQaSheet>();
+            foreach (ViewSheet sh in sheets.Where(s => s != null && s.IsValidObject && !s.IsPlaceholder))
+            {
+                BbQaSheet qs;
+                try { qs = Read(doc, sh, anno, rebarChecks && sw.Elapsed.TotalSeconds < budgetSec); }
+                catch (Exception ex) { res.Notes.Add("Хуудас " + sh.SheetNumber + " уншигдсангүй — " + ex.Message.Split('\n')[0]); continue; }
+                read.Add(qs);
+                res.Sheets++; res.Views += qs.Views.Count(v => !v.IsSchedule);
+                res.Issues.AddRange(BbQa.Sheet(qs));
+            }
+            List<BbQaMember> members = Members(doc);
+            res.Issues.AddRange(BbQa.DuplicateMarks(members));
+
+            if (rebarChecks)
+            {
+                // Түүвэр ↔ загвар: нэрэнд нь тэмдэг орсон хуудсуудын арматурын түүврүүдэд тэр тэмдгийн бүх арматур орсон эсэх.
+                var all = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(s => !s.IsPlaceholder).ToList();
+                var schedIds = new Dictionary<long, HashSet<long>>();
+                var marksOnSheets = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var g in members.Where(m => m.RebarSets > 0).GroupBy(m => m.Mark))
+                {
+                    if (sw.Elapsed.TotalSeconds > budgetSec) { res.Notes.Add("Хугацаа хэтэрсэн — түүврийн шалгалт дутуу (" + budgetSec + " с)."); break; }
+                    var mine = sheets.Where(s => BbSchedules.TokenIndex(s.Name ?? "", g.Key) >= 0).ToList();
+                    if (mine.Count == 0) continue;
+                    marksOnSheets.Add(g.Key);
+                    var allMine = all.Where(s => BbSchedules.TokenIndex(s.Name ?? "", g.Key) >= 0).ToList();
+                    var scheduled = new HashSet<long>();
+                    bool any = false;
+                    foreach (ViewSheet s in allMine)
+                        foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc, s.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+                        {
+                            try
+                            {
+                                if (si.IsTitleblockRevisionSchedule) continue;
+                                long sid = si.ScheduleId.Value;
+                                if (!schedIds.TryGetValue(sid, out HashSet<long> ids))
+                                {
+                                    ids = null;
+                                    if (doc.GetElement(si.ScheduleId) is ViewSchedule vs && vs.Definition.CategoryId.Value == (long)BuiltInCategory.OST_Rebar)
+                                        ids = new HashSet<long>(new FilteredElementCollector(doc, vs.Id).WhereElementIsNotElementType().ToElementIds().Select(x => x.Value));
+                                    schedIds[sid] = ids;
+                                }
+                                if (ids == null) continue;
+                                any = true;
+                                scheduled.UnionWith(ids);
+                            }
+                            catch { }
+                        }
+                    if (!any) continue;
+                    var model = new List<long>();
+                    foreach (BbQaMember m in g)
+                        foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, doc.GetElement(new ElementId(m.Id)))) model.Add(r.Id.Value);
+                    BbIssue iss = BbQa.ScheduleMismatch(g.Key, mine[0].SheetNumber, model, scheduled);
+                    if (iss != null) res.Issues.Add(iss);
+                }
+                // Бетоноос гарсан арматур: шалгаж буй хуудсуудын тэмдэгтэй гишүүдийн арматур.
+                int checkedBars = 0;
+                foreach (BbQaMember m in members.Where(x => marksOnSheets.Contains(x.Mark) && x.RebarSets > 0))
+                {
+                    if (sw.Elapsed.TotalSeconds > budgetSec) { res.Notes.Add("Хугацаа хэтэрсэн — бетоноос гарсан арматурын шалгалт дутуу (" + checkedBars + " олонлог шалгасан)."); break; }
+                    Element host = doc.GetElement(new ElementId(m.Id));
+                    foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, host))
+                    {
+                        checkedBars++;
+                        try
+                        {
+                            double total, outside = Outside(doc, r, out total);
+                            BbIssue iss = BbQa.OutsideConcrete(m.Mark, r.Id.Value, BbRebarScan.Dia(doc, r, _dia), outside, total);
+                            if (iss != null) res.Issues.Add(iss);
+                        }
+                        catch { }
+                    }
+                }
+                res.Notes.Add("Бетоноос гарсан эсэхийг шалгасан арматур: " + checkedBars + " олонлог.");
+            }
+            if (overlaps)
+            {
+                try
+                {
+                    var rs = BbSheetOverlap.Check(doc, sheets);
+                    res.Overlaps = BbSheetOverlap.ToIssues(rs, res.Issues);
+                }
+                catch (Exception ex) { res.Notes.Add("Давхцал шалгах — " + ex.Message.Split('\n')[0]); }
+            }
+            _solids.Clear(); _dia.Clear();
+            res.Notes.Add("Шалгасан: " + res.Sheets + " хуудас, " + res.Views + " харагдац · " + sw.Elapsed.TotalSeconds.ToString("0.0") + " с.");
+            return res;
+        }
+
+        static readonly Dictionary<long, List<Solid>> _solids = new Dictionary<long, List<Solid>>();
+        static readonly Dictionary<long, double> _dia = new Dictionary<long, double>();
+        static readonly BuiltInCategory[] Concrete =
+        {
+            BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_StructuralFraming, BuiltInCategory.OST_Walls, BuiltInCategory.OST_Floors,
+            BuiltInCategory.OST_StructuralFoundation, BuiltInCategory.OST_Stairs,
+        };
+
+        static List<Solid> Solids(Element e)
+        {
+            if (_solids.TryGetValue(e.Id.Value, out List<Solid> l)) return l;
+            l = new List<Solid>();
+            try
+            {
+                GeometryElement ge = e.get_Geometry(new Options { ComputeReferences = false, DetailLevel = ViewDetailLevel.Medium });
+                if (ge != null) Collect(ge, l);
+            }
+            catch { }
+            _solids[e.Id.Value] = l;
+            return l;
+        }
+
+        static void Collect(GeometryElement ge, List<Solid> l)
+        {
+            foreach (GeometryObject o in ge)
+            {
+                if (o is Solid s && s.Volume > 1e-6) l.Add(s);
+                else if (o is GeometryInstance gi) { GeometryElement ie = gi.GetInstanceGeometry(); if (ie != null) Collect(ie, l); }
+            }
+        }
+
+        /// <summary>Олонлогийн эхний ба сүүлийн савааны тэнхлэгийн аль ч бетон биед ороогүй хэсгийн урт (мм; хоёр савааны их нь).</summary>
+        public static double Outside(Document doc, Rebar r, out double totalMm)
+        {
+            totalMm = 0;
+            int n = r.NumberOfBarPositions;
+            double worst = 0;
+            var opt = new SolidCurveIntersectionOptions { ResultType = SolidCurveIntersectionMode.CurveSegmentsInside };
+            foreach (int k in n > 1 ? new[] { 0, n - 1 } : new[] { 0 })
+            {
+                if (!r.DoesBarExistAtPosition(k)) continue;
+                IList<Curve> cs = r.GetTransformedCenterlineCurves(false, true, true, MultiplanarOption.IncludeAllMultiplanarCurves, k);
+                if (cs.Count == 0) continue;
+                double minX = double.MaxValue, minY = double.MaxValue, minZ = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue, maxZ = double.MinValue, len = 0;
+                foreach (Curve c in cs)
+                {
+                    len += c.Length;
+                    foreach (XYZ p in new[] { c.GetEndPoint(0), c.GetEndPoint(1) })
+                    {
+                        minX = Math.Min(minX, p.X); minY = Math.Min(minY, p.Y); minZ = Math.Min(minZ, p.Z); maxX = Math.Max(maxX, p.X); maxY = Math.Max(maxY, p.Y); maxZ = Math.Max(maxZ, p.Z);
+                    }
+                }
+                var bbf = new BoundingBoxIntersectsFilter(new Outline(new XYZ(minX, minY, minZ), new XYZ(maxX, maxY, maxZ)), 0.01);
+                var near = new FilteredElementCollector(doc).WherePasses(new ElementMulticategoryFilter(Concrete)).WhereElementIsNotElementType().WherePasses(bbf).ToList();
+                double inside = 0;
+                foreach (Curve c in cs)
+                {
+                    if (c.Length < 1e-4) continue;
+                    double ci = 0;
+                    foreach (Element e in near)
+                        foreach (Solid s in Solids(e))
+                        {
+                            try
+                            {
+                                SolidCurveIntersection sci = s.IntersectWithCurve(c, opt);
+                                for (int i = 0; i < sci.SegmentCount; i++) ci += sci.GetCurveSegment(i).Length;
+                            }
+                            catch { ci += 0; }
+                        }
+                    inside += Math.Min(ci, c.Length);
+                }
+                totalMm = Math.Max(totalMm, len * Mm);
+                worst = Math.Max(worst, Math.Max(0, len - inside) * Mm);
+            }
+            return worst;
+        }
+    }
+}

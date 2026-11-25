@@ -41,7 +41,7 @@ namespace MglBb.Gate
             var kv = Kv(rest);
             var sb = new StringBuilder();
             // Элементийн үйлдлүүд өөрийн файлд (Gate\<Элемент>\GateOps.<Элемент>.cs) — хэрэглэгч 2026-11-24: элемент бүр тусдаа.
-            foreach (Func<UIApplication, Document, string, string, string, Dictionary<string, string>, StringBuilder, string> f in new Func<UIApplication, Document, string, string, string, Dictionary<string, string>, StringBuilder, string>[] { RunColumn, RunBeam, RunWall, RunSlab, RunStair })
+            foreach (Func<UIApplication, Document, string, string, string, Dictionary<string, string>, StringBuilder, string> f in new Func<UIApplication, Document, string, string, string, Dictionary<string, string>, StringBuilder, string>[] { RunColumn, RunBeam, RunWall, RunSlab, RunStair, RunCheck })
             {
                 string er = f(app, doc, op, rest, outDir, kv, sb);
                 if (ReferenceEquals(er, NotMine)) continue;
