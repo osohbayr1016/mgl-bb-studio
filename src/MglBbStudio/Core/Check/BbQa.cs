@@ -34,6 +34,39 @@ namespace MglBb.Core
         public int RebarSets;
     }
 
+    /// <summary>Хуудасны төрөл = дугаарын цуврал («4-12» → «4»): тэр цувралын хуудсуудын индекс ба нэрийн хамгийн түгээмэл эхний үг.</summary>
+    public sealed class BbSheetType
+    {
+        public string Series = "", Word = "";
+        public readonly List<int> Indexes = new List<int>();
+        public string Label { get { return (Series.Length > 0 ? Series + "-" : "(дугааргүй)") + (Word.Length > 0 ? " · " + Word : "") + " (" + Indexes.Count + " хуудас)"; } }
+
+        /// <summary>Дугаарын эхний хэсэг: «4-12», «4.12», «4-45а» → «4»; тусгаарлагчгүй бол хоосон.</summary>
+        public static string SeriesOf(string number)
+        {
+            number = (number ?? "").Trim();
+            int i = number.IndexOfAny(new[] { '-', '.', '/' });
+            return i > 0 ? number.Substring(0, i) : "";
+        }
+
+        /// <summary>Хуудсуудыг (дугаар, нэр) цувралаар бүлэглэнэ; цувралын дараалал — тоон, дараа нь үсгэн.</summary>
+        public static List<BbSheetType> Group(IList<KeyValuePair<string, string>> sheets)
+        {
+            var map = new Dictionary<string, BbSheetType>(StringComparer.Ordinal);
+            var words = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
+            for (int i = 0; i < sheets.Count; i++)
+            {
+                string ser = SeriesOf(sheets[i].Key);
+                if (!map.TryGetValue(ser, out BbSheetType t)) { map[ser] = t = new BbSheetType { Series = ser }; words[ser] = new Dictionary<string, int>(StringComparer.Ordinal); }
+                t.Indexes.Add(i);
+                string w = (sheets[i].Value ?? "").Trim().Split(new[] { ' ', ',', '/' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+                if (w.Length > 1) words[ser][w] = (words[ser].TryGetValue(w, out int n) ? n : 0) + 1;
+            }
+            foreach (var kv in map) kv.Value.Word = words[kv.Key].OrderByDescending(x => x.Value).Select(x => x.Key).FirstOrDefault() ?? "";
+            return map.Values.OrderBy(t => t.Series.Length == 0 ? 1 : 0).ThenBy(t => int.TryParse(t.Series, out int n) ? n : int.MaxValue).ThenBy(t => t.Series, StringComparer.Ordinal).ToList();
+        }
+    }
+
     /// <summary>
     /// Зургийн чанарын шалгалт (хэвлэхийн өмнө): хуудаснаас гарсан / давхцсан харагдац, хэмжээсгүй огтлол, шошгогүй арматур,
     /// хоосон түүвэр, нэг давхарт ижил тэмдэгтэй өөр огтлол, түүвэр ↔ загварын арматурын зөрүү.  Үр дүн = «Асуудал – Шийдэл»-ийн мөрүүд.

@@ -319,6 +319,24 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void SheetTypesGroupBySeries()
+        {
+            var sh = new List<KeyValuePair<string, string>>
+            {
+                new KeyValuePair<string, string>("4-1", "БАГАНА Б-1 АРМАТУРЧЛАЛ"), new KeyValuePair<string, string>("5-3", "ДАМНУРУУ ДН-1"),
+                new KeyValuePair<string, string>("4-45а", "БАГАНА Б-7 АРМАТУРЧЛАЛ, ОГТЛОЛ"), new KeyValuePair<string, string>("10-1", "ШАТ"),
+                new KeyValuePair<string, string>("4.2", "БАГАНЫН ТҮҮВЭР"), new KeyValuePair<string, string>("А", "ЕРӨНХИЙ"),
+            };
+            var t = BbSheetType.Group(sh);
+            Assert.Eq("4,5,10,", string.Join(",", t.Select(x => x.Series)));
+            Assert.Eq("0,2,4", string.Join(",", t[0].Indexes));
+            Assert.Eq("БАГАНА", t[0].Word);
+            Assert.Eq("4- · БАГАНА (3 хуудас)", t[0].Label);
+            Assert.Eq("(дугааргүй) · ЕРӨНХИЙ (1 хуудас)", t[3].Label);
+            Assert.Eq("", BbSheetType.SeriesOf("-1"));
+        }
+
+        [Test]
         public static void QaUntaggedIsPerSheetAndRespectsSharedPositions()
         {
             var sh = new BbQaSheet { Number = "4-1" };

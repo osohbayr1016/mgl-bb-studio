@@ -52,21 +52,46 @@ namespace MglBb.Flows
     // ── 1. Зураг шалгах ────────────────────────────────────────────────────────────
     internal static class QaFlow
     {
+        /// <summary>Туршилт (gate checkui type=N): цонх нээгдэхэд «Төрлөөр сонгох»-ын N-р мөрийг сонгоно; ажил дээр −1.</summary>
+        internal static int TypeForTest = -1;
+
         public static Result Run(UIDocument uidoc)
         {
             Document doc = uidoc.Document;
             List<ViewSheet> picked = CheckCommon.PickedSheets(uidoc);
             List<ViewSheet> all = CheckCommon.AllSheets(doc);
             if (all.Count == 0) { TaskDialog.Show("MGL ББ — Зураг шалгах", "Төсөлд хуудас алга."); return Result.Cancelled; }
-            var dlg = new BbDialog("MGL ББ — Зураг шалгах", "Хэвлэхийн өмнөх шалгалт. Загварт юу ч өөрчлөхгүй; олдсон бүхэн «Асуудал – Шийдэл» Excel-д бичигдэнэ.");
-            var scope = dlg.Combo("Хамрах хүрээ", new[] { picked != null ? "Сонгосон / идэвхтэй " + picked.Count + " хуудас" : "(хуудас сонгоогүй)", "Бүх " + all.Count + " хуудас" }, picked != null ? 0 : 1);
+            var dlg = new BbDialog("MGL ББ — Зураг шалгах", "Хэвлэхийн өмнөх шалгалт. Загварт юу ч өөрчлөхгүй; олдсон бүхэн «Асуудал – Шийдэл» Excel-д бичигдэнэ.", 640);
+            // Хуудсаа сонгоно (хэрэглэгч 2026-11-25): төрлөөр (дугаарын цуврал) нэг дор, эсвэл жагсаалтаас гараар (Ctrl / Shift, хайлт).
+            List<BbSheetType> types = BbSheetType.Group(all.Select(x => new KeyValuePair<string, string>(x.SheetNumber ?? "", x.Name ?? "")).ToList());
+            var typeItems = new List<string> { "(гараар сонгоно)", picked != null ? "Сонгосон / идэвхтэй " + picked.Count + " хуудас" : "(Revit-д хуудас сонгоогүй)", "Бүх " + all.Count + " хуудас" };
+            typeItems.AddRange(types.Select(t => t.Label));
+            var scope = dlg.Combo("Төрлөөр сонгох", typeItems, picked != null ? 1 : 0);
+            var list = dlg.Picker(all.Select(x => x.SheetNumber + " — " + x.Name), 230, true);
+            Action applyType = () =>
+            {
+                int k = scope.SelectedIndex;
+                if (k <= 0) return;
+                var want = new HashSet<int>();
+                if (k == 1) { if (picked != null) foreach (ViewSheet ps in picked) { int ix = all.FindIndex(x => x.Id == ps.Id); if (ix >= 0) want.Add(ix); } }
+                else if (k == 2) for (int q = 0; q < all.Count; q++) want.Add(q);
+                else foreach (int q in types[k - 3].Indexes) want.Add(q);
+                list.SelectedItems.Clear();
+                foreach (int q in want) list.SelectedItems.Add(list.Items[q]);
+                if (want.Count > 0) list.ScrollIntoView(list.Items[want.Min()]);
+            };
+            scope.SelectionChanged += (s0, e0) => applyType();
+            applyType();
+            if (TypeForTest >= 0 && TypeForTest < typeItems.Count) scope.SelectedIndex = TypeForTest;
             var cLayout = dlg.Check("Харагдацын байрлал, хоосон түүвэр, хэмжээсгүй огтлол", true, "Хуудаснаас гарсан, булангийн хүснэгт дээр эсвэл хоорондоо давхцсан харагдац; хоосон түүвэр; хэмжээс, шошгогүй огтлол.");
             cLayout.IsEnabled = false;
             var cOver = dlg.Check("Шошго, хэмжээсийн бичвэрийн давхцал", true, "Шошго, хэмжээсийн бичвэр, тэмдэглэл, тэнхлэгийн дугуй хоорондоо давхцсан эсэх.");
             var cRebar = dlg.Check("Арматур: шошгогүй, түүвэрт ороогүй, бетоноос гарсан (удаан)", picked != null);
             dlg.Note("Нэг давхарт ижил тэмдэгтэй өөр огтлолтой багана, ханыг үргэлж шалгана.  Revit хуудас бүрийг дахин зурдаг тул хуудас бүрд 2–5 секунд орно — бүх хуудсыг шалгахад хэдэн арван минут болж магадгүй.");
             if (!dlg.Show(CheckCommon.Owner(uidoc))) return Result.Cancelled;
-            List<ViewSheet> sheets = scope.SelectedIndex == 0 && picked != null ? picked : all;
+            var sheets = new List<ViewSheet>();
+            for (int q = 0; q < all.Count; q++) if (list.SelectedItems.Contains(list.Items[q])) sheets.Add(all[q]);
+            if (sheets.Count == 0) { TaskDialog.Show("MGL ББ — Зураг шалгах", "Шалгах хуудас сонгоогүй байна."); return Result.Cancelled; }
             BbQaScan.Result r = BbQaScan.Run(doc, sheets, cRebar.IsChecked == true, cOver.IsChecked == true);
             string path = BbStore.WriteIssues(doc, r.Issues, out string err);
             int e = r.Issues.Count(i => i.Severity == BbSeverity.Error), w = r.Issues.Count(i => i.Severity == BbSeverity.Warning), inf = r.Issues.Count(i => i.Severity == BbSeverity.Info);

@@ -115,7 +115,7 @@ namespace MglBb.Gate
                         Result res;
                         switch (kv.TryGetValue("cmd", out string cmd) ? cmd : "")
                         {
-                            case "qa": res = QaFlow.Run(ud); break;
+                            case "qa": QaFlow.TypeForTest = kv.TryGetValue("type", out string tft) ? int.Parse(tft) : -1; try { res = QaFlow.Run(ud); } finally { QaFlow.TypeForTest = -1; } break;
                             case "quantity": res = QuantityFlow.Run(ud); break;
                             case "clash": res = ClashFlow.Run(ud); break;
                             case "stale": res = StaleFlow.Run(ud); break;
