@@ -136,6 +136,9 @@ namespace MglBb.RevitSide
         const double Mm = 304.8;
         /// <summary>Үүнээс бага цэвэр үеийг мэдээлнэ (мм) — «илт буруу»-г барих доод босго.</summary>
         public const double MinCover = 15;
+        /// <summary>Туршилтын тоолуур: шалгасан цэг, хостын дотор байсан цэг, харсан хамгийн бага үе (мм).</summary>
+        internal static int Points, InsidePoints;
+        internal static double MinSeen = double.MaxValue;
 
         static readonly BuiltInCategory[] Concrete =
         {
@@ -166,7 +169,9 @@ namespace MglBb.RevitSide
         {
             try
             {
-                Line probe = Line.CreateBound(p, p + new XYZ(0.003, 0.002, 0.001));
+                // 10 мм-ийн хэрчим (цэгийг төв болгож): хэт богино муруйд Revit огтлолцол буцаадаггүй.
+                var dv = new XYZ(0.012, 0.009, 0.007);
+                Line probe = Line.CreateBound(p - dv, p + dv);
                 SolidCurveIntersection r = s.IntersectWithCurve(probe, new SolidCurveIntersectionOptions { ResultType = SolidCurveIntersectionMode.CurveSegmentsInside });
                 return r.SegmentCount > 0;
             }
@@ -200,13 +205,16 @@ namespace MglBb.RevitSide
                             foreach (double t in new[] { 0.25, 0.5, 0.75 })
                             {
                                 XYZ p = c.Evaluate(t, true);
-                                if (!hs.Any(s => Inside(s, p))) continue;   // хостын гадна (хөрш гишүүнд зоогдсон хэсэг) — «бетоноос гарсан» шалгалт тусдаа
+                                Points++;
+                                if (!hs.Any(s => Inside(s, p))) continue;
+                                InsidePoints++;   // хостын гадна (хөрш гишүүнд зоогдсон хэсэг) — «бетоноос гарсан» шалгалт тусдаа
                                 foreach (Face f in faces)
                                 {
                                     IntersectionResult pr;
                                     try { pr = f.Project(p); } catch { continue; }
                                     if (pr == null) continue;
                                     double cover = pr.Distance * Mm - d / 2;
+                                    if (cover < MinSeen) MinSeen = cover;
                                     if (cover >= minCover || cover >= worst) continue;
                                     // Гадаргуугийн цаана өөр бетон байвал дотоод гадаргуу — тоохгүй.
                                     XYZ dir = pr.XYZPoint - p;
@@ -230,6 +238,8 @@ namespace MglBb.RevitSide
     internal static class BbNormScan
     {
         const double Mm = 304.8;
+        /// <summary>Туршилт: гишүүн бүрийн мөр (gate norm dbg=1); ажил дээр null.</summary>
+        internal static List<string> Debug;
 
         /// <summary>Гишүүний огтлолын хэмжээ (b, h) биеийн оройнуудаас: дамнуруу — тэнхлэгт перпендикуляр; багана — family-ийн X / Y чигээр.</summary>
         static bool Section(FamilyInstance fi, XYZ axis, XYZ side, XYZ up, out double b, out double h, out XYZ center)
@@ -291,6 +301,12 @@ namespace MglBb.RevitSide
                     checkedMembers++;
                     double asWork = col ? cut.Total : Math.Max(cut.Top, cut.Bottom);
                     string mark = (BbGeom.Mark(e) ?? "").Trim();
+                    if (Debug != null)
+                    {
+                        double cl = BbNorm.MinClearSpacing(cut.Hits, out double da, out double db);
+                        Debug.Add((col ? "col" : "beam") + "\t" + mark + "\t" + e.Id.Value + "\t" + b.ToString("0") + "x" + h.ToString("0") + "\t" + BbAsCheck.Cut.Text(cut.AllBars) + "\tmu " + (100 * asWork / (b * h)).ToString("0.00") +
+                            "\tclear " + (cl > 1e6 ? "-" : cl.ToString("0")) + " (" + da + "/" + db + ")");
+                    }
                     foreach (BbNorm.Finding f in BbNorm.Check(col ? "Багана" : "Дамнуруу", b, h, asWork, cut.Hits))
                         issues.Add(new BbIssue
                         {

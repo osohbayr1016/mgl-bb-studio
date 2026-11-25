@@ -61,6 +61,14 @@ def phase(name, a, dll, snap_args):
         raise RuntimeError('harness did not start: ' + out.strip()[-300:])
     try:
         print('[%s] %s' % (name, gate(run, 'open', a.new, 'opendetach:' + model, 900).strip()))
+        if a.marks.startswith('auto'):
+            n = a.marks.split(':')[1] if ':' in a.marks else '1'
+            found = [l.split('\t')[2] for l in gate(run, 'marks', a.new, 'rebarmarks:n=' + n, 600).splitlines() if l.startswith('MARK')]
+            if not found:
+                raise RuntimeError('no reinforced marked column or beam in the model')
+            a.marks = ','.join(found)
+            print('[%s] marks %s' % (name, a.marks))
+            snap_args = snap_args.replace('AUTO', a.marks.replace(',', '|'))
         flow = 'flow:marks=' + a.marks + (';std=' + a.std if a.std else '')
         res = gate(run, 'flow', dll, flow, 3000)
         print('[%s] %s' % (name, '\n'.join(l for l in res.splitlines() if 'хуудас' in l or 'sheet ' in l or 'issue ' in l)[:2000]))
@@ -73,7 +81,7 @@ def phase(name, a, dll, snap_args):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--model', required=True)
-    ap.add_argument('--marks', required=True, help='comma separated member marks')
+    ap.add_argument('--marks', required=True, help='comma separated member marks, or auto:N = the N most reinforced column and beam marks')
     ap.add_argument('--new', required=True)
     ap.add_argument('--old')
     ap.add_argument('--year', default='2027')
@@ -88,12 +96,12 @@ def main():
     if a.std and not os.path.exists(a.std):
         a.std = ''
     base = os.path.join(a.run, 'baseline.json')
-    by = ';bymarks=' + a.marks.replace(',', '|')
+    by = ';bymarks=' + ('AUTO' if a.marks.startswith('auto') else a.marks.replace(',', '|'))
     print('old', a.old)
     print('new', a.new)
     try:
         print(phase('a', a, a.old, 'snapsave:file=' + base + by).strip())
-        res = phase('b', a, a.new, 'snapcmp:file=' + base + by)
+        res = phase('b', a, a.new, 'snapcmp:file=' + base + ';bymarks=' + a.marks.replace(',', '|'))
     except Exception as ex:
         print('HARNESS FAILED:', ex)
         return 2

@@ -199,14 +199,20 @@ namespace MglBb.Gate
                         // norm[:ids=…|marks=…][;cover=1][;budget=300] — μ, цэвэр зай, хамгаалалтын үе.
                         var swn = System.Diagnostics.Stopwatch.StartNew();
                         List<ElementId> nid = IdsArg(doc, kv);
-                        List<BbIssue> iss = BbNormScan.Run(doc, nid, out int nm);
+                        BbNormScan.Debug = kv.ContainsKey("dbg") ? new List<string>() : null;
+                        List<BbIssue> iss;
+                        int nm;
+                        try { iss = BbNormScan.Run(doc, nid, out nm); }
+                        finally { foreach (string dl in BbNormScan.Debug ?? new List<string>()) sb.AppendLine("M\t" + dl); BbNormScan.Debug = null; }
                         sb.AppendLine("members " + nm + " issues " + iss.Count + " · " + swn.ElapsedMilliseconds + " ms");
                         if (kv.ContainsKey("cover"))
                         {
                             var notes = new List<string>();
                             swn.Restart();
                             IEnumerable<Element> hosts = nid.Count > 0 ? nid.Select(i => doc.GetElement(i)).Where(e => e != null) : BbRebarScan.Hosts(doc);
+                            BbCoverScan.Points = BbCoverScan.InsidePoints = 0; BbCoverScan.MinSeen = double.MaxValue;
                             List<BbIssue> ci2 = NormFlow.Cover(doc, hosts, kv.TryGetValue("budget", out string nb) ? double.Parse(nb, ci) : 300, notes);
+                            sb.AppendLine("cover points " + BbCoverScan.Points + " inside " + BbCoverScan.InsidePoints + " min seen " + (BbCoverScan.MinSeen > 1e6 ? "-" : BbCoverScan.MinSeen.ToString("0.0", ci)));
                             sb.AppendLine("cover issues " + ci2.Count + " · " + swn.ElapsedMilliseconds + " ms " + string.Join("; ", notes));
                             iss.AddRange(ci2);
                         }
@@ -224,6 +230,19 @@ namespace MglBb.Gate
                             if (!kv.ContainsKey("root")) return "import-д root=<туршилтын хавтас> заавал (жинхэнэ тохиргоог gate-ээс дарж бичихгүй)";
                             Directory.CreateDirectory(rootDir);
                             sb.AppendLine("imported " + SettingsPackFlow.Import(rootDir, pim, out string bk) + " files → " + rootDir + " backup " + bk);
+                        }
+                        break;
+                    }
+                case "rebarmarks":
+                    {
+                        // rebarmarks[:n=2] — хамгийн их арматуртай багана, дамнурууны тэмдгүүд (ангилал бүрээс n) — регрессийн скрипт автоматаар сонгоход.
+                        int n = kv.TryGetValue("n", out string rn) ? int.Parse(rn) : 2;
+                        foreach (BuiltInCategory bc in new[] { BuiltInCategory.OST_StructuralColumns, BuiltInCategory.OST_StructuralFraming })
+                        {
+                            var top = new FilteredElementCollector(doc).OfCategory(bc).WhereElementIsNotElementType().Where(e => !BbGeom.IsStairModel(e))
+                                .Select(e => new { Mark = (BbGeom.Mark(e) ?? "").Trim(), Sets = BbGeom.RebarCount(e) }).Where(x => x.Mark.Length > 0 && x.Sets > 0 && !x.Mark.Contains(",") && !x.Mark.Contains(";") && !x.Mark.Contains("|"))
+                                .GroupBy(x => x.Mark).Select(g => new { Mark = g.Key, Sets = g.Sum(x => x.Sets) }).OrderByDescending(x => x.Sets).Take(n);
+                            foreach (var t in top) sb.AppendLine("MARK\t" + (bc == BuiltInCategory.OST_StructuralColumns ? "column" : "beam") + "\t" + t.Mark + "\t" + t.Sets);
                         }
                         break;
                     }

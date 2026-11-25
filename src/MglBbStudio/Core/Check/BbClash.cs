@@ -44,6 +44,16 @@ namespace MglBb.Core
     /// </summary>
     public static class BbClash
     {
+        /// <summary>Параллель (≤ 8°) ба тэнхлэг хоорондын зай жижиг диаметрийн талаас бага: муфтаар / тулгаж залгасан саваанууд.</summary>
+        public static bool Coaxial(BbBarSeg p, BbBarSeg q, double dist)
+        {
+            if (dist >= 0.5 * Math.Min(p.Dia, q.Dia)) return false;
+            double ux = p.Bx - p.Ax, uy = p.By - p.Ay, uz = p.Bz - p.Az, vx = q.Bx - q.Ax, vy = q.By - q.Ay, vz = q.Bz - q.Az;
+            double lu = Math.Sqrt(ux * ux + uy * uy + uz * uz), lv = Math.Sqrt(vx * vx + vy * vy + vz * vz);
+            if (lu < 1e-6 || lv < 1e-6) return false;
+            return Math.Abs((ux * vx + uy * vy + uz * vz) / (lu * lv)) > 0.99;
+        }
+
         public static double Tolerance(double dA, double dB) { return Math.Max(3.0, 0.25 * Math.Min(dA, dB)); }
 
         /// <summary>Хоёр хэрчмийн хамгийн бага зай; <paramref name="mid"/> = хамгийн ойр цэгүүдийн дунд.</summary>
@@ -119,6 +129,8 @@ namespace MglBb.Core
                         double dist = SegDist(p, q, out double[] mid);
                         double depth = (p.Dia + q.Dia) / 2 - dist;
                         if (depth <= Tolerance(p.Dia, q.Dia)) continue;
+                        // Нэг шугаман дээрх залгаас (муфт, төгсгөлөөрөө тулсан саваа): параллель ба тэнхлэгүүд бараг давхцсан — мөргөлдөөн биш.
+                        if (Coaxial(p, q, dist)) continue;
                         // Нэг хос савааны хамгийн гүн мөргөлдөөнийг л үлдээнэ.
                         string key = p.Id < q.Id ? p.Id + ":" + p.Bar + "|" + q.Id + ":" + q.Bar : q.Id + ":" + q.Bar + "|" + p.Id + ":" + p.Bar;
                         if (best.TryGetValue(key, out BbBarClash old) && old.Depth >= depth) continue;

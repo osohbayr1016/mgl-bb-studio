@@ -144,6 +144,25 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void CoaxialSplicedBarsAreNotClashes()
+        {
+            // Доод баганын Ø28 ба дээд баганын Ø25 нэг тэнхлэгт, муфтаар залгасан (төгсгөлүүд 40 мм давхцсан, тэнхлэгийн зөрүү 4 мм).
+            var segs = new List<BbBarSeg>
+            {
+                new BbBarSeg(1, 10, 28, 0, 0, 0, 0, 0, 4540, "Б-7"),
+                new BbBarSeg(2, 20, 25, 4, 0, 4500, 4, 0, 9000, "Б-7"),
+                // Ижил байрлалд хөндлөн огтолсон саваа — жинхэнэ мөргөлдөөн.
+                new BbBarSeg(3, 30, 25, -500, 3, 2000, 500, 3, 2000, "ДН-1"),
+            };
+            var c = BbClash.Find(segs);
+            Assert.Eq(1, c.Count);
+            Assert.True((c[0].A.Id == 3) || (c[0].B.Id == 3));
+            // Параллель ч хажуу тийш 15 мм зөрсөн (нэвтэрсэн) бол мөргөлдөөн хэвээр.
+            segs[1] = new BbBarSeg(2, 20, 25, 15, 0, 4000, 15, 0, 9000, "Б-7");
+            Assert.Eq(2, BbClash.Find(segs).Count);
+        }
+
+        [Test]
         public static void ClashesGroupIntoJointSpots()
         {
             var cl = new List<BbBarClash>
