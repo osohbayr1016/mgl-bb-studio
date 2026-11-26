@@ -352,10 +352,11 @@ namespace MglBb.RevitSide
             }
             // Хэсгийн тодорхойлолтод шулуун арматур ХАРАГДАХГҮЙ (Shape ≠ шулуун, хэрэглэгч 2026-11-24), бетоны «# Тоо ширхэг» (2026-11-11).
             if (res.Count > 0) BbScheduleFix.Apply(doc, mark, res, Parts, notes);
-            // Цутгамал хана: арматурын түүврийг позицоор бүлэглэж, уртыг «мин … макс»-аар (хучилтын 401-тэй ижил) — позиц нь урт ойролцоо саваануудыг нэгтгэдэг.
+            // Цутгамал хана: арматурын түүврийг позицоор бүлэглэнэ.  Позиц нэг урттай (BbWallRebarGen.PosTolMm = 0) тул «мин … макс» (variable) БИШ —
+            // хэрэглэгч 2026-11-26 «Ханын арматурын түүвэр variable байх шаардлагагүй».
             if (Parts().Any(p => p.StartsWith("ЦУТГАМАЛ ХАНА", StringComparison.Ordinal)))
                 foreach (ViewSchedule vs in res.Where(v => v.Definition.CategoryId.Value == (long)BuiltInCategory.OST_Rebar && (v.Name ?? "").IndexOf("ХЭСГИЙН", StringComparison.OrdinalIgnoreCase) < 0))
-                    BbSlabSchedules.SortByPosition(doc, vs, new System.Text.StringBuilder());
+                    BbSlabSchedules.SortByPosition(doc, vs, new System.Text.StringBuilder(), minMax: false);
             if (res.Count > 0) doc.Regenerate();
             // Алтан дүрэм rebarRule.ColVariableDetail: баганын хэсгийн тодорхойлолтод «varies» бол хэлбэрийн зураг + «A=800…1800 …» бичвэр.
             if (BbRebarRules.Current.ColVariableDetail && Parts().Any(p => p.StartsWith("БАГАНА", StringComparison.Ordinal)))

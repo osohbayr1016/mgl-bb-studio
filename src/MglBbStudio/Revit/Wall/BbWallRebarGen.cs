@@ -1261,8 +1261,14 @@ namespace MglBb.RevitSide
             return o;
         }
 
-        /// <summary>Ханын позицын урт хүлцэл, мм (хучилттай ижил): нэг позицын хамгийн урт ба богино савааны зөрүү үүнээс ихгүй.</summary>
-        public const double PosTolMm = 500;
+        /// <summary>
+        /// Ханын позицын урт хүлцэл, мм: 0 = нэг позиц = нэг урт (<see cref="PosRoundMm"/>-ээр тэгшилсэн).  Хэрэглэгч 2026-11-26: «Ханын арматурын түүвэр
+        /// variable байх шаардлагагүй» — өмнө нь хучилттай ижил 500 мм хүлцлээр нэг позицод өөр уртууд нэгдэж түүвэрт «мин … макс» гардаг байв.
+        /// </summary>
+        public const double PosTolMm = 0;
+
+        /// <summary>Позицын уртыг тэгшлэх алхам, мм — 10 мм-ээс бага зөрүүтэй саваа нэг позиц (2026-11-19-ний 380+ позиц шиг хэт задрахгүй).</summary>
+        public const double PosRoundMm = 10;
 
         /// <summary>
         /// Ханын (тэмдгийн бүх давхрын) арматурыг позицоор дугаарлана — хучилтын NumberByLength-тэй ижил дүрэм: диаметр буурах, хэлбэрээр, урт буурах
@@ -1293,7 +1299,7 @@ namespace MglBb.RevitSide
                 catch { }
                 if (lo > hi) { lo = hi = r.TotalLength / Math.Max(1, r.Quantity); }
                 double dia = (doc.GetElement(r.GetTypeId()) as RebarBarType)?.BarModelDiameter ?? 0;
-                items.Add(Tuple.Create(r, lo * 304.8, hi * 304.8, Math.Round(dia * 304.8).ToString("0") + "|" + (doc.GetElement(r.GetShapeId())?.Name ?? "")));
+                items.Add(Tuple.Create(r, Math.Round(lo * 304.8 / PosRoundMm) * PosRoundMm, Math.Round(hi * 304.8 / PosRoundMm) * PosRoundMm,Math.Round(dia * 304.8).ToString("0") + "|" + (doc.GetElement(r.GetShapeId())?.Name ?? "")));
             }
             lastVertical = 0;
             if (items.Count == 0) return 0;
