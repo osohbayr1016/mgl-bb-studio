@@ -161,6 +161,7 @@ namespace MglBb.Core
             if (row.TieD > 0) p.TieD = row.TieD;
             if (row.S > 0) p.S = row.S;
             if (row.SDense > 0) p.SDense = row.SDense;
+            if (Math.Abs(row.DenseLen) > 1e-9) { p.DenseLen = row.DenseLen > 0 ? row.DenseLen : -1; p.DenseFrac = 0; }
             BbColumnTieLayout tl;
             if (!string.IsNullOrWhiteSpace(row.TieLayout))
             {
@@ -504,6 +505,8 @@ namespace MglBb.Core
         public Dictionary<string, double> AsByLevel = new Dictionary<string, double>(StringComparer.Ordinal);
         /// <summary>Гараар угсарсан хомут давхар бүрээр (<see cref="BbColumnTies"/>-ийн бичвэр, 2026-11-26).</summary>
         public Dictionary<string, string> TiesByLevel = new Dictionary<string, string>(StringComparer.Ordinal);
+        /// <summary>Хомутын нягт бүсийн урт, мм (маркийн бүх давхарт; 0 = анхдагч, &lt; 0 = нягт бүсгүй) — 2026-11-26.</summary>
+        public double DenseLen;
 
         /// <summary>
         /// Энэ давхрын шаардлагатай ажлын арматурын талбай, мм²: даалгаврын арматур («Энэ давхарт», PDF / LIRA даалгавар) ба LIRA-ийн As-ийн их нь;
@@ -620,6 +623,7 @@ namespace MglBb.Core
                 { "ex", ExtraByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "as", AsByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "ct", TiesByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
+                { "dl", DenseLen },
             };
         }
 
@@ -638,6 +642,7 @@ namespace MglBb.Core
             if (ex != null) foreach (var kv in ex) if (kv.Value is string v3 && v3.Length > 0) r.ExtraByLevel[kv.Key] = v3;
             Dictionary<string, object> asl = BbJson.Obj(o, "as");
             if (asl != null) foreach (var kv in asl) if (kv.Value is double v4 && v4 > 0) r.AsByLevel[kv.Key] = v4;
+            r.DenseLen = BbJson.Num(o, "dl", 0);
             Dictionary<string, object> ctl = BbJson.Obj(o, "ct");
             if (ctl != null) foreach (var kv in ctl) if (kv.Value is string v5 && v5.Length > 0) r.TiesByLevel[kv.Key] = v5;
             return r;

@@ -680,6 +680,21 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void DenseZoneLengthFromBook()
+        {
+            var book = new BbRebarBook { Company = false };
+            BbColumnRow row = book.Col("Б-1");
+            BbColumnInput c = Mid();
+            row.DenseLen = 900;
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, book.ColumnPreset(row, 500, 500));
+            Assert.True(r.Ties.Count == 3, "доод / дунд / дээд");
+            Assert.True(r.Ties[2].Z1 - r.Ties[2].Z0 >= 900 - 1, "дээд нягт ≥ 900");
+            row.DenseLen = -1;
+            Assert.Eq(1, BbColumnRebarPlan.Plan(c, book.ColumnPreset(row, 500, 500)).Ties.Count);
+            Assert.Near(-1, BbColumnRow.FromJson(BbJson.Parse(BbJson.Write(row.ToJson()))).DenseLen, 1e-9);
+        }
+
+        [Test]
         public static void CustomTiesFromPickedBars()
         {
             // 500×500, 4×4Ø20 (саваа нүүрээс 41): тал бүрийн завсрын хоёр, 3 + тэгш өнцөгт + C.

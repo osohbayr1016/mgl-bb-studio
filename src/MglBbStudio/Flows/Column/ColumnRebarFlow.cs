@@ -394,7 +394,7 @@ namespace MglBb.BeamRebar
         private readonly List<CheckBox> _ruleBoxes = new List<CheckBox>();
         // Сонгосон маркийн самбар.
         private readonly TextBlock _selTitle, _selDefault;
-        private readonly System.Windows.Controls.TextBox _mBars, _mTieD, _mS, _mSDense;
+        private readonly System.Windows.Controls.TextBox _mBars, _mTieD, _mS, _mSDense, _mDense;
         private readonly WCombo _mLayout;
         private readonly List<Button> _schemeBtns = new List<Button>();
         private readonly StackPanel _warnList;
@@ -616,6 +616,9 @@ namespace MglBb.BeamRebar
             m2.Children.Add(Lbl("s нягт"));
             _mSDense = Box(46, "Нягт бүсийн алхам, мм (хоосон = анхдагч).");
             m2.Children.Add(_mSDense);
+            m2.Children.Add(Lbl("нягт бүс"));
+            _mDense = Box(52, "Хомутын нягт бүсийн урт, мм — давхрын доод ба дээд талд (маркийн бүх давхарт).  Хоосон / 0 = анхдагч (компани: бүх өндөрт нэг алхам; энгийн рам: H/3), −1 = нягт бүсгүй.");
+            m2.Children.Add(_mDense);
             mark.Children.Add(m2);
             mark.Children.Add(new TextBlock { Text = "Эдгээр нь маркийн БҮХ давхарт үйлчилнэ.  Хоосон = анхдагч.", Foreground = BbTheme.Muted, FontSize = 11, Margin = new Thickness(0, 6, 0, 0) });
             var m3 = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
@@ -627,6 +630,7 @@ namespace MglBb.BeamRebar
             _mTieD.TextChanged += (s, e) => MarkEdit(r => r.TieD = _mTieD.Text);
             _mS.TextChanged += (s, e) => MarkEdit(r => r.S = _mS.Text);
             _mSDense.TextChanged += (s, e) => MarkEdit(r => r.SDense = _mSDense.Text);
+            _mDense.TextChanged += (s, e) => MarkEdit(r => r.Row.DenseLen = double.TryParse(_mDense.Text.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double dl) ? dl : 0);
             _mLayout.SelectionChanged += (s, e) => MarkEdit(r => r.Layout = _mLayout.SelectedItem as string);
             right.Children.Add(BbTheme.Card("Сонгосон марк", mark, Dock.Top));
 
@@ -702,13 +706,14 @@ namespace MglBb.BeamRebar
             try
             {
                 bool has = r != null;
-                foreach (WControl c in new WControl[] { _mBars, _mTieD, _mS, _mSDense, _mLayout }.Concat(_schemeBtns)) c.IsEnabled = has && r.Item.Skip == null;
+                foreach (WControl c in new WControl[] { _mBars, _mTieD, _mS, _mSDense, _mDense, _mLayout }.Concat(_schemeBtns)) c.IsEnabled = has && r.Item.Skip == null;
                 _selTitle.Text = has ? r.Mark + "   ·   " + r.Level + "   ·   " + r.Size : "Мөр сонгоно уу";
                 _selDefault.Text = has ? "анхдагч " + r.Default : "";
                 _mBars.Text = has ? r.Row.Bars : "";
                 _mTieD.Text = has ? r.TieD : "";
                 _mS.Text = has ? r.S : "";
                 _mSDense.Text = has ? r.SDense : "";
+                _mDense.Text = has && Math.Abs(r.Row.DenseLen) > 1e-9 ? r.Row.DenseLen.ToString("0", System.Globalization.CultureInfo.InvariantCulture) : "";
                 _mLayout.SelectedItem = has ? r.Layout : null;
             }
             finally { _loadingMark = false; }

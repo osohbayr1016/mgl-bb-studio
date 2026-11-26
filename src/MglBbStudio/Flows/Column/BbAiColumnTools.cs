@@ -98,6 +98,7 @@ namespace MglBb.Ai
             if (Get(a, "tie_d") != null) put("tie_d", row.TieD > 0 ? row.TieD.ToString() : "", Int(a, "tie_d", 0).ToString(), v => row.TieD = int.Parse(v));
             if (Get(a, "s") != null) put("s", row.S > 0 ? row.S.ToString("0") : "", Num(a, "s", 0).ToString("0"), v => row.S = double.Parse(v));
             if (Get(a, "s_dense") != null) put("s_dense", row.SDense > 0 ? row.SDense.ToString("0") : "", Num(a, "s_dense", 0).ToString("0"), v => row.SDense = double.Parse(v));
+            if (Get(a, "dense_len") != null) put("dense_len", Math.Abs(row.DenseLen) > 1e-9 ? row.DenseLen.ToString("0") : "", Num(a, "dense_len", 0).ToString("0"), v => row.DenseLen = double.Parse(v));
             if (Get(a, "enabled") != null) { row.Enabled = Bool(a, "enabled", true); changed.Add("enabled: " + row.Enabled); }
             string ties = Str(a, "custom_ties");
             if (ties != null)
