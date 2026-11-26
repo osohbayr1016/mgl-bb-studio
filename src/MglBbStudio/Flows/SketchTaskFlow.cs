@@ -48,8 +48,59 @@ namespace MglBb.Flows
             var w = new SketchTaskWindow(uidoc);
             try { new System.Windows.Interop.WindowInteropHelper(w).Owner = uidoc.Application.MainWindowHandle; } catch { }
             w.ShowDialog();
+            if (w.RebarAfter) return Rebar(uidoc, w.Store);
             if (w.NumberAfter) return ColumnNumber(uidoc, w.Store);
             return Result.Succeeded;
+        }
+
+        /// <summary>
+        /// «Арматурчлах» (хэрэглэгч 2026-11-26 «гар даалгавраас шууд баганын арматурчлалын даалгавар өгмөөр»): уншсан арматурыг баганын дэвтэрт
+        /// (давхар бүрийн «Энэ давхарт») ДАРЖ бичээд «Баганын арматур» цонхыг уншсан багануудаар нээнэ — тэнд шалгаад «Үүсгэх».  Ижил марктай баганын
+        /// арматур зөрвөл эсвэл маркгүй бол эхлээд дугаарлахыг санал болгоно (дэвтэр маркаар хадгалдаг).
+        /// </summary>
+        static Result Rebar(UIDocument uidoc, BbSketchStore store)
+        {
+            Document doc = uidoc.Document;
+            if (store.Bars.Count == 0) { TaskDialog.Show(Title, "Уншсан арматур алга — эхлээд хуудсаа уншина уу."); return Result.Cancelled; }
+            int clash = MarkClashes(doc, store, out string example);
+            if (clash > 0)
+            {
+                var td = new TaskDialog(Title)
+                {
+                    MainInstruction = "Баганын маркийг эхлээд шинэчлэх үү?",
+                    MainContent = clash + " давхарт ижил марктай баганууд даалгавраар өөр арматуртай эсвэл маркгүй (" + example + ").  Арматурын дэвтэр маркаар хадгалдаг тул " +
+                                  "ялгаатай баганууд өөр марктай байх ёстой.",
+                };
+                td.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Дугаарлаад арматурчлах", "Уншсан арматураар «Багана дугаарлах» — жагсаалтыг харуулаад баталгаажуулна.");
+                td.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Маркийг хэвээр үлдээх", "Ижил марк, давхарт эхний уншсан арматур л бичигдэнэ.");
+                td.CommonButtons = TaskDialogCommonButtons.Cancel;
+                TaskDialogResult r = td.Show();
+                if (r == TaskDialogResult.CommandLink1) { if (ColumnNumber(uidoc, store) != Result.Succeeded) return Result.Cancelled; }
+                else if (r != TaskDialogResult.CommandLink2) return Result.Cancelled;
+            }
+            string msg = FillBook(doc, store, true, out bool notable);
+            if (notable) TaskDialog.Show(Title, msg);
+            var cols = store.Bars.Keys.Select(id => doc.GetElement(new ElementId(id)) as FamilyInstance).Where(f => f != null && f.IsValidObject).ToList();
+            return ColumnRebarFlow.Run(uidoc, cols);
+        }
+
+        /// <summary>Ижил (марк, давхар)-т өөр арматур эсвэл маркгүй уншсан элементийн тоо.</summary>
+        static int MarkClashes(Document doc, BbSketchStore store, out string example)
+        {
+            example = "";
+            var seen = new Dictionary<string, string>(StringComparer.Ordinal);
+            int n = 0;
+            foreach (var kv in store.Bars)
+            {
+                var fi = doc.GetElement(new ElementId(kv.Key)) as FamilyInstance;
+                if (fi == null) continue;
+                string mark = BbGeom.Mark(fi), lv = (doc.GetElement(fi.LevelId) as Level)?.Name ?? "";
+                if (mark.Length == 0) { n++; if (example.Length == 0) example = "#" + kv.Key + " маркгүй"; continue; }
+                string key = mark + "|" + lv;
+                if (seen.TryGetValue(key, out string was)) { if (was != kv.Value) { n++; if (example.Length == 0) example = mark + " " + lv + ": " + was + " / " + kv.Value; } }
+                else seen[key] = kv.Value;
+            }
+            return n;
         }
 
         static Result ColumnNumber(UIDocument uidoc, BbSketchStore store)
@@ -59,14 +110,20 @@ namespace MglBb.Flows
         }
 
         /// <summary>Баганын дэвтэрт (марк → давхар → «nb×nhØd»): уншсан арматурыг хоосон нүдэнд л.  Нэмэлттэй («16Ø25+16Ø12») бол үндсэнийг, нэмэлтийг тайлбарт.</summary>
-        public static string FillBook(Document doc, BbSketchStore store)
+        public static string FillBook(Document doc, BbSketchStore store) { return FillBook(doc, store, false, out _); }
+
+        /// <param name="overwrite">«Арматурчлах»: тэр марк, давхрын «Энэ давхарт»-ыг уншсанаар солино (энэ ажиллуулалтад эхэлж бичсэнийг л — ижил марк, давхарт
+        /// өөр утга ирвэл эхнийх үлдэж тэмдэглэнэ).</param>
+        /// <param name="notable">Хэрэглэгчид харуулах зүйл (хэлбэрт багтаагүй, нэмэлт арматур, маркгүй, зөрүү) байгаа эсэх.</param>
+        public static string FillBook(Document doc, BbSketchStore store, bool overwrite, out bool notable)
         {
             string path = TaskDrawFlow.BookPath(doc);
             BbRebarBook book;
             try { book = BbRebarBook.Load(path); } catch { book = new BbRebarBook(); }
-            int put = 0, kept = 0, noMark = 0, bad = 0;
+            int put = 0, kept = 0, noMark = 0, bad = 0, clash = 0;
             var extra = new List<string>();
             var badList = new List<string>();
+            var written = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var kv in store.Bars)
             {
                 var fi = doc.GetElement(new ElementId(kv.Key)) as FamilyInstance;
@@ -83,13 +140,18 @@ namespace MglBb.Flows
                 string cell = BbLiraTask.ColumnBars(main, b, h > 0 ? h : b);
                 if (cell.Length == 0) { bad++; badList.Add(mark + " " + lv + " " + main + " " + Math.Round(b) + "×" + Math.Round(h)); continue; }
                 BbColumnRow row = book.Col(mark);
-                if (row.ByLevel.ContainsKey(lv)) { kept++; continue; }
+                string key = mark + "|" + lv;
+                if (written.TryGetValue(key, out string was)) { if (was != cell) clash++; continue; }
+                if (!overwrite && row.ByLevel.ContainsKey(lv)) { kept++; continue; }
                 row.ByLevel[lv] = cell;
+                written[key] = cell;
                 put++;
                 if (parts.Length > 1) extra.Add(mark + " " + lv + ": +" + string.Join("+", parts.Skip(1)));
             }
             book.Save(path);
+            notable = bad > 0 || noMark > 0 || clash > 0 || extra.Count > 0;
             return "Дэвтэрт бичсэн " + put + " нүд" + (kept > 0 ? ", аль хэдийн бичсэн " + kept + " (хөндөөгүй)" : "") + (noMark > 0 ? ", маркгүй " + noMark + " (эхлээд «Дугаарлах»)" : "") +
+                   (clash > 0 ? ", ижил марк, давхарт өөр арматур " + clash + " (эхнийх нь бичигдсэн)" : "") +
                    (bad > 0 ? ", хэлбэрт багтаагүй " + bad + " (" + string.Join("; ", badList.Take(6)) + (badList.Count > 6 ? " …" : "") + ")" : "") + "." + (extra.Count > 0 ? Environment.NewLine + "Нэмэлт арматур (дэвтэрт үндсэн нь л, нэмэлтийг баганын цонхонд нэмнэ): " +
                    string.Join("; ", extra.Distinct().Take(12)) + (extra.Distinct().Count() > 12 ? " …" : "") : "");
         }
@@ -117,7 +179,7 @@ namespace MglBb.Flows
         readonly UIDocument _uidoc;
         readonly Document _doc;
         public readonly BbSketchStore Store;
-        public bool NumberAfter;
+        public bool NumberAfter, RebarAfter;
         readonly string _storePath;
         readonly List<string> _gridNames, _levelNames;
 
@@ -278,6 +340,10 @@ namespace MglBb.Flows
 
             side.Children.Add(Head("6. Дуусгах"));
             var rowE = new StackPanel { Orientation = Orientation.Horizontal };
+            var go = Btn("Арматурчлах…", (s, e) => { SaveStore(); RebarAfter = true; Close(); });
+            go.FontWeight = FontWeights.SemiBold;
+            go.ToolTip = "Уншсан арматурыг баганын дэвтэрт бичээд «Баганын арматур» цонхыг эдгээр баганаар нээнэ — шалгаад «Үүсгэх».  Марк зөрвөл эхлээд дугаарлахыг санал болгоно.";
+            rowE.Children.Add(go);
             rowE.Children.Add(Btn("Багана дугаарлах…", (s, e) => { SaveStore(); NumberAfter = true; Close(); }));
             rowE.Children.Add(Btn("Дэвтэрт бичих", (s, e) => { SaveStore(); MessageBox.Show(this, SketchTaskFlow.FillBook(_doc, Store), SketchTaskFlow.Title); }));
             rowE.Children.Add(Btn("Хаах", (s, e) => { SaveStore(); Close(); }));

@@ -1238,6 +1238,34 @@ namespace MglBb.Gate
                         w9.Close();
                         break;
                     }
+                case "sketchrebar":
+                    {
+                        // sketchrebar:[only=<марк>][;gen=N] — «Арматурчлах»-тай ижил: дэвтэрт дарж бичээд уншсан баганын төлөвлөгөө (ширхэг × Ø), gen=N бол эхний N элементийг үүсгэнэ.
+                        var st7 = MglBb.Core.Sketch.BbSketchStore.Load(MglBb.Flows.SketchTaskFlow.StorePath(doc));
+                        sb.AppendLine(MglBb.Flows.SketchTaskFlow.FillBook(doc, st7, true, out bool _));
+                        var cols7 = st7.Bars.Keys.Select(id => doc.GetElement(new ElementId(id)) as FamilyInstance).Where(f => f != null).ToList();
+                        var items7 = BbColumnRebarGen.Collect(doc, cols7);
+                        var book7 = BbRebarBook.Load(MglBb.BeamRebar.TaskDrawFlow.BookPath(doc));
+                        int gen7 = kv.TryGetValue("gen", out string g7) ? int.Parse(g7) : 0, made7 = 0, failed7 = 0, kept7 = 0;
+                        var notes7 = new List<string>();
+                        foreach (BbColumnGenItem it in items7.Where(x => !kv.ContainsKey("only") || x.Mark == kv["only"]).OrderBy(x => x.Mark).ThenBy(x => x.Z0))
+                        {
+                            if (it.Skip != null) { sb.AppendLine("  " + it.Mark + " " + it.Level + " skip " + it.Skip); continue; }
+                            BbColumnPreset p7 = BbColumnRebarGen.PresetFor(book7, it, null);
+                            BbColumnRebar plan7 = BbColumnRebarPlan.Plan(it.Input, p7);
+                            string want7 = st7.Bars.TryGetValue(it.Column.Id.Value, out string w7) ? w7 : "?";
+                            int n7 = plan7.Bars.Count(b => !b.Extra);
+                            sb.Append("  " + it.Mark + " " + it.Level + " " + it.Size + " даалгавар " + want7 + " → " + n7 + "Ø" + plan7.D + (want7.StartsWith(n7 + "Ø" + plan7.D) ? " ✓" : " ✗"));
+                            if (gen7-- > 0)
+                            {
+                                BbColumnGenItem x7 = it;
+                                sb.Append("  " + MglBb.BeamRebar.TaskDrawFlow.Step(doc, "MGL ББ: баганын арматур " + it.Mark, it.Mark, d => BbColumnRebarGen.Generate(d, x7, p7, book7.ReplaceForeign), ref made7, ref failed7, ref kept7, notes7));
+                            }
+                            sb.AppendLine();
+                        }
+                        if (made7 + failed7 > 0) sb.AppendLine("created " + made7 + " failed " + failed7);
+                        break;
+                    }
                 case "sketchbook":
                     {
                         // sketchbook — гар даалгаврын уншилтыг баганын дэвтэрт (SketchTaskFlow.FillBook).

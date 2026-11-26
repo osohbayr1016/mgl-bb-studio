@@ -28,13 +28,14 @@ namespace MglBb.BeamRebar
     {
         internal const string Title = "MGL ББ — Баганын арматур";
 
-        public static Result Run(UIDocument uidoc)
+        /// <param name="given">«Гар даалгавар»-аас: уншсан баганууд (сонголтыг асуухгүй; ижил маркаас нэгийг гэх мэт дүрмүүд дэвтрийн сонголтоор үйлчилнэ).</param>
+        public static Result Run(UIDocument uidoc, List<FamilyInstance> given = null)
         {
             if (RebarJobHost.Busy) { TaskDialog.Show(Title, "Арматур үүсгэх ажил явж байна — явцын цонхонд дуусах эсвэл «Зогсоох» хүртэл хүлээнэ үү."); return Result.Cancelled; }
             Document doc = uidoc.Document;
-            List<FamilyInstance> cols = uidoc.Selection.GetElementIds().Select(id => doc.GetElement(id)).OfType<FamilyInstance>()
+            List<FamilyInstance> cols = given ?? uidoc.Selection.GetElementIds().Select(id => doc.GetElement(id)).OfType<FamilyInstance>()
                 .Where(IsColumn).ToList();
-            bool explicitSelection = cols.Count > 0;
+            bool explicitSelection = given == null && cols.Count > 0;
             if (cols.Count == 0)
             {
                 var td = new TaskDialog(Title) { MainInstruction = "Аль баганад арматур үүсгэх вэ?" };
