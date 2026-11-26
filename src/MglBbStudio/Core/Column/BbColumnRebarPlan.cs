@@ -64,6 +64,12 @@ namespace MglBb.Core
         /// <summary>Баганын доорх суурийн (хавтан / тулгуур) зузаан, мм (0 = олдоогүй) ба огтлолын хүрээ {x0, y0, x1, y1} баганын локалд — гаргалгаа үүсгэхэд.</summary>
         public double FoundDepth;
         public double[] FoundBox;
+        /// <summary>
+        /// Энэ давхрын ШААРДЛАГАТАЙ ажлын арматурын талбай, мм² (0 = мэдэгдэхгүй) ба эх сурвалж («даалгавар 12Ø25», «LIRA As 58.9 см²») — үүсэх
+        /// арматур бага бол <see cref="BbColumnRebarPlan.AsShort"/> анхааруулга (2026-11-26: даалгавартай тулгалт цонхонд).
+        /// </summary>
+        public double RequiredAs;
+        public string RequiredSrc;
         /// <summary>Хуучин нэр: доор багана байхгүй.</summary>
         public bool OnFoundation { get { return Below == BbBelow.Foundation; } set { if (value) Below = BbBelow.Foundation; else if (Below == BbBelow.Foundation) Below = BbBelow.Same; } }
     }
@@ -428,6 +434,8 @@ namespace MglBb.Core
         public List<double[]> AddStarters = new List<double[]>();
         /// <summary>Сууринд ШИНЭЭР үүсгэх гаргалгаа (баганын локалд, z &lt; 0 = суурь дотор) — <see cref="BbColumnPreset.MakeStarters"/>.</summary>
         public List<BbColumnBar> NewStarters = new List<BbColumnBar>();
+        /// <summary>Ажлын арматурын нийт талбай, мм² (нэмсэн саваа орно).</summary>
+        public double AreaProvided;
     }
 
     /// <summary>
@@ -441,6 +449,8 @@ namespace MglBb.Core
         public const double StarterSnap = 30, StarterReach = 230;
         /// <summary>Гаргалгаа ба баганын арматур таарахгүй гэсэн анхааруулгын эхлэл (дуудагч үүгээр таньж хэрэглэгчид тусад нь харуулна).</summary>
         public const string StarterMismatch = "⚠ ГАРГАЛГАА ТААРАХГҮЙ";
+        /// <summary>Үүсэх ажлын арматур даалгавар / LIRA-ийн As-аас бага (дуудагч үүгээр таньж улаанаар харуулна).</summary>
+        public const string AsShort = "⚠ As ДУТУУ";
 
         static double ZS(BbColumnInput c, double zFloor, int g) { return c.SpliceStart != null && g < c.SpliceStart.Length && c.SpliceStart[g] > 0 ? c.SpliceStart[g] : zFloor * (g + 1); }
         static double ZE(BbColumnInput c, double zUp, int g) { return c.SpliceEnd != null && g < c.SpliceEnd.Length && c.SpliceEnd[g] > 0 ? c.SpliceEnd[g] : zUp * (g + 1); }
@@ -790,6 +800,11 @@ namespace MglBb.Core
                 double ar = r.Bars.Sum(b => BbRebarCode.Area(b.D > 0 ? b.D : p.D)) / concArea;
                 if (ar > 0.04) r.Warnings.Add("Нэмсэн савааг оруулаад μ = " + (ar * 100).ToString("0.00") + " % > 4 %.");
             }
+            // Даалгавар / LIRA-ийн As-тай тулгалт: нийт талбай (нэмсэн саваа орно).
+            r.AreaProvided = r.Bars.Sum(b => BbRebarCode.Area(b.D > 0 ? b.D : r.D));
+            if (c.RequiredAs > 0 && r.AreaProvided < c.RequiredAs - 1)
+                r.Warnings.Add(AsShort + ": " + r.Bars.Count + " саваа = " + (r.AreaProvided / 100).ToString("0.0") + " см² < шаардлага " + (c.RequiredAs / 100).ToString("0.0") + " см²"
+                    + (string.IsNullOrEmpty(c.RequiredSrc) ? "" : " (" + c.RequiredSrc + ")") + " — ширхэг / Ø-ийг нэмнэ үү.");
             BbColumnBar b0 = r.Bars[0];
             r.BarZ0 = b0.Path[0][2];
             r.BarZ1 = b0.Path.Count > 1 ? b0.Path[anyStop ? 1 : b0.Path.Count - 1][2] : 0;

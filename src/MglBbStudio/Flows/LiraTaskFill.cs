@@ -116,6 +116,8 @@ namespace MglBb.BeamRebar
                 BbColumnRow r = kv.Value;
                 string lv = kv.Key.Level ?? "";
                 bool viaAs = false;
+                // Шаардлагатай As-ийг хадгална — баганын цонх үүсэх арматуртай тулгана (2026-11-26).
+                if (asTotal > 0) r.AsByLevel[lv] = Math.Round(asTotal, 2);
                 if (!s.Any && asTotal > 0)
                 {
                     // As-аас: компанийн анхдагчаас бага бол анхдагч хэвээр (хоосон нүд) — LIRA-ийн As зөвхөн НЭМЭГДҮҮЛНЭ.

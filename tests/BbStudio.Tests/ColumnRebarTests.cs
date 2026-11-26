@@ -619,5 +619,35 @@ namespace MglBb.Tests
             Assert.False(small.ExtraByLevel.ContainsKey("Давхар 1"));
             Assert.True(BbColumnScheme.Read("{\"kind\":\"other\"}", out err) == null && err != null);
         }
+
+        [Test]
+        public static void RequirementFromTaskAndLiraAs()
+        {
+            var row = new BbColumnRow { Mark = "Б-1" };
+            Assert.Near(0, row.Requirement("Давхар 1", out string src), 1e-9);
+            row.ByLevel["Давхар 1"] = "12Ø25";
+            Assert.Near(12 * BbRebarCode.Area(25), row.Requirement("Давхар 1", out src), 1e-6);
+            Assert.True(src.Contains("даалгавар"));
+            row.AsByLevel["Давхар 1"] = 70;                          // LIRA 70 см² > 58.9 — их нь
+            Assert.Near(7000, row.Requirement("Давхар 1", out src), 1e-6);
+            Assert.True(src.Contains("LIRA"));
+            Assert.Near(16 * BbRebarCode.Area(20), BbColumnRow.BarsArea("5×5Ø20"), 1e-6);
+            BbColumnRow back = BbColumnRow.FromJson(BbJson.Parse(BbJson.Write(row.ToJson())));
+            Assert.Near(70, back.AsByLevel["Давхар 1"], 1e-9);
+        }
+
+        [Test]
+        public static void PlanWarnsWhenBelowRequirement()
+        {
+            BbColumnInput c = Mid();
+            var p = new BbColumnPreset { Nb = 4, Nh = 4, D = 20 };
+            c.RequiredAs = 12 * BbRebarCode.Area(25);
+            c.RequiredSrc = "даалгавар 12Ø25";
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
+            Assert.True(r.AreaProvided < c.RequiredAs);
+            Assert.True(r.Warnings.Any(w => w.StartsWith(BbColumnRebarPlan.AsShort) && w.Contains("12Ø25")), string.Join("; ", r.Warnings));
+            p.D = 25;
+            Assert.False(BbColumnRebarPlan.Plan(c, p).Warnings.Any(w => w.StartsWith(BbColumnRebarPlan.AsShort)));
+        }
     }
 }

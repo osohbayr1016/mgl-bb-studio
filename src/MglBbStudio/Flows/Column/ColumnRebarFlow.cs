@@ -304,6 +304,21 @@ namespace MglBb.BeamRebar
                 return s;
             }
         }
+        /// <summary>Шаардлага: «58.9 см² ✓» / «58.9 см² ✗» (даалгавар / LIRA-ийн As-тай тулгасан, 2026-11-26); мэдэгдэхгүй бол хоосон.</summary>
+        public string Need
+        {
+            get
+            {
+                if (Item.Skip != null) return "";
+                BbColumnRebar r = PlanNow();
+                double need = Item.Input.RequiredAs;
+                if (r == null || need <= 0) return "";
+                return (need / 100).ToString("0.0") + " см²  " + (r.AreaProvided >= need - 1 ? "✓" : "✗ " + (r.AreaProvided / 100).ToString("0.0"));
+            }
+        }
+        public string NeedText { get { PlanNow(); return Item.Input.RequiredSrc; } }
+        /// <summary>Үүсэх арматур шаардлагаас бага.</summary>
+        public bool Short { get { BbColumnRebar r = PlanNow(); return r != null && Item.Input.RequiredAs > 0 && r.AreaProvided < Item.Input.RequiredAs - 1; } }
         public string Warn { get { BbColumnRebar r = PlanNow(); return r != null && r.Warnings.Count > 0 ? r.Warnings.Count.ToString() : ""; } }
         public string WarnText { get { BbColumnRebar r = PlanNow(); return r != null && r.Warnings.Count > 0 ? string.Join("\n", r.Warnings) : null; } }
         public string Status
@@ -511,10 +526,15 @@ namespace MglBb.BeamRebar
             var offTrig = new DataTrigger { Binding = new WBinding("On"), Value = false };
             offTrig.Setters.Add(new Setter(WControl.ForegroundProperty, Brushes.Gray));
             rowStyle.Triggers.Add(offTrig);
+            // As дутуу (даалгавар / LIRA-аас бага) — мөр ягаан дэвсгэртэй.
+            var shortTrig = new DataTrigger { Binding = new WBinding("Short"), Value = true };
+            shortTrig.Setters.Add(new Setter(WControl.BackgroundProperty, new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFD, 0xE2, 0xE2))));
+            rowStyle.Triggers.Add(shortTrig);
             _grid.RowStyle = rowStyle;
             Col("Түвшин", "Level", true, 108, "Баганын элементийн түвшин (давхар).");
             Col("Огтлол", "Size", true, 78, "B × H, мм.");
             Col("Үр дүн", "Result", true, 120, "Үүсэх ажлын арматур (+ нэмсэн) — бүх тохиргоо, дүрмийг тооцсон.  Хомутыг баруун талын зурагт.", bold: true);
+            Col("Шаардлага", "Need", true, 104, "Даалгавар (PDF / LIRA даалгаврын арматур) ба LIRA-ийн As-ийн их нь, см².  ✓ = үүсэх арматур хүрнэ, ✗ = дутуу (мөр ягаан).  Хулганаа барихад эх сурвалж.");
             Col("Энэ давхарт", "Task", false, 96,
                 "Зөвхөн энэ давхрын ажлын арматур: «4×4Ø25» (тал бүрээр) эсвэл нийтээр «12Ø20».  Хоосон = маркийн утга / анхдагч.  «Тооцооны даалгавар» үүнийг бөглөнө.");
             Col("Нэмсэн", "Extra", true, 64, "Урьдчилсан зураг дээр хуулж нэмсэн саваа.");
@@ -688,7 +708,7 @@ namespace MglBb.BeamRebar
                 List<string> w = _preview.ColumnPlan?.Warnings ?? new List<string>();
                 foreach (string s in w)
                 {
-                    bool bad = s.StartsWith(BbColumnRebarPlan.StarterMismatch, StringComparison.Ordinal) || s.Contains("багтахгүй");
+                    bool bad = s.StartsWith(BbColumnRebarPlan.StarterMismatch, StringComparison.Ordinal) || s.StartsWith(BbColumnRebarPlan.AsShort, StringComparison.Ordinal) || s.Contains("багтахгүй");
                     _warnList.Children.Add(new TextBlock { Text = "•  " + s, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 1), FontSize = 12,
                         Foreground = bad ? Brushes.Firebrick : BbTheme.Text });
                 }
@@ -904,6 +924,7 @@ namespace MglBb.BeamRebar
                 cs.Setters.Add(new Setter(TextBlock.ForegroundProperty, Brushes.DarkOrange));
                 cs.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, new WBinding("WarnText")));
             }
+            if (path == "Need") cs.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, new WBinding("NeedText")));
             col.ElementStyle = cs;
             _grid.Columns.Add(col);
         }
@@ -919,6 +940,11 @@ namespace MglBb.BeamRebar
             foreach (ColumnRebarRowVm r in _rows.Where(x => x.On)) BbColumnRebarGen.PresetFor(_book, r.Item, errors);
             if (errors.Count > 0) { MessageBox.Show(this, string.Join(Environment.NewLine, errors.Distinct().Take(15)), Title); return; }
             if (!_rows.Any(x => x.On)) { MessageBox.Show(this, "Нэг ч мөр сонгоогүй байна.", Title); return; }
+            // Даалгавар / LIRA-аас бага арматуртай давхар — анхааруулж асууна.
+            var shortRows = _rows.Where(x => x.On && x.Short).ToList();
+            if (shortRows.Count > 0 && MessageBox.Show(this, shortRows.Count + " давхарт үүсэх арматур даалгавар / LIRA-ийн As-аас бага байна:\n"
+                    + string.Join("\n", shortRows.Take(10).Select(x => "  " + x.Mark + " " + x.Level + " — " + x.Result + " (" + x.Need + ")"))
+                    + "\n\nҮргэлжлүүлэх үү?  (Үгүй — буцаж засна.)", Title, MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
             DialogResult = true;
         }
     }

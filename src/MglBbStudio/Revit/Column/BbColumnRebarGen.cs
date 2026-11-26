@@ -376,6 +376,9 @@ namespace MglBb.RevitSide
             BbColumnRow row = book.Col(it.Mark);
             BbColumnPreset p = book.ColumnPreset(row, it.Input.B, it.Input.H, errors, it.Level, it.Input.Round);
             if (book.UseHostCover && it.Cover > 0) p.Cover = it.Cover;
+            // Даалгавар / LIRA-ийн шаардлага (үүсэх арматуртай тулгах).
+            it.Input.RequiredAs = row.Requirement(it.Level, out string src);
+            it.Input.RequiredSrc = src;
             // Давхцлын горим: хэрэглэгчийн «дээш гарах урт» = давхцлын урт (норм зөрчихгүй — EnforceCode үед нормынхоос багагүй).
             if (!p.Couplers && row.TryLap(it.Level, out double lapUser)) p.Lap = lapUser;
             p.FillStarters = book.ColFillStarters;

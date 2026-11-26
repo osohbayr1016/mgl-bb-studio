@@ -493,6 +493,41 @@ namespace MglBb.Core
         /// саваа сонгож хуулж тавьсан (2026-11-24).
         /// </summary>
         public Dictionary<string, string> ExtraByLevel = new Dictionary<string, string>(StringComparer.Ordinal);
+        /// <summary>LIRA-ийн шаардлагатай ажлын арматурын нийт As давхар бүрээр, см² (2026-11-26; «Тооцооны даалгавар» бөглөнө).</summary>
+        public Dictionary<string, double> AsByLevel = new Dictionary<string, double>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Энэ давхрын шаардлагатай ажлын арматурын талбай, мм²: даалгаврын арматур («Энэ давхарт», PDF / LIRA даалгавар) ба LIRA-ийн As-ийн их нь;
+        /// <paramref name="src"/> = тайлбар.  0 = мэдэгдэхгүй.
+        /// </summary>
+        public double Requirement(string level, out string src)
+        {
+            src = null;
+            double need = 0;
+            var parts = new List<string>();
+            if (ByLevel.TryGetValue(level ?? "", out string t) && !string.IsNullOrWhiteSpace(t))
+            {
+                double a = BarsArea(t);
+                if (a > 0) { need = a; parts.Add("даалгавар " + t.Trim()); }
+            }
+            if (AsByLevel.TryGetValue(level ?? "", out double asCm2) && asCm2 > 0)
+            {
+                need = Math.Max(need, asCm2 * 100);
+                parts.Add("LIRA As " + asCm2.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " см²");
+            }
+            if (parts.Count > 0) src = string.Join(", ", parts);
+            return need;
+        }
+
+        /// <summary>«4×7Ø28» эсвэл «28Ø28» → нийт талбай, мм² (уншигдахгүй бол 0).</summary>
+        public static double BarsArea(string text)
+        {
+            if (TryParseTotal(text, out int n, out int d)) return n * BbRebarCode.Area(d);
+            if (TryParse(text, out int nb, out int nh, out d)) return (2 * (nb + nh) - 4) * BbRebarCode.Area(d);
+            Match m = RxTotal.Match(text ?? "");
+            if (m.Success && int.TryParse(m.Groups[1].Value, out n) && int.TryParse(m.Groups[2].Value, out d) && n > 0 && d > 0) return n * BbRebarCode.Area(d);
+            return 0;
+        }
 
         /// <summary>Хоёр бүлгийн гарах уртын хамгийн бага зөрүү, мм (<see cref="BbColumnStock.MinGroupGap"/>) — нэг огтлолд бүх саваа залгагдахгүй.</summary>
         public const double SpliceMinGap = 400;
@@ -555,6 +590,7 @@ namespace MglBb.Core
                 { "lv", ByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "sp", SpliceByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "ex", ExtraByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
+                { "as", AsByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
             };
         }
 
@@ -571,6 +607,8 @@ namespace MglBb.Core
             if (sp != null) foreach (var kv in sp) if (kv.Value is string v2 && v2.Length > 0) r.SpliceByLevel[kv.Key] = v2;
             Dictionary<string, object> ex = BbJson.Obj(o, "ex");
             if (ex != null) foreach (var kv in ex) if (kv.Value is string v3 && v3.Length > 0) r.ExtraByLevel[kv.Key] = v3;
+            Dictionary<string, object> asl = BbJson.Obj(o, "as");
+            if (asl != null) foreach (var kv in asl) if (kv.Value is double v4 && v4 > 0) r.AsByLevel[kv.Key] = v4;
             return r;
         }
 
