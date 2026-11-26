@@ -318,26 +318,29 @@ namespace MglBb.BeamRebar
             }
         }
         public string NeedText { get { PlanNow(); return Item.Input.RequiredSrc; } }
-        /// <summary>Давхрын арматурын ойролцоо жин, кг (ажлын + хомут).</summary>
-        public string Kg
+        /// <summary>
+        /// Давхрын өндөр, м (хэрэглэгч 2026-11-26 «кг оронд давхрын өндрийг метрээр»): баганын элементийн өндөр; олон давхар дамжсан элементэд хэсэг бүрийнх
+        /// («3.90 + 4.50 + 4.50»).
+        /// </summary>
+        public string HeightM
         {
             get
             {
-                if (Item.Skip != null) return "";
-                BbColumnRebar r = PlanNow();
-                if (r == null) return "";
-                BbColumnRebarPlan.Quantity(r, out double m, out double t, out double _);
-                return (m + t).ToString("0");
+                Func<double, string> m = mm => (mm / 1000).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+                if (Item.Segments != null && Item.Segments.Count > 1) return string.Join(" + ", Item.Segments.Select(s => m(s.Input.Height)));
+                return m(Item.Input.Height);
             }
         }
-        public string KgText
+        /// <summary>Тайлбар: өндөр ба арматурын ойролцоо жин.</summary>
+        public string HeightText
         {
             get
             {
-                BbColumnRebar r = PlanNow();
-                if (r == null) return null;
-                BbColumnRebarPlan.Quantity(r, out double m, out double t, out double w);
-                return "Ажлын " + m.ToString("0") + " кг, хомут " + t.ToString("0") + " кг (ойролцоо).  12 м савааны хорогдол ≈ " + w.ToString("0") + " % — «Зарцуулалт» хэрэгсэл бүрэн тооцоог Excel-ээр гаргана.";
+                string s = "Баганын элементийн өндөр " + (Item.Input.Height / 1000).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " м";
+                BbColumnRebar r = Item.Skip == null ? PlanNow() : null;
+                if (r == null) return s + ".";
+                BbColumnRebarPlan.Quantity(r, out double mk, out double tk, out double w);
+                return s + ".  Арматур ≈ " + (mk + tk).ToString("0") + " кг (ажлын " + mk.ToString("0") + ", хомут " + tk.ToString("0") + "), 12 м савааны хорогдол ≈ " + w.ToString("0") + " %.";
             }
         }
         /// <summary>Үүсэх арматур шаардлагаас бага.</summary>
@@ -568,7 +571,7 @@ namespace MglBb.BeamRebar
             Col("Нэмсэн", "Extra", true, 64, "Урьдчилсан зураг дээр хуулж нэмсэн саваа.");
             Col("Дээш гарах", "Splice", false, 98,
                 "Дээд давхрын шалнаас дээш гарах урт.  Муфт: «булангийн / завсрын» (жишээ нь 2500 / 1250); давхцал: нэг тоо.  Хоосон = сурсан / нормын утга.");
-            Col("кг", "Kg", true, 54, "Давхрын арматурын ойролцоо жин (ажлын + хомут).  Хулганаа барихад задаргаа ба 12 м савааны хорогдол.");
+            Col("H, м", "HeightM", true, 70, "Давхрын (баганын элементийн) өндөр, метрээр.  Олон давхар дамжсан элементэд хэсэг бүрийнх.  Хулганаа барихад арматурын ойролцоо жин.");
             Col("⚠", "Warn", true, 34, "Анхааруулгын тоо — мөрийг сонговол баруун доор жагсаана.");
             Col("Төлөв", "Status", true, 0, "Суурь дээр, дээд давхар, өмнө үүсгэсэн / гараар тавьсан арматур, алгасах шалтгаан.");
             var leftDock = new DockPanel();
@@ -1040,7 +1043,7 @@ namespace MglBb.BeamRebar
                 cs.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, new WBinding("WarnText")));
             }
             if (path == "Need") cs.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, new WBinding("NeedText")));
-            if (path == "Kg") cs.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, new WBinding("KgText")));
+            if (path == "HeightM") cs.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, new WBinding("HeightText")));
             col.ElementStyle = cs;
             _grid.Columns.Add(col);
         }
