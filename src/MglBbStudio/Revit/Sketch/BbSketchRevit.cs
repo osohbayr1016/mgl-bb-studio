@@ -165,6 +165,13 @@ namespace MglBb.RevitSide
             double storeyPx = 3000 / Math.Abs(mz[0]);
             res.Strokes = BbSketch.VerticalStrokes(r, pens, Math.Max(20, 0.75 * storeyPx), s.Area, (int)Math.Max(12, 0.3 * storeyPx));
             res.Targets = Targets(doc, ax);
+            // Багана бүрийн нэр = хуудасны тэнхлэг / огтлолцох ойрын тэнхлэг («BY1/X3'») — хэрэглэгч аль баганыг арматурчлахаа сонгоно.
+            var cross = grids.Where(g => Math.Abs(g.D.X * ax.D.Y - g.D.Y * ax.D.X) > 0.5).Select(g => new { g.Name, U = Along(ax, g) }).ToList();
+            foreach (BbSketchTarget t in res.Targets)
+            {
+                var near = cross.OrderBy(c => Math.Abs(c.U - t.U)).FirstOrDefault();
+                t.Grid = ax.Name + "/" + (near != null && Math.Abs(near.U - t.U) <= 1500 ? near.Name : "u" + Math.Round(t.U / 1000.0, 1).ToString(CultureInfo.InvariantCulture));
+            }
             List<double> lv = Levels(doc).Select(l => l.Elevation * Ft).ToList();
             foreach (BbStroke st in res.Strokes)
             {

@@ -67,6 +67,16 @@ namespace MglBb.Core.Sketch
         public readonly Dictionary<long, string> Bars = new Dictionary<long, string>();
         /// <summary>Элемент аль хуудаснаас (давхар уншвал сүүлийнх).</summary>
         public readonly Dictionary<long, string> From = new Dictionary<long, string>();
+        /// <summary>Элементийн баганын нэр («BY1/X3'») — сонгож арматурчлахад.</summary>
+        public readonly Dictionary<long, string> Where = new Dictionary<long, string>();
+
+        /// <summary>Баганаар (нэрээр) бүлэглэсэн элементүүд, тэнхлэгийн нэрийн эрэмбээр.</summary>
+        public List<KeyValuePair<string, List<long>>> Columns()
+        {
+            return Bars.Keys.GroupBy(id => Where.TryGetValue(id, out string w) && w.Length > 0 ? w : "#" + id)
+                .OrderBy(g => g.Key, Comparer<string>.Create(SheetKeys.NaturalCompare))
+                .Select(g => new KeyValuePair<string, List<long>>(g.Key, g.ToList())).ToList();
+        }
 
         public BbSketchPage Page(string file, int page)
         {
@@ -83,8 +93,8 @@ namespace MglBb.Core.Sketch
         /// <summary>Хуудасны үр дүнг бичнэ: тэр хуудаснаас өмнө ирснийг арилгаад шинээр.</summary>
         public void SetResult(BbSketchPage p, IEnumerable<BbSketchTarget> targets)
         {
-            foreach (long id in From.Where(kv => kv.Value == p.Key).Select(kv => kv.Key).ToList()) { Bars.Remove(id); From.Remove(id); }
-            foreach (BbSketchTarget t in targets.Where(t => t.Bars.Length > 0)) { Bars[t.Id] = t.Bars; From[t.Id] = p.Key; }
+            foreach (long id in From.Where(kv => kv.Value == p.Key).Select(kv => kv.Key).ToList()) { Bars.Remove(id); From.Remove(id); Where.Remove(id); }
+            foreach (BbSketchTarget t in targets.Where(t => t.Bars.Length > 0)) { Bars[t.Id] = t.Bars; From[t.Id] = p.Key; Where[t.Id] = t.Grid ?? ""; }
         }
 
         public object ToJson()
@@ -92,7 +102,7 @@ namespace MglBb.Core.Sketch
             return new Dictionary<string, object>
             {
                 ["pages"] = Pages.Select(p => p.ToJson()).ToList(),
-                ["bars"] = Bars.OrderBy(kv => kv.Key).Select(kv => (object)new Dictionary<string, object> { ["id"] = kv.Key, ["bars"] = kv.Value, ["from"] = From.TryGetValue(kv.Key, out string f) ? f : "" }).ToList(),
+                ["bars"] = Bars.OrderBy(kv => kv.Key).Select(kv => (object)new Dictionary<string, object> { ["id"] = kv.Key, ["bars"] = kv.Value, ["from"] = From.TryGetValue(kv.Key, out string f) ? f : "", ["where"] = Where.TryGetValue(kv.Key, out string w) ? w : "" }).ToList(),
             };
         }
 
@@ -106,6 +116,7 @@ namespace MglBb.Core.Sketch
                 if (id == 0) continue;
                 s.Bars[id] = BbJson.Str(bo, "bars", "");
                 s.From[id] = BbJson.Str(bo, "from", "");
+                s.Where[id] = BbJson.Str(bo, "where", "");
             }
             return s;
         }

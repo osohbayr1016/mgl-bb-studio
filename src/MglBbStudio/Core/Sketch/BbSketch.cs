@@ -318,7 +318,7 @@ namespace MglBb.Core.Sketch
     }
 
     /// <summary>Нэг баганын элемент (дэлхийн мм): тэнхлэгийн дагуух байрлал u, Z муж.</summary>
-    public sealed class BbSketchTarget { public long Id; public double U, Z0, Z1; public string Bars = "", Note = ""; public int Votes; }
+    public sealed class BbSketchTarget { public long Id; public double U, Z0, Z1; public string Bars = "", Note = "", Grid = ""; public int Votes; }
 
     /// <summary>Зураас → багана: u-д хамгийн ойр (≤ <c>uTol</c>), Z мужийн тэн хагасаас их давхцал; олон бол урт давхцалтай нь, зөрвөл тэмдэглэнэ.</summary>
     public static class BbSketchAssign

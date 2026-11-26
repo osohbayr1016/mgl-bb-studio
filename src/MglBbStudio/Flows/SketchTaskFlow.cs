@@ -48,7 +48,7 @@ namespace MglBb.Flows
             var w = new SketchTaskWindow(uidoc);
             try { new System.Windows.Interop.WindowInteropHelper(w).Owner = uidoc.Application.MainWindowHandle; } catch { }
             w.ShowDialog();
-            if (w.RebarAfter) return Rebar(uidoc, w.Store);
+            if (w.RebarAfter) return Rebar(uidoc, w.Store, w.ChosenIds);
             if (w.NumberAfter) return ColumnNumber(uidoc, w.Store);
             return Result.Succeeded;
         }
@@ -58,11 +58,17 @@ namespace MglBb.Flows
         /// (давхар бүрийн «Энэ давхарт») ДАРЖ бичээд «Баганын арматур» цонхыг уншсан багануудаар нээнэ — тэнд шалгаад «Үүсгэх».  Ижил марктай баганын
         /// арматур зөрвөл эсвэл маркгүй бол эхлээд дугаарлахыг санал болгоно (дэвтэр маркаар хадгалдаг).
         /// </summary>
-        static Result Rebar(UIDocument uidoc, BbSketchStore store)
+        /// <param name="chosen">Хэрэглэгчийн чагталсан баганын элементүүд (хоосон / null = бүх уншсан).</param>
+        public static Result Rebar(UIDocument uidoc, BbSketchStore all, ICollection<long> chosen)
         {
             Document doc = uidoc.Document;
+            // Дугаарлалт бүх уншсанаар (барилга даяар нэг марк), дэвтэр ба арматур — зөвхөн сонгосноор.
+            var store = new BbSketchStore();
+            foreach (var kv in all.Bars)
+                if (chosen == null || chosen.Count == 0 || chosen.Contains(kv.Key)) { store.Bars[kv.Key] = kv.Value; if (all.Where.TryGetValue(kv.Key, out string w)) store.Where[kv.Key] = w; }
             if (store.Bars.Count == 0) { TaskDialog.Show(Title, "Уншсан арматур алга — эхлээд хуудсаа уншина уу."); return Result.Cancelled; }
-            int clash = MarkClashes(doc, store, out string example);
+            // Сонгоогүй ч уншсан ижил марктай багана өөр арматуртай бол мөн (дэвтэр маркаар — хожим тэр баганыг арматурчлахад буруу утга авна).
+            int clash = MarkClashes(doc, all, out string example, store.Bars.Keys);
             if (clash > 0)
             {
                 var td = new TaskDialog(Title)
@@ -75,7 +81,7 @@ namespace MglBb.Flows
                 td.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Маркийг хэвээр үлдээх", "Ижил марк, давхарт эхний уншсан арматур л бичигдэнэ.");
                 td.CommonButtons = TaskDialogCommonButtons.Cancel;
                 TaskDialogResult r = td.Show();
-                if (r == TaskDialogResult.CommandLink1) { if (ColumnNumber(uidoc, store) != Result.Succeeded) return Result.Cancelled; }
+                if (r == TaskDialogResult.CommandLink1) { if (ColumnNumber(uidoc, all) != Result.Succeeded) return Result.Cancelled; }
                 else if (r != TaskDialogResult.CommandLink2) return Result.Cancelled;
             }
             string msg = FillBook(doc, store, true, out bool notable);
@@ -85,20 +91,31 @@ namespace MglBb.Flows
         }
 
         /// <summary>Ижил (марк, давхар)-т өөр арматур эсвэл маркгүй уншсан элементийн тоо.</summary>
-        static int MarkClashes(Document doc, BbSketchStore store, out string example)
+        /// <param name="mine">Сонгосон элементүүд: зөрүүний аль нэг тал нь эдгээрийн маркт байвал л тоолно.</param>
+        static int MarkClashes(Document doc, BbSketchStore store, out string example, ICollection<long> mine)
         {
             example = "";
-            var seen = new Dictionary<string, string>(StringComparer.Ordinal);
+            var byKey = new Dictionary<string, List<KeyValuePair<long, string>>>(StringComparer.Ordinal);
             int n = 0;
+            var mineMarks = new HashSet<string>(StringComparer.Ordinal);
+            foreach (long id in mine) { var f = doc.GetElement(new ElementId(id)) as FamilyInstance; if (f != null) mineMarks.Add(BbGeom.Mark(f)); }
             foreach (var kv in store.Bars)
             {
                 var fi = doc.GetElement(new ElementId(kv.Key)) as FamilyInstance;
                 if (fi == null) continue;
                 string mark = BbGeom.Mark(fi), lv = (doc.GetElement(fi.LevelId) as Level)?.Name ?? "";
-                if (mark.Length == 0) { n++; if (example.Length == 0) example = "#" + kv.Key + " маркгүй"; continue; }
+                if (mark.Length == 0) { if (mine.Contains(kv.Key)) { n++; if (example.Length == 0) example = "#" + kv.Key + " маркгүй"; } continue; }
+                if (!mineMarks.Contains(mark)) continue;
                 string key = mark + "|" + lv;
-                if (seen.TryGetValue(key, out string was)) { if (was != kv.Value) { n++; if (example.Length == 0) example = mark + " " + lv + ": " + was + " / " + kv.Value; } }
-                else seen[key] = kv.Value;
+                if (!byKey.TryGetValue(key, out var l)) byKey[key] = l = new List<KeyValuePair<long, string>>();
+                l.Add(new KeyValuePair<long, string>(kv.Key, kv.Value));
+            }
+            foreach (var g in byKey)
+            {
+                var vals = g.Value.Select(q => q.Value).Distinct().ToList();
+                if (vals.Count < 2) continue;
+                n++;
+                if (example.Length == 0) example = g.Key.Replace("|", " ") + ": " + string.Join(" / ", vals.Take(3));
             }
             return n;
         }
@@ -204,7 +221,7 @@ namespace MglBb.Flows
         readonly TextBlock _v1 = new TextBlock(), _v2 = new TextBlock(), _v3 = new TextBlock(), _v4 = new TextBlock();
         readonly StackPanel _pensPanel = new StackPanel();
         readonly TextBlock _hint = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DarkBlue, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 6) };
-        readonly WTextBox _report = new WTextBox { IsReadOnly = true, Height = 190, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Consolas, Segoe UI"), FontSize = 11 };
+        readonly WTextBox _report = new WTextBox { IsReadOnly = true, Height = 130, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Consolas, Segoe UI"), FontSize = 11 };
         readonly TextBlock _total = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) };
 
         enum Pick { None, G1, G2, L1, L2, Pen, Area1, Area2 }
@@ -338,9 +355,22 @@ namespace MglBb.Flows
             side.Children.Add(_report);
             side.Children.Add(_total);
 
-            side.Children.Add(Head("6. Дуусгах"));
+            side.Children.Add(Head("6. Арматурчлах баганууд — нэг эсвэл хэдийг чагтална (Revit-д сонгосон багана өөрөө чагтлагдана)"));
+            var rowC = new StackPanel { Orientation = Orientation.Horizontal };
+            rowC.Children.Add(Btn("Бүгд", (s, e) => { foreach (var c in Store.Columns()) _chosen.Add(c.Key); ShowColumns(); }));
+            rowC.Children.Add(Btn("Алийг ч", (s, e) => { _chosen.Clear(); ShowColumns(); }));
+            side.Children.Add(rowC);
+            side.Children.Add(new ScrollViewer { Content = _colsPanel, MaxHeight = 200, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+
+            side.Children.Add(Head("7. Дуусгах"));
             var rowE = new StackPanel { Orientation = Orientation.Horizontal };
-            var go = Btn("Арматурчлах…", (s, e) => { SaveStore(); RebarAfter = true; Close(); });
+            var go = Btn("Арматурчлах…", (s, e) =>
+            {
+                SaveStore();
+                ChosenIds = Store.Columns().Where(c => _chosen.Contains(c.Key)).SelectMany(c => c.Value).ToList();
+                if (ChosenIds.Count == 0) { SetHint("6) Арматурчлах баганаа чагтална уу."); return; }
+                RebarAfter = true; Close();
+            });
             go.FontWeight = FontWeights.SemiBold;
             go.ToolTip = "Уншсан арматурыг баганын дэвтэрт бичээд «Баганын арматур» цонхыг эдгээр баганаар нээнэ — шалгаад «Үүсгэх».  Марк зөрвөл эхлээд дугаарлахыг санал болгоно.";
             rowE.Children.Add(go);
@@ -613,7 +643,52 @@ namespace MglBb.Flows
         void UpdateTotal()
         {
             _total.Text = "Нийт уншсан: " + Store.Bars.Count + " элемент, " + Store.Pages.Count(p => Store.From.ContainsValue(p.Key)) + " хуудаснаас.";
+            ShowColumns();
         }
+
+        /// <summary>«Арматурчлах» баганууд (хэрэглэгч 2026-11-26: «бүх баганын даалгаврыг зэрэг биш 1 эсвэл хэдэн баганын»).</summary>
+        public List<long> ChosenIds = new List<long>();
+        readonly HashSet<string> _chosen = new HashSet<string>(StringComparer.Ordinal);
+        readonly StackPanel _colsPanel = new StackPanel();
+        bool _chosenInit;
+
+        void ShowColumns()
+        {
+            List<KeyValuePair<string, List<long>>> cols = Store.Columns();
+            if (!_chosenInit)
+            {
+                // Анх: Revit-д сонгосон багана байвал тэдгээрийг л, үгүй бол юуг ч (хэрэглэгч өөрөө чагтална).
+                _chosenInit = true;
+                var sel = new HashSet<long>(_uidoc.Selection.GetElementIds().Select(i => i.Value));
+                foreach (var c in cols) if (c.Value.Any(sel.Contains)) _chosen.Add(c.Key);
+            }
+            _colsPanel.Children.Clear();
+            var lvOf = new Func<long, string>(id => { var fi = _doc.GetElement(new ElementId(id)) as FamilyInstance; return fi != null ? (_doc.GetElement(fi.LevelId) as Level)?.Name ?? "" : ""; });
+            var zOf = new Func<long, double>(id => { var fi = _doc.GetElement(new ElementId(id)) as FamilyInstance; return fi?.get_BoundingBox(null)?.Min.Z ?? 0; });
+            foreach (var c in cols)
+            {
+                string key = c.Key;
+                // Доороос дээш: «B2–B1 44Ø28 · 1–2 36Ø28 …».
+                var list = c.Value.OrderBy(zOf).ToList();
+                var parts = new List<string>();
+                int i = 0;
+                while (i < list.Count)
+                {
+                    int j = i;
+                    while (j + 1 < list.Count && Store.Bars[list[j + 1]] == Store.Bars[list[i]]) j++;
+                    parts.Add(Short(lvOf(list[i])) + (j > i ? "–" + Short(lvOf(list[j])) : "") + " " + Store.Bars[list[i]]);
+                    i = j + 1;
+                }
+                var cb = new CheckBox { IsChecked = _chosen.Contains(key), Margin = new Thickness(0, 1, 0, 1), ToolTip = string.Join("\n", parts) };
+                cb.Content = new TextBlock { Text = key + "   " + string.Join(" · ", parts), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 340 };
+                cb.Checked += (s, e) => _chosen.Add(key);
+                cb.Unchecked += (s, e) => _chosen.Remove(key);
+                _colsPanel.Children.Add(cb);
+            }
+            if (cols.Count == 0) _colsPanel.Children.Add(new TextBlock { Text = "Уншсан багана алга — хуудсаа уншина уу.", Foreground = Brushes.DimGray });
+        }
+
+        static string Short(string level) { return (level ?? "").Replace("Давхар ", "").Replace("ДАВХАР ", ""); }
 
         void SaveStore()
         {

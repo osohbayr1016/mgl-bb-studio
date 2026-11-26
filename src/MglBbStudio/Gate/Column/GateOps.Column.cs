@@ -1242,6 +1242,13 @@ namespace MglBb.Gate
                     {
                         // sketchrebar:[only=<марк>][;gen=N] — «Арматурчлах»-тай ижил: дэвтэрт дарж бичээд уншсан баганын төлөвлөгөө (ширхэг × Ø), gen=N бол эхний N элементийг үүсгэнэ.
                         var st7 = MglBb.Core.Sketch.BbSketchStore.Load(MglBb.Flows.SketchTaskFlow.StorePath(doc));
+                        sb.AppendLine("columns: " + string.Join(", ", st7.Columns().Select(c => c.Key + "(" + c.Value.Count + ")")));
+                        if (kv.TryGetValue("col", out string col7))
+                        {
+                            // col=BY1/X3'|BY2/X6' — зөвхөн эдгээр багана (цонхны чагттай ижил).
+                            var keep7 = new HashSet<long>(st7.Columns().Where(c => col7.Split('|').Contains(c.Key)).SelectMany(c => c.Value));
+                            foreach (long id in st7.Bars.Keys.Where(id => !keep7.Contains(id)).ToList()) st7.Bars.Remove(id);
+                        }
                         sb.AppendLine(MglBb.Flows.SketchTaskFlow.FillBook(doc, st7, true, out bool _));
                         var cols7 = st7.Bars.Keys.Select(id => doc.GetElement(new ElementId(id)) as FamilyInstance).Where(f => f != null).ToList();
                         var items7 = BbColumnRebarGen.Collect(doc, cols7);
