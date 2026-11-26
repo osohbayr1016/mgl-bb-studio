@@ -18,11 +18,13 @@ namespace MglBb.Core.Sketch
         public List<BbPen> Pens = new List<BbPen>();
 
         public string Key { get { return (File ?? "").ToLowerInvariant() + "#" + Page; } }
+        /// <summary>Суурийн план (гаргалгаа): G1/G2 = зураг дээр БОСОО харагдах хоёр тэнхлэг (x), L1/L2 = ХЭВТЭЭ харагдах хоёр тэнхлэг (y) — түвшин биш.</summary>
+        public bool IsPlan { get { return Kind == "plan"; } }
         public bool Calibrated
         {
             get
             {
-                return Axis.Length > 0 && G1.Length > 0 && G2.Length > 0 && L1.Length > 0 && L2.Length > 0 && G1 != G2 && L1 != L2 &&
+                return (IsPlan || Axis.Length > 0) && G1.Length > 0 && G2.Length > 0 && L1.Length > 0 && L2.Length > 0 && G1 != G2 && L1 != L2 &&
                        !double.IsNaN(X1) && !double.IsNaN(X2) && !double.IsNaN(Y1) && !double.IsNaN(Y2) && Math.Abs(X2 - X1) > 5 && Math.Abs(Y2 - Y1) > 5;
             }
         }
@@ -69,6 +71,19 @@ namespace MglBb.Core.Sketch
         public readonly Dictionary<long, string> From = new Dictionary<long, string>();
         /// <summary>Элементийн баганын нэр («BY1/X3'») — сонгож арматурчлахад.</summary>
         public readonly Dictionary<long, string> Where = new Dictionary<long, string>();
+        /// <summary>Суурийн планаас: суурь дээрх (босоо мөрийн доод) баганын элемент → гаргалгаа («52Ø28»), ба аль хуудаснаас.</summary>
+        public readonly Dictionary<long, string> Starters = new Dictionary<long, string>();
+        public readonly Dictionary<long, string> StarterFrom = new Dictionary<long, string>();
+
+        public void SetStarters(BbSketchPage p, IEnumerable<KeyValuePair<long, string>> starters, IDictionary<long, string> where)
+        {
+            foreach (long id in StarterFrom.Where(kv => kv.Value == p.Key).Select(kv => kv.Key).ToList()) { Starters.Remove(id); StarterFrom.Remove(id); }
+            foreach (var kv in starters)
+            {
+                Starters[kv.Key] = kv.Value; StarterFrom[kv.Key] = p.Key;
+                if (where != null && where.TryGetValue(kv.Key, out string w) && !Where.ContainsKey(kv.Key)) Where[kv.Key] = w;
+            }
+        }
 
         /// <summary>Баганаар (нэрээр) бүлэглэсэн элементүүд, тэнхлэгийн нэрийн эрэмбээр.</summary>
         public List<KeyValuePair<string, List<long>>> Columns()
@@ -102,6 +117,7 @@ namespace MglBb.Core.Sketch
             return new Dictionary<string, object>
             {
                 ["pages"] = Pages.Select(p => p.ToJson()).ToList(),
+                ["starters"] = Starters.OrderBy(kv => kv.Key).Select(kv => (object)new Dictionary<string, object> { ["id"] = kv.Key, ["bars"] = kv.Value, ["from"] = StarterFrom.TryGetValue(kv.Key, out string sf) ? sf : "", ["where"] = Where.TryGetValue(kv.Key, out string sw) ? sw : "" }).ToList(),
                 ["bars"] = Bars.OrderBy(kv => kv.Key).Select(kv => (object)new Dictionary<string, object> { ["id"] = kv.Key, ["bars"] = kv.Value, ["from"] = From.TryGetValue(kv.Key, out string f) ? f : "", ["where"] = Where.TryGetValue(kv.Key, out string w) ? w : "" }).ToList(),
             };
         }
@@ -110,6 +126,15 @@ namespace MglBb.Core.Sketch
         {
             var s = new BbSketchStore();
             foreach (object po in BbJson.Arr(o, "pages") ?? new List<object>()) s.Pages.Add(BbSketchPage.FromJson(po));
+            foreach (object so in BbJson.Arr(o, "starters") ?? new List<object>())
+            {
+                long id = (long)BbJson.Num(so, "id", 0);
+                if (id == 0) continue;
+                s.Starters[id] = BbJson.Str(so, "bars", "");
+                s.StarterFrom[id] = BbJson.Str(so, "from", "");
+                string w = BbJson.Str(so, "where", "");
+                if (w.Length > 0) s.Where[id] = w;
+            }
             foreach (object bo in BbJson.Arr(o, "bars") ?? new List<object>())
             {
                 long id = (long)BbJson.Num(bo, "id", 0);

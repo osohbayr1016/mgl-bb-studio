@@ -43,7 +43,7 @@ namespace MglBb.Flows
                 if (task == null) { if (err != null) TaskDialog.Show(Title, err); return Result.Cancelled; }
             }
             string prefix = string.IsNullOrWhiteSpace(pre.Text) ? "Б-" : pre.Text.Trim();
-            BbColumnNumbering.Plan plan = BbColumnNumbering.Build(doc, prefix, want, task, 1, vFirst.IsChecked != true, sk.Bars);
+            BbColumnNumbering.Plan plan = BbColumnNumbering.Build(doc, prefix, want, task, 1, vFirst.IsChecked != true, sk.Bars, sk.Starters);
             return Confirm(uidoc, plan, want);
         }
 

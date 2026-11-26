@@ -253,6 +253,74 @@ namespace MglBb.Core.Sketch
             return all;
         }
 
+        /// <summary>Нэг өнгийн гар тэмдгийн бүлэг (суурийн план — баганыг тойруулсан дугуй): хүрээ (px), пиксел, үзэг.</summary>
+        public struct BbMark { public double X0, Y0, X1, Y1; public int Pixels, Pen; public double Cx { get { return (X0 + X1) / 2; } } public double Cy { get { return (Y0 + Y1) / 2; } } }
+
+        /// <summary>
+        /// Суурийн план: үзэг бүрийн нимгэн (≤ 9 px, дүүргэлтийн зах биш) пикселийг 3 px тэлж нэгтгэсэн холбоот бүлгүүд — баганыг тойруулсан дугуй, домгийн
+        /// үсэг гэх мэт.  Хэмжээгээр шүүх нь дуудагчийнх (дэлхийн масштабаар).
+        /// </summary>
+        public static List<BbMark> Marks(BbRaster r, IList<BbPen> pens, int[] area = null, int minPixels = 30)
+        {
+            bool[] sat = SatMask(r, out double[] hh, out double[] ss, out double[] vv);
+            int[] rw = RunWidths(r, sat);
+            // Босоо гүйлтийн урт — дугуйн хэвтээ нум (хэвтээ гүйлт урт) нимгэн хэвээр (GATEWAY B: том баганын дугуй хоёр нум болж хуваагдаж байсан).
+            var rv = new int[sat.Length];
+            for (int x = 0; x < r.W; x++)
+            {
+                int y = 0;
+                while (y < r.H)
+                {
+                    if (!sat[y * r.W + x]) { y++; continue; }
+                    int a = y; while (y < r.H && sat[y * r.W + x]) y++;
+                    for (int k = a; k < y; k++) rv[k * r.W + x] = y - a;
+                }
+            }
+            int x0 = area != null ? Math.Max(0, area[0]) : 0, y0 = area != null ? Math.Max(0, area[1]) : 0;
+            int x1 = area != null ? Math.Min(r.W - 1, area[2]) : r.W - 1, y1 = area != null ? Math.Min(r.H - 1, area[3]) : r.H - 1;
+            var res = new List<BbMark>();
+            for (int pi = 0; pi < pens.Count; pi++)
+            {
+                BbPen pen = pens[pi];
+                var m = new bool[r.Px.Length];
+                for (int y = y0; y <= y1; y++)
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        int i = y * r.W + x;
+                        if (sat[i] && (rw[i] <= 9 || rv[i] <= 9) && pen.Match(hh[i], ss[i], vv[i])) m[i] = true;
+                    }
+                // 3 px тэлэлт (гар дугуйн тасархай) — хэвтээ, дараа нь босоо.
+                const int d = 3;
+                var mh = new bool[m.Length];
+                for (int y = y0; y <= y1; y++) { int run = -1; for (int x = x0; x <= x1; x++) { if (m[y * r.W + x]) run = x; if (run >= 0 && x - run <= d) mh[y * r.W + x] = true; } run = -1; for (int x = x1; x >= x0; x--) { if (m[y * r.W + x]) run = x; if (run >= 0 && run - x <= d) mh[y * r.W + x] = true; } }
+                var md = new bool[m.Length];
+                for (int x = x0; x <= x1; x++) { int run = -1; for (int y = y0; y <= y1; y++) { if (mh[y * r.W + x]) run = y; if (run >= 0 && y - run <= d) md[y * r.W + x] = true; } run = -1; for (int y = y1; y >= y0; y--) { if (mh[y * r.W + x]) run = y; if (run >= 0 && run - y <= d) md[y * r.W + x] = true; } }
+                var seen = new bool[m.Length];
+                var st = new Stack<int>();
+                for (int s0 = 0; s0 < m.Length; s0++)
+                {
+                    if (!md[s0] || seen[s0]) continue;
+                    var mk = new BbMark { X0 = double.MaxValue, Y0 = double.MaxValue, X1 = double.MinValue, Y1 = double.MinValue, Pen = pi };
+                    seen[s0] = true; st.Push(s0);
+                    while (st.Count > 0)
+                    {
+                        int i = st.Pop(), x = i % r.W, y = i / r.W;
+                        if (m[i]) { mk.Pixels++; mk.X0 = Math.Min(mk.X0, x); mk.X1 = Math.Max(mk.X1, x); mk.Y0 = Math.Min(mk.Y0, y); mk.Y1 = Math.Max(mk.Y1, y); }
+                        for (int dy = -1; dy <= 1; dy++)
+                            for (int dx = -1; dx <= 1; dx++)
+                            {
+                                int nx = x + dx, ny = y + dy;
+                                if (nx < x0 || ny < y0 || nx > x1 || ny > y1) continue;
+                                int j = ny * r.W + nx;
+                                if (md[j] && !seen[j]) { seen[j] = true; st.Push(j); }
+                            }
+                    }
+                    if (mk.Pixels >= minPixels) res.Add(mk);
+                }
+            }
+            return res;
+        }
+
         /// <summary>
         /// Revit-ийн тэнхлэг (улаан цэг-зураас): нэг x дээр (±2 px) ≥ 4 ижил урттай (±30%), тогтмол завсартай хэрчим — хасна.  Гар зураас тоо, хар
         /// шугамаар тасарсан ч хэсгүүд нь ийм тогтмол биш.

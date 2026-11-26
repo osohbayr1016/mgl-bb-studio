@@ -66,6 +66,8 @@ namespace MglBb.Flows
             var store = new BbSketchStore();
             foreach (var kv in all.Bars)
                 if (chosen == null || chosen.Count == 0 || chosen.Contains(kv.Key)) { store.Bars[kv.Key] = kv.Value; if (all.Where.TryGetValue(kv.Key, out string w)) store.Where[kv.Key] = w; }
+            foreach (var kv in all.Starters)
+                if (chosen == null || chosen.Count == 0 || chosen.Contains(kv.Key)) store.Starters[kv.Key] = kv.Value;
             if (store.Bars.Count == 0) { TaskDialog.Show(Title, "Уншсан арматур алга — эхлээд хуудсаа уншина уу."); return Result.Cancelled; }
             // Сонгоогүй ч уншсан ижил марктай багана өөр арматуртай бол мөн (дэвтэр маркаар — хожим тэр баганыг арматурчлахад буруу утга авна).
             int clash = MarkClashes(doc, all, out string example, store.Bars.Keys);
@@ -122,7 +124,7 @@ namespace MglBb.Flows
 
         static Result ColumnNumber(UIDocument uidoc, BbSketchStore store)
         {
-            BbColumnNumbering.Plan plan = BbColumnNumbering.Build(uidoc.Document, "Б-", BbColumnNumbering.Source.Sketch, null, 1, true, store.Bars);
+            BbColumnNumbering.Plan plan = BbColumnNumbering.Build(uidoc.Document, "Б-", BbColumnNumbering.Source.Sketch, null, 1, true, store.Bars, store.Starters);
             return ColumnNumberFlow.Confirm(uidoc, plan, BbColumnNumbering.Source.Sketch);
         }
 
@@ -165,8 +167,23 @@ namespace MglBb.Flows
                 put++;
                 if (parts.Length > 1) extra.Add(mark + " " + lv + ": +" + string.Join("+", parts.Skip(1)));
             }
+            // Суурийн гаргалгаа (суурийн планаас) — маркаар.
+            int st = 0;
+            var stWritten = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var kv in store.Starters)
+            {
+                var fi = doc.GetElement(new ElementId(kv.Key)) as FamilyInstance;
+                if (fi == null) continue;
+                string mark = BbGeom.Mark(fi);
+                if (mark.Length == 0) { noMark++; continue; }
+                if (stWritten.TryGetValue(mark, out string was)) { if (was != kv.Value) clash++; continue; }
+                BbColumnRow row = book.Col(mark);
+                if (!overwrite && row.Starter.Length > 0) { kept++; continue; }
+                row.Starter = kv.Value; stWritten[mark] = kv.Value; st++;
+            }
             book.Save(path);
             notable = bad > 0 || noMark > 0 || clash > 0 || extra.Count > 0;
+            if (st > 0) extra.Insert(0, "гаргалгаа " + st + " маркт");
             return "Дэвтэрт бичсэн " + put + " нүд" + (kept > 0 ? ", аль хэдийн бичсэн " + kept + " (хөндөөгүй)" : "") + (noMark > 0 ? ", маркгүй " + noMark + " (эхлээд «Дугаарлах»)" : "") +
                    (clash > 0 ? ", ижил марк, давхарт өөр арматур " + clash + " (эхнийх нь бичигдсэн)" : "") +
                    (bad > 0 ? ", хэлбэрт багтаагүй " + bad + " (" + string.Join("; ", badList.Take(6)) + (badList.Count > 6 ? " …" : "") + ")" : "") + "." + (extra.Count > 0 ? Environment.NewLine + "Нэмэлт арматур (дэвтэрт үндсэн нь л, нэмэлтийг баганын цонхонд нэмнэ): " +
@@ -273,6 +290,8 @@ namespace MglBb.Flows
         /// <summary>Туршилт: axis, G1, x1, G2, x2, L1, y1, L2, y2.</summary>
         internal void TestCal(string[] a)
         {
+            // a[0] = «plan» — суурийн план (тэнхлэггүй).
+            if (a[0] == "plan") { _cur.Kind = "plan"; ApplyKind(); a[0] = ""; }
             _axis.SelectedItem = a[0];
             _cur.Axis = a[0];
             _g1.SelectedItem = _cur.G1 = a[1]; _cur.X1 = double.Parse(a[2], CultureInfo.InvariantCulture);
@@ -335,7 +354,12 @@ namespace MglBb.Flows
             rowP.Children.Add(Btn("Багтаах", (s, e) => Fit()));
             side.Children.Add(rowP);
 
-            side.Children.Add(Head("2. Энэ хуудас аль тэнхлэгийн өргөлт"));
+            side.Children.Add(Head("2. Хуудасны төрөл ба тэнхлэг"));
+            _kind.Items.Add("Баганын тэнхлэгийн өргөлт");
+            _kind.Items.Add("Суурийн план — баганын гаргалгаа (дугуйлсан)");
+            _kind.SelectedIndex = 0;
+            _kind.SelectionChanged += (s, e) => { if (_cur != null) _cur.Kind = _kind.SelectedIndex == 1 ? "plan" : "elev"; ApplyKind(); };
+            side.Children.Add(_kind);
             foreach (string g in _gridNames) _axis.Items.Add(g);
             // Тааруулах тэнхлэгийн жагсаалтад зөвхөн хуудасны тэнхлэгтэй огтлолцох (зураг дээр босоо харагдах) тэнхлэгүүд — хуудасны тэнхлэгийг өөрийг нь
             // андуурч сонгодог байсан (хэрэглэгч 2026-11-26: BY2 / X3').
@@ -411,7 +435,8 @@ namespace MglBb.Flows
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(60) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(70) });
-            var l = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
+            var l = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, FontSize = 11.5 };
+            _calLabels.Add(l);
             foreach (string s in items) cb.Items.Add(s);
             WGrid.SetColumn(cb, 1);
             var b = Btn("Заах", (s, e) => StartPick(p)); WGrid.SetColumn(b, 2);
@@ -422,8 +447,39 @@ namespace MglBb.Flows
 
         void SetHint(string t) { _hint.Text = t; }
 
+        readonly WComboBox _kind = new WComboBox { Margin = new Thickness(0, 0, 0, 4) };
+        readonly List<TextBlock> _calLabels = new List<TextBlock>();
+        string _shownKind = "elev";
+        BbSketchRevit.PlanResult _plan;
+
+        /// <summary>Хуудасны төрлөөр тааруулгын мөрүүд: өргөлт — 2 тэнхлэг + 2 түвшин; план — зураг дээр босоо 2 тэнхлэг + хэвтээ 2 тэнхлэг.</summary>
+        void ApplyKind()
+        {
+            bool plan = _cur != null && _cur.IsPlan;
+            _kind.SelectedIndex = plan ? 1 : 0;
+            _axis.IsEnabled = !plan;
+            if (_calLabels.Count == 4)
+            {
+                _calLabels[0].Text = plan ? "Босоо тэнхлэг 1" : "Тэнхлэг 1";
+                _calLabels[1].Text = plan ? "Босоо тэнхлэг 2" : "Тэнхлэг 2";
+                _calLabels[2].Text = plan ? "Хэвтээ тэнхлэг 1" : "Түвшин 1";
+                _calLabels[3].Text = plan ? "Хэвтээ тэнхлэг 2" : "Түвшин 2";
+            }
+            string k = plan ? "plan" : "elev";
+            if (k == _shownKind) return;
+            _shownKind = k;
+            foreach (WComboBox cb in new[] { _l1, _l2 })
+            {
+                cb.Items.Clear();
+                foreach (string n in plan ? _gridNames : _levelNames) cb.Items.Add(n);
+            }
+            if (plan) foreach (WComboBox cb in new[] { _g1, _g2 }) { cb.Items.Clear(); foreach (string n in _gridNames) cb.Items.Add(n); }
+            else CrossGrids(_axis.SelectedItem as string);
+        }
+
         void CrossGrids(string axis)
         {
+            if (_cur != null && _cur.IsPlan) return;   // планд бүх тэнхлэг (ApplyKind)
             List<BbSketchRevit.GridLine> all = BbSketchRevit.Grids(_doc);
             BbSketchRevit.GridLine ax = all.FirstOrDefault(g => g.Name == axis);
             List<string> names = ax == null ? _gridNames
@@ -569,6 +625,7 @@ namespace MglBb.Flows
         void ShowCalibration()
         {
             if (_cur == null) return;
+            ApplyKind();
             if (_cur.Axis.Length > 0) _axis.SelectedItem = _cur.Axis;
             if (_cur.G1.Length > 0) _g1.SelectedItem = _cur.G1;
             if (_cur.G2.Length > 0) _g2.SelectedItem = _cur.G2;
@@ -620,6 +677,8 @@ namespace MglBb.Flows
             // Нэрийг заасны дараа сольсон бол
             if (_g1.SelectedItem is string a) _cur.G1 = a; if (_g2.SelectedItem is string b) _cur.G2 = b;
             if (_l1.SelectedItem is string c) _cur.L1 = c; if (_l2.SelectedItem is string d) _cur.L2 = d;
+            if (_cur.IsPlan) return ReadPlan();
+            _plan = null;
             if (_cur.Axis.Length == 0) { SetHint("2) Энэ хуудас аль тэнхлэгийн өргөлт болохыг сонгоно уу."); return false; }
             if (!_cur.Calibrated) { SetHint("3) Хоёр өөр тэнхлэг, хоёр өөр түвшинг зураг дээр заана уу."); return false; }
             if (!_cur.Pens.Any(p => BbSketch.ParseBars(p.Text).Length > 0)) { SetHint("4) Ядаж нэг өнгөнд арматурыг бичнэ үү (жишээ нь 24Ø28)."); return false; }
@@ -678,6 +737,34 @@ namespace MglBb.Flows
             _applySug.Content = sug ? "Саналыг хэрэглэх: Тэнхлэг 1 = " + _result.SuggestG1 + ", Тэнхлэг 2 = " + _result.SuggestG2 + " → дахин унших" : "";
             _applySug.Visibility = sug ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
             return _result.Notes.Count == 0;
+        }
+
+        /// <summary>Суурийн план: дугуйлсан баганын гаргалгаа (хэрэглэгч 2026-11-26: 1-р хуудас «СУУРИЙН БАГАНЫН ГАРГАЛГАА»).</summary>
+        bool ReadPlan()
+        {
+            if (!_cur.Calibrated) { SetHint("3) Зураг дээр босоо харагдах хоёр тэнхлэг, хэвтээ харагдах хоёр тэнхлэгийг заана уу."); return false; }
+            if (!_cur.Pens.Any(p => BbSketch.ParseBars(p.Text).Length > 0)) { SetHint("4) Ядаж нэг өнгөнд гаргалгааг бичнэ үү (жишээ нь 52Ø28)."); return false; }
+            try { Cursor = Cursors.Wait; _plan = BbSketchRevit.ReadPlan(_doc, _raster, _cur); }
+            catch (Exception ex) { SetHint("Уншиж чадсангүй: " + ex.Message); return false; }
+            finally { Cursor = null; }
+            _result = null;
+            Store.Put(_cur);
+            Store.SetStarters(_cur, _plan.Starters, _plan.Where);
+            SaveStore();
+            var sb = new StringBuilder();
+            foreach (var kv in _plan.Starters.OrderBy(q => _plan.Where.TryGetValue(q.Key, out string w) ? w : "", Comparer<string>.Create(SheetKeys.NaturalCompare)))
+                sb.AppendLine((_plan.Where.TryGetValue(kv.Key, out string w2) ? w2 : "#" + kv.Key) + ": гаргалгаа " + kv.Value);
+            foreach (string n in _plan.Notes) sb.AppendLine("⚠ " + n);
+            _report.Text = sb.ToString();
+            _applySug.Visibility = System.Windows.Visibility.Collapsed;
+            int none = _plan.Shown.Count(q => q.Item3 == "—");
+            SetHint(_plan.Notes.Count > 0 && _plan.Starters.Count == 0 ? string.Join("; ", _plan.Notes)
+                : _plan.CalWarning.Length > 0 ? "⚠ " + _plan.CalWarning
+                : _plan.Starters.Count + " / " + _plan.Columns + " суурь дээрх баганад гаргалгаа (" + none + " нь дугуйгүй).  Зураг дээр: ногоон тойрог = танигдсан, саарал дөрвөлжин = Revit-ийн багана.");
+            _hint.Foreground = _plan.CalWarning.Length > 0 ? Brushes.Firebrick : Brushes.DarkBlue;
+            DrawOverlay();
+            UpdateTotal();
+            return _plan.CalWarning.Length == 0;
         }
 
         string Summary(BbSketchRevit.PageResult pr)
@@ -783,6 +870,30 @@ namespace MglBb.Flows
                 var r = new Rectangle { Width = _cur.Area[2] - _cur.Area[0], Height = _cur.Area[3] - _cur.Area[1], Stroke = Brushes.DarkOrange, StrokeThickness = 2, StrokeDashArray = new DoubleCollection { 8, 4 } };
                 Canvas.SetLeft(r, _cur.Area[0]); Canvas.SetTop(r, _cur.Area[1]);
                 _overlay.Children.Add(r);
+            }
+            if (_plan != null && _cur.IsPlan)
+            {
+                foreach (var q in _plan.Shown)
+                {
+                    bool col = q.Item3 != "?";
+                    if (col)
+                    {
+                        // Revit-ийн суурь дээрх багана: саарал дөрвөлжин; гаргалгаатай бол ногоон тойрог + бичвэр.
+                        var sq = new Rectangle { Width = 16, Height = 16, Stroke = Brushes.DimGray, StrokeThickness = 2 };
+                        Canvas.SetLeft(sq, q.Item1 - 8); Canvas.SetTop(sq, q.Item2 - 8);
+                        _overlay.Children.Add(sq);
+                        if (q.Item4)
+                        {
+                            var el = new Ellipse { Width = 54, Height = 54, Stroke = Brushes.ForestGreen, StrokeThickness = 4 };
+                            Canvas.SetLeft(el, q.Item1 - 27); Canvas.SetTop(el, q.Item2 - 27);
+                            _overlay.Children.Add(el);
+                            var t = new TextBlock { Text = q.Item3, Foreground = Brushes.ForestGreen, FontWeight = FontWeights.Bold, FontSize = 16, Background = new SolidColorBrush(WColor.FromArgb(220, 255, 255, 255)) };
+                            Canvas.SetLeft(t, q.Item1 + 24); Canvas.SetTop(t, q.Item2 - 30);
+                            _overlay.Children.Add(t);
+                        }
+                    }
+                }
+                return;
             }
             if (_result == null) return;
             // Revit-ийн баганын байрлал (тааруулгаар) — зурсан баганатай давхцах ёстой; зөрвөл тэнхлэгийн нэрийг буруу сонгосон.
