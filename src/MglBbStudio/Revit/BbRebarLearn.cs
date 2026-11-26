@@ -135,6 +135,68 @@ namespace MglBb.RevitSide
                 st.MaxMid = sm.MaxMid;
                 st.ZoneFrac = sm.ZoneFrac;
             }
+            // Нягт бүс тулгуурын дээд арматурын төгсгөл хүртэл эсэх — огтлол бүрээр (ЖИШЭЭ-1 ДДН: тийм, ДН-15: үгүй; 2026-11-26).  Туслахгүй, ТДН биш.
+            if (!st.Empty)
+            {
+                int k = 0;
+                foreach (BbBeamGenItem it in items)
+                {
+                    if (it.Foreign == 0 || it.Skip != null || it.Members.Count == 0 || it.Aux || it.Input.LoadPoints.Count > 0) continue;
+                    if (it.Input.B > 1500 || it.Input.B > 3 * it.Input.H) continue;
+                    if (++k > 300) break;
+                    try
+                    {
+                        List<double> ex = ExampleStirrups(doc, it);
+                        if (ex.Count < 6) continue;
+                        double dir = Math.Atan2(it.Chain.Axis.Y, it.Chain.Axis.X) * 180 / Math.PI;
+                        var score = new double[2];
+                        for (int v = 0; v < 2; v++)
+                        {
+                            BbBeamPreset p = BbBeamPreset.Company(it.Input.B);
+                            st.Apply(p, it.Input.B, it.Input.H, dir);
+                            p.ZoneToSupportTop = v == 1;
+                            BbBeamRebar plan = BbBeamRebarPlan.Plan(it.Input, p);
+                            var ours = plan.Stirrups.SelectMany(q => Enumerable.Range(0, q.Count).Select(j => q.X0 + j * q.Spacing)).ToList();
+                            score[v] = ex.Count(x => ours.Any(y => Math.Abs(y - x) <= 30));
+                        }
+                        smp.ZoneTop(BbRebarStyle.SizeKey(it.Input.B, it.Input.H), score[0], score[1]);
+                    }
+                    catch { }
+                }
+                foreach (var kv in smp.Build().ZoneTopBySize) st.ZoneTopBySize[kv.Key] = kv.Value;
+            }
+            // Огтлолцолтой ТДН-ийн зурвас (2026-11-26): үндсэн дамнуруунаас сурсан зурвас эсвэл зурвасгүй — ТДН-ийн жишээгээр.  (Хоёр огтлолцлын хоорондох
+            // зурвасыг тэгш хэмтэй тааруулахыг туршсан — ЖИШЭЭ-1-д 93 алгасал муудаж 95 сайжирсан, нэг маркийн дотор ч инженер хоёр янз — орхисон.)
+            if (!st.Empty && st.LoadPointBand.HasValue && st.LoadPointBand.Value > 0)
+            {
+                int k = 0;
+                foreach (BbBeamGenItem it in items)
+                {
+                    if (!it.Aux || it.Foreign == 0 || it.Skip != null || it.Members.Count == 0 || it.Input.LoadPoints.Count == 0) continue;
+                    if (it.Input.B > 1500 || it.Input.B > 3 * it.Input.H) continue;
+                    if (++k > 300) break;
+                    try
+                    {
+                        List<double> ex = ExampleStirrups(doc, it);
+                        if (ex.Count < 6) continue;
+                        double dir = Math.Atan2(it.Chain.Axis.Y, it.Chain.Axis.X) * 180 / Math.PI;
+                        var score = new double[2];
+                        for (int v = 0; v < 2; v++)
+                        {
+                            BbBeamPreset p = BbBeamPreset.Company(it.Input.B);
+                            st.Apply(p, it.Input.B, it.Input.H, dir);
+                            p.AuxLoadPointBand = v == 0 ? 0 : st.LoadPointBand.Value;
+                            BbBeamPreset.ApplyAux(p, BbFrameSystem.Moment);
+                            BbBeamRebar plan = BbBeamRebarPlan.Plan(it.Input, p);
+                            var ours = plan.Stirrups.SelectMany(q => Enumerable.Range(0, q.Count).Select(j => q.X0 + j * q.Spacing)).ToList();
+                            score[v] = ex.Count(x => ours.Any(y => Math.Abs(y - x) <= 30));
+                        }
+                        smp.AuxBand(score[0], score[1], st.LoadPointBand.Value);
+                    }
+                    catch { }
+                }
+                st.AuxLoadPointBand = smp.Build().AuxLoadPointBand;
+            }
             return st;
         }
 

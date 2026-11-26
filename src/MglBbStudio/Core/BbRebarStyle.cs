@@ -55,6 +55,10 @@ namespace MglBb.Core
         public string InnerTie;
         /// <summary>Жигд бус савааны зай (инженерийн дийлэнх нь жигд бус үед л): 1-р үеийн ширхэг → (n − 1) харьцаа, дээд / доод.</summary>
         public readonly Dictionary<int, double[]> TopGapW = new Dictionary<int, double[]>(), BotGapW = new Dictionary<int, double[]>();
+        /// <summary>Огтлол «500x701» → нягт бүс тулгуурын дээд арматурын төгсгөл хүртэл (true) эсэх — тухайн огтлолын жишээ хомуттай илүү таарсан бол.</summary>
+        public readonly Dictionary<string, bool> ZoneTopBySize = new Dictionary<string, bool>();
+        /// <summary>ТДН-ийн огтлолцлын хажуугийн @100 зурвас (null = үндсэнийх); ЖИШЭЭ-1: 0.</summary>
+        public double? AuxLoadPointBand;
         /// <summary>Хэдэн гинжээс сурсан (0 = хоосон).</summary>
         public int Chains;
 
@@ -86,6 +90,8 @@ namespace MglBb.Core
             if (LoadPointBand.HasValue) p.LoadPointBand = LoadPointBand.Value;
             if (MaxMid.HasValue) p.ExampleMaxMid = MaxMid.Value;
             if (ZoneFrac.HasValue && ZoneFrac.Value > 0) p.ZoneFrac = ZoneFrac.Value;
+            if (ZoneTopBySize.TryGetValue(SizeKey(b, h), out bool zt)) p.ZoneToSupportTop = zt;
+            if (AuxLoadPointBand.HasValue) p.AuxLoadPointBand = AuxLoadPointBand.Value;
             if (p.Bent.Any)
             {
                 int n;
@@ -141,6 +147,8 @@ namespace MglBb.Core
             if (BentNByWidth.Count > 0) parts.Add("муруй " + string.Join(", ", BentNByWidth.OrderBy(kv => kv.Key).Select(kv => "b" + kv.Key + " → " + kv.Value + "Ø" + BentD)));
             if (Transition.HasValue) parts.Add(Transition.Value ? "100 → 150 → 200" : "100 → 200 (шилжилтгүй)");
             if (ZoneFrac.HasValue) parts.Add("нягт бүс " + (ZoneFrac.Value > 0.3 ? "l/3" : "l/4"));
+            if (AuxLoadPointBand.HasValue) parts.Add(AuxLoadPointBand.Value > 0 ? "ТДН-ийн огтлолцлын хажууд @100 зурвас " + F(AuxLoadPointBand.Value) : "ТДН-ийн огтлолцлын хажууд зурвасгүй");
+            if (ZoneTopBySize.Any(kv => kv.Value)) parts.Add("нягт бүс дээд арматурын төгсгөл хүртэл: " + string.Join(", ", ZoneTopBySize.Where(kv => kv.Value).Select(kv => kv.Key).OrderBy(k => k)));
             if (AuxBent.HasValue) parts.Add(AuxBent.Value ? "ТДН-ийн огтлолцолд муруйтай" : "ТДН-д муруйгүй");
             if (MaxMid.HasValue) parts.Add(MaxMid.Value ? "голын хомут олон (завсар ≥ s1/2)" : "голын завсар ≤ s2");
             if (InnerTie != null) parts.Add("дотоод хомут " + (InnerTie == "S" ? "S" : InnerTie == "Tri" ? "гурвалжин" : "босоо C"));
@@ -175,6 +183,8 @@ namespace MglBb.Core
                 { "supTopFrac", SupportTopFrac }, { "supTopNearest", SupportTopNearest }, { "spanTopLap", SpanTopLap },
                 { "sideRowsByH", SideRowsByH.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv => (object)kv.Value) },
                 { "innerTie", InnerTie },
+                { "zoneTopBySize", ZoneTopBySize.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
+                { "auxLpBand", AuxLoadPointBand.HasValue ? (object)AuxLoadPointBand.Value : null },
                 { "topGapW", GapJson(TopGapW) }, { "botGapW", GapJson(BotGapW) },
             };
         }
@@ -227,6 +237,8 @@ namespace MglBb.Core
                 s.SideRowsByH[int.Parse(kv.Key, CultureInfo.InvariantCulture)] = (int)Convert.ToDouble(kv.Value, CultureInfo.InvariantCulture);
             string it = BbJson.Str(o, "innerTie", "");
             s.InnerTie = it == "C" || it == "S" || it == "Tri" ? it : null;
+            if (d != null && d.TryGetValue("auxLpBand", out object alb) && alb is double) s.AuxLoadPointBand = (double)alb;
+            foreach (var kv in BbJson.Obj(o, "zoneTopBySize") ?? new Dictionary<string, object>()) if (kv.Value is bool zb) s.ZoneTopBySize[kv.Key] = zb;
             GapRead(o, "topGapW", s.TopGapW);
             GapRead(o, "botGapW", s.BotGapW);
             return s;
@@ -266,6 +278,28 @@ namespace MglBb.Core
 
         /// <summary>Нягт бүс ¼l / ⅓l төлөвлөгөөний жишээтэй таарсан хомутын тоо.</summary>
         public void Zone(double quarter, double third) { zoneScore[0] += quarter; zoneScore[1] += third; }
+
+        readonly double[] auxBandScore = new double[2];
+        double auxBandOn;
+
+        /// <summary>Огтлолцолтой ТДН: зурвасгүй / үндсэний зурвастай (<paramref name="band"/>) төлөвлөгөөний таарсан хомут.</summary>
+        public void AuxBand(double without, double with, double band) { auxBandScore[0] += without; auxBandScore[1] += with; auxBandOn = band; }
+
+        readonly Dictionary<string, double[]> zoneTop = new Dictionary<string, double[]>();
+
+        /// <summary>Огтлол бүрээр: нягт бүс frac·l / дээд арматурын төгсгөл хүртэл төлөвлөгөөний жишээтэй таарсан хомутын тоо.</summary>
+        public void ZoneTop(string size, double off, double on)
+        {
+            if (!zoneTop.TryGetValue(size, out double[] v)) zoneTop[size] = v = new double[2];
+            v[0] += off; v[1] += on;
+        }
+
+        /// <summary>Тухайн огтлолд асаавал ≥ 3 хомутаар, ≥ 2 %-иар илүү таарсан бол true; эсрэг бол false (бичихгүй — анхдагч).</summary>
+        void BuildZoneTop(BbRebarStyle s)
+        {
+            foreach (var kv in zoneTop)
+                if (kv.Value[1] - kv.Value[0] >= Math.Max(3, 0.02 * kv.Value[0])) s.ZoneTopBySize[kv.Key] = true;
+        }
 
         readonly int[] auxBent = new int[2];
 
@@ -429,6 +463,8 @@ namespace MglBb.Core
             var best = innerTie.Where(kv => kv.Key != "").OrderByDescending(kv => kv.Value).FirstOrDefault();
             if (best.Key != null && best.Value >= 3 && best.Value * 2 > tot) s.InnerTie = best.Key;
             BuildGaps(s);
+            BuildZoneTop(s);
+            if (auxBandScore[0] + auxBandScore[1] > 0 && auxBandScore[0] != auxBandScore[1]) s.AuxLoadPointBand = auxBandScore[0] > auxBandScore[1] ? 0 : auxBandOn;
             return s;
         }
     }

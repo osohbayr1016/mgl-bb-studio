@@ -287,6 +287,16 @@ namespace MglBb.Gate
                         line.Append(" | x" + Math.Round(x) + " top " + eTop + "/" + oTop + " bot " + eBot + "/" + oBot);
                     }
                     line.Append(" | stir " + e.Count + "/" + o.Count + " max " + Math.Round(eMax) + "/" + Math.Round(oMax) + " pos " + Math.Round(pm * 100) + "%");
+                    if (kv.ContainsKey("zones"))
+                    {
+                        // Бүсийн хэмжилт (2026-11-26, раман каркасын хомутын зөрүү): тал бүрд эхний хомут нүүрээс, нягт алхам, тоо, бүсийн урт; голын алхам.
+                        // Туслахын байрлал алгаслын эхнээс. Python нэгтгэнэ.
+                        var lps = it.Input.LoadPoints.Where(q => q.Hi > sp.Lo && q.Lo < sp.Hi).Select(q => Math.Round(q.Lo - sp.Lo) + "-" + Math.Round(q.Hi - sp.Lo));
+                        sb.AppendLine("ZN " + it.Key + "|" + (it.Aux ? 1 : 0) + "|" + Math.Round(it.Input.B) + "|" + Math.Round(H) + "|" + Math.Round(sp.Hi - sp.Lo) + "|" + string.Join(",", lps)
+                            + "|" + string.Join(",", e.Select(x => Math.Round(x - sp.Lo))) + "|" + string.Join(",", o.Select(x => Math.Round(x - sp.Lo)))
+                            + "|" + string.Join(",", bars.Where(b => b[2] >= 0.8 * H && b[1] > sp.Lo && b[0] < sp.Hi).Select(b => Math.Round(b[0] - sp.Lo) + ":" + Math.Round(b[1] - sp.Lo)))
+                            + "|" + string.Join(",", plan.Bars.Where(b => b.Z >= 0.8 * H && b.X1 > sp.Lo && b.X0 < sp.Hi).Select(b => Math.Round(b.X0 - sp.Lo) + ":" + Math.Round(b.X1 - sp.Lo) + ":" + b.Role)));
+                    }
                     if (kv.TryGetValue("detail", out string dk) && it.Key.StartsWith(dk, StringComparison.Ordinal))
                         line.Append("\n    span " + Math.Round(sp.Lo) + ".." + Math.Round(sp.Hi) + " LP " + string.Join(",", it.Input.LoadPoints.Select(q => Math.Round(q.Lo) + "-" + Math.Round(q.Hi)))
                             + "\n    EX " + string.Join(" ", e.Select(x => Math.Round(x - sp.Lo))) + "\n    US " + string.Join(" ", o.Select(x => Math.Round(x - sp.Lo))));

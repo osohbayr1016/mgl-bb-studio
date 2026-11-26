@@ -92,6 +92,13 @@ namespace MglBb.Core
         public double CoverTop;
         /// <summary>Тулгуурын бүсийн урт = цэвэр алгаслын хувь (норм ¼).</summary>
         public double ZoneFrac = 0.25;
+        /// <summary>
+        /// Нягт бүс тал бүрд тулгуурын дээд арматурын төгсгөл хүртэл (<see cref="ZoneFrac"/>-ын оронд; туслахгүй алгасал): ЖИШЭЭ-1 ДДН — инженерийн
+        /// нягт бүс дээд арматурын төгсгөлөөс ±50 (2026-11-26 хэмжилт).  Анхдагч false; сурсан хэв маягаар (огтлолоор) асна.
+        /// </summary>
+        public bool ZoneToSupportTop;
+        /// <summary>ТДН-ийн огтлолцлын хажуугийн @100 зурвас (null = үндсэнийхтэй адил <see cref="LoadPointBand"/>); <see cref="ApplyAux"/> тавина.</summary>
+        public double? AuxLoadPointBand;
         /// <summary>Бүс солигдох завсар = (s1 + s2)/2 (ЖИШЭЭ-1: 100 → 150 → 200).</summary>
         public bool AverageTransition;
         /// <summary>Шилжилтгүй бүсийг жишээний тоолох дүрмээр (<see cref="ThreeZones"/>; компани).</summary>
@@ -260,6 +267,8 @@ namespace MglBb.Core
         public static void ApplyAux(BbBeamPreset p, BbFrameSystem system)
         {
             // Муруй арматурыг ТДН-д PresetFor (Revit) инженерийн сонголтоор (сурсан AuxBent) шийднэ — алтан дүрмийн дараа.
+            // ТДН-ийн огтлолцлын хажуугийн @100 зурвас (сурсан; ЖИШЭЭ-1 ТДН: 0, ДДН: 400…700 — 2026-11-26).
+            if (p.AuxLoadPointBand.HasValue) p.LoadPointBand = p.AuxLoadPointBand.Value;
             if (system != BbFrameSystem.Simple) return;
             p.Zones = 1;
             p.S1 = p.S2 = AuxSimplePitch;
@@ -669,7 +678,8 @@ namespace MglBb.Core
                     : lps.Count > 0 && p.ExampleZones && p.Zones == 3 && !cant ? LoadPointZones(x0, x1, s, lps, p, s1, s2)
                     : lps.Count > 0 ? AroundLoadPoints(x0, x1, lps, p, s1)
                     : p.Zones == 3 && !cant && p.AverageTransition ? Zoned(x0, x1, s, s1, s2, p.ZoneFrac)
-                    : p.Zones == 3 && !cant ? ThreeZones(x0, x1, s, s1, s2, p.ZoneFrac, p.ExampleZones, p.ExampleMaxMid)
+                    : p.Zones == 3 && !cant ? ThreeZones(x0, x1, s, s1, s2, p.ZoneFrac, p.ExampleZones, p.ExampleMaxMid,
+                        p.ZoneToSupportTop ? SupportTopEnd(r, s, true) : null, p.ZoneToSupportTop ? SupportTopEnd(r, s, false) : null)
                     : Uniform(x0, x1, s1);
                 foreach (BbStirrupSet st in sets) { st.Span = i; st.D = ds; r.Stirrups.Add(st); }
                 if (r.TieZ.Length > 0 && p.SideTies)
@@ -1374,9 +1384,45 @@ namespace MglBb.Core
         /// Шилжилтгүй гурван бүс.  <paramref name="example"/> (компани, ЖИШЭЭ 3-аас хэмжсэн — 5 алгасал бүгд таарсан): нягт бүсийн завсар = round((frac·l −
         /// эхний) / s1), голынх floor(frac·l / s2) + 1 хомут төвд; эс бол (норм) нягт бүс frac·l-ээс богиносохгүй.
         /// </summary>
-        static List<BbStirrupSet> ThreeZones(double x0, double x1, BbSupport span, double s1, double s2, double frac, bool example = false, bool maxMid = false)
+        /// <summary>
+        /// Тулгуурын дээд арматурын (тулгуурын нүүрийг дайрч алгасал дотор 0.7l-ээс өмнө дуусдаг, хамгийн богино) төгсгөл нүүрээс (мм); байхгүй = null
+        /// (тасралтгүй дээд арматур).
+        /// </summary>
+        public static double? SupportTopEnd(BbBeamRebar r, BbSupport s, bool left)
+        {
+            double L = Len(s);
+            var ends = r.Bars.Where(b => b.Role == BbRunRole.Top || b.Role == BbRunRole.AddTop)
+                .Select(b => left ? (b.X0 <= s.Lo + 10 && b.X1 > s.Lo + 50 && b.X1 < s.Lo + 0.7 * L ? b.X1 - s.Lo : (double?)null)
+                                  : (b.X1 >= s.Hi - 10 && b.X0 < s.Hi - 50 && b.X0 > s.Hi - 0.7 * L ? s.Hi - b.X0 : (double?)null))
+                .Where(v => v.HasValue).Select(v => v.Value).ToList();
+            return ends.Count > 0 ? ends.Min() : (double?)null;
+        }
+
+        static List<BbStirrupSet> ThreeZones(double x0, double x1, BbSupport span, double s1, double s2, double frac, bool example = false, bool maxMid = false,
+            double? zLeft = null, double? zRight = null)
         {
             double z = Len(span) * frac;
+            if (example && (zLeft.HasValue || zRight.HasValue))
+            {
+                // Нягт бүс дээд арматурын төгсгөл хүртэл (тал бүрд), голд s2 төвд: эхлээд floor(гол / s2), завсар ≥ s1/2 ба ≤ s2 болтол.
+                int kl = (int)Math.Round((span.Lo + (zLeft ?? z) - x0) / s1, MidpointRounding.AwayFromZero);
+                int kr = (int)Math.Round((x1 - (span.Hi - (zRight ?? z))) / s1, MidpointRounding.AwayFromZero);
+                double ea = x0 + kl * s1, eb = x1 - kr * s1;
+                if (kl >= 1 && kr >= 1 && eb - ea >= s1)
+                {
+                    int cnt = Math.Max(1, (int)Math.Floor((eb - ea) / s2 + 1e-9));
+                    Func<double> gap = () => ((eb - ea) - (cnt - 1) * s2) / 2;
+                    while (cnt > 1 && gap() < s1 / 2 - 1e-9) cnt--;
+                    while (gap() > s2 + 1e-9) cnt++;
+                    if (gap() >= s1 / 2 - 1e-9)
+                        return new List<BbStirrupSet>
+                        {
+                            new BbStirrupSet { X0 = x0, Count = kl + 1, Spacing = s1 },
+                            new BbStirrupSet { X0 = ea + gap(), Count = cnt, Spacing = s2 },
+                            new BbStirrupSet { X0 = eb, Count = kr + 1, Spacing = s1 },
+                        };
+                }
+            }
             if (example)
             {
                 int k = (int)Math.Round((span.Lo + z - x0) / s1, MidpointRounding.AwayFromZero);

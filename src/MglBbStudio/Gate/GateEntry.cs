@@ -75,6 +75,17 @@ namespace MglBb.Gate
                 UIDocument ud = app.OpenAndActivateDocument(pp[1].Trim());
                 return "new project «" + ud.Document.Title + "»";
             }
+            // Нээлттэй баримтыг гарчгаар нь сонгож хадгалах (идэвхтэй баримтаас үл хамааран; хувилбар шинэчилсэн хуулбарт): saveopen:<гарчиг>|<файл>
+            if ((args ?? "").StartsWith("saveopen:", StringComparison.Ordinal))
+            {
+                string[] pp = args.Substring("saveopen:".Length).Split('|');
+                Document sd = app.Application.Documents.Cast<Document>().FirstOrDefault(d => !d.IsLinked && d.Title == pp[0].Trim());
+                if (sd == null) return "open document «" + pp[0].Trim() + "» not found: " + string.Join(", ", app.Application.Documents.Cast<Document>().Select(d => d.Title));
+                var so = new SaveAsOptions { OverwriteExistingFile = true };
+                if (sd.IsWorkshared) so.SetWorksharingOptions(new WorksharingSaveAsOptions { SaveAsCentral = true });
+                sd.SaveAs(pp[1].Trim(), so);
+                return "saved «" + pp[0].Trim() + "» as " + sd.PathName;
+            }
             Document doc = app.ActiveUIDocument?.Document;
             if (doc == null) return "no active document";
             Directory.CreateDirectory(outDir);
