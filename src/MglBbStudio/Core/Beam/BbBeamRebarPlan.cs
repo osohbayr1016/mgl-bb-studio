@@ -123,6 +123,8 @@ namespace MglBb.Core
         public bool ZoneToSupportTop;
         /// <summary>ТДН-ийн огтлолцлын хажуугийн @100 зурвас (null = үндсэнийхтэй адил <see cref="LoadPointBand"/>); <see cref="ApplyAux"/> тавина.</summary>
         public double? AuxLoadPointBand;
+        /// <summary>Зурвасгүй огтлолцлын хоорондох s2 хэсгийг голлуулахдаа захын завсрыг s1-ээс багагүй байлгана (сурсан; false = ≥ 50).</summary>
+        public bool CenteredGapOverS1;
         /// <summary>Бүс солигдох завсар = (s1 + s2)/2 (ЖИШЭЭ-1: 100 → 150 → 200).</summary>
         public bool AverageTransition;
         /// <summary>Шилжилтгүй бүсийг жишээний тоолох дүрмээр (<see cref="ThreeZones"/>; компани).</summary>
@@ -1385,7 +1387,7 @@ namespace MglBb.Core
                 double a = pos[i], b = pos[i + 1];
                 if (lps.Any(lp => a < lp.Lo && b > lp.Hi)) continue;   // туслахын өргөн
                 if (b - a <= s1 + 50 + Tol) continue;
-                if (p.LoadPointBand <= 0) { FillCentered(all, a, b, x0, x1, zl, zr, s1, s2, dense); continue; }
+                if (p.LoadPointBand <= 0) { FillCentered(all, a, b, x0, x1, zl, zr, s1, s2, dense, p.CenteredGapOverS1); continue; }
                 // Баруун тулгуурт тулсан хэсгийг тулгуураас (ЖИШЭЭ-1 ДН-2: 6750 → 5150 @100, туслахын бүлгийн хажууд 50 үлдэнэ), бусдыг зүүнээс.
                 bool back = Math.Abs(b - x1) < Tol && Math.Abs(a - x0) > Tol;
                 double x = back ? b : a, end = back ? a : b;
@@ -1422,8 +1424,10 @@ namespace MglBb.Core
         /// Зурвасгүй (ЖИШЭЭ 3) дүүргэлт: тулгуурт тулсан хэсэгт тулгуураас s1-ээр (завсрын тоо = round((frac·l − эхний) / s1), туслахын бүлгээс ≥ 50);
         /// үлдсэн хэсэг ихэнхдээ нягт бүсэд бол s1-ээр зүүнээс, эс бол s2-оор ГОЛД ТӨВЛӨРҮҮЛЖ (хоёр захад ≥ 50; ДДН-1: 3049…5449, 2025 / 2225 / 2425).
         /// </summary>
-        static void FillCentered(List<double> all, double a, double b, double x0, double x1, double zl, double zr, double s1, double s2, Func<double, bool> dense)
+        static void FillCentered(List<double> all, double a, double b, double x0, double x1, double zl, double zr, double s1, double s2, Func<double, bool> dense, bool gapOverS1 = false)
         {
+            // Зөвхөн хоёр огтлолцлын хоорондох хэсэгт (тулгуурт тулсан хэсэг хуучнаараа — ЖИШЭЭ-1-д тэнд асаавал муудсан).
+            if (Math.Abs(a - x0) < Tol || Math.Abs(b - x1) < Tol) gapOverS1 = false;
             if (Math.Abs(a - x0) < Tol)
             {
                 int k = (int)Math.Round((zl - x0) / s1, MidpointRounding.AwayFromZero);
@@ -1446,7 +1450,8 @@ namespace MglBb.Core
                 for (double x = a + s1; x <= b - 50 + Tol; x += s1) all.Add(x);
                 return;
             }
-            int n = Math.Max(0, (int)Math.Floor((len - 100) / s2 + 1e-9));
+            // Захын завсар ≥ 50 (анхдагч), эсвэл ≥ s1 (ЖИШЭЭ-1 ТДН: 2200 → 100/100, 2300 → 150/150, 1850 → 125, 2560 → 180 — сурсан CenteredGapOverS1).
+            int n = gapOverS1 ? Math.Max(0, (int)Math.Floor((len - 2 * s1) / s2 + 1e-9)) : Math.Max(0, (int)Math.Floor((len - 100) / s2 + 1e-9));
             double g = (len - n * s2) / 2;
             for (int i = 0; i <= n; i++) all.Add(a + g + i * s2);
         }
