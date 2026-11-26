@@ -61,8 +61,15 @@ namespace MglBb.RevitSide
                         f.SetValue(want);
                         d.SetFilter(i, f);
                     }
-                    if (pre == "401.") SortByPosition(doc, vs, sb);
+                    if (pre == "401.") SortByPosition(doc, vs, sb, lengthClassMm: variable ? BbSlabVarSchedule.LengthClassMm : 0);
                     if (variable) StyleVariable(doc, vs, pre, sb);
+                    // «L» багана: «3100÷12100 Δ1300» (хэрэглэгч 2026-11-26 «Мөрөнд алхмаар бичих») — мөрийн тоо хэвээр.
+                    if (variable && pre == "401.")
+                    {
+                        var ln = new List<string>();
+                        try { sb.AppendLine("  «" + vs.Name + "» " + RevitSide.BbSlabLenText.Apply(doc, vs, ln)); } catch (Exception ex) { sb.AppendLine("  ! уртын бичвэр — " + ex.Message.Split((char)10)[0]); }
+                        foreach (string x in ln) sb.AppendLine("  " + x);
+                    }
                     res.Add(vs);
                 }
             }
@@ -335,7 +342,8 @@ namespace MglBb.RevitSide
         /// нэг позицийн дугаартай гардаг байв (хэрэглэгч 2026-11-18: «хучилтуудыг дугаарлаад түүврийг зас»).
         /// </summary>
         /// <param name="minMax">false (цутгамал хана, 2026-11-26): позиц нэг урттай тул «мин … макс» биш энгийн утга — өмнө тавьсан MinMax-ыг буцаана.</param>
-        internal static void SortByPosition(Document doc, ViewSchedule vs, StringBuilder sb, bool minMax = true)
+        /// <param name="lengthClassMm">&gt; 0: хувьсах позицийн уртын ангилал (хучилт, одоогоор унтраалттай — <see cref="BbSlabVarSchedule.LengthClassMm"/>).</param>
+        internal static void SortByPosition(Document doc, ViewSchedule vs, StringBuilder sb, bool minMax = true, double lengthClassMm = 0)
         {
             try
             {
@@ -350,7 +358,7 @@ namespace MglBb.RevitSide
                     return nf;
                 };
                 // Нэг позицид хэд хэдэн урт (хувьсах урттай олонлог) байвал «7130 ... 7230» гэж хязгаараар (GATEWAY A-ийн талбарын тохиргоо) — «<varies>» биш.
-                foreach (string nm in new[] { "Арматурын урт", "Нэгж жин, кг" })
+                foreach (string nm in lengthClassMm > 0 ? new[] { "Нэгж жин, кг" } : new[] { "Арматурын урт", "Нэгж жин, кг" })
                 {
                     for (int i = 0; i < d.GetFieldCount(); i++)
                     {
@@ -364,7 +372,29 @@ namespace MglBb.RevitSide
                 if (part == null || pos == null) { sb.AppendLine("  ! «" + vs.Name + "»: Partition / позицийн талбар алга — эрэмбэ хэвээр"); return; }
                 var want = new List<ScheduleField> { part, pos };
                 if (dia != null) want.Add(dia);
-                if (shape != null) want.Add(shape);
+                // Хувьсах урттай позицийн уртын ангилал (хэрэглэгч 2026-11-26 «1 арга»): нэг позицийн доор урт нь lengthClassMm алхмаар тоймлогдсон
+                // мөр бүр (тайрах урт + тоо + жин) — «7130 … 7230» ганц мөр тайрагчид саваа бүрийн уртыг хэлдэггүй.  Зөвхөн харуулах тоймлолт; арматур хөндөгдөхгүй.
+                // Revit: түүврийн талбарын тоймлолт зөвхөн Nearest (Up-ыг татгалзана), эрэмбийн талбар ≤ 4 — Shape-ийг орхино (позиц нь хэлбэрийг аль хэдийн ялгадаг).
+                if (lengthClassMm <= 0 && shape != null) want.Add(shape);
+                if (lengthClassMm > 0)
+                {
+                    ScheduleField len = null;
+                    for (int i = 0; i < d.GetFieldCount() && len == null; i++) if (d.GetField(i).GetName() == "Арматурын урт") len = d.GetField(i);
+                    if (len == null) sb.AppendLine("  ! «" + vs.Name + "»: «Арматурын урт» талбар алга — уртын ангилалгүй");
+                    else
+                    {
+                        try
+                        {
+                            FormatOptions fo = len.GetFormatOptions();
+                            bool ok = fo != null && !fo.UseDefault && Math.Abs(fo.Accuracy - lengthClassMm) < 1e-6;
+                            if (!ok) len.SetFormatOptions(new FormatOptions(UnitTypeId.Millimeters) { Accuracy = lengthClassMm });
+                            // Мөр бүр нэг ангилал — «10700 … 10700» биш ганц утга.
+                            if (len.DisplayType != ScheduleFieldDisplayType.Standard) len.DisplayType = ScheduleFieldDisplayType.Standard;
+                        }
+                        catch (Exception ex) { sb.AppendLine("  ! «" + vs.Name + "»: уртын тоймлолт — " + ex.Message.Split((char)10)[0]); }
+                        want.Add(len);
+                    }
+                }
                 bool same = d.GetSortGroupFieldCount() == want.Count;
                 for (int i = 0; same && i < want.Count; i++) if (d.GetSortGroupField(i).FieldId != want[i].FieldId) same = false;
                 if (same) return;

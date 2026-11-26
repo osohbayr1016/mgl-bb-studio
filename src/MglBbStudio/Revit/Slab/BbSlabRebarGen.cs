@@ -15,8 +15,8 @@ namespace MglBb.RevitSide
     internal static class BbSlabRebarGen
     {
         static double Ft(double mm) { return BbGeom.Ft(mm); }
-        /// <summary>Нэг позицид орох саваануудын уртын зөрүү (мм) — рам-холбоост торын дугаарлалт.</summary>
-        public const double PosTolMm = 500;
+        /// <summary>Нэг позицид орох саваануудын уртын зөрүү (мм) — рам-холбоост торын дугаарлалт.  500 → 1000 (хэрэглэгч 2026-11-26 «позицыг бүүр цөөл»; GATEWAY C 615 → 475 позиц).</summary>
+        public const double PosTolMm = 1000;
         const double VaryTol = 130;
         const double VaryShort = 450;   // хувьсах үзүүр төлөвлөснөөс ийм хүртэл богино байж болно (зоолт багасна)
         const double VaryLong = 700;    // … ийм хүртэл урт байж болно — бетон дотроо байвал   // хувьсах урттай олонлогийн сүүлийн савааны үзүүрийн хүлцэл (мм)
@@ -178,7 +178,8 @@ namespace MglBb.RevitSide
                     try
                     {
                         int np = Math.Max(1, r.NumberOfBarPositions);
-                        foreach (int i in new[] { 0, np - 1 }.Distinct())
+                        // Бүх саваа: нум / хугарсан ирмэгийн олонлогийн дунд саваа эхний, сүүлийнхээс урт / богино (77.70: «3070 … 12110» нэг позиц болж байв).
+                        foreach (int i in Enumerable.Range(0, np))
                         {
                             double len = 0;
                             foreach (Curve c in r.GetTransformedCenterlineCurves(false, false, false, MultiplanarOption.IncludeOnlyPlanarCurves, i)) len += c.Length;
@@ -215,6 +216,8 @@ namespace MglBb.RevitSide
                     }
                     next++;
                 }
+                // Түүврийн «L» бичвэр (параметр төсөлд байвал) шинэ позицоор — нэгтгэх / шатлахын дараа хуучирахгүй.
+                try { BbSlabLenText.Write(doc, items.Select(x => x.R), false, null); } catch { }
                 notes?.Add(part + ": позиц " + (next - 1) + " (олонлог " + items.Count + ")");
             }
             return set;
