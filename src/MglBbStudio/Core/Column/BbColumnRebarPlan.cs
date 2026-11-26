@@ -256,6 +256,7 @@ namespace MglBb.Core
         /// <summary>Сурсан (<paramref name="learned"/>: ойрын давхрын өндөр ±300 дотор, өндрийн харьцаагаар) эсвэл <see cref="StaggerZ(double)"/>.</summary>
         public static double StaggerZ(double height, IDictionary<int, double> learned)
         {
+            if (BbRebarRules.Current.ColSpliceSet) return StaggerZ(height);
             if (learned != null && learned.Count > 0)
             {
                 var best = learned.OrderBy(kv => Math.Abs(kv.Key - height)).First();
@@ -266,6 +267,8 @@ namespace MglBb.Core
 
         public static double StaggerZ(double height)
         {
+            // Алтан дүрэм ColSpliceSet (GATEWAY A / C, 2026-11-26): 2000/1000, 2500/1250, 3000/1500 л.
+            if (BbRebarRules.Current.ColSpliceSet) return height <= 4200 ? 1000 : height <= 4700 ? 1250 : 1500;
             if (height <= 4200) return 1200;
             if (height <= 4700) return 1250;
             if (height <= 6000) return 1500;
@@ -302,6 +305,8 @@ namespace MglBb.Core
             if (start0 != null && n > 0) start[0] = new[] { start0[0], start0[1] };
             for (int i = 0; i + 1 < n; i++)
             {
+                // Алтан дүрэм ColSpliceSet: дээш гарах урт тогтсон хосоос — хорогдлын тохируулгаар өөрчлөхгүй.
+                if (BbRebarRules.Current.ColSpliceSet) { start[i + 1][0] = end[i][0]; start[i + 1][1] = end[i][1]; continue; }
                 for (int g = 0; g < 2; g++)
                 {
                     double len = heights[i] + end[i][g] - start[i][g], fr = Fraction(len), cut = len - fr;

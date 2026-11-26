@@ -1533,6 +1533,50 @@ namespace MglBb.Gate
                 case "collayout":
                     sb.AppendLine(GateColLayout.Run(doc, kv, outDir));
                     break;
+                case "colwipe":
+                    {
+                        // colwipe:mark=Б-4[;dry=1] — тэмдгийн ББ-ийн арматур + ажлын зургийн харагдац («БАГАНА Б-4 АРМАТУРЧЛАЛ…», «Б-4 S n») + хуудас
+                        // («БАГАНА Б-4 …») устгана — дахин үүсгэхийн өмнө (хэрэглэгч 2026-11-26 GATEWAY B Б-4 «гаргалгааны урт C блоктой адил»).
+                        // Гараар тавьсан арматур, түүвэр (ViewSchedule) хэвээр.
+                        string wm = kv["mark"];
+                        var wcols = BbColumnRebarGen.AllColumns(doc).Where(c => BbGeom.Mark(c) == wm).ToList();
+                        var wbars = new List<ElementId>(); int wforeign = 0;
+                        foreach (FamilyInstance c in wcols)
+                            foreach (Autodesk.Revit.DB.Structure.Rebar r in BbBeamRebarGen.RebarsOf(doc, c)) { if (BbBeamRebarGen.IsOwn(r)) wbars.Add(r.Id); else wforeign++; }
+                        var wsecRx = new System.Text.RegularExpressions.Regex("^" + System.Text.RegularExpressions.Regex.Escape(wm) + @" S \S+$");
+                        var wviews = new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<View>()
+                            .Where(v => !v.IsTemplate && ((v.Name ?? "").StartsWith("БАГАНА " + wm + " ", StringComparison.Ordinal) || wsecRx.IsMatch(v.Name ?? ""))).ToList();
+                        var wsheets = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>()
+                            .Where(s => (s.Name ?? "").StartsWith("БАГАНА " + wm + " ", StringComparison.Ordinal)).ToList();
+                        // Мэдээллийн хуудсын байршлын схем (план) — тэр хуудсанд л байгаа план харагдац.
+                        var wplans = new List<View>();
+                        foreach (ViewSheet s in wsheets)
+                            foreach (ElementId vpId in s.GetAllViewports())
+                                if (doc.GetElement(vpId) is Viewport vp && doc.GetElement(vp.ViewId) is ViewPlan pl
+                                    && (pl.Name ?? "").IndexOf(wm, StringComparison.Ordinal) >= 0) wplans.Add(pl);
+                        sb.AppendLine("columns " + wcols.Count + " BB rebar " + wbars.Count + " foreign rebar (kept) " + wforeign);
+                        sb.AppendLine("views " + wviews.Count + ": " + string.Join(" | ", wviews.Select(v => v.Name).Take(60)));
+                        sb.AppendLine("plans " + wplans.Count + ": " + string.Join(" | ", wplans.Select(v => v.Name)));
+                        sb.AppendLine("sheets " + wsheets.Count + ": " + string.Join(" | ", wsheets.Select(s => s.SheetNumber + " " + s.Name)));
+                        if (kv.ContainsKey("dry")) break;
+                        using (var t = new Transaction(doc, "MGL ББ: " + wm + " арматур, зураг устгах"))
+                        {
+                            t.Start();
+                            MglBb.Flows.FlowCommon.Swallow(t);
+                            int ug = BbColumnRules.Ungroup(doc, wcols);
+                            doc.Regenerate();
+                            int nv = 0, ns = 0, nb = 0;
+                            foreach (ViewSheet s in wsheets) { try { if (s.IsValidObject) { doc.Delete(s.Id); ns++; } } catch (Exception ex) { sb.AppendLine("  ! sheet " + s.SheetNumber + " " + ex.Message.Split((char)10)[0]); } }
+                            foreach (View v in wviews.Concat(wplans)) { try { if (v.IsValidObject) { doc.Delete(v.Id); nv++; } } catch (Exception ex) { sb.AppendLine("  ! view " + ex.Message.Split((char)10)[0]); } }
+                            foreach (ElementId id in wbars.Distinct()) { try { if (doc.GetElement(id) != null) { doc.Delete(id); nb++; } } catch (Exception ex) { sb.AppendLine("  ! rebar " + id + " " + ex.Message.Split((char)10)[0]); } }
+                            doc.Regenerate();
+                            int gt = 0;
+                            foreach (GroupType g in new FilteredElementCollector(doc).OfClass(typeof(GroupType)).Cast<GroupType>().ToList())
+                                try { if (g.Groups.Size == 0 && (g.Name ?? "").StartsWith("БАГАНА " + wm, StringComparison.Ordinal)) { doc.Delete(g.Id); gt++; } } catch { }
+                            sb.AppendLine("ungrouped " + ug + " sheets " + ns + " views " + nv + " rebar " + nb + " empty group types " + gt + " commit " + t.Commit());
+                        }
+                        break;
+                    }
                 default:
                     return NotMine;
             }
