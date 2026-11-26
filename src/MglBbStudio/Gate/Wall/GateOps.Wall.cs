@@ -466,7 +466,7 @@ namespace MglBb.Gate
                                     ScheduleDefinition d = vs.Definition;
                                     bool mine = false;
                                     for (int i = 0; i < d.GetFilterCount(); i++) { ScheduleFilter f = d.GetFilter(i); if (f.IsStringValue && f.GetStringValue() == part) mine = true; }
-                                    if (mine && (vs.Name ?? "").IndexOf("ХЭСГИЙН", StringComparison.OrdinalIgnoreCase) < 0) { BbSlabSchedules.SortByPosition(doc, vs, sb); sb.AppendLine("  sorted «" + vs.Name + "»"); }
+                                    if (mine && (vs.Name ?? "").IndexOf("ХЭСГИЙН", StringComparison.OrdinalIgnoreCase) < 0) { BbSlabSchedules.SortByPosition(doc, vs, sb, minMax: false); sb.AppendLine("  sorted «" + vs.Name + "»"); }
                                 }
                                 sb.AppendLine(mk + ": params set " + c);
                             }

@@ -334,7 +334,8 @@ namespace MglBb.RevitSide
         /// Төслийн «401» загвар уртаар эрэмбэлдэг тул ташуу ирмэгийн хувьсах урттай олонлогийн саваа бүр тусдаа мөр болж (77.70-д 362 мөр), бүгд
         /// нэг позицийн дугаартай гардаг байв (хэрэглэгч 2026-11-18: «хучилтуудыг дугаарлаад түүврийг зас»).
         /// </summary>
-        internal static void SortByPosition(Document doc, ViewSchedule vs, StringBuilder sb)
+        /// <param name="minMax">false (цутгамал хана, 2026-11-26): позиц нэг урттай тул «мин … макс» биш энгийн утга — өмнө тавьсан MinMax-ыг буцаана.</param>
+        internal static void SortByPosition(Document doc, ViewSchedule vs, StringBuilder sb, bool minMax = true)
         {
             try
             {
@@ -355,7 +356,8 @@ namespace MglBb.RevitSide
                     {
                         ScheduleField sf0 = d.GetField(i);
                         if (sf0.GetName() != nm) continue;
-                        try { if (sf0.DisplayType != ScheduleFieldDisplayType.MinMax) sf0.DisplayType = ScheduleFieldDisplayType.MinMax; } catch { }
+                        ScheduleFieldDisplayType disp = minMax ? ScheduleFieldDisplayType.MinMax : ScheduleFieldDisplayType.Standard;
+                        try { if (sf0.DisplayType != disp && (minMax || sf0.DisplayType == ScheduleFieldDisplayType.MinMax)) sf0.DisplayType = disp; } catch { }
                     }
                 }
                 ScheduleField part = F("Partition"), pos = F(BbRebarPos.Param), dia = F("Арматурын Диаметр") ?? F("Bar Diameter"), shape = F("Shape");
