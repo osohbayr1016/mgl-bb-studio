@@ -1238,6 +1238,15 @@ namespace MglBb.Gate
                         w9.Close();
                         break;
                     }
+                case "gridpos":
+                    {
+                        // gridpos:axis=BY1 — огтлолцох тэнхлэгүүдийн байрлал тэр тэнхлэгийн дагуу (мм) — гар даалгаврын тааруулгыг шалгахад.
+                        var gl = BbSketchRevit.Grids(doc);
+                        var ax9 = gl.First(g => g.Name == kv["axis"]);
+                        foreach (var g in gl.Where(g => Math.Abs(g.D.X * ax9.D.Y - g.D.Y * ax9.D.X) > 0.5).Select(g => new { g.Name, U = BbSketchRevit.Along(ax9, g) }).OrderBy(q => q.U))
+                            sb.AppendLine("  " + g.Name + "  " + Math.Round(g.U));
+                        break;
+                    }
                 case "sketchrebar":
                     {
                         // sketchrebar:[only=<марк>][;gen=N] — «Арматурчлах»-тай ижил: дэвтэрт дарж бичээд уншсан баганын төлөвлөгөө (ширхэг × Ø), gen=N бол эхний N элементийг үүсгэнэ.

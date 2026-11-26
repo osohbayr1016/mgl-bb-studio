@@ -613,7 +613,22 @@ namespace MglBb.Flows
             DrawOverlay();
             UpdateTotal();
             int got = _result.Targets.Count(t => t.Bars.Length > 0), all = _result.Targets.Count;
-            SetHint(_result.Notes.Count > 0 ? string.Join("; ", _result.Notes) : got + " / " + all + " давхрын элементэд арматур.  Зураг дээрх өнгөт шугамыг шалгана уу — тасархай нь танигдаагүй.");
+            // Баганын дунд уншигдаагүй давхар (доор, дээр нь уншигдсан) — тэр өнгийг сонгоогүй байж магадгүй (хэрэглэгч 2026-11-26 GATEWAY B BY3: 20Ø25 ногоон).
+            var holes = new List<string>();
+            foreach (var g in _result.Targets.GroupBy(t => Math.Round(t.U / 300)))
+            {
+                var l = g.OrderBy(t => t.Z0).ToList();
+                int first = l.FindIndex(t => t.Bars.Length > 0), last = l.FindLastIndex(t => t.Bars.Length > 0);
+                for (int i = first + 1; first >= 0 && i < last; i++)
+                    if (l[i].Bars.Length == 0) { var fi = _doc.GetElement(new ElementId(l[i].Id)) as FamilyInstance; holes.Add((g.First().Grid ?? "") + " " + ((fi != null ? (_doc.GetElement(fi.LevelId) as Level)?.Name : "") ?? "")); }
+            }
+            string holeTxt = holes.Count == 0 ? "" : "  ⚠ Баганын дунд зураасгүй давхар " + holes.Count + " (" + string.Join(", ", holes.Take(4)) + (holes.Count > 4 ? " …" : "") +
+                                                     ") — тэнд зурсан өнгийг 4-р хэсэгт сонгосон эсэхийг шалгана уу.";
+            SetHint(_result.Notes.Count > 0 ? string.Join("; ", _result.Notes)
+                : _result.CalWarning.Length > 0 ? "⚠ " + _result.CalWarning
+                : holes.Count > 0 ? got + " / " + all + " давхрын элементэд арматур." + holeTxt
+                : got + " / " + all + " давхрын элементэд арматур.  Саарал тасархай (Revit-ийн багана) зурсан баганатай давхцаж, өнгөт шугам тод болсон эсэхийг шалгана уу.");
+            _hint.Foreground = _result.CalWarning.Length > 0 || holes.Count > 0 ? Brushes.Firebrick : Brushes.DarkBlue;
             return _result.Notes.Count == 0;
         }
 
@@ -722,6 +737,18 @@ namespace MglBb.Flows
                 _overlay.Children.Add(r);
             }
             if (_result == null) return;
+            // Revit-ийн баганын байрлал (тааруулгаар) — зурсан баганатай давхцах ёстой; зөрвөл тэнхлэгийн нэрийг буруу сонгосон.
+            if (_result.Mu != null && Math.Abs(_result.Mu[0]) > 1e-9)
+                foreach (var g in _result.Targets.GroupBy(t => Math.Round(t.U / 300)))
+                {
+                    double px = (g.First().U - _result.Mu[1]) / _result.Mu[0];
+                    if (px < 0 || px > W) continue;
+                    string nm = g.First().Grid ?? ""; int sl = nm.IndexOf('/');
+                    _overlay.Children.Add(new WLine { X1 = px, Y1 = 0, X2 = px, Y2 = H, Stroke = Brushes.Gray, StrokeThickness = 1.5, StrokeDashArray = new DoubleCollection { 3, 3 }, Opacity = 0.9 });
+                    var t9 = new TextBlock { Text = sl >= 0 ? nm.Substring(sl + 1) : nm, Foreground = Brushes.DimGray, FontSize = 14, Background = new SolidColorBrush(WColor.FromArgb(200, 255, 255, 255)) };
+                    Canvas.SetLeft(t9, px + 2); Canvas.SetTop(t9, H - 40);
+                    _overlay.Children.Add(t9);
+                }
             var pens = _cur.Pens.Where(p => BbSketch.ParseBars(p.Text).Length > 0).ToList();
             for (int i = 0; i < _result.Strokes.Count; i++)
             {

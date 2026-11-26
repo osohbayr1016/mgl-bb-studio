@@ -43,6 +43,18 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void PickedColourIsDominantNotAverage()
+        {
+            // Ногоон үзэг цэнхэр үзэгтэй шүргэлцсэн газар дарахад: дундаж (хөх ногоон) биш, ногоон.
+            BbRaster r = Page(40, 40);
+            int green = unchecked((int)0xFF24B23A), cyan = unchecked((int)0xFF13A8C9);
+            Rect(r, 14, 10, 19, 30, green);
+            Rect(r, 20, 10, 22, 30, cyan);
+            BbPen p = BbSketch.PenAt(r, 19, 20);
+            Assert.True(p != null && System.Math.Abs(p.H - 128) < 10, "green, got " + p);
+        }
+
+        [Test]
         public static void ParseBarsAndSnap()
         {
             Assert.Eq("16Ø25+16Ø12", BbSketch.ParseBars("16ф25 + (16Ø12 зэлт нэмэлт)"));
