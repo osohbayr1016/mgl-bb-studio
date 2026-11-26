@@ -184,6 +184,51 @@ namespace MglBb.RevitSide
             catch { return BbBeamProfileKind.Unknown; }
         }
 
+        /// <summary>
+        /// Хувьсах өндөртэй (haunch, «…переменной высоты», MODERN LIFE B ДН-8 800h-500h) гишүүний доод нүүр: тэнхлэгийн дагуух ирмэгүүдээс станц бүрт
+        /// хамгийн доод цэг (мм, <paramref name="s0"/>-аас ба <paramref name="bottom"/>-оос; фут оролт).  Хавтгай (зөрүү &lt; 15 мм) бол null.
+        /// </summary>
+        internal static List<double[]> Soffit(FamilyInstance m, BbFrame fr, double s0, double bottom)
+        {
+            try
+            {
+                GeometryElement ge = m.GetOriginalGeometry(new Options { DetailLevel = ViewDetailLevel.Fine });
+                if (ge == null) return null;
+                Transform tr = m.GetTransform();
+                var edges = new List<double[]>();   // x0, z0, x1, z1 (мм)
+                Action<Solid> take = so =>
+                {
+                    foreach (Edge e in so.Edges)
+                    {
+                        if (!(e.AsCurve() is Line c)) continue;
+                        XYZ a = c.GetEndPoint(0), b = c.GetEndPoint(1);
+                        double xa = Mm(fr.Local(a).X - s0), xb = Mm(fr.Local(b).X - s0);
+                        if (Math.Abs(xb - xa) < 100) continue;   // тэнхлэгийн дагуух ирмэг л
+                        double za = Mm(a.Z - bottom), zb = Mm(b.Z - bottom);
+                        edges.Add(xa <= xb ? new[] { xa, za, xb, zb } : new[] { xb, zb, xa, za });
+                    }
+                };
+                foreach (GeometryObject o in ge)
+                {
+                    if (o is Solid s && s.Volume > 1e-6) take(SolidUtils.CreateTransformed(s, tr));
+                    else if (o is GeometryInstance gi) foreach (GeometryObject io in gi.GetInstanceGeometry()) if (io is Solid s2 && s2.Volume > 1e-6) take(SolidUtils.CreateTransformed(s2, tr));
+                }
+                if (edges.Count == 0) return null;
+                double x0 = edges.Min(e => e[0]), x1 = edges.Max(e => e[2]);
+                var res = new List<double[]>();
+                for (double x = x0; x <= x1 + 1e-6; x += Math.Max(50, (x1 - x0) / 60))
+                {
+                    double z = double.MaxValue;
+                    foreach (double[] e in edges)
+                        if (x >= e[0] - 1e-6 && x <= e[2] + 1e-6) z = Math.Min(z, e[1] + (e[3] - e[1]) * (x - e[0]) / Math.Max(1e-6, e[2] - e[0]));
+                    if (z < double.MaxValue) res.Add(new[] { Math.Round(x, 1), Math.Round(z, 1) });
+                }
+                if (res.Count < 2 || res.Max(p => p[1]) - res.Min(p => p[1]) < 15) return null;
+                return BbBeamRebarPlan.SimplifySoffit(res);
+            }
+            catch { return null; }
+        }
+
         internal static void TrueExtent(Element e, BoundingBoxXYZ bb, BbFrame fr, out XYZ mn, out XYZ mx)
         {
             fr.Extent(bb, out mn, out mx);
@@ -327,6 +372,8 @@ namespace MglBb.RevitSide
                 var mb = new MemberBox { M = m };
                 if (!BbGeom.LineOf(m, out XYZ p0, out XYZ p1)) skip = "муруй тэнхлэг";
                 else if (Math.Abs(p0.Z - p1.Z) > Ft(5)) skip = "налуу дамнуруу";
+                // Шатны марш (SFR-Шат) — дамнуруу биш, «Шат» хэрэгслээр (доод гадаргуу 1.5 м налуу — дамнурууны арматур гадагш гарч байв; MODERN LIFE B ШМ).
+                else if (BbGeom.IsStairModel(m)) skip = "шатны марш — «Шат» хэрэгслээр";
                 else
                 {
                     // Огтлолын хэлбэр (ModPlus шиг): T / L / I / трапец — BB тэгш өнцөгт огтлол л арматурлана (гараар).
@@ -385,6 +432,13 @@ namespace MglBb.RevitSide
                         if (IsOwn(r)) it.Own++;
                         else it.Foreign++;
                     }
+                // Хувьсах өндөр (haunch): доод нүүрийн шугам (бүх гишүүн), хавтгай бол null.
+                foreach (FamilyInstance m in it.Members)
+                {
+                    List<double[]> so = Soffit(m, fr, it.S0, it.Bottom);
+                    if (so == null) continue;
+                    it.Input.Soffit = it.Input.Soffit == null ? so : BbBeamRebarPlan.SimplifySoffit(it.Input.Soffit.Concat(so).OrderBy(p => p[0]).ToList());
+                }
                 if (it.Members.Count > 0)
                 {
                     it.CoverTop = HostCover(doc, it.Members[0], BuiltInParameter.CLEAR_COVER_TOP);
@@ -701,11 +755,56 @@ namespace MglBb.RevitSide
                 if (o.Plan == null) o.Plan = plan;
                 foreach (BbBarRun run in plan.Bars) Longitudinal(run);
                 foreach (BbBentBar bb in plan.Bent) Bent(bb);
+                BbBeamInput inp = it.Input;
+                bool haunch = inp.Soffit != null && inp.Soffit.Count >= 2;
                 foreach (BbStirrupSet st in plan.Stirrups)
-                    foreach (BbTieShape sh in plan.StirrupShapes) Stirrup(st, sh);
+                {
+                    if (!haunch) { foreach (BbTieShape sh in plan.StirrupShapes) Stirrup(st, sh); continue; }
+                    // Хувьсах өндөр: доод нүүрийн өндөр ижил (±1 мм) дараалсан байрлал бүрт тусдаа бүлэг, хэлбэрийн доод тал доод нүүрээр дээшилнэ.
+                    foreach (BbStirrupSet sub in Split(st, x => Math.Round(inp.SoffitAt(x)), null))
+                    {
+                        double so = inp.SoffitAt(sub.X0);
+                        foreach (BbTieShape sh in plan.StirrupShapes) Stirrup(sub, Raise(sh, so, inp.H));
+                    }
+                }
                 foreach (BbStirrupSet st in plan.Ties)
-                    foreach (double z in plan.TieZ) Tie(st, z);
+                    foreach (double z in plan.TieZ)
+                    {
+                        if (!haunch) { Tie(st, z); continue; }
+                        // Доод нүүрээс хамгаалах үе + Ø-ээс ойр байрлалд C-хомут тавихгүй.
+                        foreach (BbStirrupSet sub in Split(st, x => 0, x => z - inp.SoffitAt(x) >= p.Cover + st.D + 12)) Tie(sub, z);
+                    }
                 return o;
+            }
+
+            /// <summary>Хомутын бүлгийг байрлалаар хуваана: <paramref name="key"/> ижил дараалсан, <paramref name="keep"/> (null = бүгд) үнэн байрлалууд.</summary>
+            static IEnumerable<BbStirrupSet> Split(BbStirrupSet st, Func<double, double> key, Func<double, bool> keep)
+            {
+                int n = Math.Max(1, st.Count);
+                BbStirrupSet cur = null;
+                double ck = double.NaN;
+                for (int i = 0; i < n; i++)
+                {
+                    double x = st.X0 + i * st.Spacing;
+                    if (keep != null && !keep(x)) { if (cur != null) yield return cur; cur = null; continue; }
+                    double k = key(x);
+                    if (cur != null && Math.Abs(k - ck) < 1e-6) { cur.Count++; continue; }
+                    if (cur != null) yield return cur;
+                    cur = new BbStirrupSet { X0 = x, Count = 1, Spacing = st.Spacing, Span = st.Span, D = st.D };
+                    ck = k;
+                }
+                if (cur != null) yield return cur;
+            }
+
+            /// <summary>Хомутын хэлбэрийн доод талыг <paramref name="so"/>-оор дээшлүүлнэ (дээд нүүр хавтгай).</summary>
+            static BbTieShape Raise(BbTieShape sh, double so, double h)
+            {
+                if (Math.Abs(so) < 1e-6) return sh;
+                return new BbTieShape
+                {
+                    Closed = sh.Closed, X0 = sh.X0, X1 = sh.X1, Y0 = sh.Y0 + so, Y1 = sh.Y1, Opposite = sh.Opposite, Circle = sh.Circle, Spiral = sh.Spiral, R = sh.R,
+                    Pts = sh.Pts?.Select(q => q[1] < h / 2 ? new[] { q[0], q[1] + so } : q).ToList(),
+                };
             }
 
             XYZ P(double x, double y, double z)
@@ -765,10 +864,12 @@ namespace MglBb.RevitSide
                 Spread(run.Y, y =>
                 {
                     var pts = new List<XYZ>();
-                    if (run.HookStart > 0) pts.Add(P(run.X0, y, run.Z + sgn * run.HookStart));
-                    pts.Add(P(run.X0, y, run.Z));
-                    pts.Add(P(run.X1, y, run.Z));
-                    if (run.HookEnd > 0) pts.Add(P(run.X1, y, run.Z + sgn * run.HookEnd));
+                    double z0 = run.ZAt(run.X0), z1 = run.ZAt(run.X1);
+                    if (run.HookStart > 0) pts.Add(P(run.X0, y, z0 + sgn * run.HookStart));
+                    // Хувьсах өндөр (haunch): доод нүүрийн налууг дагана.
+                    if (run.Path != null && run.Path.Count >= 2) foreach (double[] q in run.Path) pts.Add(P(q[0], y, q[1]));
+                    else { pts.Add(P(run.X0, y, run.Z)); pts.Add(P(run.X1, y, run.Z)); }
+                    if (run.HookEnd > 0) pts.Add(P(run.X1, y, z1 + sgn * run.HookEnd));
                     return pts;
                 }, ps => b.CreatePath(bt, host, fr.V, ps, run.D, run.Role + " " + run.N + "Ø" + run.D));
             }
