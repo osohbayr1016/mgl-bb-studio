@@ -29,6 +29,14 @@ namespace MglBb.Gate
                 UIDocument ud = app.OpenAndActivateDocument(ModelPathUtils.ConvertUserVisiblePathToModelPath(odo[0].Trim()), oo, false);
                 return "opened detached «" + ud.Document.Title + "» workshared " + ud.Document.IsWorkshared;
             }
+            // Хэрэглэгчийн локал файлыг ердийнхөөрөө (төвтэй холбоотой, бүх workset) нээх — хэрэглэгч «Чи нээ» гэсэн үед: openlocal:<файл>
+            if ((args ?? "").StartsWith("openlocal:", StringComparison.Ordinal))
+            {
+                var ol = new OpenOptions();
+                ol.SetOpenWorksetsConfiguration(new WorksetConfiguration(WorksetConfigurationOption.OpenAllWorksets));
+                UIDocument ud = app.OpenAndActivateDocument(ModelPathUtils.ConvertUserVisiblePathToModelPath(args.Substring("openlocal:".Length).Trim()), ol, false);
+                return "opened «" + ud.Document.Title + "» workshared " + ud.Document.IsWorkshared + " central " + (ud.Document.IsWorkshared ? ModelPathUtils.ConvertModelPathToUserVisiblePath(ud.Document.GetWorksharingCentralModelPath()) : "");
+            }
             // Төв файлаас ШИНЭ локал үүсгэж бүх workset-тэй нээх (хэрэглэгчийн нээлттэй локалд хүрэхгүйгээр зэрэг ажиллахад): newlocal:<төв>|<локал>
             if ((args ?? "").StartsWith("newlocal:", StringComparison.Ordinal))
             {

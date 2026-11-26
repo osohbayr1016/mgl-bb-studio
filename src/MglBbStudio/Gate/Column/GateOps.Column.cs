@@ -1251,6 +1251,26 @@ namespace MglBb.Gate
                         w9.Close();
                         break;
                     }
+                case "colendsym":
+                    {
+                        // colendsym:like=<харагдацын нэрийн эхлэл> — баганын дэлгээсүүдэд муфтын / төгсгөлийн тэмдгийг (сурсан дүрмээр) тавина.
+                        string lk = kv.TryGetValue("like", out string lk0) ? lk0 : "БАГАНА ";
+                        BbStandard std9 = MglBb.Infra.BbStore.LoadStandard(out string _);
+                        var rep9 = new BbAnnoReport();
+                        int placed9 = 0, n9 = 0;
+                        foreach (ViewSection v in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>().Where(x => !x.IsTemplate && (x.Name ?? "").StartsWith(lk, StringComparison.Ordinal)).ToList())
+                        {
+                            BbViewSample smp = BbLearner.Classify(doc, v);
+                            if (smp == null || smp.IsSection || smp.Kind != BbMemberKind.Column) continue;
+                            n9++;
+                            int c9 = BbElevEndSymbols.Apply(doc, v, BbAnnotate.ElevationHosts(doc, v, smp), std9.For(smp.Kind), rep9, smp.Mark);
+                            placed9 += c9;
+                            sb.AppendLine("  «" + v.Name + "» " + c9);
+                        }
+                        sb.AppendLine("views " + n9 + " placed " + placed9);
+                        foreach (string nt in rep9.Notes.Distinct().Take(10)) sb.AppendLine("  NOTE " + nt);
+                        break;
+                    }
                 case "gridpos":
                     {
                         // gridpos:axis=BY1 — огтлолцох тэнхлэгүүдийн байрлал тэр тэнхлэгийн дагуу (мм) — гар даалгаврын тааруулгыг шалгахад.
@@ -1270,6 +1290,7 @@ namespace MglBb.Gate
                             // col=BY1/X3'|BY2/X6' — зөвхөн эдгээр багана (цонхны чагттай ижил).
                             var keep7 = new HashSet<long>(st7.Columns().Where(c => col7.Split('|').Contains(c.Key)).SelectMany(c => c.Value));
                             foreach (long id in st7.Bars.Keys.Where(id => !keep7.Contains(id)).ToList()) st7.Bars.Remove(id);
+                            foreach (long id in st7.Starters.Keys.Where(id => !keep7.Contains(id)).ToList()) st7.Starters.Remove(id);
                         }
                         sb.AppendLine(MglBb.Flows.SketchTaskFlow.FillBook(doc, st7, true, out bool _));
                         var cols7 = st7.Bars.Keys.Select(id => doc.GetElement(new ElementId(id)) as FamilyInstance).Where(f => f != null).ToList();

@@ -119,7 +119,10 @@ namespace MglBb.RevitSide
         private static FamilySymbol Find(Document doc)
         {
             return new FilteredElementCollector(doc).OfClass(typeof(FamilySymbol)).Cast<FamilySymbol>()
-                .FirstOrDefault(s => s.Category?.Id.Value == (long)BuiltInCategory.OST_GenericAnnotation && s.FamilyName == FamilyName);
+                .Where(s => s.Category?.Id.Value == (long)BuiltInCategory.OST_GenericAnnotation && (s.FamilyName == FamilyName || s.FamilyName == FamilyName + " (батлагдсан)"))
+                // Батлагдсан файлаас ачаалахад family-ийн нэр «MGL_Муфт (батлагдсан)» болдог — танихгүй бол дахин ачаалахыг оролдож (false) тэмдэг
+                // огт тавигдахгүй байв (GATEWAY B Б-4, 2026-11-26).  Хоёулаа байвал батлагдсан нь давуу.
+                .OrderBy(s => s.FamilyName == FamilyName + " (батлагдсан)" ? 0 : 1).FirstOrDefault();
         }
 
         private static FamilySymbol Activate(Document doc, FamilySymbol s)
