@@ -112,11 +112,11 @@ namespace MglBb.Tests
             Assert.Eq(28, r.D);
             Assert.Near(60, r.Bars.Min(b => b.X), 1e-9);
             Assert.Near(0, r.Lap, 1e-9);
-            // Бүлэг 0: шалнаас 1200 (H 4000) → дээд давхрын 1250 (H 4500); бүлэг 1: 2400 → 2500.
+            // Бүлэг 0: шалнаас 1000 (H 4000) → дээд давхрын 1250 (H 4500); бүлэг 1: 2000 → 2500 (алтан дүрэм ColSpliceSet 2026-11-26; өмнө ЖИШЭЭ-1-ээр 1200 / 2400).
             List<BbColumnBar> g0 = r.Bars.Where(b => b.Group == 0).ToList(), g1 = r.Bars.Where(b => b.Group == 1).ToList();
             Assert.Eq(28, g0.Count + g1.Count);
-            Assert.True(g0.All(b => Math.Abs(b.Path[0][2] - 1200) < 1e-6 && Math.Abs(b.Path[1][2] - 5250) < 1e-6));
-            Assert.True(g1.All(b => Math.Abs(b.Path[0][2] - 2400) < 1e-6 && Math.Abs(b.Path[1][2] - 6500) < 1e-6));
+            Assert.True(g0.All(b => Math.Abs(b.Path[0][2] - 1000) < 1e-6 && Math.Abs(b.Path[1][2] - 5250) < 1e-6));
+            Assert.True(g1.All(b => Math.Abs(b.Path[0][2] - 2000) < 1e-6 && Math.Abs(b.Path[1][2] - 6500) < 1e-6));
             // Хэрэглэгч 2026-11-11: булангийн (захын) ширхэг ӨНДӨР бүлэгт; тэндээс ээлжилнэ — тал бүрт (8 = тэгш) дунд нэг хос л ижил бүлэгт.
             Assert.True(r.Bars.Where(b => b.Corner).All(b => b.Group == 1));
             Assert.Eq(4, r.Bars.Count(b => b.Corner));
@@ -180,7 +180,20 @@ namespace MglBb.Tests
             c.Below = BbBelow.Different;
             Assert.Near(-1848, BbColumnRebarPlan.Plan(c, p).Bars[0].Path[0][2], 1e-9);
             Assert.Near(1500, BbColumnPresets.StaggerZ(5100), 1e-9);
-            Assert.Near(3200, BbColumnPresets.StaggerZ(8800), 1e-9);
+            // Алтан дүрэм ColSpliceSet (2026-11-26): 2000/1000, 2500/1250, 3000/1500 л.
+            Assert.Near(1000, BbColumnPresets.StaggerZ(3600), 1e-9);
+            Assert.Near(1250, BbColumnPresets.StaggerZ(4500), 1e-9);
+            Assert.Near(1500, BbColumnPresets.StaggerZ(8800), 1e-9);
+            Assert.Near(1000, BbColumnPresets.StaggerZ(3600, new Dictionary<int, double> { { 3600, 1200 } }), 1e-9);
+            BbColumnStock.Chain(new[] { 4500.0, 4500, 3600 }, new[] { 1250.0, 1250, 1000 }, out double[][] ss, out double[][] ee, out int chg);
+            Assert.Near(1250, ee[0][0], 1e-9); Assert.Near(2500, ee[0][1], 1e-9); Assert.Near(1000, ee[1][0], 1e-9); Assert.True(chg == 0);
+            BbRebarRules.Current.ColSpliceSet = false;
+            try
+            {
+                Assert.Near(1200, BbColumnPresets.StaggerZ(3600), 1e-9);
+                Assert.Near(3200, BbColumnPresets.StaggerZ(8800), 1e-9);
+            }
+            finally { BbRebarRules.Current.ColSpliceSet = true; }
         }
 
         [Test]

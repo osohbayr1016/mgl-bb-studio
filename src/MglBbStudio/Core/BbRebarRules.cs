@@ -116,6 +116,15 @@
         /// </summary>
         public bool ColSpliceFromSlabTop = true;
 
+        /// <summary>
+        /// АЛТАН ДҮРЭМ (хэрэглэгч 2026-11-26, GATEWAY B Б-4: «гаргалгаа нь уртыг C блоктой адил болго … 3000/1500, 2500/1250, 2000/1000 … А блок дээр ч
+        /// мөн адил»): баганын муфтэн залгаасын дээш гарах урт (шалнаас, бүлэг 0 / бүлэг 1) ЗӨВХӨН эдгээр хосоос — давхрын өндрөөр
+        /// (<see cref="BbColumnPresets.StaggerZ(double)"/>: ≤ 4200 → 2000/1000, ≤ 4700 → 2500/1250, бусад → 3000/1500); сурсан StaggerByH ба 12 м-ийн
+        /// хорогдлын тохируулга (<see cref="BbColumnStock"/>) энэ утгыг өөрчлөхгүй.  Хэрэглэгчийн давхрын «Дээш гарах» засвар давуу хэвээр.
+        /// </summary>
+        public bool ColSpliceSet = true;
+        public static readonly double[] ColSpliceSetShort = { 1000, 1250, 1500 };
+
         public static BbRebarRules Current = new BbRebarRules();
     }
 }
