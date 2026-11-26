@@ -112,6 +112,8 @@ namespace MglBb.Core
         /// үүсгэх; муфтэн залгаасад Revit-ийн 3D Rebar Coupler тавих (төсөлд coupler төрөл байвал).  Анхдагч — унтраалттай (бусад элементэд хүрнэ).
         /// </summary>
         public bool ColMakeStarters, ColCouplers3D;
+        /// <summary>Үүсгэсний дараа зангилааны мөргөлдөөнийг (дамнуруу, хавтан, суурийн арматуртай) шалгаж мэдэгдэх (2026-11-26, анхдагч асаалттай).</summary>
+        public bool ColJointCheck = true;
 
         public BbColumnRow Col(string mark)
         {
@@ -351,7 +353,7 @@ namespace MglBb.Core
                 { "replace", ReplaceForeign }, { "hostCover", UseHostCover }, { "tieHook", (double)TieHookDeg }, { "learn", LearnStyle }, { "barStyle", BarStyle }, { "style", Style?.ToJson() }, { "colStyle", ColStyle?.ToJson() }, { "rows", Rows.Select(r => (object)r.ToJson()).ToList() },
                 { "cols", Cols.Select(r => (object)r.ToJson()).ToList() },
                 { "colOnePerMark", ColOnePerMark }, { "colSkipRepeats", ColSkipRepeats }, { "colFollowStarters", ColFollowStarters }, { "colStockLengths", ColStockLengths }, { "colGroupByName", ColGroupByName }, { "colFillStarters", ColFillStarters },
-                { "colMakeStarters", ColMakeStarters }, { "colCouplers3D", ColCouplers3D },
+                { "colMakeStarters", ColMakeStarters }, { "colCouplers3D", ColCouplers3D }, { "colJointCheck", ColJointCheck },
             };
         }
 
@@ -364,7 +366,7 @@ namespace MglBb.Core
             };
             b.ColOnePerMark = BbJson.Bool(o, "colOnePerMark", true); b.ColSkipRepeats = BbJson.Bool(o, "colSkipRepeats", true); b.ColFollowStarters = BbJson.Bool(o, "colFollowStarters", true);
             b.ColStockLengths = BbJson.Bool(o, "colStockLengths", true); b.ColGroupByName = BbJson.Bool(o, "colGroupByName", true); b.ColFillStarters = BbJson.Bool(o, "colFillStarters", true);
-            b.ColMakeStarters = BbJson.Bool(o, "colMakeStarters", false); b.ColCouplers3D = BbJson.Bool(o, "colCouplers3D", false);
+            b.ColMakeStarters = BbJson.Bool(o, "colMakeStarters", false); b.ColCouplers3D = BbJson.Bool(o, "colCouplers3D", false); b.ColJointCheck = BbJson.Bool(o, "colJointCheck", true);
             BbSteel st;
             if (Enum.TryParse(BbJson.Str(o, "steel", "A500"), out st)) b.Steel = st;
             BbExposure ex;

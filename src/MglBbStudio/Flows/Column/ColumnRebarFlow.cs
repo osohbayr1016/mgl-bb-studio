@@ -87,6 +87,7 @@ namespace MglBb.BeamRebar
             List<BbColumnGenItem> allItems = items;
             BbColumnRules.Plan rules = BbColumnRules.Prepare(doc, items.Where(x => book.Col(x.Mark).Enabled).ToList(), book, explicitSelection);
             notes.AddRange(rules.Notes);
+            BbColumnRebarGen.JointCheck = book.ColJointCheck;
             items = rules.Generate;
             // Хуучин арматуртай хамт устах шошго / хэмжээс (бусдынх ч) — үүсгэхээс өмнө нэг удаа асууна.
             HashSet<string> spared = BbDeleteImpact.Confirm(doc, Title, items
@@ -456,6 +457,8 @@ namespace MglBb.BeamRebar
                 book.ColMakeStarters, v => _book.ColMakeStarters = v);
             rule("3D муфт (Revit Coupler)", "Раман (муфтэн) горимд залгаас бүрт Revit-ийн Structural Rebar Coupler тавина (төсөлд coupler төрөл ачаалсан байх ёстой).  Зураг дээрх «MGL_Муфт» тэмдэгээс тусдаа.",
                 book.ColCouplers3D, v => _book.ColCouplers3D = v);
+            rule("Зангилааны мөргөлдөөн шалгах", "Үүсгэсний дараа баганын арматур дамнуруу, хавтан, суурийн арматуртай нэвтэрч байгааг шалгаж үр дүнд зангилаа бүрээр бичнэ («Мөргөлдөөн» хэрэгслийн аргаар).  Загварт юу ч өөрчлөхгүй.",
+                book.ColJointCheck, v => _book.ColJointCheck = v);
             var optPanel = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
             _replace = new CheckBox { Content = "Гараар тавьсан арматурыг устгаж солих", IsChecked = book.ReplaceForeign, Margin = new Thickness(0, 3, 18, 3),
                 ToolTip = "Тэмдэглэвэл багана дахь бусдын (гараар) тавьсан арматурыг устгаад шинээр үүсгэнэ.  Үгүй бол тийм багануудыг алгасна." };
