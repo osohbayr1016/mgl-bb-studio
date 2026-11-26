@@ -17,8 +17,12 @@ namespace MglBb.Annotate
     internal sealed class BbFixParts
     {
         public bool Views = true, Annot = true, Schedules = true, Sheets = true;
+        /// <summary>Муфт / төгсгөлийн тэмдэг (дэлгээсийг дахин тэмдэглэхгүйгээр) ба шилжвэрийн огтлолын байрлал — GATEWAY B Б-4 (2026-11-26) засвараас сурсан.</summary>
+        public bool EndSym = true, Layout = true;
 
-        /// <summary>"views,annot,schedules,sheets" (хоосон = бүгд).</summary>
+        public bool Any => Views || Annot || Schedules || Sheets || EndSym || Layout;
+
+        /// <summary>"views,annot,schedules,sheets,endsym,layout" (хоосон = бүгд).</summary>
         public static BbFixParts Parse(IEnumerable<string> names)
         {
             var l = (names ?? Enumerable.Empty<string>()).Select(x => (x ?? "").Trim().ToLowerInvariant()).Where(x => x.Length > 0).ToList();
@@ -29,6 +33,8 @@ namespace MglBb.Annotate
                 Annot = l.Contains("annot") || l.Contains("dims") || l.Contains("tags") || l.Contains("mra"),
                 Schedules = l.Contains("schedules") || l.Contains("schedule"),
                 Sheets = l.Contains("sheets") || l.Contains("sheet"),
+                EndSym = l.Contains("endsym") || l.Contains("couplers") || l.Contains("coupler") || l.Contains("end_symbols"),
+                Layout = l.Contains("layout") || l.Contains("crank") || l.Contains("placement"),
             };
         }
 
@@ -39,6 +45,8 @@ namespace MglBb.Annotate
             if (Annot) p.Add("хэмжээс, шошго, MRA");
             if (Schedules) p.Add("түүвэр");
             if (Sheets) p.Add("хуудас (хүрээний тэмдэг)");
+            if (EndSym) p.Add("муфт / төгсгөлийн тэмдэг");
+            if (Layout) p.Add("шилжвэрийн огтлолын байрлал");
             return p.Count == 0 ? "юу ч биш" : string.Join(", ", p);
         }
     }
@@ -47,6 +55,7 @@ namespace MglBb.Annotate
     {
         public string Source = "";
         public int Views, ViewsChanged, TemplatesSet, ScalesSet, SchedulesPlaced, SheetsFlagged;
+        public int EndSymbols, CrankMoved, CrankToInfo, CrankNoFit;
         public bool RolledBack;
         public string ModelGuard = "";
         public readonly BbAnnoReport Anno = new BbAnnoReport();
@@ -179,9 +188,13 @@ namespace MglBb.Annotate
                                 if (!Annotate.AnnotateFlow.AnnotateIsolated(doc, v, std, res.Anno)) res.Skipped.Add("«" + v.Name + "»: тэмдэглэгээ — алдаа, буцаав (drawing-log).");
                             });
                         }
+                        // Дахин тэмдэглэх нь тэмдгийг өөрөө тавьдаг — зөвхөн тэмдэглэгээг сонгоогүй үед.
+                        else if (parts.EndSym && v is ViewSection es && smp != null && !smp.IsSection)
+                            isolated("«" + v.Name + "» төгсгөлийн тэмдэг", () => FixEndSymbols(doc, es, smp, std, res));
                     }
                     if (parts.Schedules) isolated("түүвэр", () => FixSchedules(doc, views, sheets, marks, std, res));
                     if (parts.Sheets) isolated("хуудас", () => FixSheets(doc, sheets, std, res));
+                    if (parts.Layout && sheets.Count > 0) isolated("шилжвэрийн огтлолын байрлал", () => FixCrankLayout(doc, sheets, res));
 
                     if (dry)
                     {
@@ -243,6 +256,44 @@ namespace MglBb.Annotate
                 if (did.Count > 0) t.Commit(); else t.RollBack();
             }
             if (did.Count > 0) { res.ViewsChanged++; res.Changes.Add("«" + v.Name + "»: " + string.Join(", ", did)); }
+        }
+
+        // ── Муфт / төгсгөлийн тэмдэг: дэлгээсийг дахин тэмдэглэхгүйгээр, энэ хэрэгслийн өмнөх тэмдгийг сольж (GATEWAY B Б-4, 2026-11-26 — муфтын
+        //    family-г танихгүй байсан тул 4-2…4-10 хуудсанд тэмдэг огт гараагүй; дахин тавихад 547).
+
+        private static void FixEndSymbols(Document doc, ViewSection v, BbViewSample smp, BbStandard std, BbFixResult res)
+        {
+            BbMemberStandard ms = std.For(smp.Kind);
+            if (!ms.ElevEndSymbols || string.IsNullOrWhiteSpace(ms.ElevEndSymbolType))
+            {
+                res.Skipped.Add("«" + v.Name + "»: төгсгөлийн тэмдэг баталсан стандартад алга (" + smp.Kind + ").");
+                return;
+            }
+            using (var t = new Transaction(doc, "MGL ББ: төгсгөлийн тэмдэг солих"))
+            {
+                t.Start();
+                EndSymbols.EndSymbolFlow.Cleanup(doc, v);
+                t.Commit();
+            }
+            int n = BbElevEndSymbols.Apply(doc, v, BbAnnotate.ElevationHosts(doc, v, smp), ms, res.Anno, smp.Mark);
+            res.EndSymbols += n;
+            if (n > 0) res.Changes.Add("«" + v.Name + "»: төгсгөлийн тэмдэг " + n);
+        }
+
+        // ── Шилжвэрийн огтлол («Б-n S <үсэг>») бусадтай давхцвал сул зайд, багтахгүй бол «ЕРӨНХИЙ МЭДЭЭЛЭЛ» хуудсанд (GATEWAY C 2026-11-20, B 2026-11-26).
+
+        private static void FixCrankLayout(Document doc, List<ViewSheet> sheets, BbFixResult res)
+        {
+            using (var t = new Transaction(doc, "MGL ББ: шилжвэрийн огтлолын байрлал"))
+            {
+                t.Start();
+                FlowCommon.Swallow(t);
+                var r = BbColCrankPlace.Place(doc, new HashSet<long>(sheets.Select(s => s.Id.Value)), info: true, dry: false);
+                res.CrankMoved += r.Moved; res.CrankToInfo += r.ToInfo; res.CrankNoFit += r.NoFit;
+                res.Changes.AddRange(r.Lines.Where(l => !l.Contains("сул зай алга")));
+                res.Skipped.AddRange(r.Lines.Where(l => l.Contains("сул зай алга")).Select(l => l + " — гараар байрлуулна уу."));
+                if (r.Moved + r.ToInfo > 0) t.Commit(); else t.RollBack();
+            }
         }
 
         // ── Түүвэр: гишүүний шаардлагатай түүвэр хуудсанд байхгүй бол хувилж байрлуулна
@@ -448,6 +499,7 @@ namespace MglBb.Annotate
                 "Харагдац " + r.Views + ": засварласан " + r.ViewsChanged + " (template " + r.TemplatesSet + ", масштаб " + r.ScalesSet + ")",
                 "Тэмдэглэгээ: огтлолын хэмжээс " + r.Anno.SecDims + ", шошго " + r.Anno.SecTags + "; дэлгээсийн шошго " + r.Anno.ElevTags + ", MRA " + r.Anno.ElevMras,
                 "Түүвэр байрлуулсан " + r.SchedulesPlaced + ", хуудас засварласан " + r.SheetsFlagged,
+                "Төгсгөлийн тэмдэг " + r.EndSymbols + "; шилжвэрийн огтлол зөөсөн " + r.CrankMoved + ", мэдээллийн хуудсанд " + r.CrankToInfo + (r.CrankNoFit > 0 ? ", багтаагүй " + r.CrankNoFit : ""),
                 "",
             };
             l.AddRange(r.Changes.Take(6));
@@ -482,10 +534,16 @@ namespace MglBb.Annotate
             var cA = dlg.Check("Хэмжээс, шошго, MRA (энэ хэрэгслийн өмнөх тэмдэглэгээг солино, гараар тавьсныг хөндөхгүй)", true);
             var cS = dlg.Check("Түүвэр — хуудсанд байхгүй гишүүний түүврийг хувилж байрлуулна", true);
             var cH = dlg.Check("Хуудас — хүрээний тэмдэг, хоосон параметр", true);
+            var cE = dlg.Check("Муфт / төгсгөлийн тэмдэг — дэлгээсийг дахин тэмдэглэхгүйгээр (тэмдэглэгээг сонгоогүй үед)", true);
+            var cL = dlg.Check("Шилжвэрийн огтлол — давхцвал сул зайд, багтахгүй бол «ЕРӨНХИЙ МЭДЭЭЛЭЛ» хуудсанд", true);
             dlg.Note("Эх сурвалж: " + src);
             if (!dlg.Show(uidoc.Application.MainWindowHandle)) return Result.Cancelled;
-            var parts = new BbFixParts { Views = cV.IsChecked == true, Annot = cA.IsChecked == true, Schedules = cS.IsChecked == true, Sheets = cH.IsChecked == true };
-            if (!parts.Views && !parts.Annot && !parts.Schedules && !parts.Sheets) return Result.Cancelled;
+            var parts = new BbFixParts
+            {
+                Views = cV.IsChecked == true, Annot = cA.IsChecked == true, Schedules = cS.IsChecked == true, Sheets = cH.IsChecked == true,
+                EndSym = cE.IsChecked == true, Layout = cL.IsChecked == true,
+            };
+            if (!parts.Any) return Result.Cancelled;
             if (parts.Annot)
             {
                 var spare = new BbAnnoReport();

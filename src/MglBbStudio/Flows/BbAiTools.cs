@@ -330,7 +330,7 @@ namespace MglBb.Ai
         /// <summary>Рамын байгуулалтын хуудсуудын жижиг огтлолуудыг загвар өөрчлөгдсөний дараа засна (дутуу хэмжээс, тасархай шугам, түвшний заалт).</summary>
         /// <summary>
         /// «Ажлын зураг засах» — plug-in-ий товчтой ИЖИЛ код (<see cref="Annotate.BbDrawingFix"/>): хамгийн сүүлд баталсан утга (алтан загвар + алтан дүрэм
-        /// + төслийн option), зөвхөн заасан хуудас (sheets = дугаар) / харагдац (views = нэр эсвэл "#id"), parts = views / annot / schedules / sheets.
+        /// + төслийн option), зөвхөн заасан хуудас (sheets = дугаар) / харагдац (views = нэр эсвэл "#id"), parts = views / annot / schedules / sheets / endsym / layout.
         /// Арматур, гишүүн өөрчлөгдөх байсан бол бүгдийг буцаана.  Бусдын тэмдэглэгээтэй харагдацыг touch_others=true-гүйгээр алгасна.
         /// </summary>
         private static string DrawingsFix(Document doc, Dictionary<string, object> a)
@@ -376,6 +376,7 @@ namespace MglBb.Ai
                 { "views_changed", r.ViewsChanged }, { "templates_set", r.TemplatesSet }, { "scales_set", r.ScalesSet },
                 { "annotated_views", r.Anno.Views }, { "sec_dims", r.Anno.SecDims }, { "sec_tags", r.Anno.SecTags }, { "elev_tags", r.Anno.ElevTags }, { "elev_mras", r.Anno.ElevMras },
                 { "schedules_placed", r.SchedulesPlaced }, { "sheets_changed", r.SheetsFlagged },
+                { "end_symbols", r.EndSymbols }, { "crank_sections_moved", r.CrankMoved }, { "crank_sections_to_info_sheet", r.CrankToInfo }, { "crank_sections_no_room", r.CrankNoFit },
                 { "changes", r.Changes.Take(60).Select(x => (object)x).ToList() }, { "skipped", r.Skipped.Take(60).Select(x => (object)x).ToList() },
                 { "skipped_others_work", skippedForeign }, { "not_found", missing },
                 { "issues", r.Anno.Issues.Take(30).Select(i => (object)((i.View ?? i.Member ?? "") + ": " + i.Problem)).ToList() },
