@@ -71,7 +71,9 @@ namespace MglBb.Flows
         public SheetPicker(BbDialog dlg, List<ViewSheet> all, List<ViewSheet> picked, double height = 230, int typeForTest = -1)
         {
             this.all = all;
-            List<BbSheetType> types = BbSheetType.Group(all.Select(x => new KeyValuePair<string, string>(x.SheetNumber ?? "", x.Name ?? "")).ToList());
+            // Төрөл = Project Browser-ийн хуудасны бүлэглэл (ажлын зургийн бүлэглэлтэй ижил); бүлэглэлгүй загварт дугаарын цувралаар.
+            List<BbSheetType> types = BbSheetType.GroupByFolder(BrowserFolders(all)) ??
+                BbSheetType.Group(all.Select(x => new KeyValuePair<string, string>(x.SheetNumber ?? "", x.Name ?? "")).ToList());
             var typeItems = new List<string> { "(гараар сонгоно)", picked != null ? "Сонгосон / идэвхтэй " + picked.Count + " хуудас" : "(Revit-д хуудас сонгоогүй)", "Бүх " + all.Count + " хуудас" };
             typeItems.AddRange(types.Select(t => t.Label));
             Scope = dlg.Combo("Төрлөөр сонгох", typeItems, picked != null ? 1 : 0);
@@ -91,6 +93,21 @@ namespace MglBb.Flows
             Scope.SelectionChanged += (s0, e0) => apply();
             apply();
             if (typeForTest >= 0 && typeForTest < typeItems.Count) Scope.SelectedIndex = typeForTest;
+        }
+
+        /// <summary>Хуудас бүрийн Project Browser дахь хавтасны зам («4 - БАГАНА», олон түвшинтэй бол « / »-аар).</summary>
+        public static List<string> BrowserFolders(List<ViewSheet> sheets)
+        {
+            var res = new List<string>();
+            BrowserOrganization org = null;
+            try { if (sheets.Count > 0) org = BrowserOrganization.GetCurrentBrowserOrganizationForSheets(sheets[0].Document); } catch { }
+            foreach (ViewSheet s in sheets)
+            {
+                string f = "";
+                try { if (org != null) f = string.Join(" / ", org.GetFolderItems(s.Id).Select(x => (x.Name ?? "").Trim()).Where(x => x.Length > 0)); } catch { }
+                res.Add(f);
+            }
+            return res;
         }
 
         public List<ViewSheet> Selected()

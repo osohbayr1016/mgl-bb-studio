@@ -110,6 +110,16 @@ namespace MglBb.Gate
                         if (kv.ContainsKey("xlsx")) BbXlsx.Write(Path.Combine(outDir, "ascheck.xlsx"), new List<BbXlsx.Sheet> { BbAsCheck.Sheet(rows, "As") });
                         break;
                     }
+                case "sheettypes":
+                    {
+                        // sheettypes - sheet picker groups (Project Browser folders, else number series).
+                        List<ViewSheet> shs = CheckCommon.AllSheets(doc);
+                        List<BbSheetType> tp = BbSheetType.GroupByFolder(SheetPicker.BrowserFolders(shs));
+                        sb.AppendLine(tp != null ? "by browser folder" : "by number series");
+                        foreach (BbSheetType t in tp ?? BbSheetType.Group(shs.Select(x => new KeyValuePair<string, string>(x.SheetNumber ?? "", x.Name ?? "")).ToList()))
+                            sb.AppendLine("TYPE	" + t.Label + "	" + string.Join(",", t.Indexes.Take(4).Select(q => shs[q].SheetNumber)));
+                        break;
+                    }
                 case "checkui":
                     {
                         // checkui:cmd=qa|quantity|clash|stale|snapshot|footing|guide|ascheck[;ids=…|marks=…][;active=<харагдац / хуудасны нэр>]

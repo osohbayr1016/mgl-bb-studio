@@ -39,7 +39,32 @@ namespace MglBb.Core
     {
         public string Series = "", Word = "";
         public readonly List<int> Indexes = new List<int>();
-        public string Label { get { return (Series.Length > 0 ? Series + "-" : "(дугааргүй)") + (Word.Length > 0 ? " · " + Word : "") + " (" + Indexes.Count + " хуудас)"; } }
+        /// <summary>Project Browser-ийн бүлгийн нэр (GroupByFolder) — тавигдсан бол шошго нь энэ.</summary>
+        public string Folder;
+        public string Label { get { return Folder != null ? (Folder.Length > 0 ? Folder : "(бүлэггүй)") + " (" + Indexes.Count + " хуудас)" : (Series.Length > 0 ? Series + "-" : "(дугааргүй)") + (Word.Length > 0 ? " · " + Word : "") + " (" + Indexes.Count + " хуудас)"; } }
+
+        /// <summary>
+        /// Хуудсуудыг Project Browser-ийн бүлгээр (хуудас бүрийн хавтасны зам) бүлэглэнэ — ажлын зургийн альбомын бүлэглэлтэй ижил.
+        /// Дараалал: нэрийн эхний тоогоор («2 - СУУРЬ» нь «10 - …»-ийн өмнө), дараа нь үсгээр; бүлэггүй нь төгсгөлд.  Нэг ч хуудас бүлэггүй бол null.
+        /// </summary>
+        public static List<BbSheetType> GroupByFolder(IList<string> folders)
+        {
+            if (folders == null || folders.All(f => string.IsNullOrWhiteSpace(f))) return null;
+            var map = new Dictionary<string, BbSheetType>(StringComparer.Ordinal);
+            for (int i = 0; i < folders.Count; i++)
+            {
+                string f = (folders[i] ?? "").Trim();
+                if (!map.TryGetValue(f, out BbSheetType t)) map[f] = t = new BbSheetType { Folder = f };
+                t.Indexes.Add(i);
+            }
+            Func<string, double> lead = f =>
+            {
+                int n = 0;
+                while (n < f.Length && (char.IsDigit(f[n]) || f[n] == '.')) n++;
+                return n > 0 && double.TryParse(f.Substring(0, n).TrimEnd('.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v) ? v : double.MaxValue;
+            };
+            return map.Values.OrderBy(t => t.Folder.Length == 0 ? 1 : 0).ThenBy(t => lead(t.Folder)).ThenBy(t => t.Folder, StringComparer.Ordinal).ToList();
+        }
 
         /// <summary>Дугаарын эхний хэсэг: «4-12», «4.12», «4-45а» → «4»; тусгаарлагчгүй бол хоосон.</summary>
         public static string SeriesOf(string number)

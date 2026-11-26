@@ -162,6 +162,15 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void SheetTypesFollowTheBrowserFolders()
+        {
+            var t = BbSheetType.GroupByFolder(new List<string> { "10 - ТҮҮВЭР", "2 - СУУРЬ", "4 - БАГАНА", "2 - СУУРЬ", "", "4 - БАГАНА" });
+            Assert.Eq("2 - СУУРЬ (2 хуудас)|4 - БАГАНА (2 хуудас)|10 - ТҮҮВЭР (1 хуудас)|(бүлэггүй) (1 хуудас)", string.Join("|", t.Select(x => x.Label)));
+            Assert.Eq("2,5", string.Join(",", t[1].Indexes));
+            Assert.True(BbSheetType.GroupByFolder(new List<string> { "", " " }) == null, "бүлэглэлгүй загвар → цувралаар");
+        }
+
+        [Test]
         public static void CutItemsUseEachBarOfVaryingSets()
         {
             var c = BbQuantity.CutItems(Bars());
