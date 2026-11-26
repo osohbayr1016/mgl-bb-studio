@@ -51,12 +51,17 @@ namespace MglBb.RevitSide
             double ov = BbGeom.Ft(100);
             Func<BoundingBoxXYZ, BoundingBoxXYZ, bool> overlap = (a, b) =>
                 Math.Min(a.Max.X, b.Max.X) - Math.Max(a.Min.X, b.Min.X) > ov && Math.Min(a.Max.Y, b.Max.Y) - Math.Max(a.Min.Y, b.Min.Y) > ov;
+            // Дээд давхрын багана доодынхоо оройгоос доош (хучилт дотор, ≤ 500 мм) эхэлж болно — GATEWAY B Б-6: B1 нь B2-ийн оройгоос 150 доош
+            // загварчлагдсан тул мөр тасарч, хоёр «ижил тэмдэгтэй мөр» болж B1-ээс дээш арматурлагдахгүй байв (2026-11-26).
+            double sink = BbGeom.Ft(500);
+            Func<BoundingBoxXYZ, BoundingBoxXYZ, bool> above = (lo, up) =>
+                up.Min.Z - lo.Max.Z < tolZ && up.Min.Z - lo.Max.Z > -sink && up.Max.Z > lo.Max.Z + sink && up.Min.Z > lo.Min.Z + sink;
             var chain = new List<int> { at };
             for (int cur = at; ;)
             {
                 int nx = -1;
                 for (int i = 0; i < byZ.Count; i++)
-                    if (i != cur && Math.Abs(byZ[i].B.Min.Z - byZ[cur].B.Max.Z) < tolZ && overlap(byZ[i].B, byZ[cur].B)) { nx = i; break; }
+                    if (i != cur && above(byZ[cur].B, byZ[i].B) && overlap(byZ[i].B, byZ[cur].B)) { nx = i; break; }
                 if (nx < 0 || chain.Contains(nx)) break;
                 chain.Add(nx); cur = nx;
             }
@@ -64,7 +69,7 @@ namespace MglBb.RevitSide
             {
                 int nx = -1;
                 for (int i = 0; i < byZ.Count; i++)
-                    if (i != cur && Math.Abs(byZ[cur].B.Min.Z - byZ[i].B.Max.Z) < tolZ && overlap(byZ[i].B, byZ[cur].B)) { nx = i; break; }
+                    if (i != cur && above(byZ[i].B, byZ[cur].B) && overlap(byZ[i].B, byZ[cur].B)) { nx = i; break; }
                 if (nx < 0 || chain.Contains(nx)) break;
                 chain.Insert(0, nx); cur = nx;
             }
