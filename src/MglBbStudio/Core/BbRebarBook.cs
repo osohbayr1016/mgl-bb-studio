@@ -183,9 +183,9 @@ namespace MglBb.Core
         /// Мөрийн preset: анхдагч (<see cref="BbBeamPreset.Company"/> эсвэл норм) дээр бичигдсэн утгууд + алгасал бүрийн засвар (<paramref name="firstSpan"/>
         /// = энэ оролтын эхний алгаслын бүхэл дамнурууны дугаар, <paramref name="spanCount"/> = тоо).  Буруу бичвэр → <paramref name="errors"/>.
         /// </summary>
-        public BbBeamPreset Preset(BbRebarRow row, double b, List<string> errors, int firstSpan, int spanCount, double h = 0, double dirDeg = 0, bool aux = false)
+        public BbBeamPreset Preset(BbRebarRow row, double b, List<string> errors, int firstSpan, int spanCount, double h = 0, double dirDeg = 0, bool aux = false, string key = null)
         {
-            BbBeamPreset p = Preset(row, b, errors, h, dirDeg, aux);
+            BbBeamPreset p = Preset(row, b, errors, h, dirDeg, aux, key);
             if (row == null || row.Spans.Count == 0 || spanCount <= 0) return p;
             p.AddTopBySupport = new BbBarSpec?[spanCount + 1];
             p.AddBottomBySpan = new BbBarSpec?[spanCount];
@@ -254,15 +254,19 @@ namespace MglBb.Core
             set { Company = value == BbFrameSystem.Moment; }
         }
 
-        public BbBeamPreset Preset(BbRebarRow row, double b, List<string> errors = null, double h = 0, double dirDeg = 0, bool aux = false)
+        /// <param name="key">Гинжийн түлхүүр (маркаар сурсан тулгуурын дээд урт); null = зөвхөн огтлолоор.</param>
+        public BbBeamPreset Preset(BbRebarRow row, double b, List<string> errors = null, double h = 0, double dirDeg = 0, bool aux = false, string key = null)
         {
+            key = key ?? row?.Mark;
             BbBeamPreset p = System == BbFrameSystem.Moment ? BbBeamPreset.Company(b) : BbBeamPreset.Ordinary(b);
-            if (LearnStyle && Style != null) Style.Apply(p, b, h, dirDeg);
+            if (LearnStyle && Style != null) Style.Apply(p, b, h, dirDeg, aux, key);
             // Батлагдсан үеийн бүтэц (хэрэглэгч 2026-11-10) — раман системд төслийн сонгосон хэв маяг (сонгоогүй бол GATEWAY A); энгийн рамд зөвхөн
             // «Энгийн каркас» (раман хэв маяг дээд арматурыг тасралтгүй болгож энгийн рамыг раман шиг арматурчилж байв — MODERN LIFE C, 2026-11-24).
             if (System == BbFrameSystem.Moment) BbBarLayoutStyle.Find(BarStyle)?.Apply(p, b, h);
             else BbBarLayoutStyle.FindExact(BbBarLayoutStyle.SimpleName)?.Apply(p, b, h);
             if (aux) BbBeamPreset.ApplyAux(p, System);
+            // Тухайн огтлолд инженерийн гар арматураас сурсан тулгуурын дээд дүрэм үеийн хэв маягийн «тасралтгүй дээд»-ээс давуу (ЖИШЭЭ-1 ТДН, 2026-11-26).
+            if (LearnStyle && Style != null) Style.ApplySupportTopSize(p, b, h, aux, key);
             p.Concrete = Concrete;
             p.Steel = Steel;
             p.TieHookDeg = TieHookDeg == 90 || TieHookDeg == 180 ? TieHookDeg : 135;

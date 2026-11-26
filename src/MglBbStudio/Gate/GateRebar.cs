@@ -52,10 +52,26 @@ namespace MglBb.Gate
                 BbRebarStyle s = BbRebarLearn.FromModel(doc, BbBeamRebarGen.Collect(doc, BbBeamRebarGen.AllBeams(doc)));
                 if (_styleDoc != key || _style == null || s.Chains >= _style.Chains) { _style = s; _styleDoc = key; }
                 sb.AppendLine("style learned in " + (DateTime.Now - t0).TotalMilliseconds.ToString("0") + " ms");
+                if (kv.TryGetValue("suptop", out string stp) && stp == "1")
+                    foreach (string ln in BbRebarLearn.LastSupTopLog) sb.AppendLine("SUPTOP " + ln);
+            }
+            // «suptoprules=0»: огтлол / маркаар сурсан тулгуурын дээд дүрмийг энэ дуудлагад түр хасна (суурьтай харьцуулах).
+            foreach (var kvp in _savedSize) _style.SupportTopBySize[kvp.Key] = kvp.Value;
+            foreach (var kvp in _savedMark) _style.SupportTopByMark[kvp.Key] = kvp.Value;
+            foreach (var kvp in _savedZone) _style.ZoneTopByMark[kvp.Key] = kvp.Value;
+            _savedSize.Clear(); _savedMark.Clear(); _savedZone.Clear();
+            if (kv.TryGetValue("suptoprules", out string str) && str == "0")
+            {
+                foreach (var kvp in _style.SupportTopBySize) _savedSize[kvp.Key] = kvp.Value;
+                foreach (var kvp in _style.SupportTopByMark) _savedMark[kvp.Key] = kvp.Value;
+                foreach (var kvp in _style.ZoneTopByMark) _savedZone[kvp.Key] = kvp.Value;
+                _style.SupportTopBySize.Clear(); _style.SupportTopByMark.Clear(); _style.ZoneTopByMark.Clear();
             }
             sb.AppendLine("STYLE " + _style.Describe());
             return _style;
         }
+        static readonly Dictionary<string, BbSupTopRule> _savedSize = new Dictionary<string, BbSupTopRule>(), _savedMark = new Dictionary<string, BbSupTopRule>();
+        static readonly Dictionary<string, bool> _savedZone = new Dictionary<string, bool>();
 
         public static string Run(Document doc, Dictionary<string, string> kv)
         {

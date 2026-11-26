@@ -632,7 +632,7 @@ namespace MglBb.RevitSide
         /// <summary>Дэвтрийн мөрийн preset (элементийн cover-тэй, сонголтоор) — алгасал <paramref name="first"/>-ээс <paramref name="count"/>.</summary>
         public static BbBeamPreset PresetFor(BbRebarBook book, BbBeamGenItem it, List<string> errors, int first = 0, int count = 0)
         {
-            BbBeamPreset p = book.Preset(book.Row(it.Key), it.Input.B, errors, first, count, it.Input.H, Direction(it), it.Aux);
+            BbBeamPreset p = book.Preset(book.Row(it.Key), it.Input.B, errors, first, count, it.Input.H, Direction(it), it.Aux, it.Key);
             if (book.UseHostCover) ApplyHostCover(it, p);
             // Алтан дүрэм (эмээлний арматур г.м.) — хэрэглэгчийн баталсан утга хамгийн сүүлд.
             try { BbGoldenRules.ApplyPresetFile(p, MglBb.Infra.BbStore.GoldenPath); } catch { }
