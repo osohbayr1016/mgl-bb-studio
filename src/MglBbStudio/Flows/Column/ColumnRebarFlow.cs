@@ -616,7 +616,9 @@ namespace MglBb.BeamRebar
             Btn("Хуулах (Ctrl+C)", "Сонгосон савааг хуулна — дараа нь огтлол дээр тавих цэгээ дарна (олон удаа).  Esc — болих.", CopySel, pvBar);
             Btn("Устгах (Del)", "Сонгосон НЭМСЭН савааг устгана (баруун товчоор ч болно).", DeleteSel, pvBar);
             Btn("Бүгдийг арилгах", "Энэ давхрын бүх НЭМСЭН савааг арилгана.", ClearExtras, pvBar);
-            Btn("Бусад мөрөнд", "Энэ давхрын нэмсэн савааг хүснэгтэд сонгосон (Ctrl / Shift) ижил огтлолтой мөрүүдэд хуулна.", ExtrasToSelectedRows, pvBar);
+            Btn("Бусад мөрөнд", "Энэ давхрын нэмсэн саваа ба гар хомутыг хүснэгтэд сонгосон (Ctrl / Shift) ижил огтлолтой мөрүүдэд хуулна.", ExtrasToSelectedRows, pvBar);
+            _tieBtn = Btn("Хомут угсрах", "Тэврэх саваануудыг дарж сонгоод Enter (эсвэл «Хомут болгох»): 2 саваа — C хомут, 3-аас олон — битүү хомут.  Энэ давхарт.  Esc — болих.", ToggleTieMode, pvBar);
+            Btn("Гар хомут арилгах", "Энэ давхарт гараар угсарсан бүх хомутыг арилгана.", ClearTies, pvBar);
             pvPanel.Children.Add(pvBar);
             pvPanel.Children.Add(_preview);
             _preview.VerticalAlignment = VerticalAlignment.Top;
@@ -629,7 +631,7 @@ namespace MglBb.BeamRebar
 
             Content = BbTheme.Frame(this, "Баганын арматур", "Систем ба бетоноо сонгоод, мөр (давхар) бүрийн үр дүнг шалгаж «Үүсгэх» дарна уу.  Мөрийг сонговол баруун талд харагдана.", root);
             PreviewKeyDown += OnPreviewKey;
-            _grid.SelectionChanged += (s, e) => { _sel = null; _selExtra = -1; _clip = null; LoadMark(); Preview(); };
+            _grid.SelectionChanged += (s, e) => { _sel = null; _selExtra = -1; _clip = null; _tiePick.Clear(); LoadMark(); Preview(); };
             _grid.CellEditEnding += (s, e) => Dispatcher.BeginInvoke(new Action(RefreshAll), System.Windows.Threading.DispatcherPriority.Background);
             Loaded += (s, e) => { if (_rows.Count > 0) _grid.SelectedItem = _rows.FirstOrDefault(r => r.Item.Skip == null) ?? _rows[0]; LoadMark(); Preview(); };
         }
@@ -700,7 +702,9 @@ namespace MglBb.BeamRebar
             _warnList.Children.Clear();
             if (r == null) { _preview.Clear("Мөр сонговол огтлол ба босоо зам энд харагдана."); return; }
             if (r.Item.Skip != null) { _preview.Clear(r.Mark + ": " + r.Item.Skip); return; }
-            string hint = _clip != null ? "Хуулсан Ø" + (int)_clip[2] + ": тавих цэгээ дарна уу (олон удаа).  Esc / баруун товч — болих."
+            _preview.Highlight = _tieMode ? _tiePick : null;
+            string hint = _tieMode ? "Хомут угсрах: тэврэх савааг дарна уу (" + _tiePick.Count + " сонгосон; дахин дарвал хасна).  Enter — хомут болгох, Esc — болих."
+                : _clip != null ? "Хуулсан Ø" + (int)_clip[2] + ": тавих цэгээ дарна уу (олон удаа).  Esc / баруун товч — болих."
                 : _sel != null ? "Сонгосон Ø" + (int)_sel[2] + (_selExtra >= 0 ? " (нэмсэн)" : "") + ":  Ctrl+C — хуулах" + (_selExtra >= 0 ? ",  Del — устгах." : ".")
                 : "Саваа дээр дарж сонгоод Ctrl+C — хуулж огтлолд нэмнэ.";
             _preview.GhostD = _clip != null ? (int)_clip[2] : 0;
@@ -753,6 +757,17 @@ namespace MglBb.BeamRebar
             if (r == null || plan == null) return;
             List<double[]> ex = ExtrasOf(r);
             int hit = _preview.HitBar(x, y);
+            // Хомут угсрах: саваа дарж сонгох / хасах; баруун товч — болих.
+            if (_tieMode)
+            {
+                if (btn == System.Windows.Input.MouseButton.Right) { ToggleTieMode(); return; }
+                if (btn != System.Windows.Input.MouseButton.Left || hit < 0) return;
+                BbColumnBar tb = plan.Bars[hit];
+                int at = _tiePick.FindIndex(q => Math.Abs(q[0] - tb.X) < 1 && Math.Abs(q[1] - tb.Y) < 1);
+                if (at >= 0) _tiePick.RemoveAt(at); else _tiePick.Add(new[] { tb.X, tb.Y });
+                Preview();
+                return;
+            }
             if (btn == System.Windows.Input.MouseButton.Right)
             {
                 if (_clip != null) { _clip = null; Preview(); return; }
@@ -823,6 +838,8 @@ namespace MglBb.BeamRebar
             {
                 if (o.Size != r.Size) continue;
                 SetExtras(o, ex.Select(e => (double[])e.Clone()).ToList());
+                if (r.Row.TiesByLevel.TryGetValue(r.Item.Level ?? "", out string ct)) o.Row.TiesByLevel[o.Item.Level ?? ""] = ct;
+                else o.Row.TiesByLevel.Remove(o.Item.Level ?? "");
                 n++;
             }
             RefreshAll();
@@ -833,9 +850,53 @@ namespace MglBb.BeamRebar
         {
             if (System.Windows.Input.Keyboard.FocusedElement is System.Windows.Controls.TextBox) return;
             bool ctrl = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) != 0;
+            if (_tieMode)
+            {
+                if (e.Key == System.Windows.Input.Key.Enter) { CommitTie(); e.Handled = true; }
+                else if (e.Key == System.Windows.Input.Key.Escape) { ToggleTieMode(); e.Handled = true; }
+                return;
+            }
             if (e.Key == System.Windows.Input.Key.C && ctrl && _sel != null) { CopySel(); e.Handled = true; }
             else if (e.Key == System.Windows.Input.Key.Delete && _sel != null && _selExtra >= 0) { DeleteSel(); e.Handled = true; }
             else if (e.Key == System.Windows.Input.Key.Escape && (_clip != null || _sel != null)) { _clip = null; _sel = null; _selExtra = -1; Preview(); e.Handled = true; }
+        }
+
+        // ── Хомут угсрах (2026-11-26): огтлол дээр саваа сонгож C / битүү хомут — BbColumnRow.TiesByLevel.
+        bool _tieMode;
+        readonly List<double[]> _tiePick = new List<double[]>();
+        Button _tieBtn;
+
+        void ToggleTieMode()
+        {
+            if (_tieMode && _tiePick.Count >= 2) { CommitTie(); return; }       // «Хомут болгох» — сонгосон бол хадгална
+            _tieMode = !_tieMode;
+            _tiePick.Clear();
+            _sel = null; _selExtra = -1; _clip = null;
+            if (_tieBtn != null) _tieBtn.Content = _tieMode ? "Хомут болгох (Enter)" : "Хомут угсрах";
+            Preview();
+        }
+
+        void CommitTie()
+        {
+            ColumnRebarRowVm r = Cur;
+            if (r == null) return;
+            if (_tiePick.Count < 2) { System.Media.SystemSounds.Beep.Play(); return; }
+            List<double[][]> ties = r.Row.TiesByLevel.TryGetValue(r.Item.Level ?? "", out string t) ? BbColumnTies.Parse(t) : new List<double[][]>();
+            ties.Add(_tiePick.Select(q => (double[])q.Clone()).ToArray());
+            r.Row.TiesByLevel[r.Item.Level ?? ""] = BbColumnTies.Format(ties);
+            _tiePick.Clear();
+            _tieMode = false;
+            if (_tieBtn != null) _tieBtn.Content = "Хомут угсрах";
+            RefreshAll();
+        }
+
+        void ClearTies()
+        {
+            ColumnRebarRowVm r = Cur;
+            if (r == null) return;
+            r.Row.TiesByLevel.Remove(r.Item.Level ?? "");
+            _tiePick.Clear();
+            RefreshAll();
         }
 
         // ── Схем (хэрэглэгч 2026-11-24 «хөндлөн арматурын схемийг экспорт, импорт»).

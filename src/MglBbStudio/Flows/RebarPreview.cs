@@ -188,6 +188,8 @@ namespace MglBb.BeamRebar
         public event Action<double, double, System.Windows.Input.MouseButton> SectionClick;
         /// <summary>Хуулсан савааны «сүүдэр»-ийн Ø (0 = харуулахгүй).</summary>
         public int GhostD;
+        /// <summary>Тодруулах саваанууд {x, y} (хомут угсрах горимд сонгосон).</summary>
+        public List<double[]> Highlight;
 
         bool ToSection(Point pt, out double x, out double y)
         {
@@ -335,6 +337,19 @@ namespace MglBb.BeamRebar
             {
                 double rr = Math.Max(5, r.D / 2.0 * k + 4);
                 Add(new WEllipse { Width = 2 * rr, Height = 2 * rr, Stroke = Brushes.Black, StrokeThickness = 2 }, ox + selX * k - rr, oy + selY * k - rr);
+            }
+            // Хомут угсрах горимд сонгосон саваа — цэнхэр цагираг, дарааллаар нь шугам.
+            if (Highlight != null && Highlight.Count > 0)
+            {
+                double rr = Math.Max(6, r.D / 2.0 * k + 5);
+                var hl = new WPolyline { Stroke = Brushes.DodgerBlue, StrokeThickness = 1.5, StrokeDashArray = new DoubleCollection { 3, 2 } };
+                foreach (double[] h in Highlight)
+                {
+                    Add(new WEllipse { Width = 2 * rr, Height = 2 * rr, Stroke = Brushes.DodgerBlue, StrokeThickness = 2.5 }, ox + h[0] * k - rr, oy + h[1] * k - rr);
+                    hl.Points.Add(new Point(ox + h[0] * k, oy + h[1] * k));
+                }
+                if (Highlight.Count >= 3) hl.Points.Add(new Point(ox + Highlight[0][0] * k, oy + Highlight[0][1] * k));
+                Target.Children.Add(hl);
             }
             _ghost = new WEllipse { Fill = new SolidColorBrush(Color.FromArgb(120, 0xFF, 0x8C, 0x00)), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
             Add(_ghost, 0, 0);

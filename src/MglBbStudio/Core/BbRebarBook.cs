@@ -497,6 +497,8 @@ namespace MglBb.Core
         public Dictionary<string, string> ExtraByLevel = new Dictionary<string, string>(StringComparer.Ordinal);
         /// <summary>LIRA-ийн шаардлагатай ажлын арматурын нийт As давхар бүрээр, см² (2026-11-26; «Тооцооны даалгавар» бөглөнө).</summary>
         public Dictionary<string, double> AsByLevel = new Dictionary<string, double>(StringComparer.Ordinal);
+        /// <summary>Гараар угсарсан хомут давхар бүрээр (<see cref="BbColumnTies"/>-ийн бичвэр, 2026-11-26).</summary>
+        public Dictionary<string, string> TiesByLevel = new Dictionary<string, string>(StringComparer.Ordinal);
 
         /// <summary>
         /// Энэ давхрын шаардлагатай ажлын арматурын талбай, мм²: даалгаврын арматур («Энэ давхарт», PDF / LIRA даалгавар) ба LIRA-ийн As-ийн их нь;
@@ -593,6 +595,7 @@ namespace MglBb.Core
                 { "sp", SpliceByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "ex", ExtraByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "as", AsByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
+                { "ct", TiesByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
             };
         }
 
@@ -611,6 +614,8 @@ namespace MglBb.Core
             if (ex != null) foreach (var kv in ex) if (kv.Value is string v3 && v3.Length > 0) r.ExtraByLevel[kv.Key] = v3;
             Dictionary<string, object> asl = BbJson.Obj(o, "as");
             if (asl != null) foreach (var kv in asl) if (kv.Value is double v4 && v4 > 0) r.AsByLevel[kv.Key] = v4;
+            Dictionary<string, object> ctl = BbJson.Obj(o, "ct");
+            if (ctl != null) foreach (var kv in ctl) if (kv.Value is string v5 && v5.Length > 0) r.TiesByLevel[kv.Key] = v5;
             return r;
         }
 

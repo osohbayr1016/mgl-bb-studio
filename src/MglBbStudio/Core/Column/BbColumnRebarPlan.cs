@@ -70,6 +70,11 @@ namespace MglBb.Core
         /// </summary>
         public double RequiredAs;
         public string RequiredSrc;
+        /// <summary>
+        /// Хэрэглэгчийн угсарсан хомут (2026-11-26 «хомутыг гараар угсрах»): тэврэх саваануудын төв {x, y}[] — 2 саваа = C хомут, ≥ 3 = битүү
+        /// (гүдгэр бүрхүүл).  <see cref="BbColumnTies"/>.
+        /// </summary>
+        public List<double[][]> CustomTies;
         /// <summary>Хуучин нэр: доор багана байхгүй.</summary>
         public bool OnFoundation { get { return Below == BbBelow.Foundation; } set { if (value) Below = BbBelow.Foundation; else if (Below == BbBelow.Foundation) Below = BbBelow.Same; } }
     }
@@ -392,6 +397,121 @@ namespace MglBb.Core
                 if (d <= bd + 1e-6) { bd = d; best = i; }
             }
             return best;
+        }
+    }
+
+    /// <summary>
+    /// Гараар угсарсан хомутын бичвэр: «x,y|x,y|x,y;x,y|x,y» (хомут бүр «;»-аар, саваа бүр «|»-аар, баганын локалд мм) ↔ жагсаалт; хэлбэр гаргах.
+    /// </summary>
+    public static class BbColumnTies
+    {
+        static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
+
+        public static List<double[][]> Parse(string text)
+        {
+            var res = new List<double[][]>();
+            foreach (string tie in (text ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var pts = new List<double[]>();
+                foreach (string p in tie.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string[] f = p.Split(',');
+                    if (f.Length == 2 && double.TryParse(f[0].Trim(), System.Globalization.NumberStyles.Float, Inv, out double x)
+                        && double.TryParse(f[1].Trim(), System.Globalization.NumberStyles.Float, Inv, out double y)) pts.Add(new[] { x, y });
+                }
+                if (pts.Count >= 2) res.Add(pts.ToArray());
+            }
+            return res;
+        }
+
+        public static string Format(IEnumerable<double[][]> ties)
+        {
+            return string.Join(";", (ties ?? new double[0][][]).Select(t => string.Join("|", t.Select(q => Math.Round(q[0]).ToString("0", Inv) + "," + Math.Round(q[1]).ToString("0", Inv)))));
+        }
+
+        /// <summary>
+        /// Хомутын хэлбэр: цэг бүрийг одоогийн саваанд (≤ 40 мм) наалдуулна (олдохгүй бол алгасна).  2 саваа — C (төв шугам); ≥ 3 — гүдгэр бүрхүүлийг
+        /// (d + d_хомут)/2-оор гадагш; тэнхлэгт зэрэгцээ тэгш өнцөгт бол <see cref="BbTieShape"/> X0…Y1 гадна ирмэгээр (Revit-ийн 51 хэлбэр), эс бол олон
+        /// өнцөгт.  null = хэлбэр гарсангүй.
+        /// </summary>
+        public static BbTieShape Shape(double[][] pts, IList<BbColumnBar> bars, int d, int td)
+        {
+            var snapped = new List<double[]>();
+            foreach (double[] q in pts)
+            {
+                BbColumnBar best = default(BbColumnBar);
+                double bd = 40;
+                bool found = false;
+                foreach (BbColumnBar b in bars)
+                {
+                    double dd = Math.Sqrt(Math.Pow(b.X - q[0], 2) + Math.Pow(b.Y - q[1], 2));
+                    if (dd <= bd) { bd = dd; best = b; found = true; }
+                }
+                if (found && !snapped.Any(s => Math.Abs(s[0] - best.X) < 1 && Math.Abs(s[1] - best.Y) < 1)) snapped.Add(new[] { best.X, best.Y, best.D > 0 ? best.D : d });
+            }
+            if (snapped.Count < 2) return null;
+            // C хомут: хоёр савааг гаднаас нь тэврэх — тэнхлэгийн төгсгөл савааны төвөөс (d + d_хомут)/2-оор гадагш (дэгээ ороож барина).
+            Func<double[], double[], BbTieShape> cTie = (a, b) =>
+            {
+                double dx = b[0] - a[0], dy = b[1] - a[1], l = Math.Sqrt(dx * dx + dy * dy);
+                double ea = (a[2] + td) / 2.0, eb = (b[2] + td) / 2.0;
+                if (l < 1e-6) return null;
+                dx /= l; dy /= l;
+                return new BbTieShape { X0 = a[0] - dx * ea, Y0 = a[1] - dy * ea, X1 = b[0] + dx * eb, Y1 = b[1] + dy * eb };
+            };
+            if (snapped.Count == 2) return cTie(snapped[0], snapped[1]);
+            List<double[]> hull = Hull(snapped);
+            if (hull.Count < 3)
+            {
+                // Нэг шугаман дээр — хамгийн алс хоёрыг C-ээр.
+                var ends = snapped.OrderBy(s => s[0]).ThenBy(s => s[1]).ToList();
+                return cTie(ends[0], ends[ends.Count - 1]);
+            }
+            double e = (snapped.Max(s => s[2]) + td) / 2.0;
+            double x0 = hull.Min(h => h[0]), x1 = hull.Max(h => h[0]), y0 = hull.Min(h => h[1]), y1 = hull.Max(h => h[1]);
+            bool rect = hull.Count == 4 && hull.All(h => (Math.Abs(h[0] - x0) < 1 || Math.Abs(h[0] - x1) < 1) && (Math.Abs(h[1] - y0) < 1 || Math.Abs(h[1] - y1) < 1));
+            if (rect) return new BbTieShape { Closed = true, X0 = x0 - e - td / 2.0, Y0 = y0 - e - td / 2.0, X1 = x1 + e + td / 2.0, Y1 = y1 + e + td / 2.0 };
+            // Олон өнцөгт: орой бүрийг хоёр талын нормалийн биссектрисээр e / cos(θ/2)-оор гадагш (тэнхлэгийн шугам).
+            var pl = new List<double[]>();
+            int n = hull.Count;
+            for (int i = 0; i < n; i++)
+            {
+                double[] a = hull[(i + n - 1) % n], b = hull[i], c = hull[(i + 1) % n];
+                double[] n1 = Normal(a, b), n2 = Normal(b, c);
+                double bx = n1[0] + n2[0], by = n1[1] + n2[1], bl = Math.Sqrt(bx * bx + by * by);
+                if (bl < 1e-9) { bx = n1[0]; by = n1[1]; bl = 1; }
+                bx /= bl; by /= bl;
+                double cosHalf = Math.Max(0.2, bx * n1[0] + by * n1[1]);
+                pl.Add(new[] { b[0] + bx * e / cosHalf, b[1] + by * e / cosHalf });
+            }
+            return new BbTieShape
+            {
+                Closed = true, Pts = pl,
+                X0 = pl.Min(q => q[0]), Y0 = pl.Min(q => q[1]), X1 = pl.Max(q => q[0]), Y1 = pl.Max(q => q[1]),
+            };
+        }
+
+        /// <summary>Цагийн зүүний эсрэг тойрох гүдгэр бүрхүүлийн гадагш нормаль (a → b).</summary>
+        static double[] Normal(double[] a, double[] b)
+        {
+            double dx = b[0] - a[0], dy = b[1] - a[1], l = Math.Sqrt(dx * dx + dy * dy);
+            return l < 1e-9 ? new[] { 0.0, 0.0 } : new[] { dy / l, -dx / l };
+        }
+
+        /// <summary>Гүдгэр бүрхүүл (Andrew monotone chain), цагийн зүүний эсрэг.</summary>
+        public static List<double[]> Hull(IList<double[]> pts)
+        {
+            var p = pts.OrderBy(q => q[0]).ThenBy(q => q[1]).ToList();
+            if (p.Count < 3) return p;
+            Func<double[], double[], double[], double> cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+            var lower = new List<double[]>();
+            foreach (double[] q in p) { while (lower.Count >= 2 && cross(lower[lower.Count - 2], lower[lower.Count - 1], q) <= 1e-9) lower.RemoveAt(lower.Count - 1); lower.Add(q); }
+            var upper = new List<double[]>();
+            for (int i = p.Count - 1; i >= 0; i--) { double[] q = p[i]; while (upper.Count >= 2 && cross(upper[upper.Count - 2], upper[upper.Count - 1], q) <= 1e-9) upper.RemoveAt(upper.Count - 1); upper.Add(q); }
+            lower.RemoveAt(lower.Count - 1);
+            upper.RemoveAt(upper.Count - 1);
+            lower.AddRange(upper);
+            return lower;
         }
     }
 
@@ -848,6 +968,7 @@ namespace MglBb.Core
                 bool spiral = p.TieLayout == BbColumnTieLayout.Spiral;
                 r.Shapes.Add(new BbTieShape { Closed = true, Circle = true, Spiral = spiral, X0 = ocx, Y0 = ocy, R = c.B / 2 - p.Cover });
                 if (spiral) r.Warnings.Add("Спираль хомут: алхам " + string.Join(" / ", r.Ties.Select(t => Math.Round(t.Spacing)).Distinct()) + " мм (бүс бүр тусдаа спираль).");
+                AddCustomTies(c, r, td);
                 return r;
             }
             // Хомутын хэлбэр: гадна битүү + дотоод.
@@ -912,7 +1033,24 @@ namespace MglBb.Core
                         r.Shapes.Add(new BbTieShape { X0 = p.Cover + td / 2.0, Y0 = y, X1 = c.B - p.Cover - td / 2.0, Y1 = y });
                     }
             }
+            AddCustomTies(c, r, td);
             return r;
+        }
+
+        /// <summary>Гараар угсарсан хомут (<see cref="BbColumnInput.CustomTies"/>) — тор өөрчлөгдөж саваа олдохгүй бол анхааруулна.</summary>
+        static void AddCustomTies(BbColumnInput c, BbColumnRebar r, int td)
+        {
+            if (c.CustomTies == null || c.CustomTies.Count == 0) return;
+            int made = 0, lost = 0;
+            foreach (double[][] t in c.CustomTies)
+            {
+                BbTieShape s = BbColumnTies.Shape(t, r.Bars, r.D, td);
+                if (s == null) { lost++; continue; }
+                r.Shapes.Add(s);
+                made++;
+            }
+            if (made > 0) r.Warnings.Add("Гараар угсарсан хомут " + made + ".");
+            if (lost > 0) r.Warnings.Add("Гараар угсарсан " + lost + " хомутын саваа олдсонгүй (тор өөрчлөгдсөн) — дахин угсарна уу.");
         }
 
         /// <summary>Бетоны огтлолын талбай (дугуй — πd²/4).</summary>

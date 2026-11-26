@@ -379,6 +379,7 @@ namespace MglBb.RevitSide
             // Даалгавар / LIRA-ийн шаардлага (үүсэх арматуртай тулгах).
             it.Input.RequiredAs = row.Requirement(it.Level, out string src);
             it.Input.RequiredSrc = src;
+            it.Input.CustomTies = row.TiesByLevel.TryGetValue(it.Level ?? "", out string ct) ? BbColumnTies.Parse(ct) : null;
             // Давхцлын горим: хэрэглэгчийн «дээш гарах урт» = давхцлын урт (норм зөрчихгүй — EnforceCode үед нормынхоос багагүй).
             if (!p.Couplers && row.TryLap(it.Level, out double lapUser)) p.Lap = lapUser;
             p.FillStarters = book.ColFillStarters;
@@ -591,6 +592,7 @@ namespace MglBb.RevitSide
             {
                 BbColumnInput si = it.Segments[k].Input;
                 si.Extra = pi.Extra;
+                si.CustomTies = pi.CustomTies;
                 si.ExtraBelow = k == 0 ? pi.ExtraBelow : pi.Extra;
                 si.ExtraAbove = k + 1 == it.Segments.Count ? pi.ExtraAbove : pi.Extra;
             }

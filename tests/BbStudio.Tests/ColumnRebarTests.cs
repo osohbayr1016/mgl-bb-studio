@@ -649,5 +649,37 @@ namespace MglBb.Tests
             p.D = 25;
             Assert.False(BbColumnRebarPlan.Plan(c, p).Warnings.Any(w => w.StartsWith(BbColumnRebarPlan.AsShort)));
         }
+
+        [Test]
+        public static void CustomTiesFromPickedBars()
+        {
+            // 500×500, 4×4Ø20 (саваа нүүрээс 41): тал бүрийн завсрын хоёр, 3 + тэгш өнцөгт + C.
+            BbColumnInput c = Mid();
+            var p = new BbColumnPreset { Nb = 4, Nh = 4, D = 20, TieLayout = BbColumnTieLayout.Outer };
+            BbColumnRebar r0 = BbColumnRebarPlan.Plan(c, p);
+            double m1 = r0.Bars.Where(b => Math.Abs(b.Y - 41) < 1).Select(b => b.X).OrderBy(x => x).ElementAt(1);   // 180
+            double m2 = r0.Bars.Where(b => Math.Abs(b.Y - 41) < 1).Select(b => b.X).OrderBy(x => x).ElementAt(2);   // 320
+            string text = BbColumnTies.Format(new List<double[][]>
+            {
+                new[] { new[] { m1 + 3, 41.0 }, new[] { m2, 41.0 }, new[] { m2, 459.0 }, new[] { m1, 459.0 } },        // тэгш өнцөгт (≤ 40 мм наалдана)
+                new[] { new[] { 41.0, m1 }, new[] { 459.0, m1 } },                                                          // C
+                new[] { new[] { 41.0, 41.0 }, new[] { m2, 41.0 }, new[] { 41.0, m2 } },                                     // гурвалжин
+            });
+            c.CustomTies = BbColumnTies.Parse(text);
+            Assert.Eq(3, c.CustomTies.Count);
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
+            Assert.Eq(1 + 3, r.Shapes.Count);
+            BbTieShape rect = r.Shapes[1], cs = r.Shapes[2], tri = r.Shapes[3];
+            Assert.True(rect.Closed && rect.Pts == null, "rect " + rect.Closed + " " + (rect.Pts?.Count ?? -1));
+            Assert.Near(m1 - 13 - 3, rect.X0, 1e-6);                 // гадна ирмэг: төв − (20 + 6)/2 − 6/2
+            Assert.Near(459 + 13 + 3, rect.Y1, 1e-6);
+            Assert.False(cs.Closed);
+            Assert.Near(41 - 13, cs.X0, 1e-6);                       // C: савааг гаднаас тэврэх
+            Assert.Near(459 + 13, cs.X1, 1e-6);
+            Assert.True(tri.Closed && tri.Pts != null && tri.Pts.Count == 3, "tri " + tri.Closed + " " + (tri.Pts?.Count ?? -1));
+            // Тор өөрчлөгдөж саваа олдохгүй бол анхааруулна.
+            c.CustomTies = new List<double[][]> { new[] { new[] { 250.0, 250 }, new[] { 260.0, 260 } } };
+            Assert.True(BbColumnRebarPlan.Plan(c, p).Warnings.Any(w => w.Contains("олдсонгүй")), string.Join(" | ", BbColumnRebarPlan.Plan(c, p).Warnings));
+        }
     }
 }
