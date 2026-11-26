@@ -234,7 +234,10 @@ namespace MglBb.Core.Sketch
                 //    Үзэг антиалиасаар 2–4 px хэлбэлздэг (GATEWAY B улаан үзэг) тул дээд тал нь өргөн.
                 var byW = strokes.Where(s => s.Width >= 1.5 && s.Width <= 5.5).GroupBy(s => Math.Round(s.Width)).Select(g => new { w = g.Key, len = g.Sum(s => s.Length) }).OrderByDescending(g => g.len).FirstOrDefault();
                 if (byW == null) continue;
-                double pw = byW.w, lo = Math.Max(1, pw - 2), hi = Math.Min(6, Math.Max(pw + 2, 1.5 * pw));
+                // Үзэг антиалиасаар 1 px болж нимгэрч болно (ягаан, бор GATEWAY B BY2) — гэхдээ 1 px хэрчим нь дүүргэлтийн зах ч байдаг (богино, ≈ 1 давхар),
+                // тиймээс 1 px-ийг зөвхөн урт (≥ 2 × хамгийн бага урт) бол.
+                strokes = strokes.Where(s => s.Width >= 1.5 || s.Length >= 2 * minLen).ToList();
+                double pw = byW.w, lo = Math.Max(1, pw - 2), hi = Math.Min(5, Math.Max(pw + 2, 1.5 * pw));   // үзэг ≤ 5 px, Revit-ийн дүүргэлт ≥ 6 px (GATEWAY B BY2 ягаан)
                 all.AddRange(strokes.Where(s => s.Width >= lo - 1e-9 && s.Width <= hi + 1e-9));
             }
             return all;
@@ -349,15 +352,14 @@ namespace MglBb.Core.Sketch
                     if (ov < 0.5 * (t.Z1 - t.Z0)) continue;
                     // Давхцвал: доод үзүүр нь (бичвэр нь) энэ давхарт хамгийн ойр — дээр эхэлсэн шугам доорх шугамыг дарна (инженер шинэ арматурыг шугамын
                     // доод үзүүрт бичээд дээш татдаг, хуучин шугам заримдаа дээш үргэлжилдэг — GATEWAY B BY2).
-                    double start = Math.Min(l.Z0, l.Z1);
+                    // Ижил түвшинд эхэлсэн бол богино (дээд үзүүр нь доор) нь давуу — урт шугам дээш үргэлжилж, богино нь тэр мужийн арматур (GATEWAY B BY2 Bx2).
+                    double start = Math.Min(l.Z0, l.Z1), end = Math.Max(l.Z0, l.Z1);
                     if (best.TryGetValue(t, out var b))
                     {
-                        if (b.Item2.Bars == l.Bars) { if (start <= b.Item1) continue; }
-                        else
-                        {
-                            t.Note = "давхцал: " + b.Item2.Bars + " / " + l.Bars;
-                            if (start <= b.Item1) continue;
-                        }
+                        double bs = Math.Min(b.Item2.Z0, b.Item2.Z1), be = Math.Max(b.Item2.Z0, b.Item2.Z1);
+                        bool wins = start > bs + 1 || (Math.Abs(start - bs) <= 1 && end < be - 1);
+                        if (b.Item2.Bars != l.Bars) t.Note = "давхцал: " + b.Item2.Bars + " / " + l.Bars;
+                        if (!wins) continue;
                     }
                     best[t] = Tuple.Create(start, l);
                 }
