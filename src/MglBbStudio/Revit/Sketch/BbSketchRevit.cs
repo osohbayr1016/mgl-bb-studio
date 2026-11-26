@@ -146,6 +146,12 @@ namespace MglBb.RevitSide
             public List<BbSketchTarget> Targets = new List<BbSketchTarget>();
             public List<BbSketchAssign.Line> Lines = new List<BbSketchAssign.Line>();
             public List<string> Notes = new List<string>();
+            /// <summary>u = Mu[0]·x + Mu[1] (мм) — зураг дээр Revit-ийн баганын байрлалыг харуулахад (x = (u − Mu[1]) / Mu[0]).</summary>
+            public double[] Mu;
+            /// <summary>Тааруулга буруу байж болзошгүй (зураасууд баганаас хол) — хэрэглэгчид.</summary>
+            public string CalWarning = "";
+            /// <summary>Хэвтээ / босоо масштабын харьцаа (зөв тааруулгад ≈ 1).</summary>
+            public double ScaleRatio = 1;
         }
 
         /// <summary>Тааруулсан хуудасны зураасыг уншиж тэнхлэгийн баганын давхаруудад арматур өгнө.</summary>
@@ -179,6 +185,36 @@ namespace MglBb.RevitSide
                 res.Lines.Add(new BbSketchAssign.Line { U = mu[0] * st.X + mu[1], Z0 = BbSketchAssign.SnapLevel(Math.Min(za, zb), lv), Z1 = BbSketchAssign.SnapLevel(Math.Max(za, zb), lv), Bars = BbSketch.ParseBars(pens[st.Pen].Text) });
             }
             BbSketchAssign.Assign(res.Targets, res.Lines, 2000);
+            res.Mu = mu;
+            // Тааруулгын шалгалт (хэрэглэгч 2026-11-26 GATEWAY B: зураг дээрх X2' дугуйд Revit-ийн «BX0»-ыг сонгосон — 5 м зөрж, зураас хөрш баганад / хоосон
+            // унаж марк салсан): үзэг баганын хажууд (≤ ~1 м) зурагддаг, тиймээс зураасны ихэнх нь ойрын баганаас хол бол анхааруулна.
+            // Өргөлтийн зураг хэвтээ, босоо ижил масштабтай: тэнхлэг хоорондын (мм/px) ≈ түвшин хоорондын.  Нэрийг буруу сонговол (GATEWAY B: зураг дээрх
+            // X2' дугуйд Revit-ийн «BX0» — 5 м зөрүүтэй өөр тэнхлэг) энэ харьцаа 1-ээс холдоно.
+            double ratio = Math.Abs(mu[0]) / Math.Max(1e-9, Math.Abs(mz[0]));
+            res.ScaleRatio = ratio;
+            if (Math.Abs(ratio - 1) > 0.05)
+            {
+                res.CalWarning = "Тааруулга буруу: тэнхлэг хоорондын масштаб түвшин хоорондынхоос " + Math.Round(Math.Abs(ratio - 1) * 100) + "% зөрж байна (өргөлтийн зураг хоёр тийшээ ижил масштабтай).  " +
+                                 "«Тэнхлэг 1 / 2»-ын нэр зураг дээрх ДУГУЙН нэртэй яг ижил эсэхийг шалгана уу — саарал тасархай (Revit-ийн багана) зурсан баганатай давхцах ёстой.";
+                // Санал: масштаб таарах (≤ 3%) тэнхлэгийн хосуудаас зураас баганын хажууд (≤ 1.5 м) хамгийн олон буух нь.
+                var us = res.Targets.Select(t => t.U).Distinct().ToList();
+                var crossU = grids.Where(g => Math.Abs(g.D.X * ax.D.Y - g.D.Y * ax.D.X) > 0.5).Select(g => new { g.Name, U = Along(ax, g) }).ToList();
+                var xs = res.Strokes.Select(st => st.X).ToList();
+                Func<double[], int> score = m => us.Count == 0 ? 0 : xs.Count(x => us.Min(u => Math.Abs(u - (m[0] * x + m[1]))) <= 1500);
+                int best = -1; double bestDev = 1; string bestTxt = null;
+                foreach (var a in crossU)
+                    foreach (var b in crossU)
+                    {
+                        if (a.Name == b.Name) continue;
+                        double[] m2;
+                        try { m2 = BbSketch.Linear(s.X1, a.U, s.X2, b.U); } catch { continue; }
+                        double dev = Math.Abs(Math.Abs(m2[0]) / Math.Abs(mz[0]) - 1);
+                        if (dev > 0.03) continue;
+                        int sc = score(m2);
+                        if (sc > best || (sc == best && dev < bestDev)) { best = sc; bestDev = dev; bestTxt = "Тэнхлэг 1 = «" + a.Name + "», Тэнхлэг 2 = «" + b.Name + "»"; }
+                    }
+                if (bestTxt != null) res.CalWarning += "  Санал: " + bestTxt + " (масштаб " + Math.Round(bestDev * 100, 1).ToString(CultureInfo.InvariantCulture) + "% зөрүүтэй).";
+            }
             return res;
         }
 

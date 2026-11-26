@@ -151,8 +151,18 @@ namespace MglBb.Core.Sketch
                     if (s > 0.38 && v > 0.28) { hs.Add(h); sv.Add(new[] { s, v }); }
                 }
             if (hs.Count == 0) return null;
-            double ang = Math.Atan2(hs.Average(h => Math.Sin(h * Math.PI / 180)), hs.Average(h => Math.Cos(h * Math.PI / 180))) * 180 / Math.PI;
-            return new BbPen { H = (ang + 360) % 360, S = sv.Average(q => q[0]), V = sv.Average(q => q[1]), Pixels = hs.Count };
+            // Давамгайлах өнгө (6°-ийн бүлэг, ханалтаар жигнэсэн) — дундаж биш: хоёр өнгө шүргэлцсэн газар (ногоон + цэнхэр) дундаж нь өөр өнгө (хөх ногоон,
+            // GATEWAY B BY2 20Ø25 h141) болж ямар ч зураастай таардаггүй байсан (хэрэглэгч 2026-11-26).
+            var bins = new double[60];
+            for (int i = 0; i < hs.Count; i++) bins[(int)(hs[i] / 6) % 60] += sv[i][0];
+            int bi = 0; double bw = -1;
+            for (int b = 0; b < 60; b++) { double w = bins[b] + 0.5 * (bins[(b + 59) % 60] + bins[(b + 1) % 60]); if (w > bw) { bw = w; bi = b; } }
+            double c0 = bi * 6 + 3;
+            var keep = Enumerable.Range(0, hs.Count).Where(i => { double d = Math.Abs(hs[i] - c0); if (d > 180) d = 360 - d; return d <= 10; }).ToList();
+            double ang = Math.Atan2(keep.Average(i => Math.Sin(hs[i] * Math.PI / 180)), keep.Average(i => Math.Cos(hs[i] * Math.PI / 180))) * 180 / Math.PI;
+            // Голын (хамгийн ханасан) пикселүүдийн тод байдал — антиалиас захын цайвар биш.
+            var core = keep.OrderByDescending(i => sv[i][0]).Take(Math.Max(1, keep.Count / 2)).ToList();
+            return new BbPen { H = (ang + 360) % 360, S = core.Average(i => sv[i][0]), V = core.Average(i => sv[i][1]), Pixels = keep.Count };
         }
 
         /// <summary>
