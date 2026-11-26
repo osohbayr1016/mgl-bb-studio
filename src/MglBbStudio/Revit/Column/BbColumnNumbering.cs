@@ -34,7 +34,9 @@ namespace MglBb.RevitSide
         sealed class G { public string Name; public bool Horizontal; public double Pos; }
 
         /// <param name="given">Source.Sketch: гар даалгавраас уншсан элемент бүрийн арматур (ElementId → «24Ø28»).</param>
-        public static Plan Build(Document doc, string prefix, Source want, BbLiraTask task, int start = 1, bool firstHorizontal = true, IDictionary<long, string> given = null)
+        /// <param name="starters">Source.Sketch: суурийн гаргалгаа (суурь дээрх элемент → «52Ø28») — ялгаатай бол өөр марк.</param>
+        public static Plan Build(Document doc, string prefix, Source want, BbLiraTask task, int start = 1, bool firstHorizontal = true, IDictionary<long, string> given = null,
+                                 IDictionary<long, string> starters = null)
         {
             var plan = new Plan();
             var cols = BbColumnRebarGen.AllColumns(doc)
@@ -89,6 +91,12 @@ namespace MglBb.RevitSide
                     if (want != Source.Section && sto.Bars.Length == 0) plan.NoBars++;
                     s.Storeys.Add(sto);
                     plan.Storeys++;
+                }
+                // Суурийн гаргалгаа мөрийн доод элементэд — ялгаатай бол марк салгана (гаргалгааны хуудсанд өөр арматур).
+                if (want == Source.Sketch && starters != null && s.Storeys.Count > 0 && starters.TryGetValue(st[0].Item1.Id.Value, out string gb0))
+                {
+                    var f0 = s.Storeys.OrderBy(q => q.Z0).First();
+                    s.Storeys.Add(new BbColumnMarks.Storey { Level = "ГАРГАЛГАА", Z0 = f0.Z0 - 1, B = f0.B, H = f0.H, Bars = gb0 });
                 }
                 plan.Stacks.Add(s);
                 plan.Members[s.Key] = st.Select(q => q.Item1).ToList();
