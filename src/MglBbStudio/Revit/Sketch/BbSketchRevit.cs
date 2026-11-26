@@ -152,6 +152,13 @@ namespace MglBb.RevitSide
             public string CalWarning = "";
             /// <summary>Хэвтээ / босоо масштабын харьцаа (зөв тааруулгад ≈ 1).</summary>
             public double ScaleRatio = 1;
+            /// <summary>Санал болгосон тэнхлэгийн хос (буруу тааруулгад) — цонхонд нэг товчоор хэрэглэнэ.</summary>
+            public string SuggestG1 = "", SuggestG2 = "";
+            /// <summary>Саналаар баганын хажууд буух зураасны хувь (0…1), масштабын зөрүү.</summary>
+            public double SuggestScore, SuggestDev = 1;
+            /// <summary>Зурагт ил тэнхлэгийн шугамаар олсон бүтэн хэвтээ тааруулга (нэр + пиксел) — дарсан цэг буруу үед.</summary>
+            public string AutoG1 = "", AutoG2 = "";
+            public double AutoX1, AutoX2;
         }
 
         /// <summary>Тааруулсан хуудасны зураасыг уншиж тэнхлэгийн баганын давхаруудад арматур өгнө.</summary>
@@ -199,8 +206,15 @@ namespace MglBb.RevitSide
                 // Санал: масштаб таарах (≤ 3%) тэнхлэгийн хосуудаас зураас баганын хажууд (≤ 1.5 м) хамгийн олон буух нь.
                 var us = res.Targets.Select(t => t.U).Distinct().ToList();
                 var crossU = grids.Where(g => Math.Abs(g.D.X * ax.D.Y - g.D.Y * ax.D.X) > 0.5).Select(g => new { g.Name, U = Along(ax, g) }).ToList();
-                var xs = res.Strokes.Select(st => st.X).ToList();
-                Func<double[], int> score = m => us.Count == 0 ? 0 : xs.Count(x => us.Min(u => Math.Abs(u - (m[0] * x + m[1]))) <= 1500);
+                // Зөвхөн заасан хоёр тэнхлэгийн хоорондох (±3 м) зураас — домгийн үсэг, гарчиг тооцохгүй (хэрэглэгч хамгийн захын хоёр тэнхлэгийг заадаг).
+                double xl = Math.Min(s.X1, s.X2), xr = Math.Max(s.X1, s.X2), pad = 3000 / Math.Abs(mz[0]);
+                var xs = res.Strokes.Select(st => st.X).Where(x => x >= xl - pad && x <= xr + pad && (s.Area == null || (x >= s.Area[0] && x <= s.Area[2]))).ToList();
+                // Үнэлгээ = зураг дээрх улаан тэнхлэгийн шугамууд (Revit-ийн тэнхлэг, өндрийн ≥ 45%-ийг хамарсан нимгэн улаан) тухайн хосоор тооцсон
+                // тэнхлэгийн байрлалд (±5 px) хэд нь таарч байна.  Зураас-баганын ойролцоогоор үнэлэхэд GATEWAY B BY5 (баганууд дугуйтай тэнхлэгийн
+                // хооронд) буруу хос (X4/Bx4) давуу гарч байсан.
+                List<double> lines = GridLinesX(r, Math.Min(s.Y1, s.Y2), Math.Max(s.Y1, s.Y2));
+                BbSketch.Debug?.Invoke("grid lines x: " + string.Join(", ", lines.Select(v => Math.Round(v))));
+                Func<double[], int> score = m => crossU.Count(c => { double px = (c.U - m[1]) / m[0]; return px >= 0 && px < r.W && lines.Any(l => Math.Abs(l - px) <= 5); });
                 int best = -1; double bestDev = 1; string bestTxt = null;
                 foreach (var a in crossU)
                     foreach (var b in crossU)
@@ -210,10 +224,235 @@ namespace MglBb.RevitSide
                         try { m2 = BbSketch.Linear(s.X1, a.U, s.X2, b.U); } catch { continue; }
                         double dev = Math.Abs(Math.Abs(m2[0]) / Math.Abs(mz[0]) - 1);
                         if (dev > 0.03) continue;
+                        // Чиглэл хэрэглэгчийнхтэй ижил (зүүн / баруун дугуйг зөв дарсан, нэрийг л андуурсан) — толин тусгал хос багануудын тэгш хэмээс болж
+                        // мөн таардаг ч баганууд солигдоно (GATEWAY B BY5: X6'/X2' урвуу санал болж байсан).
+                        if (Math.Sign(m2[0]) != Math.Sign(mu[0])) continue;
                         int sc = score(m2);
-                        if (sc > best || (sc == best && dev < bestDev)) { best = sc; bestDev = dev; bestTxt = "Тэнхлэг 1 = «" + a.Name + "», Тэнхлэг 2 = «" + b.Name + "»"; }
+                        BbSketch.Debug?.Invoke("cand " + a.Name + "/" + b.Name + " dev " + dev.ToString("0.000") + " score " + sc + "/" + xs.Count);
+                        if (sc > best || (sc == best && dev < bestDev)) { best = sc; bestDev = dev; bestTxt = "Тэнхлэг 1 = «" + a.Name + "», Тэнхлэг 2 = «" + b.Name + "»"; res.SuggestG1 = a.Name; res.SuggestG2 = b.Name; }
                     }
-                if (bestTxt != null) res.CalWarning += "  Санал: " + bestTxt + " (масштаб " + Math.Round(bestDev * 100, 1).ToString(CultureInfo.InvariantCulture) + "% зөрүүтэй).";
+                // Дарсан цэг тэнхлэг дээр биш бол (GATEWAY B BY4: x 504 хоосон газар) нэрийг солих нь хангалтгүй — зурагт ил тэнхлэгийн шугамууд ба
+                // түвшний масштабаар (хэвтээ = босоо) хэвтээ тааруулгыг бүхэлд нь олно: шугам i ↔ тэнхлэг j бүрээр шилжилт, хамгийн олон таарсан нь.
+                bool nameOk = false;
+                if (bestTxt != null)
+                {
+                    int now0 = score(mu);
+                    nameOk = best > now0 && (best >= 3 || (best >= 2 && bestDev <= 0.005));
+                }
+                if (!nameOk)
+                {
+                    // Чиглэл: хоёуланг нь (хэрэглэгч хоёр цэгийг урвуу дарж болно — BY4), ижил бол хэрэглэгчийнх.
+                    int bestN = 0; double bestB = 0, sc0 = 0;
+                    foreach (double sg in new[] { mu[0] < 0 ? -1.0 : 1.0, mu[0] < 0 ? 1.0 : -1.0 })
+                    {
+                        double sc = sg * Math.Abs(mz[0]);
+                        foreach (double lx in lines)
+                            foreach (var c in crossU)
+                            {
+                                double b0 = c.U - sc * lx;
+                                int n = crossU.Count(q => { double px = (q.U - b0) / sc; return px >= 0 && px < r.W && lines.Any(l => Math.Abs(l - px) <= 5); });
+                                if (n > bestN) { bestN = n; bestB = b0; sc0 = sc; }
+                            }
+                    }
+                    if (bestN >= 3)
+                    {
+                        var hit = crossU.Select(q => new { q.Name, Px = (q.U - bestB) / sc0 }).Where(q => q.Px >= 0 && q.Px < r.W && lines.Any(l => Math.Abs(l - q.Px) <= 5))
+                            .OrderBy(q => q.Px).ToList();
+                        var lft = hit.First(); var rgt = hit.Last();
+                        res.AutoG1 = lft.Name; res.AutoX1 = lines.OrderBy(l => Math.Abs(l - lft.Px)).First();
+                        res.AutoG2 = rgt.Name; res.AutoX2 = lines.OrderBy(l => Math.Abs(l - rgt.Px)).First();
+                        res.CalWarning += "  Зурагт ил " + bestN + " тэнхлэгийн шугамаар тааруулгыг өөрөө олов: «" + lft.Name + "» x " + Math.Round(res.AutoX1) + ", «" + rgt.Name + "» x " + Math.Round(res.AutoX2) + ".";
+                        bestTxt = null;
+                    }
+                }
+                if (bestTxt != null)
+                {
+                    int now = score(mu);
+                    res.CalWarning += "  Санал: " + bestTxt + " (масштаб " + Math.Round(bestDev * 100, 1).ToString(CultureInfo.InvariantCulture) + "% зөрүүтэй, зургийн " + best + " тэнхлэгийн шугамтай таарна).";
+                    // Итгэл: ≥ 3 тэнхлэгийн шугам таарч, одоогийнхоос ≥ 2-оор илүү — өөрөө засна.
+                    // Тэнхлэгийн шугам баганын дүүргэлтэд далдлагдсан хуудсанд (BY3) 2 л харагдана — масштаб маш нарийн (≤ 0.5%) таарвал хангалттай.
+                    res.SuggestScore = best > now && (best >= 3 || (best >= 2 && bestDev <= 0.005)) ? 1 : 0;
+                    BbSketch.Debug?.Invoke("suggest best " + best + " now " + now);
+                    res.SuggestDev = bestDev;
+                }
+            }
+            return res;
+        }
+
+        /// <summary>Суурийн планы уншилт: гаргалгаа (суурь дээрх баганын элемент → «52Ø28»), харуулах тэмдэг.</summary>
+        public sealed class PlanResult
+        {
+            public List<BbSketch.BbMark> Marks = new List<BbSketch.BbMark>();
+            public Dictionary<long, string> Starters = new Dictionary<long, string>();
+            public Dictionary<long, string> Where = new Dictionary<long, string>();
+            /// <summary>Зураг дээр харуулах: (x, y, бичвэр, таарсан эсэх) — танигдсан дугуй ба Revit-ийн суурь дээрх багана.</summary>
+            public List<Tuple<double, double, string, bool>> Shown = new List<Tuple<double, double, string, bool>>();
+            public List<string> Notes = new List<string>();
+            public string CalWarning = "";
+            public int Columns;
+            /// <summary>Эцсийн хувиргалт (засварын дараа): dA = Ka[0]·x + Ka[1], dB = Kb[0]·y + Kb[1].</summary>
+            public double[] Ka, Kb;
+        }
+
+        /// <summary>Зургийг эргүүлж (x ↔ y) — хэвтээ шугамыг босоо мэт хайхад.</summary>
+        static BbRaster Transpose(BbRaster r)
+        {
+            var px = new int[r.Px.Length];
+            for (int y = 0; y < r.H; y++) for (int x = 0; x < r.W; x++) px[x * r.H + y] = r.Px[y * r.W + x];
+            return new BbRaster(r.H, r.W, px);
+        }
+
+        /// <summary>
+        /// Суурийн план (1-р хуудас «СУУРИЙН БАГАНЫН ГАРГАЛГАА», хэрэглэгч 2026-11-26): баганыг өнгөт үзгээр тойруулсан дугуй → тэр дугуйн төвд ойр
+        /// (≤ 1.5 м) суурь дээрх баганын элемент (босоо мөрийн доод) → гаргалгааны арматур.  Тааруулга: зураг дээр босоо харагдах хоёр тэнхлэг (x) ба
+        /// хэвтээ харагдах хоёр тэнхлэг (y) — план эргэсэн байж болно (GATEWAY B: BY тэнхлэгүүд зураг дээр босоо).
+        /// </summary>
+        public static PlanResult ReadPlan(Document doc, BbRaster r, BbSketchPage s)
+        {
+            var res = new PlanResult();
+            List<GridLine> grids = Grids(doc);
+            GridLine a1 = grids.FirstOrDefault(g => g.Name == s.G1), a2 = grids.FirstOrDefault(g => g.Name == s.G2);
+            GridLine b1 = grids.FirstOrDefault(g => g.Name == s.L1), b2 = grids.FirstOrDefault(g => g.Name == s.L2);
+            if (a1 == null || a2 == null || b1 == null || b2 == null) { res.Notes.Add("тэнхлэг олдсонгүй"); return res; }
+            Func<GridLine, GridLine, bool> par = (p, q) => Math.Abs(p.D.X * q.D.Y - p.D.Y * q.D.X) < 0.1;
+            if (!par(a1, a2) || !par(b1, b2) || par(a1, b1)) { res.Notes.Add("«Тэнхлэг 1, 2» нэг чиглэлийн (зураг дээр босоо), «Хэвтээ тэнхлэг 1, 2» нөгөө чиглэлийн байх ёстой"); return res; }
+            var nA = new XYZ(-a1.D.Y, a1.D.X, 0); var nB = new XYZ(-b1.D.Y, b1.D.X, 0);
+            Func<XYZ, GridLine, double> dist = (n, g) => n.DotProduct(g.P) * Ft;
+            double[] ka = BbSketch.Linear(s.X1, dist(nA, a1), s.X2, dist(nA, a2));
+            double[] kb = BbSketch.Linear(s.Y1, dist(nB, b1), s.Y2, dist(nB, b2));
+            double ratio = Math.Abs(ka[0]) / Math.Max(1e-9, Math.Abs(kb[0]));
+            // Зурагт ил улаан тэнхлэгийн шугамаар шалгаж засна (хэрэглэгч ойролцоох өөр шугам дээр дарж болно — GATEWAY B X2' 25 px, масштаб 3.3%).
+            var famA = grids.Where(g => par(g, a1)).Select(g => new { g.Name, D = dist(nA, g) }).ToList();
+            var famB = grids.Where(g => par(g, b1)).Select(g => new { g.Name, D = dist(nB, g) }).ToList();
+            double yLo = Math.Min(s.Y1, s.Y2), yHi = Math.Max(s.Y1, s.Y2), xLo = Math.Min(s.X1, s.X2), xHi = Math.Max(s.X1, s.X2);
+            List<double> linesX = RedVertical(r, yLo, yHi, 0.25), linesY = RedVertical(Transpose(r), xLo, xHi, 0.25);
+            Func<double[], IEnumerable<double>, IEnumerable<double>, int> fit = (k, fam, lines) => fam.Count(d => { double px = (d - k[1]) / k[0]; return lines.Any(l => Math.Abs(l - px) <= 4); });
+            Func<double[], List<double>, IEnumerable<double>, double, double[]> best1 = (k, lines, fam, scale) =>
+            {
+                double sc = Math.Sign(k[0]) * scale; int bn = fit(k, fam, lines); double[] bk = k;
+                foreach (double lx in lines) foreach (double d in fam) { var c = new[] { sc, d - sc * lx }; int n = fit(c, fam, lines); if (n > bn) { bn = n; bk = c; } }
+                return bk;
+            };
+            if (Math.Abs(ratio - 1) > 0.012)
+            {
+                // Нэг чиглэлийн масштабыг үнэн гэж нөгөөг нь шугамаар тааруулна — хоёр хувилбараас олон шугам таарсныг.
+                double[] kbFix = best1(kb, linesY, famB.Select(q => q.D), Math.Abs(ka[0]));
+                double[] kaFix = best1(ka, linesX, famA.Select(q => q.D), Math.Abs(kb[0]));
+                int nB0 = fit(kb, famB.Select(q => q.D), linesY), nB1 = fit(kbFix, famB.Select(q => q.D), linesY);
+                int nA0 = fit(ka, famA.Select(q => q.D), linesX), nA1 = fit(kaFix, famA.Select(q => q.D), linesX);
+                if (nB1 - nB0 >= nA1 - nA0 && nB1 > nB0 && nB1 >= 3) { kb = kbFix; res.Notes.Add("Хэвтээ тэнхлэгийн тааруулгыг зурагт ил " + nB1 + " шугамаар засав"); }
+                else if (nA1 > nA0 && nA1 >= 3) { ka = kaFix; res.Notes.Add("Босоо тэнхлэгийн тааруулгыг зурагт ил " + nA1 + " шугамаар засав"); }
+                ratio = Math.Abs(ka[0]) / Math.Max(1e-9, Math.Abs(kb[0]));
+            }
+            res.Ka = ka; res.Kb = kb;
+            if (Math.Abs(ratio - 1) > 0.03)
+                res.CalWarning = "Тааруулга буруу: хоёр чиглэлийн масштаб " + Math.Round(Math.Abs(ratio - 1) * 100) + "% зөрж байна (план хоёр тийшээ ижил масштабтай) — тэнхлэгийн нэр зураг дээрх дугуйн нэртэй ижил, шугам дээр нь дарсан эсэхийг шалгана уу.";
+            // Пиксел ↔ загвар (мм): nA·P = dA, nB·P = dB.
+            double det = nA.X * nB.Y - nA.Y * nB.X;
+            Func<double, double, double[]> toModel = (x, y) =>
+            {
+                double dA = ka[0] * x + ka[1], dB = kb[0] * y + kb[1];
+                return new[] { (dA * nB.Y - dB * nA.Y) / det, (nA.X * dB - nB.X * dA) / det };
+            };
+            Func<double, double, double[]> toPx = (mx, my) => new[] { (nA.X * mx + nA.Y * my - ka[1]) / ka[0], (nB.X * mx + nB.Y * my - kb[1]) / kb[0] };
+            // Суурь дээрх баганууд: доороо ойр (≤ 1.2 м планд) багана байхгүй элемент.
+            var cols = BbColumnRebarGen.AllColumns(doc).Select(c => new { c, bb = c.get_BoundingBox(null) }).Where(q => q.bb != null).ToList();
+            var bottoms = cols.Where(q => !cols.Any(o => o.c.Id != q.c.Id && o.bb.Max.Z <= q.bb.Min.Z + 0.5 / 0.3048 && o.bb.Max.Z > q.bb.Min.Z - 1.5 / 0.3048
+                                                       && Math.Abs((o.bb.Min.X + o.bb.Max.X) / 2 - (q.bb.Min.X + q.bb.Max.X) / 2) < 1.2 / 0.3048 && Math.Abs((o.bb.Min.Y + o.bb.Max.Y) / 2 - (q.bb.Min.Y + q.bb.Max.Y) / 2) < 1.2 / 0.3048))
+                .Select(q => new { q.c, X = (q.bb.Min.X + q.bb.Max.X) / 2 * Ft, Y = (q.bb.Min.Y + q.bb.Max.Y) / 2 * Ft, Z = q.bb.Min.Z }).ToList();
+            // Дээд давхраас эхэлсэн (дамнуруун дээр тулсан) баганыг хасна — суурь дээрх нь хамгийн доод түвшнээс ≤ 5 м.
+            BbSketch.Debug?.Invoke("bottoms: " + string.Join(" ", bottoms.Select(q => q.c.Id.Value + "@" + Math.Round(q.X) + "," + Math.Round(q.Y) + ",z" + Math.Round(q.Z * Ft))));
+            if (bottoms.Count > 0) { var zs = bottoms.Select(q => q.Z).OrderBy(v => v).ToList(); double zMed = zs[zs.Count / 2]; bottoms = bottoms.Where(q => q.Z <= zMed + 6 / 0.3048).ToList(); }
+            res.Columns = bottoms.Count;
+            var pens = s.Pens.Where(p => BbSketch.ParseBars(p.Text).Length > 0).ToList();
+            if (pens.Count == 0) { res.Notes.Add("өнгөнд арматур бичээгүй"); return res; }
+            double mmPerPx = Math.Abs(ka[0]);
+            var all = BbSketch.Marks(r, pens, s.Area);
+            var best = new Dictionary<long, Tuple<int, string>>();
+            foreach (var mk in all)
+            {
+                BbSketch.Debug?.Invoke("mark pen " + mk.Pen + " box " + mk.X0 + "," + mk.Y0 + "–" + mk.X1 + "," + mk.Y1 + " px " + mk.Pixels);
+                double w = mk.X1 - mk.X0 + 1, h = mk.Y1 - mk.Y0 + 1, size = Math.Max(w, h) * mmPerPx;
+                if (size < 400 || size > 5500) continue;   // үсэг, тоо (жижиг) ба том зураас биш — баганыг тойруулсан дугуй
+                if (Math.Max(w, h) / Math.Min(w, h) > 2.5) continue;   // тэнхлэгийн цэг-зураасны хэсэг (урт нарийн) — дугуй биш
+                double[] p = toModel(mk.Cx, mk.Cy);
+                var near = bottoms.OrderBy(b => Math.Pow(b.X - p[0], 2) + Math.Pow(b.Y - p[1], 2)).FirstOrDefault();
+                double nd = near == null ? double.MaxValue : Math.Sqrt(Math.Pow(near.X - p[0], 2) + Math.Pow(near.Y - p[1], 2));
+                // Гар дугуй баганыг төвлөрүүлж биш, хажуу тийш нь («C» хэлбэр) зурагддаг — 2.5 м (багана хоорондын зай ≥ 6 м).
+                if (nd > 2500)
+                {
+                    res.Shown.Add(Tuple.Create(mk.Cx, mk.Cy, "?", false));
+                    if (nd < 4000) res.Notes.Add("дугуй (x " + Math.Round(mk.Cx) + ", y " + Math.Round(mk.Cy) + ") — суурь дээрх багана " + (near == null ? "алга" : Math.Round(nd / 1000, 1).ToString(CultureInfo.InvariantCulture) + " м зайтай"));
+                    continue;
+                }
+                res.Marks.Add(mk);
+                string bars = BbSketch.ParseBars(pens[mk.Pen].Text);
+                long id = near.c.Id.Value;
+                if (best.TryGetValue(id, out var was))
+                {
+                    if (was.Item2 != bars && Math.Min(was.Item1, mk.Pixels) >= 0.4 * Math.Max(was.Item1, mk.Pixels)) res.Notes.Add((res.Where.TryGetValue(id, out string wn) ? wn : "#" + id) + ": хоёр өнгө (" + was.Item2 + " / " + bars + ") — их бүлэгтэй нь");
+                    if (mk.Pixels <= was.Item1) continue;
+                }
+                best[id] = Tuple.Create(mk.Pixels, bars);
+            }
+            foreach (var kv in best) res.Starters[kv.Key] = kv.Value.Item2;
+            // Нэр: хоёр чиглэлийн хамгийн ойр тэнхлэг («BY1/X3'»).
+            foreach (var b in bottoms)
+            {
+                var P = new XYZ(b.X / Ft, b.Y / Ft, 0);
+                string na = grids.Where(g => par(g, a1)).OrderBy(g => Math.Abs(new XYZ(-g.D.Y, g.D.X, 0).DotProduct(P - g.P))).FirstOrDefault()?.Name ?? "";
+                string nb = grids.Where(g => par(g, b1)).OrderBy(g => Math.Abs(new XYZ(-g.D.Y, g.D.X, 0).DotProduct(P - g.P))).FirstOrDefault()?.Name ?? "";
+                // Өргөлтийн хуудасны нэртэй ижил хэлбэр: хэвтээ (Y) тэнхлэг эхэнд.
+                bool aIsY = Math.Abs(a1.D.X) > Math.Abs(a1.D.Y);
+                res.Where[b.c.Id.Value] = aIsY ? na + "/" + nb : nb + "/" + na;
+                double[] px = toPx(b.X, b.Y);
+                BbSketch.Debug?.Invoke("col " + res.Where[b.c.Id.Value] + " #" + b.c.Id.Value + " model " + Math.Round(b.X) + "," + Math.Round(b.Y) + " px " + Math.Round(px[0]) + "," + Math.Round(px[1]));
+                res.Shown.Add(Tuple.Create(px[0], px[1], best.TryGetValue(b.c.Id.Value, out var v) ? v.Item2 : "—", best.ContainsKey(b.c.Id.Value)));
+            }
+            return res;
+        }
+
+        /// <summary>
+        /// Зураг дээрх Revit-ийн тэнхлэгийн шугамууд (x, пиксел): улаан (hue ≤ 15° / ≥ 345°), нимгэн (≤ 3 px), <paramref name="y0"/>…<paramref name="y1"/>
+        /// өндрийн ≥ 45%-д байгаа багана (цэг-зураас).  Хөрш баганыг нэгтгэнэ.
+        /// </summary>
+        public static List<double> GridLinesX(BbRaster r, double y0, double y1)
+        {
+            // Баганын дүүргэлт тэнхлэгийн шугамыг далдалдаг (GATEWAY B BY1…BY3) — барилгын доорх (суурийн доод — дугуй) зурваст тэнхлэг үргэлж ил.
+            var all = RedVertical(r, y0, y1, 0.25);
+            double h = Math.Abs(y1 - y0);
+            foreach (double x in RedVertical(r, y1, Math.Min(r.H - 1, y1 + 0.12 * h), 0.12))
+                if (!all.Any(q => Math.Abs(q - x) <= 3)) all.Add(x);
+            return all.OrderBy(v => v).ToList();
+        }
+
+        static List<double> RedVertical(BbRaster r, double y0, double y1, double frac)
+        {
+            int a = Math.Max(0, (int)y0), b = Math.Min(r.H - 1, (int)y1);
+            if (b <= a) return new List<double>();
+            var cnt = new int[r.W];
+            for (int y = a; y <= b; y++)
+            {
+                int row = y * r.W, x = 0;
+                while (x < r.W)
+                {
+                    BbRaster.Hsv(r.Px[row + x], out double h, out double s, out double v);
+                    bool red = s > 0.35 && v > 0.45 && (h <= 15 || h >= 345);
+                    if (!red) { x++; continue; }
+                    int x0 = x;
+                    while (x < r.W) { BbRaster.Hsv(r.Px[row + x], out h, out s, out v); if (!(s > 0.35 && v > 0.45 && (h <= 15 || h >= 345))) break; x++; }
+                    if (x - x0 <= 3) for (int k = x0; k < x; k++) cnt[k]++;
+                }
+            }
+            // Цэг-зураас нь зарим хуудсанд сийрэг (GATEWAY B BY0…BY3 ≈ 30%) — 25%; улаан үзэг ихэвчлэн хэдхэн давхарт.
+            int need = Math.Max(5, (int)(frac * (b - a + 1)));
+            var res = new List<double>();
+            for (int x = 0; x < r.W; x++)
+            {
+                if (cnt[x] < need) continue;
+                int x0 = x; double sw = 0, sx = 0;
+                while (x < r.W && cnt[x] >= need) { sw += cnt[x]; sx += cnt[x] * x; x++; }
+                res.Add(sx / sw);
             }
             return res;
         }
