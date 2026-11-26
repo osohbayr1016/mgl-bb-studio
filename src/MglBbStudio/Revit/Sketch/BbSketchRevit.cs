@@ -152,6 +152,13 @@ namespace MglBb.RevitSide
             public string CalWarning = "";
             /// <summary>Хэвтээ / босоо масштабын харьцаа (зөв тааруулгад ≈ 1).</summary>
             public double ScaleRatio = 1;
+            /// <summary>Санал болгосон тэнхлэгийн хос (буруу тааруулгад) — цонхонд нэг товчоор хэрэглэнэ.</summary>
+            public string SuggestG1 = "", SuggestG2 = "";
+            /// <summary>Саналаар баганын хажууд буух зураасны хувь (0…1), масштабын зөрүү.</summary>
+            public double SuggestScore, SuggestDev = 1;
+            /// <summary>Зурагт ил тэнхлэгийн шугамаар олсон бүтэн хэвтээ тааруулга (нэр + пиксел) — дарсан цэг буруу үед.</summary>
+            public string AutoG1 = "", AutoG2 = "";
+            public double AutoX1, AutoX2;
         }
 
         /// <summary>Тааруулсан хуудасны зураасыг уншиж тэнхлэгийн баганын давхаруудад арматур өгнө.</summary>
@@ -199,8 +206,15 @@ namespace MglBb.RevitSide
                 // Санал: масштаб таарах (≤ 3%) тэнхлэгийн хосуудаас зураас баганын хажууд (≤ 1.5 м) хамгийн олон буух нь.
                 var us = res.Targets.Select(t => t.U).Distinct().ToList();
                 var crossU = grids.Where(g => Math.Abs(g.D.X * ax.D.Y - g.D.Y * ax.D.X) > 0.5).Select(g => new { g.Name, U = Along(ax, g) }).ToList();
-                var xs = res.Strokes.Select(st => st.X).ToList();
-                Func<double[], int> score = m => us.Count == 0 ? 0 : xs.Count(x => us.Min(u => Math.Abs(u - (m[0] * x + m[1]))) <= 1500);
+                // Зөвхөн заасан хоёр тэнхлэгийн хоорондох (±3 м) зураас — домгийн үсэг, гарчиг тооцохгүй (хэрэглэгч хамгийн захын хоёр тэнхлэгийг заадаг).
+                double xl = Math.Min(s.X1, s.X2), xr = Math.Max(s.X1, s.X2), pad = 3000 / Math.Abs(mz[0]);
+                var xs = res.Strokes.Select(st => st.X).Where(x => x >= xl - pad && x <= xr + pad && (s.Area == null || (x >= s.Area[0] && x <= s.Area[2]))).ToList();
+                // Үнэлгээ = зураг дээрх улаан тэнхлэгийн шугамууд (Revit-ийн тэнхлэг, өндрийн ≥ 45%-ийг хамарсан нимгэн улаан) тухайн хосоор тооцсон
+                // тэнхлэгийн байрлалд (±5 px) хэд нь таарч байна.  Зураас-баганын ойролцоогоор үнэлэхэд GATEWAY B BY5 (баганууд дугуйтай тэнхлэгийн
+                // хооронд) буруу хос (X4/Bx4) давуу гарч байсан.
+                List<double> lines = GridLinesX(r, Math.Min(s.Y1, s.Y2), Math.Max(s.Y1, s.Y2));
+                BbSketch.Debug?.Invoke("grid lines x: " + string.Join(", ", lines.Select(v => Math.Round(v))));
+                Func<double[], int> score = m => crossU.Count(c => { double px = (c.U - m[1]) / m[0]; return px >= 0 && px < r.W && lines.Any(l => Math.Abs(l - px) <= 5); });
                 int best = -1; double bestDev = 1; string bestTxt = null;
                 foreach (var a in crossU)
                     foreach (var b in crossU)
@@ -210,10 +224,102 @@ namespace MglBb.RevitSide
                         try { m2 = BbSketch.Linear(s.X1, a.U, s.X2, b.U); } catch { continue; }
                         double dev = Math.Abs(Math.Abs(m2[0]) / Math.Abs(mz[0]) - 1);
                         if (dev > 0.03) continue;
+                        // Чиглэл хэрэглэгчийнхтэй ижил (зүүн / баруун дугуйг зөв дарсан, нэрийг л андуурсан) — толин тусгал хос багануудын тэгш хэмээс болж
+                        // мөн таардаг ч баганууд солигдоно (GATEWAY B BY5: X6'/X2' урвуу санал болж байсан).
+                        if (Math.Sign(m2[0]) != Math.Sign(mu[0])) continue;
                         int sc = score(m2);
-                        if (sc > best || (sc == best && dev < bestDev)) { best = sc; bestDev = dev; bestTxt = "Тэнхлэг 1 = «" + a.Name + "», Тэнхлэг 2 = «" + b.Name + "»"; }
+                        BbSketch.Debug?.Invoke("cand " + a.Name + "/" + b.Name + " dev " + dev.ToString("0.000") + " score " + sc + "/" + xs.Count);
+                        if (sc > best || (sc == best && dev < bestDev)) { best = sc; bestDev = dev; bestTxt = "Тэнхлэг 1 = «" + a.Name + "», Тэнхлэг 2 = «" + b.Name + "»"; res.SuggestG1 = a.Name; res.SuggestG2 = b.Name; }
                     }
-                if (bestTxt != null) res.CalWarning += "  Санал: " + bestTxt + " (масштаб " + Math.Round(bestDev * 100, 1).ToString(CultureInfo.InvariantCulture) + "% зөрүүтэй).";
+                // Дарсан цэг тэнхлэг дээр биш бол (GATEWAY B BY4: x 504 хоосон газар) нэрийг солих нь хангалтгүй — зурагт ил тэнхлэгийн шугамууд ба
+                // түвшний масштабаар (хэвтээ = босоо) хэвтээ тааруулгыг бүхэлд нь олно: шугам i ↔ тэнхлэг j бүрээр шилжилт, хамгийн олон таарсан нь.
+                bool nameOk = false;
+                if (bestTxt != null)
+                {
+                    int now0 = score(mu);
+                    nameOk = best > now0 && (best >= 3 || (best >= 2 && bestDev <= 0.005));
+                }
+                if (!nameOk)
+                {
+                    // Чиглэл: хоёуланг нь (хэрэглэгч хоёр цэгийг урвуу дарж болно — BY4), ижил бол хэрэглэгчийнх.
+                    int bestN = 0; double bestB = 0, sc0 = 0;
+                    foreach (double sg in new[] { mu[0] < 0 ? -1.0 : 1.0, mu[0] < 0 ? 1.0 : -1.0 })
+                    {
+                        double sc = sg * Math.Abs(mz[0]);
+                        foreach (double lx in lines)
+                            foreach (var c in crossU)
+                            {
+                                double b0 = c.U - sc * lx;
+                                int n = crossU.Count(q => { double px = (q.U - b0) / sc; return px >= 0 && px < r.W && lines.Any(l => Math.Abs(l - px) <= 5); });
+                                if (n > bestN) { bestN = n; bestB = b0; sc0 = sc; }
+                            }
+                    }
+                    if (bestN >= 3)
+                    {
+                        var hit = crossU.Select(q => new { q.Name, Px = (q.U - bestB) / sc0 }).Where(q => q.Px >= 0 && q.Px < r.W && lines.Any(l => Math.Abs(l - q.Px) <= 5))
+                            .OrderBy(q => q.Px).ToList();
+                        var lft = hit.First(); var rgt = hit.Last();
+                        res.AutoG1 = lft.Name; res.AutoX1 = lines.OrderBy(l => Math.Abs(l - lft.Px)).First();
+                        res.AutoG2 = rgt.Name; res.AutoX2 = lines.OrderBy(l => Math.Abs(l - rgt.Px)).First();
+                        res.CalWarning += "  Зурагт ил " + bestN + " тэнхлэгийн шугамаар тааруулгыг өөрөө олов: «" + lft.Name + "» x " + Math.Round(res.AutoX1) + ", «" + rgt.Name + "» x " + Math.Round(res.AutoX2) + ".";
+                        bestTxt = null;
+                    }
+                }
+                if (bestTxt != null)
+                {
+                    int now = score(mu);
+                    res.CalWarning += "  Санал: " + bestTxt + " (масштаб " + Math.Round(bestDev * 100, 1).ToString(CultureInfo.InvariantCulture) + "% зөрүүтэй, зургийн " + best + " тэнхлэгийн шугамтай таарна).";
+                    // Итгэл: ≥ 3 тэнхлэгийн шугам таарч, одоогийнхоос ≥ 2-оор илүү — өөрөө засна.
+                    // Тэнхлэгийн шугам баганын дүүргэлтэд далдлагдсан хуудсанд (BY3) 2 л харагдана — масштаб маш нарийн (≤ 0.5%) таарвал хангалттай.
+                    res.SuggestScore = best > now && (best >= 3 || (best >= 2 && bestDev <= 0.005)) ? 1 : 0;
+                    BbSketch.Debug?.Invoke("suggest best " + best + " now " + now);
+                    res.SuggestDev = bestDev;
+                }
+            }
+            return res;
+        }
+
+        /// <summary>
+        /// Зураг дээрх Revit-ийн тэнхлэгийн шугамууд (x, пиксел): улаан (hue ≤ 15° / ≥ 345°), нимгэн (≤ 3 px), <paramref name="y0"/>…<paramref name="y1"/>
+        /// өндрийн ≥ 45%-д байгаа багана (цэг-зураас).  Хөрш баганыг нэгтгэнэ.
+        /// </summary>
+        public static List<double> GridLinesX(BbRaster r, double y0, double y1)
+        {
+            // Баганын дүүргэлт тэнхлэгийн шугамыг далдалдаг (GATEWAY B BY1…BY3) — барилгын доорх (суурийн доод — дугуй) зурваст тэнхлэг үргэлж ил.
+            var all = RedVertical(r, y0, y1, 0.25);
+            double h = Math.Abs(y1 - y0);
+            foreach (double x in RedVertical(r, y1, Math.Min(r.H - 1, y1 + 0.12 * h), 0.12))
+                if (!all.Any(q => Math.Abs(q - x) <= 3)) all.Add(x);
+            return all.OrderBy(v => v).ToList();
+        }
+
+        static List<double> RedVertical(BbRaster r, double y0, double y1, double frac)
+        {
+            int a = Math.Max(0, (int)y0), b = Math.Min(r.H - 1, (int)y1);
+            if (b <= a) return new List<double>();
+            var cnt = new int[r.W];
+            for (int y = a; y <= b; y++)
+            {
+                int row = y * r.W, x = 0;
+                while (x < r.W)
+                {
+                    BbRaster.Hsv(r.Px[row + x], out double h, out double s, out double v);
+                    bool red = s > 0.35 && v > 0.45 && (h <= 15 || h >= 345);
+                    if (!red) { x++; continue; }
+                    int x0 = x;
+                    while (x < r.W) { BbRaster.Hsv(r.Px[row + x], out h, out s, out v); if (!(s > 0.35 && v > 0.45 && (h <= 15 || h >= 345))) break; x++; }
+                    if (x - x0 <= 3) for (int k = x0; k < x; k++) cnt[k]++;
+                }
+            }
+            // Цэг-зураас нь зарим хуудсанд сийрэг (GATEWAY B BY0…BY3 ≈ 30%) — 25%; улаан үзэг ихэвчлэн хэдхэн давхарт.
+            int need = Math.Max(5, (int)(frac * (b - a + 1)));
+            var res = new List<double>();
+            for (int x = 0; x < r.W; x++)
+            {
+                if (cnt[x] < need) continue;
+                int x0 = x; double sw = 0, sx = 0;
+                while (x < r.W && cnt[x] >= need) { sw += cnt[x]; sx += cnt[x] * x; x++; }
+                res.Add(sx / sw);
             }
             return res;
         }
