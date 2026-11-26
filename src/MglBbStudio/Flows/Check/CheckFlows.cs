@@ -122,15 +122,11 @@ namespace MglBb.Flows
             public List<BbBarItem> Items;
             public List<BbCutPlan> Plans;
             public string Path = "", Error = "", Summary = "";
-            /// <summary>Бетон ба арматурын харьцаа (хуучин «Арматурын харьцаа» товч) — ratio = true үед.</summary>
-            public RatioFlow.Result Ratio;
         }
 
-        /// <param name="ratio">true = бетоны эзлэхүүн, кг/м³ харьцаа, зөрсөн элементийг мөн тооцож нэг Excel-д гаргана.</param>
-        public static Res Compute(Document doc, ICollection<ElementId> ids, double stockMm, bool write, string path = null, bool ratio = false)
+        public static Res Compute(Document doc, ICollection<ElementId> ids, double stockMm, bool write, string path = null)
         {
             var r = new Res { Items = BbRebarScan.Items(doc, BbRebarScan.Rebars(doc, ids)) };
-            if (ratio) { try { r.Ratio = RatioFlow.Compute(doc, ids, false); } catch (Exception) { r.Ratio = null; } }
             r.Plans = BbStock.Plan(BbQuantity.CutItems(r.Items), stockMm);
             var ci = CultureInfo.InvariantCulture;
             var sb = new StringBuilder();
@@ -145,15 +141,7 @@ namespace MglBb.Flows
             r.Summary = sb.ToString();
             if (write && r.Items.Count > 0)
             {
-                try
-                {
-                    r.Path = path ?? CheckCommon.OutPath(doc, "quantity");
-                    // Эхлээд нэгдсэн түүвэр (бетон, арматур, кг/м³), дараа нь жин, гулзайлт, захиалга, тайралт.
-                    var sheets = new List<BbXlsx.Sheet>();
-                    if (r.Ratio != null && r.Ratio.Rows.Count > 0) sheets.AddRange(RatioFlow.SheetsOf(r.Ratio));
-                    sheets.AddRange(BbQuantity.Sheets(r.Items, r.Plans, doc.Title ?? ""));
-                    BbXlsx.Write(r.Path, sheets);
-                }
+                try { r.Path = path ?? CheckCommon.OutPath(doc, "quantity"); BbXlsx.Write(r.Path, BbQuantity.Sheets(r.Items, r.Plans, doc.Title ?? "")); }
                 catch (Exception ex) { r.Error = ex.Message; r.Path = ""; }
             }
             return r;
@@ -163,31 +151,16 @@ namespace MglBb.Flows
         {
             Document doc = uidoc.Document;
             ICollection<ElementId> sel = uidoc.Selection.GetElementIds();
-            const string title = "Зарцуулалт, харьцаа";
-            var dlg = new BbDialog("MGL ББ — " + title, (sel.Count > 0 ? "Сонгосон " + sel.Count + " элементийн" : "Бүх загварын") +
-                " арматур ба бетон нэг Excel-д: нэгдсэн түүвэр (бетон м³, арматур кг, кг/м³), давхар, ангилал, тэмдгээр; гулзайлтын хүснэгт (дүрстэй, Partition-аар); " +
-                "шилбэнээс тайрах схем ба захиалга. Загварт юу ч өөрчлөхгүй.");
+            var dlg = new BbDialog("MGL ББ — Арматурын зарцуулалт", (sel.Count > 0 ? "Сонгосон " + sel.Count + " элементийн" : "Бүх загварын") +
+                " арматур: диаметр, давхар, ангилал, тэмдгээр жин; гулзайлтын хүснэгт; шилбэнээс тайрах схем ба захиалга. Excel-д гарна, загварт юу ч өөрчлөхгүй.");
             string[] stocks = { "12.0", "11.7", "9.0", "6.0" };
             var st = dlg.Combo("Шилбэний урт, м", stocks, 0);
-            var rc = dlg.Check("Бетон ба арматурын харьцаа (кг/м³), зөрсөн элементийг сонгох", true);
             dlg.Note("Шилбэнээс урт савааг 40d давхцалтай хэсгүүдэд хувааж тооцно.");
             if (!dlg.Show(CheckCommon.Owner(uidoc))) return Result.Cancelled;
             double stock = double.Parse(stocks[Math.Max(0, st.SelectedIndex)], CultureInfo.InvariantCulture) * 1000;
-            Res r = Compute(doc, sel, stock, true, null, rc.IsChecked == true);
-            bool anyRatio = r.Ratio != null && r.Ratio.Rows.Count > 0;
-            if (r.Items.Count == 0 && !anyRatio) { TaskDialog.Show("MGL ББ — " + title, "Арматур, бетон элемент олдсонгүй."); return Result.Cancelled; }
-            string text = r.Summary;
-            if (anyRatio)
-            {
-                text += "\nБетон ба арматурын харьцаа:\n" + r.Ratio.Summary;
-                if (r.Ratio.Flagged.Count > 0)
-                {
-                    text += "Ангиллын медианаас 2 дахин их / бага, эсвэл ижил тэмдгийн дунджаас ±25 %-иас зөрсөн " + r.Ratio.Flagged.Count + " элемент сонгогдлоо.";
-                    try { uidoc.Selection.SetElementIds(r.Ratio.Flagged); } catch { }
-                }
-            }
-            CheckCommon.Report(title, r.Items.Count + " олонлог, " + r.Items.Sum(x => x.Count) + " саваа" + (anyRatio ? ", " + r.Ratio.Rows.Count + " бетон элемент" : ""),
-                text, r.Path, r.Error.Length > 0 ? "Excel бичиж чадсангүй: " + r.Error : null);
+            Res r = Compute(doc, sel, stock, true);
+            if (r.Items.Count == 0) { TaskDialog.Show("MGL ББ — Арматурын зарцуулалт", "Арматур олдсонгүй."); return Result.Cancelled; }
+            CheckCommon.Report("Арматурын зарцуулалт", r.Items.Count + " олонлог, " + r.Items.Sum(x => x.Count) + " саваа", r.Summary, r.Path, r.Error.Length > 0 ? "Excel бичиж чадсангүй: " + r.Error : null);
             return Result.Succeeded;
         }
     }

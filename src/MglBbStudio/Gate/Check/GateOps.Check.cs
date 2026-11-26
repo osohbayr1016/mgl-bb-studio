@@ -55,8 +55,7 @@ namespace MglBb.Gate
                     {
                         // qty[:ids=…|marks=…][;stock=12000][;xlsx=1] — зарцуулалт, тайралт.
                         double stock = kv.TryGetValue("stock", out string ss) ? double.Parse(ss, ci) : BbStock.DefaultStockMm;
-                        QuantityFlow.Res r = QuantityFlow.Compute(doc, IdsArg(doc, kv), stock, kv.ContainsKey("xlsx"), Path.Combine(outDir, "qty.xlsx"), kv.ContainsKey("ratio"));
-                        if (r.Ratio != null) sb.AppendLine("ratio rows " + r.Ratio.Rows.Count + " flagged " + r.Ratio.Flagged.Count);
+                        QuantityFlow.Res r = QuantityFlow.Compute(doc, IdsArg(doc, kv), stock, kv.ContainsKey("xlsx"), Path.Combine(outDir, "qty.xlsx"));
                         sb.AppendLine("sets " + r.Items.Count + " bars " + r.Items.Sum(x => x.Count) + " kg " + r.Items.Sum(x => x.Kg).ToString("0.0", ci) + (r.Path.Length > 0 ? " xlsx " + r.Path : "") + (r.Error.Length > 0 ? " ERR " + r.Error : ""));
                         sb.Append(r.Summary);
                         foreach (BbCutPlan p in r.Plans)

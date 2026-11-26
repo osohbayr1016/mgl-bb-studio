@@ -431,7 +431,7 @@ namespace MglBb.Commands
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
         {
             if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
-            try { return Flows.QuantityFlow.Run(uidoc); }   // «Зарцуулалт»-тай нэгтгэсэн (хэрэглэгч 2026-11-26)
+            try { return Flows.RatioFlow.Run(uidoc); }
             catch (Exception ex) { return CommandGuard.Fail("Арматурын харьцаа", ex); }
         }
     }
