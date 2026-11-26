@@ -162,6 +162,7 @@ namespace MglBb.Core
             if (row.S > 0) p.S = row.S;
             if (row.SDense > 0) p.SDense = row.SDense;
             if (Math.Abs(row.DenseLen) > 1e-9) { p.DenseLen = row.DenseLen > 0 ? row.DenseLen : -1; p.DenseFrac = 0; }
+            if (!string.IsNullOrWhiteSpace(row.TopAnchor) && Enum.TryParse(row.TopAnchor, out BbColumnTopAnchor ta)) p.TopAnchor = ta;
             BbColumnTieLayout tl;
             if (!string.IsNullOrWhiteSpace(row.TieLayout))
             {
@@ -526,6 +527,8 @@ namespace MglBb.Core
         public Dictionary<string, string> TiesByLevel = new Dictionary<string, string>(StringComparer.Ordinal);
         /// <summary>Хомутын нягт бүсийн урт, мм (маркийн бүх давхарт; 0 = анхдагч, &lt; 0 = нягт бүсгүй) — 2026-11-26.</summary>
         public double DenseLen;
+        /// <summary>Дээд давхрын оройн анкер (<see cref="BbColumnTopAnchor"/>-ийн нэр; хоосон = дотогш L) — 2026-11-26.</summary>
+        public string TopAnchor = "";
         /// <summary>
         /// Суурийн гаргалгааны арматур даалгавраас — нийт ширхэг × Ø («52Ø28»), босоо мөрийн доод (суурь дээрх) элементийнх; хоосон = доод давхрын
         /// ажлын арматураар (одоогийн дүрэм).  «Гар даалгавар»-ын суурийн планаас (2026-11-26).  Үүсгэгч үүнийг ашиглах нь «Баганын арматурчлал» сессийн
@@ -648,7 +651,7 @@ namespace MglBb.Core
                 { "ex", ExtraByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "as", AsByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "ct", TiesByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
-                { "dl", DenseLen }, { "st", Starter },
+                { "dl", DenseLen }, { "st", Starter }, { "ta", TopAnchor },
             };
         }
 
@@ -669,6 +672,7 @@ namespace MglBb.Core
             if (asl != null) foreach (var kv in asl) if (kv.Value is double v4 && v4 > 0) r.AsByLevel[kv.Key] = v4;
             r.DenseLen = BbJson.Num(o, "dl", 0);
             r.Starter = BbJson.Str(o, "st", "");
+            r.TopAnchor = BbJson.Str(o, "ta", "");
             Dictionary<string, object> ctl = BbJson.Obj(o, "ct");
             if (ctl != null) foreach (var kv in ctl) if (kv.Value is string v5 && v5.Length > 0) r.TiesByLevel[kv.Key] = v5;
             return r;

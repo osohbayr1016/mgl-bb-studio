@@ -47,6 +47,8 @@ namespace MglBb.Ai
                 d["lap"] = Math.Round(r.Lap);
                 d["couplers"] = p.Couplers;
                 d["area_cm2"] = Math.Round(r.AreaProvided / 100, 1);
+                d["n_ult_kN"] = Math.Round(BbColumnRebarPlan.AxialCapacity(it.Input, r, book.Concrete, book.Steel));
+                d["top_anchor"] = string.IsNullOrEmpty(row.TopAnchor) ? "Inward" : row.TopAnchor;
                 if (it.Input.RequiredAs > 0) { d["required_cm2"] = Math.Round(it.Input.RequiredAs / 100, 1); d["required_from"] = it.Input.RequiredSrc ?? ""; d["short"] = isShort; }
                 d["book"] = new Dictionary<string, object>
                 {
@@ -99,6 +101,9 @@ namespace MglBb.Ai
             if (Get(a, "s") != null) put("s", row.S > 0 ? row.S.ToString("0") : "", Num(a, "s", 0).ToString("0"), v => row.S = double.Parse(v));
             if (Get(a, "s_dense") != null) put("s_dense", row.SDense > 0 ? row.SDense.ToString("0") : "", Num(a, "s_dense", 0).ToString("0"), v => row.SDense = double.Parse(v));
             if (Get(a, "dense_len") != null) put("dense_len", Math.Abs(row.DenseLen) > 1e-9 ? row.DenseLen.ToString("0") : "", Num(a, "dense_len", 0).ToString("0"), v => row.DenseLen = double.Parse(v));
+            string ta = Str(a, "top_anchor");
+            if (ta != null && ta.Length > 0 && !Enum.TryParse(ta, out BbColumnTopAnchor _)) return BbAiHttp.Error("top_anchor: Inward, Outward, Straight.");
+            put("top_anchor", row.TopAnchor, ta, v => row.TopAnchor = v == "Inward" ? "" : v);
             if (Get(a, "enabled") != null) { row.Enabled = Bool(a, "enabled", true); changed.Add("enabled: " + row.Enabled); }
             string ties = Str(a, "custom_ties");
             if (ties != null)

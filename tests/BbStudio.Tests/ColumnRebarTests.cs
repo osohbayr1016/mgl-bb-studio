@@ -706,6 +706,31 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void TopAnchorPylonAndCapacity()
+        {
+            BbColumnInput c = Mid();
+            c.ContinuesAbove = false;
+            var p = new BbColumnPreset { Nb = 4, Nh = 4, D = 20 };
+            BbColumnRebar a = BbColumnRebarPlan.Plan(c, p);
+            BbColumnBar b0 = a.Bars.First(b => b.Corner && b.X < 100 && b.Y < 100);
+            Assert.True(b0.Path[2][0] > b0.Path[1][0] || b0.Path[2][1] > b0.Path[1][1], "дотогш");
+            p.TopAnchor = BbColumnTopAnchor.Outward;
+            BbColumnBar o0 = BbColumnRebarPlan.Plan(c, p).Bars.First(b => b.Corner && b.X < 100 && b.Y < 100);
+            Assert.True(o0.Path[2][0] < o0.Path[1][0] || o0.Path[2][1] < o0.Path[1][1], "гадагш");
+            p.TopAnchor = BbColumnTopAnchor.Straight;
+            BbColumnRebar s = BbColumnRebarPlan.Plan(c, p);
+            Assert.True(s.Bars.All(b => b.Path.Count == 2) && s.TopHook == 0);
+            Assert.True(s.Warnings.Any(w => w.StartsWith("Орой шулуун")));                 // 600 зангилаа < l_an 820
+
+            var py = new BbColumnInput { B = 2000, H = 400, Height = 3300, Joint = 600, ContinuesAbove = true };
+            Assert.True(BbColumnRebarPlan.Plan(py, new BbColumnPreset { Nb = 10, Nh = 3, D = 20 }).Warnings.Any(w => w.StartsWith("Пилон")));
+
+            // Даац: B25 (14.5), A500 (400): 500×500, 12Ø20.
+            double n = BbColumnRebarPlan.AxialCapacity(c, a, "B25", BbSteel.A500);
+            Assert.Near((14.5 * (250000 - a.AreaProvided) + 400 * a.AreaProvided) / 1000, n, 1e-6);
+        }
+
+        [Test]
         public static void DenseZoneLengthFromBook()
         {
             var book = new BbRebarBook { Company = false };

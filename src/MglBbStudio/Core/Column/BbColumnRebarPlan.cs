@@ -18,6 +18,9 @@ namespace MglBb.Core
     /// </remarks>
     public enum BbColumnTieLayout { Auto, Outer, Pairs, CEvery, CAlternate, OuterInner, Diamond, Hoop, Spiral }
 
+    /// <summary>Дээд давхрын савааны оройн анкер (2026-11-26).</summary>
+    public enum BbColumnTopAnchor { Inward, Outward, Straight }
+
     /// <summary>
     /// Нэг давхрын тэгш өнцөгт баганы геометр (мм): огтлол <see cref="B"/> (локал x) × <see cref="H"/> (локал y), өндөр 0…<see cref="Height"/>
     /// (доод нүүр = доод хучилтын дээд нүүр).  <see cref="Joint"/> = дээд талын хамгийн гүн дамнуруу / хучилтын зузаан (зангилаа).
@@ -140,6 +143,11 @@ namespace MglBb.Core
         public bool Couplers3D;
         /// <summary>Булангийн 4 савааны өөр Ø (0 = <see cref="D"/>) — «4×4Ø25+4Ø32» (2026-11-26).</summary>
         public int CornerD;
+        /// <summary>
+        /// Дээд давхрын (зогсох) савааны орой (2026-11-26): <see cref="BbColumnTopAnchor.Inward"/> — баганын төв рүү L (анхдагч), <see cref="BbColumnTopAnchor.Outward"/> —
+        /// гадагш L (хавтан / дамнуруу баганын гадна үргэлжлэх үед), <see cref="BbColumnTopAnchor.Straight"/> — хөлгүй (зангилааны өндөр ≥ l_an бол).
+        /// </summary>
+        public BbColumnTopAnchor TopAnchor = BbColumnTopAnchor.Inward;
         /// <summary>Сейсмийн шалгалт (EN 1998-1 5.4.3.2.2 DCM): нягт бүсийн алхам, урт — зөвхөн анхааруулна.</summary>
         public bool Seismic;
 
@@ -600,6 +608,9 @@ namespace MglBb.Core
             p = p.Clone();
             p.Cover = cover;
             bool round = c.Round;
+            // Пилон (b/h ≥ 4, 2026-11-26): баганын дүрмээр арматурлана, гэхдээ СП 63-аар ханын шаардлага хамаарч болно.
+            if (!round && Math.Min(c.B, c.H) > 0 && Math.Max(c.B, c.H) / Math.Min(c.B, c.H) >= 4 - 1e-9)
+                r.Warnings.Add("Пилон (" + Math.Round(c.B) + "×" + Math.Round(c.H) + ", b/h ≥ 4) — баганын дүрмээр; ханын шаардлага (хэвтээ арматур, хана маягийн хомут) хамаарч болно, инженерээр шалгуулна уу.");
             int nb = round ? Math.Max(BbColumnPresets.RoundMin, p.Nb) : Math.Max(2, p.Nb), nh = round ? 0 : Math.Max(2, p.Nh);
             // Нүүрээс ажлын арматурын төв: өгсөн (сурсан) утга хомутын дотор ≤ 5 мм дутвал хомутын дотор шахна (сурсан 40, Ø22 → 41).
             Func<double> inset = () =>
@@ -737,6 +748,15 @@ namespace MglBb.Core
             double topEnd = c.Height - (p.TopEndDrop > 0 ? p.TopEndDrop : p.Cover + td + p.D / 2.0);
             double straight = Math.Max(0, c.Joint - (c.Height - topEnd));
             double leg = p.TopLeg > 0 ? p.TopLeg : straight >= lan ? 0 : BbRebarCode.CeilTo(Math.Max(12 * p.D, lan - straight), BbRebarCode.Round);
+            // Оройн анкер (2026-11-26): шулуун — хөлгүй (зангилаа l_an-аас намхан бол анхааруулна); гадагш — хөлийн чиг эсрэг.
+            // Зөвхөн дээд давхарт (дээр багана үргэлжлэхгүй) — дунд давхрын зогсох саваа (огтлол өөрчлөгдсөн) дотогш L хэвээр.
+            if (p.TopAnchor == BbColumnTopAnchor.Straight && !c.ContinuesAbove)
+            {
+                if (straight < lan - 1)
+                    r.Warnings.Add("Орой шулуун: зангилааны шулуун хэсэг " + Math.Round(straight) + " < l_an " + Math.Round(lan) + " мм — анкер хүрэлцэхгүй (L хөл хэрэгтэй).");
+                leg = 0;
+            }
+            double legSign = p.TopAnchor == BbColumnTopAnchor.Outward && !c.ContinuesAbove ? -1 : 1;
             double zFloor = p.Couplers ? BbColumnPresets.StaggerZ(c.Height, p.StaggerByH) : 0;
             double zUp = p.Couplers ? BbColumnPresets.StaggerZ(c.AboveHeight > 0 ? c.AboveHeight : c.Height, p.StaggerByH) : 0;
             double embed = p.EmbedD > 0 ? p.EmbedD * p.D : lan;
@@ -861,6 +881,7 @@ namespace MglBb.Core
                             bool alongX = Math.Abs(x - c.B / 2) / c.B >= Math.Abs(y - c.H / 2) / c.H;
                             hx = alongX ? (x < c.B / 2 ? leg : -leg) : 0; hy = alongX ? 0 : (y < c.H / 2 ? leg : -leg);
                         }
+                        hx *= legSign; hy *= legSign;
                         bar.Path.Add(new[] { x + hx, y + hy, topEnd });
                     }
                 }
@@ -1064,6 +1085,31 @@ namespace MglBb.Core
             }
             AddCustomTies(c, r, td);
             return r;
+        }
+
+        /// <summary>Бетоны шахалтын тооцооны эсэргүүцэл Rb, МПа (СП 63.13330 хүснэгт 6.8).</summary>
+        public static double Rb(string concrete)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(concrete ?? "", @"\d+");
+            switch (m.Success ? int.Parse(m.Value) : 25)
+            {
+                case 15: return 8.5; case 20: return 11.5; case 25: return 14.5; case 30: return 17.0;
+                case 35: return 19.5; case 40: return 22.0; case 45: return 25.0; case 50: return 27.5;
+                default: return 14.5;
+            }
+        }
+
+        /// <summary>Арматурын шахалтын тооцооны эсэргүүцэл Rsc, МПа (СП 63: A240 210, A400 350, A500 400).</summary>
+        public static double Rsc(BbSteel s) { return s == BbSteel.A240 ? 210 : s == BbSteel.A400 ? 350 : 400; }
+
+        /// <summary>
+        /// Төвийн шахалтын даац, кН (2026-11-26; LIRA-ийн даалгаварт хүч алга тул инженер LIRA-ийн N-тэй тулгана): N = Rb·A_b + Rsc·A_s — богино багана, санамсаргүй
+        /// хазайлт ба уян хатан байдал (φ) тооцоогүй тул бодит даац БАГА.
+        /// </summary>
+        public static double AxialCapacity(BbColumnInput c, BbColumnRebar r, string concrete, BbSteel steel)
+        {
+            double ab = ConcreteArea(c) - r.AreaProvided;
+            return (Rb(concrete) * ab + Rsc(steel) * r.AreaProvided) / 1000;
         }
 
         /// <summary>Савааны 1 м-ийн жин, кг (0.00617·d²).</summary>

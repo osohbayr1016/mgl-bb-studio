@@ -221,6 +221,13 @@ namespace MglBb.RevitSide
             it.Input.H = Mm(mx.Y - mn.Y);
             it.Input.Height = Mm(mx.Z - mn.Z);
             it.Input.Round = IsRound(c, it.Input.B, it.Input.H);
+            // L, Т, олон өнцөгт огтлол (2026-11-26): эзэлхүүн хүрээний 85 %-иас бага бол тэгш өнцөгтөөр арматурлахгүй — саваа бетоны гадна гарна.
+            if (!it.Input.Round && it.Skip == null)
+            {
+                double vol = SolidVolume(c), box = it.Input.B * it.Input.H * it.Input.Height / 1e9;     // м³
+                if (vol > 0 && box > 0 && vol / box < 0.85)
+                    it.Skip = "огтлол тэгш өнцөгт / дугуй биш (L, Т, олон өнцөгт; эзэлхүүн хүрээний " + Math.Round(100 * vol / box) + " %) — «Далд баганын арматур» эсвэл гараар";
+            }
             if (above != null && above.get_BoundingBox(null) is BoundingBoxXYZ ab)
             {
                 BbBeamRebarGen.TrueExtent(above, ab, it.Frame, out XYZ an, out XYZ ax);
@@ -291,6 +298,28 @@ namespace MglBb.RevitSide
             catch { }
             string n = ((c.Symbol?.FamilyName ?? "") + " " + (c.Symbol?.Name ?? "")).ToLowerInvariant();
             return n.Contains("round") || n.Contains("circ") || n.Contains("дугуй");
+        }
+
+        /// <summary>Баганын бүх solid-ын эзэлхүүн, м³ (уншигдахгүй бол 0).</summary>
+        static double SolidVolume(FamilyInstance c)
+        {
+            double v = 0;
+            try
+            {
+                var opt = new Options { ComputeReferences = false, IncludeNonVisibleObjects = false, DetailLevel = ViewDetailLevel.Fine };
+                var stack = new Stack<GeometryElement>();
+                GeometryElement g0 = c.get_Geometry(opt);
+                if (g0 != null) stack.Push(g0);
+                int guard = 0;
+                while (stack.Count > 0 && guard++ < 50)
+                    foreach (GeometryObject o in stack.Pop())
+                    {
+                        if (o is GeometryInstance gi) { GeometryElement ig = gi.GetInstanceGeometry(); if (ig != null) stack.Push(ig); continue; }
+                        if (o is Solid s && s.Volume > 1e-9) v += s.Volume;
+                    }
+            }
+            catch { return 0; }
+            return v * 0.0283168466;          // фут³ → м³
         }
 
         // Хэрэглэгч 2026-11-11: Partition-д «АРМАТУРЧЛАЛ» гэдэг үг бичихгүй.
@@ -508,8 +537,10 @@ namespace MglBb.RevitSide
                 var outline = new Outline(new XYZ(bb.Min.X - m, bb.Min.Y - m, bb.Min.Z - m), new XYZ(bb.Max.X + m, bb.Max.Y + m, bb.Max.Z + m));
                 List<Rebar> mine = BbBeamRebarGen.RebarsOf(doc, it.Column).Where(BbBeamRebarGen.IsOwn).ToList();
                 if (mine.Count == 0) return;
+                // Бусад баганын (хөрш давхар, давхардсан элемент) арматур биш — тэдгээр нь өөрсдөө дахин үүсгэгдэхэд тааруулагдана; зангилаа = дамнуруу,
+                // хавтан, суурь (GATEWAY C Б-2: хөрш баганын хуучин хомутаас 1039 хуурамч мөргөлдөөн гарч байв).
                 List<Rebar> others = new FilteredElementCollector(doc).OfClass(typeof(Rebar)).WherePasses(new BoundingBoxIntersectsFilter(outline)).Cast<Rebar>()
-                    .Where(r => r.GetHostId() != it.Column.Id).ToList();
+                    .Where(r => r.GetHostId() != it.Column.Id && doc.GetElement(r.GetHostId())?.Category?.Id.Value != (long)BuiltInCategory.OST_StructuralColumns).ToList();
                 if (others.Count == 0) return;
                 long cid = it.Column.Id.Value;
                 List<BbBarSeg> segs = BbRebarScan.Segs(doc, mine.Concat(others));

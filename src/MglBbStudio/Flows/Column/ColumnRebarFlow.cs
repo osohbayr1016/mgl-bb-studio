@@ -317,7 +317,15 @@ namespace MglBb.BeamRebar
                 return (need / 100).ToString("0.0") + " см²  " + (r.AreaProvided >= need - 1 ? "✓" : "✗ " + (r.AreaProvided / 100).ToString("0.0"));
             }
         }
-        public string NeedText { get { PlanNow(); return Item.Input.RequiredSrc; } }
+        public string NeedText
+        {
+            get
+            {
+                BbColumnRebar r = PlanNow();
+                string cap = r == null ? "" : "Төвийн шахалтын даац ≈ " + BbColumnRebarPlan.AxialCapacity(Item.Input, r, Book.Concrete, Book.Steel).ToString("0") + " кН (Rb·A + Rsc·As, φ-гүй — LIRA-ийн N-тэй тулгана уу).";
+                return string.IsNullOrEmpty(Item.Input.RequiredSrc) ? cap : Item.Input.RequiredSrc + Environment.NewLine + cap;
+            }
+        }
         /// <summary>
         /// Давхрын өндөр, м (хэрэглэгч 2026-11-26 «кг оронд давхрын өндрийг метрээр»): баганын элементийн өндөр; олон давхар дамжсан элементэд хэсэг бүрийнх
         /// («3.90 + 4.50 + 4.50»).
@@ -402,6 +410,8 @@ namespace MglBb.BeamRebar
         private readonly TextBlock _selTitle, _selDefault;
         private readonly System.Windows.Controls.TextBox _mBars, _mTieD, _mS, _mSDense, _mDense;
         private readonly WCombo _mLayout;
+        private readonly WCombo _mTop = new WCombo { Width = 118, Margin = new Thickness(0, 0, 10, 0), ToolTip = "Дээд давхрын савааны орой: дотогш L (анхдагч), гадагш L (хавтан / дамнуруу гадна үргэлжлэх үед), шулуун (зангилаа ≥ l_an бол)." };
+        internal static readonly string[][] TopAnchors = { new[] { "", "дотогш L" }, new[] { "Outward", "гадагш L" }, new[] { "Straight", "шулуун" } };
         private readonly List<Button> _schemeBtns = new List<Button>();
         private readonly StackPanel _warnList;
         private readonly Border _warnCard;
@@ -630,6 +640,9 @@ namespace MglBb.BeamRebar
             m2.Children.Add(Lbl("нягт бүс"));
             _mDense = Box(52, "Хомутын нягт бүсийн урт, мм — давхрын доод ба дээд талд (маркийн бүх давхарт).  Хоосон / 0 = анхдагч (компани: бүх өндөрт нэг алхам; энгийн рам: H/3), −1 = нягт бүсгүй.");
             m2.Children.Add(_mDense);
+            m2.Children.Add(Lbl("орой"));
+            foreach (string[] ta in TopAnchors) _mTop.Items.Add(ta[1]);
+            m2.Children.Add(_mTop);
             mark.Children.Add(m2);
             mark.Children.Add(new TextBlock { Text = "Эдгээр нь маркийн БҮХ давхарт үйлчилнэ.  Хоосон = анхдагч.", Foreground = BbTheme.Muted, FontSize = 11, Margin = new Thickness(0, 6, 0, 0) });
             var m3 = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
@@ -641,6 +654,7 @@ namespace MglBb.BeamRebar
             _mTieD.TextChanged += (s, e) => MarkEdit(r => r.TieD = _mTieD.Text);
             _mS.TextChanged += (s, e) => MarkEdit(r => r.S = _mS.Text);
             _mSDense.TextChanged += (s, e) => MarkEdit(r => r.SDense = _mSDense.Text);
+            _mTop.SelectionChanged += (s, e) => MarkEdit(r => r.Row.TopAnchor = LayoutNames.Key(TopAnchors, _mTop.SelectedItem as string));
             _mDense.TextChanged += (s, e) => MarkEdit(r => r.Row.DenseLen = double.TryParse(_mDense.Text.Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double dl) ? dl : 0);
             _mLayout.SelectionChanged += (s, e) => MarkEdit(r => r.Layout = _mLayout.SelectedItem as string);
             right.Children.Add(BbTheme.Card("Сонгосон марк", mark, Dock.Top));
@@ -717,13 +731,14 @@ namespace MglBb.BeamRebar
             try
             {
                 bool has = r != null;
-                foreach (WControl c in new WControl[] { _mBars, _mTieD, _mS, _mSDense, _mDense, _mLayout }.Concat(_schemeBtns)) c.IsEnabled = has && r.Item.Skip == null;
+                foreach (WControl c in new WControl[] { _mBars, _mTieD, _mS, _mSDense, _mDense, _mTop, _mLayout }.Concat(_schemeBtns)) c.IsEnabled = has && r.Item.Skip == null;
                 _selTitle.Text = has ? r.Mark + "   ·   " + r.Level + "   ·   " + r.Size : "Мөр сонгоно уу";
                 _selDefault.Text = has ? "анхдагч " + r.Default : "";
                 _mBars.Text = has ? r.Row.Bars : "";
                 _mTieD.Text = has ? r.TieD : "";
                 _mS.Text = has ? r.S : "";
                 _mSDense.Text = has ? r.SDense : "";
+                _mTop.SelectedItem = has ? LayoutNames.Label(TopAnchors, r.Row.TopAnchor) : null;
                 _mDense.Text = has && Math.Abs(r.Row.DenseLen) > 1e-9 ? r.Row.DenseLen.ToString("0", System.Globalization.CultureInfo.InvariantCulture) : "";
                 _mLayout.SelectedItem = has ? r.Layout : null;
             }
@@ -1060,6 +1075,7 @@ namespace MglBb.BeamRebar
                 cs.Setters.Add(new Setter(TextBlock.ForegroundProperty, Brushes.DarkOrange));
                 cs.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, new WBinding("WarnText")));
             }
+            if (path == "Result") cs.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, new WBinding("NeedText")));
             if (path == "Need") cs.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, new WBinding("NeedText")));
             if (path == "HeightM") cs.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, new WBinding("HeightText")));
             col.ElementStyle = cs;

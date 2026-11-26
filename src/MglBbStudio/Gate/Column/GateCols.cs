@@ -592,6 +592,7 @@ namespace MglBb.Gate
                 ColFillStarters = !kv.TryGetValue("fill", out string fl) || fl != "0",
                 ColSkipRepeats = false, ColOnePerMark = false, ColGroupByName = false,
                 LearnStyle = kv.TryGetValue("learn", out string ln) && ln == "1",
+                ColCouplers3D = kv.ContainsKey("c3d"), ColMakeStarters = kv.ContainsKey("mkst"),
             };
             if (book.LearnStyle)
             {
