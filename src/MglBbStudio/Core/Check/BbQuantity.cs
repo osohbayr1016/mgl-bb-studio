@@ -18,6 +18,8 @@ namespace MglBb.Core
         public double TotalMm;
         /// <summary>Урт нь хувьсах олонлогийн саваа бүрийн урт (тайралтад); хоосон бол бүгд LengthMm.</summary>
         public List<double> Lengths;
+        /// <summary>Эхний савааны тэнхлэгийн цэгүүд (мм, 3D; 4 дэх утга = ирж буй хэрчмийн бичих урт, BbShapeSketch.Flatten) — гулзайлтын хүснэгтийн дүрсэнд.</summary>
+        public List<double[]> Path;
         public double SumMm { get { return TotalMm > 0 ? TotalMm : LengthMm * Count; } }
         public double Kg { get { return BbRebarRatio.Kg(Dia, SumMm / 1000); } }
     }
@@ -29,7 +31,8 @@ namespace MglBb.Core
 
         public sealed class BendRow
         {
-            public string Pos = "", Shape = "", Segs = "", Marks = "";
+            public string Pos = "", Shape = "", Segs = "", Marks = "", Partition = "";
+            public List<double[]> Path;
             public double Dia, LengthMm, TotalM, Kg;
             public int Count;
         }
@@ -66,19 +69,70 @@ namespace MglBb.Core
         {
             var res = new List<BendRow>();
             foreach (var g in (items ?? Enumerable.Empty<BbBarItem>()).Where(x => x.Dia > 0 && x.Count > 0)
-                .GroupBy(x => N(x.Dia, "0.#") + "|" + x.Shape + "|" + x.Segs + "|" + N(Math.Round(x.LengthMm / 5) * 5, "0") + "|" + (x.Lengths != null && x.Lengths.Count > 0 ? "v" + x.Id : "")))
+                .GroupBy(x => (x.Partition ?? "") + "|" + N(x.Dia, "0.#") + "|" + x.Shape + "|" + x.Segs + "|" + N(Math.Round(x.LengthMm / 5) * 5, "0") + "|" + (x.Lengths != null && x.Lengths.Count > 0 ? "v" + x.Id : "")))
             {
                 BbBarItem f = g.First();
                 var marks = g.Select(x => x.Mark).Where(m => !string.IsNullOrEmpty(m)).Distinct().OrderBy(m => m, StringComparer.Ordinal).ToList();
                 res.Add(new BendRow
                 {
+                    Partition = f.Partition ?? "", Path = g.Select(x => x.Path).FirstOrDefault(p => p != null && p.Count > 1),
                     Pos = string.Join(", ", g.Select(x => x.Pos).Where(p => !string.IsNullOrEmpty(p)).Distinct().Take(6)),
                     Dia = Math.Round(f.Dia, 1), Shape = f.Shape, Segs = f.Segs, LengthMm = Math.Round(f.LengthMm / 5) * 5,
                     Count = g.Sum(x => x.Count), TotalM = g.Sum(x => x.SumMm) / 1000, Kg = g.Sum(x => x.Kg),
                     Marks = string.Join(", ", marks.Take(8)) + (marks.Count > 8 ? " …" : ""),
                 });
             }
-            return res.OrderBy(r => r.Dia).ThenBy(r => r.Shape, StringComparer.Ordinal).ThenByDescending(r => r.LengthMm).ToList();
+            return res.OrderBy(r => r.Partition.Length == 0 ? 1 : 0).ThenBy(r => r.Partition, StringComparer.Ordinal)
+                .ThenBy(r => r.Dia).ThenBy(r => r.Shape, StringComparer.Ordinal).ThenByDescending(r => r.LengthMm).ToList();
+        }
+
+        public const string NoPartition = "(Partition-гүй)";
+        /// <summary>Дүрсний баганын өргөн (тэмдэгт) ба пиксел; мөрийн өндөр (pt) — нугалаастай / шулуун саваа.</summary>
+        const double SketchChars = 32, SketchPx = 7 * SketchChars + 5, BentPt = 66, StraightPt = 30;
+
+        /// <summary>
+        /// Гулзайлтын хүснэгт: Partition бүр тусдаа бүлэг (гарчиг мөр, дүн), мөр бүрд савааны дүрс (хэрчмийн уртуудтай).
+        /// </summary>
+        public static BbXlsx.Sheet BendingSheet(IList<BbBarItem> items)
+        {
+            List<BendRow> br = Bending(items);
+            bool pos = br.Any(r => r.Pos.Length > 0);
+            var bs = new BbXlsx.Sheet { Name = "Гулзайлт", Title = "ГУЛЗАЙЛТЫН ХҮСНЭГТ (Partition-аар)", BoldLast = true };
+            bs.Header.AddRange(new[] { "№", "Дүрс", "Диаметр", "Хэлбэр", "Хэсгийн хэмжээ, мм", "Нэгжийн урт, мм", "Тоо, ш", "Нийт урт, м", "Жин, кг", "Элемент" });
+            bs.Widths.AddRange(new double[] { 5, SketchChars, 9, 12, 46, 13, 9, 12, 11, 40 });
+            if (pos) { bs.Header.Add("Байрлал"); bs.Widths.Add(14); }
+            int cols = bs.Header.Count;
+            foreach (int c in new[] { 5, 6, 7, 8 }) bs.Numeric.Add(c);
+            bs.Left.Add(4); bs.Left.Add(9);
+            Func<string[], List<string>> row = v => { var l = v.ToList(); while (l.Count < cols) l.Add(""); return l; };
+            int i = 0;
+            foreach (var g in br.GroupBy(r => r.Partition))
+            {
+                string name = g.Key.Length > 0 ? g.Key : NoPartition;
+                int at = bs.Rows.Count;
+                bs.Rows.Add(row(new[] { name }));
+                bs.Bold.Add(at);
+                bs.Merges.Add(new[] { bs.HeadRows + at, 0, bs.HeadRows + at, cols - 1 });
+                foreach (BendRow r in g)
+                {
+                    int ri = bs.Rows.Count;
+                    var cells = row(new[] { (++i).ToString(), "", "Ø" + N(r.Dia, "0.#"), r.Shape, r.Segs, N(r.LengthMm, "0"), r.Count.ToString(), N(r.TotalM, "0.0"), N(r.Kg, "0.0"), r.Marks });
+                    if (pos) cells[10] = r.Pos;
+                    bs.Rows.Add(cells);
+                    if (r.Path == null) continue;
+                    bool bent = BbShapeSketch.Flatten(r.Path).Any(p => Math.Abs(p[1]) > 1);
+                    double pt = bent ? BentPt : StraightPt;
+                    BbShapeSketch.Sketch sk = BbShapeSketch.Build(r.Path, SketchPx, pt * 96 / 72);
+                    if (sk.Line.Count < 2) continue;
+                    bs.RowHeights[ri] = pt;
+                    bs.Sketches.Add(new BbXlsx.Sketch { Row = ri, Col = 1, Line = sk.Line, Labels = sk.Labels.Select(l => new KeyValuePair<double[], string>(new[] { l.X, l.Y }, l.Text)).ToList() });
+                }
+                int sub = bs.Rows.Count;
+                bs.Rows.Add(row(new[] { "", "Дүн: " + name, "", "", "", "", g.Sum(r => r.Count).ToString(), N(g.Sum(r => r.TotalM), "0.0"), N(g.Sum(r => r.Kg), "0.0"), "" }));
+                bs.Bold.Add(sub);
+            }
+            bs.Rows.Add(row(new[] { "", "НИЙТ", "", "", "", "", br.Sum(r => r.Count).ToString(), N(br.Sum(r => r.TotalM), "0.0"), N(br.Sum(r => r.Kg), "0.0"), "" }));
+            return bs;
         }
 
         /// <summary>Тайралтын жагсаалт: олонлог бүрийн саваа (урт нь хувьсах бол саваа бүрийн уртаар), 10 мм-ээр дээш бүхэлтгэнэ.</summary>
@@ -160,17 +214,7 @@ namespace MglBb.Core
             res.Add(PivotSheet("Тэмдгээр", "ЭЛЕМЕНТИЙН ТЭМДГЭЭР АРМАТУР, кг", "Тэмдэг",
                 Pivot(items.OrderBy(x => x.Category, StringComparer.Ordinal).ThenBy(x => x.Mark, StringComparer.Ordinal), x => (x.Category + " " + x.Mark).Trim())));
 
-            var bs = new BbXlsx.Sheet { Name = "Гулзайлт", Title = "ГУЛЗАЙЛТЫН ХҮСНЭГТ", BoldLast = true };
-            bs.Header.AddRange(new[] { "№", "Байрлал", "Диаметр", "Хэлбэр", "Хэсгийн хэмжээ, мм", "Нэгжийн урт, мм", "Тоо, ш", "Нийт урт, м", "Жин, кг", "Элемент" });
-            bs.Widths.AddRange(new double[] { 5, 12, 9, 14, 34, 13, 9, 12, 11, 40 });
-            foreach (int c in new[] { 5, 6, 7, 8 }) bs.Numeric.Add(c);
-            bs.Left.Add(4); bs.Left.Add(9);
-            List<BendRow> br = Bending(items);
-            int i = 0;
-            foreach (BendRow r in br)
-                bs.Rows.Add(new List<string> { (++i).ToString(), r.Pos, "Ø" + N(r.Dia, "0.#"), r.Shape, r.Segs, N(r.LengthMm, "0"), r.Count.ToString(), N(r.TotalM, "0.0"), N(r.Kg, "0.0"), r.Marks });
-            bs.Rows.Add(new List<string> { "", "НИЙТ", "", "", "", "", br.Sum(r => r.Count).ToString(), N(br.Sum(r => r.TotalM), "0.0"), N(br.Sum(r => r.Kg), "0.0"), "" });
-            res.Add(bs);
+            res.Add(BendingSheet(items));
 
             if (plans != null && plans.Count > 0)
             {

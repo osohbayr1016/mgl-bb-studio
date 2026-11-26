@@ -96,6 +96,29 @@ namespace MglBb.RevitSide
             }
         }
 
+        /// <summary>
+        /// Тэнхлэгийн цэгүүд (мм; 4 дэх утга = ирж буй хэрчмийн бичих урт): шулуун = төгсгөлүүд; 180°-аас бага нум (нугалаас) = хөвч, бичих урт нь нумын
+        /// бодит урт; том нум (дугуй хомут, спираль) = хуваасан цэгүүд, бичээсгүй.  Дараалсан давхардлыг хасна.
+        /// </summary>
+        static List<double[]> PathOf(IList<Curve> curves)
+        {
+            var res = new List<double[]>();
+            Action<XYZ, double> add = (p, lab) =>
+            {
+                var q = new[] { p.X * 304.8, p.Y * 304.8, p.Z * 304.8, lab };
+                if (res.Count > 0) { double[] l = res[res.Count - 1]; if (Math.Abs(l[0] - q[0]) + Math.Abs(l[1] - q[1]) + Math.Abs(l[2] - q[2]) < 0.5) return; }
+                res.Add(q);
+            };
+            foreach (Curve c in curves)
+            {
+                double len = c.Length * 304.8;
+                bool small = c is Line || (c is Arc a && c.IsBound && len < Math.PI * a.Radius * 304.8 - 1);
+                if (small) { add(c.GetEndPoint(0), 0); add(c.GetEndPoint(1), len); }
+                else foreach (XYZ p in c.Tessellate()) add(p, 0);
+            }
+            return res.Count > 1 ? res : null;
+        }
+
         /// <summary>Олонлог бүр нэг мөр: диаметр, тоо, урт, хэлбэр, хэсгийн урт, хост, давхар.</summary>
         public static List<BbBarItem> Items(Document doc, IEnumerable<Rebar> rebars)
         {
@@ -141,6 +164,7 @@ namespace MglBb.RevitSide
                     int first = Positions(r).DefaultIfEmpty(0).First();
                     var segs = Curves(r, first).Select(c => Math.Round(c.Length * 304.8 / 5) * 5).Where(l => l > 0).ToList();
                     if (segs.Count > 1) it.Segs = string.Join(" + ", segs.Select(l => l.ToString("0", ci)));
+                    it.Path = PathOf(Curves(r, first));
                     res.Add(it);
                 }
                 catch { }

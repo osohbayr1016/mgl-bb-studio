@@ -99,6 +99,68 @@ namespace MglBb.Tests
             Assert.Eq(3, b.Count);
         }
 
+        // Хомут 400×600, 2 нугалаастай: XZ хавтгайд (y тогтмол).
+        static List<double[]> StirrupPath()
+        {
+            return new List<double[]> { new[] { 0.0, 50, 0 }, new[] { 400.0, 50, 0 }, new[] { 400.0, 50, 600 }, new[] { 0.0, 50, 600 }, new[] { 0.0, 50, 0 } };
+        }
+
+        [Test]
+        public static void ShapeSketchFlattensAndKeepsTheHookVisible()
+        {
+            var flat = BbShapeSketch.Flatten(StirrupPath());
+            Assert.Near(400, flat[1][0], 1e-6);
+            Assert.Near(600, Math.Abs(flat[2][1]), 1e-6);
+            // 12 м саваа + 300 мм нугалаас: бодит харьцаа 2.5 %, бүдүүвчид 15 %-иас их.
+            var hook = new List<double[]> { new[] { 0.0, 0, 300 }, new[] { 0.0, 0, 0 }, new[] { 12000.0, 0, 0 } };
+            var sch = BbShapeSketch.Schematic(BbShapeSketch.Flatten(hook), out List<double> lens);
+            Assert.Eq(2, lens.Count);
+            Assert.Near(12000, lens[1], 1e-6);
+            double h = sch.Max(q => q[1]) - sch.Min(q => q[1]), w = sch.Max(q => q[0]) - sch.Min(q => q[0]);
+            Assert.True(h / w > 0.15, "нугалаас харагдана");
+            Assert.Near(0, sch[2][1] - sch[1][1], 1e-9);
+            var sk = BbShapeSketch.Build(hook, 229, 88);
+            Assert.True(sk.Line.All(q => q[0] >= 0 && q[0] <= 229 && q[1] >= 0 && q[1] <= 88), "нүдэнд багтана");
+            Assert.True(sk.Labels.Any(l => l.Text == "12000") && sk.Labels.Any(l => l.Text == "300"));
+            // Шулуун саваа: нэг шугам, нэг бичээс.
+            var st = BbShapeSketch.Build(new List<double[]> { new[] { 0.0, 0, 0 }, new[] { 0.0, 0, 4000 } }, 229, 40);
+            Assert.Eq(2, st.Line.Count);
+            Assert.Eq("4000", st.Labels.Single().Text);
+        }
+
+        [Test]
+        public static void BendingSheetGroupsByPartitionWithSketches()
+        {
+            var bars = Bars();
+            bars[0].Partition = "Б-1"; bars[1].Partition = "Б-1"; bars[2].Partition = "ДН-1";
+            bars[1].Path = StirrupPath();
+            var rows = BbQuantity.Bending(bars);
+            // Ø25 4000 одоо Partition тус бүрд тусдаа мөр; Partition-гүй нь төгсгөлд.
+            Assert.Eq(4, rows.Count);
+            Assert.Eq("", rows[rows.Count - 1].Partition);
+            BbXlsx.Sheet sh = BbQuantity.BendingSheet(bars);
+            Assert.True(sh.Rows.All(r => r.Count == sh.Header.Count));
+            Assert.Eq("Б-1", sh.Rows[0][0]);
+            Assert.True(sh.Rows.Any(r => r[1] == "Дүн: ДН-1") && sh.Rows.Any(r => r[0] == BbQuantity.NoPartition));
+            Assert.Eq(3, sh.Merges.Count);
+            Assert.Eq(1, sh.Sketches.Count);
+            Assert.Eq("Хомут", sh.Rows[sh.Sketches[0].Row][3]);
+            Assert.True(sh.RowHeights.ContainsKey(sh.Sketches[0].Row));
+            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "bb-bend-" + Guid.NewGuid().ToString("N") + ".xlsx");
+            try
+            {
+                BbXlsx.Write(path, new List<BbXlsx.Sheet> { sh });
+                using (var zip = System.IO.Compression.ZipFile.OpenRead(path))
+                {
+                    Assert.True(zip.GetEntry("xl/drawings/drawing1.xml") != null && zip.GetEntry("xl/worksheets/_rels/sheet1.xml.rels") != null);
+                    System.Xml.Linq.XDocument.Load(zip.GetEntry("xl/drawings/drawing1.xml").Open());
+                    System.Xml.Linq.XDocument.Load(zip.GetEntry("xl/worksheets/sheet1.xml").Open());
+                }
+                Assert.Eq("Б-1", BbXlsx.Read(path)[0].Value[2][0]);
+            }
+            finally { try { System.IO.File.Delete(path); } catch { } }
+        }
+
         [Test]
         public static void CutItemsUseEachBarOfVaryingSets()
         {

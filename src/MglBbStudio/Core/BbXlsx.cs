@@ -44,6 +44,67 @@ namespace MglBb.Core
             public bool BoldLast;
             /// <summary>Тод мөрүүд (Rows-ийн индекс, 0-ээс) — дэд нийт, бүлгийн гарчиг.</summary>
             public readonly HashSet<int> Bold = new HashSet<int>();
+            /// <summary>Мөрийн өндөр, pt (Rows-ийн индекс, 0-ээс) — зөвхөн «Түүвэр» хэв маягт.</summary>
+            public readonly Dictionary<int, double> RowHeights = new Dictionary<int, double>();
+            /// <summary>Нүдэн дээрх вектор зураг (шугам + бичээс) — зөвхөн «Түүвэр» хэв маягт.</summary>
+            public readonly List<Sketch> Sketches = new List<Sketch>();
+            internal int HeadRows { get { return (Title != null ? 1 : 0) + (Header.Count > 0 ? 1 : 0) + (Title != null && Header2.Count > 0 ? 1 : 0); } }
+        }
+
+        /// <summary>Нүдний зүүн дээд булангаас пикселээр (y доош) өгсөн нэг тасралтгүй шугам ба бичээсүүд (төвөөрөө).</summary>
+        public sealed class Sketch
+        {
+            public int Row, Col;
+            public List<double[]> Line = new List<double[]>();
+            public List<KeyValuePair<double[], string>> Labels = new List<KeyValuePair<double[], string>>();
+        }
+
+        private const string XdrNs = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+        private const string ANs = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        private const int Emu = 9525;
+
+        private static string Anchor(int col, int row, double x, double y, double w, double h, string body)
+        {
+            return "<xdr:oneCellAnchor><xdr:from><xdr:col>" + col + "</xdr:col><xdr:colOff>" + (long)Math.Round(x * Emu) + "</xdr:colOff><xdr:row>" + row + "</xdr:row><xdr:rowOff>" +
+                (long)Math.Round(y * Emu) + "</xdr:rowOff></xdr:from><xdr:ext cx=\"" + (long)Math.Round(w * Emu) + "\" cy=\"" + (long)Math.Round(h * Emu) + "\"/>" + body + "<xdr:clientData/></xdr:oneCellAnchor>";
+        }
+
+        private static string DrawingXml(Sheet sh)
+        {
+            var sb = new StringBuilder();
+            sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><xdr:wsDr xmlns:xdr=\"" + XdrNs + "\" xmlns:a=\"" + ANs + "\">");
+            int id = 1;
+            foreach (Sketch sk in sh.Sketches)
+            {
+                int row = sh.HeadRows + sk.Row;
+                if (sk.Line.Count >= 2)
+                {
+                    double x0 = sk.Line.Min(p => p[0]), y0 = sk.Line.Min(p => p[1]), x1 = sk.Line.Max(p => p[0]), y1 = sk.Line.Max(p => p[1]);
+                    double w = Math.Max(1, x1 - x0), h = Math.Max(1, y1 - y0);
+                    long W = (long)Math.Round(w * Emu), H = (long)Math.Round(h * Emu);
+                    var path = new StringBuilder();
+                    for (int i = 0; i < sk.Line.Count; i++)
+                        path.Append((i == 0 ? "<a:moveTo>" : "<a:lnTo>") + "<a:pt x=\"" + (long)Math.Round((sk.Line[i][0] - x0) * Emu) + "\" y=\"" + (long)Math.Round((sk.Line[i][1] - y0) * Emu) + "\"/>" + (i == 0 ? "</a:moveTo>" : "</a:lnTo>"));
+                    id++;
+                    sb.Append(Anchor(sk.Col, row, x0, y0, w, h,
+                        "<xdr:sp macro=\"\" textlink=\"\"><xdr:nvSpPr><xdr:cNvPr id=\"" + id + "\" name=\"s" + id + "\"/><xdr:cNvSpPr/></xdr:nvSpPr><xdr:spPr>" +
+                        "<a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"" + W + "\" cy=\"" + H + "\"/></a:xfrm>" +
+                        "<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l=\"0\" t=\"0\" r=\"r\" b=\"b\"/><a:pathLst><a:path w=\"" + W + "\" h=\"" + H + "\" fill=\"none\">" + path +
+                        "</a:path></a:pathLst></a:custGeom><a:noFill/><a:ln w=\"15875\" cap=\"rnd\"><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill><a:round/></a:ln></xdr:spPr></xdr:sp>"));
+                }
+                foreach (var lb in sk.Labels)
+                {
+                    const double lw = 40, lh = 11;
+                    id++;
+                    sb.Append(Anchor(sk.Col, row, Math.Max(0, lb.Key[0] - lw / 2), Math.Max(0, lb.Key[1] - lh / 2), lw, lh,
+                        "<xdr:sp macro=\"\" textlink=\"\"><xdr:nvSpPr><xdr:cNvPr id=\"" + id + "\" name=\"t" + id + "\"/><xdr:cNvSpPr txBox=\"1\"/></xdr:nvSpPr><xdr:spPr>" +
+                        "<a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"" + (long)(lw * Emu) + "\" cy=\"" + (long)(lh * Emu) + "\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></xdr:spPr>" +
+                        "<xdr:txBody><a:bodyPr wrap=\"none\" lIns=\"0\" tIns=\"0\" rIns=\"0\" bIns=\"0\" anchor=\"ctr\"/><a:lstStyle/><a:p><a:pPr algn=\"ctr\"/><a:r><a:rPr lang=\"en-US\" sz=\"700\"><a:solidFill><a:srgbClr val=\"1F4E79\"/></a:solidFill></a:rPr><a:t>" +
+                        Esc(lb.Value) + "</a:t></a:r></a:p></xdr:txBody></xdr:sp>"));
+                }
+            }
+            sb.Append("</xdr:wsDr>");
+            return sb.ToString();
         }
 
         public static void Write(string path, IList<Sheet> sheets)
@@ -63,7 +124,11 @@ namespace MglBb.Core
                 ct.Append("<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>");
                 ct.Append("<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>");
                 for (int i = 0; i < sheets.Count; i++)
+                {
                     ct.Append("<Override PartName=\"/xl/worksheets/sheet" + (i + 1) + ".xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>");
+                    if (sheets[i].Title != null && sheets[i].Sketches.Count > 0)
+                        ct.Append("<Override PartName=\"/xl/drawings/drawing" + (i + 1) + ".xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>");
+                }
                 ct.Append("</Types>");
                 Put(zip, "[Content_Types].xml", ct.ToString());
                 Put(zip, "_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
@@ -88,7 +153,15 @@ namespace MglBb.Core
                 Put(zip, "xl/workbook.xml", wb.ToString());
                 Put(zip, "xl/_rels/workbook.xml.rels", rels.ToString());
                 Put(zip, "xl/styles.xml", Styles);
-                for (int i = 0; i < sheets.Count; i++) Put(zip, "xl/worksheets/sheet" + (i + 1) + ".xml", SheetXml(sheets[i]));
+                for (int i = 0; i < sheets.Count; i++)
+                {
+                    Put(zip, "xl/worksheets/sheet" + (i + 1) + ".xml", SheetXml(sheets[i]));
+                    if (sheets[i].Title == null || sheets[i].Sketches.Count == 0) continue;
+                    Put(zip, "xl/worksheets/_rels/sheet" + (i + 1) + ".xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" " +
+                        "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing\" Target=\"../drawings/drawing" + (i + 1) + ".xml\"/></Relationships>");
+                    Put(zip, "xl/drawings/drawing" + (i + 1) + ".xml", DrawingXml(sheets[i]));
+                }
             }
             if (File.Exists(path)) File.Delete(path);
             File.Move(tmp, path);
@@ -329,7 +402,7 @@ namespace MglBb.Core
             for (int i = 0; i < sh.Rows.Count; i++)
             {
                 bool last = (sh.BoldLast && i == sh.Rows.Count - 1) || sh.Bold.Contains(i);
-                sb.Append("<row r=\"" + r + "\">");
+                sb.Append("<row r=\"" + r + "\"" + (sh.RowHeights.TryGetValue(i, out double ht) ? " ht=\"" + ht.ToString(CultureInfo.InvariantCulture) + "\" customHeight=\"1\"" : "") + ">");
                 List<string> row = sh.Rows[i];
                 for (int c = 0; c < cols; c++)
                 {
@@ -350,6 +423,7 @@ namespace MglBb.Core
             sb.Append("</mergeCells>");
             sb.Append("<pageMargins left=\"0.4\" right=\"0.4\" top=\"0.5\" bottom=\"0.5\" header=\"0.3\" footer=\"0.3\"/>");
             sb.Append("<pageSetup orientation=\"landscape\" paperSize=\"9\"/>");
+            if (sh.Sketches.Count > 0) sb.Append("<drawing r:id=\"rId1\"/>");
             sb.Append("</worksheet>");
             return sb.ToString();
         }
