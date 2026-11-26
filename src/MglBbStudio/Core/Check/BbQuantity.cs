@@ -9,7 +9,7 @@ namespace MglBb.Core
     public sealed class BbBarItem
     {
         public long Id, HostId;
-        public string Category = "", Mark = "", Level = "", Partition = "", Shape = "", Pos = "", Segs = "";
+        public string Category = "", Mark = "", Level = "", Partition = "", Shape = "", Pos = "", Segs = "", Role = "";
         public double LevelZ, Dia;
         /// <summary>Нэг савааны урт (мм); урт нь хувьсах олонлогт дундаж.</summary>
         public double LengthMm;
@@ -82,11 +82,53 @@ namespace MglBb.Core
                     Marks = string.Join(", ", marks.Take(8)) + (marks.Count > 8 ? " …" : ""),
                 });
             }
-            return res.OrderBy(r => r.Partition.Length == 0 ? 1 : 0).ThenBy(r => r.Partition, StringComparer.Ordinal)
+            return res.OrderBy(r => r.Partition.Length == 0 ? 1 : 0).ThenBy(r => Natural(r.Partition), StringComparer.Ordinal)
                 .ThenBy(r => r.Dia).ThenBy(r => r.Shape, StringComparer.Ordinal).ThenByDescending(r => r.LengthMm).ToList();
         }
 
         public const string NoPartition = "(Partition-гүй)";
+        public const string NoRole = "(үүрэггүй)";
+
+        /// <summary>
+        /// Хэсэгчилсэн түүврийн хүрээ: бүтээцийн элементийн ангилал, Partition, арматурын үүрэг.  null / хоосон олонлог = хязгаарлахгүй;
+        /// нөхцөлүүд хамт үйлчилнэ (БА).  Хоосон Partition / үүрэг нь <see cref="NoPartition"/> / <see cref="NoRole"/> нэрээр.
+        /// </summary>
+        public sealed class Scope
+        {
+            public HashSet<string> Categories, Partitions, Roles;
+            public bool Any { get { return (Categories?.Count ?? 0) + (Partitions?.Count ?? 0) + (Roles?.Count ?? 0) > 0; } }
+            static string Part(string head, HashSet<string> v)
+            {
+                if (v == null || v.Count == 0) return "";
+                var l = v.OrderBy(x => x, StringComparer.Ordinal).ToList();
+                return head + ": " + string.Join(", ", l.Take(6)) + (l.Count > 6 ? " … (" + l.Count + ")" : "");
+            }
+            /// <summary>Тайлангийн гарчигт: «Элемент: Багана, Хана; Үүрэг: Хомут».  Хязгааргүй бол хоосон.</summary>
+            public string Text { get { return string.Join("; ", new[] { Part("Элемент", Categories), Part("Partition", Partitions), Part("Үүрэг", Roles) }.Where(x => x.Length > 0)); } }
+        }
+
+        /// <summary>Natural sort key: digit runs padded, so "B-2" comes before "B-10".</summary>
+        public static string Natural(string v) { return System.Text.RegularExpressions.Regex.Replace(v ?? "", "[0-9]+", m => m.Value.PadLeft(8, '0')); }
+
+        static string Named(string v, string empty) { v = (v ?? "").Trim(); return v.Length > 0 ? v : empty; }
+        public static string CategoryKey(BbBarItem x) { return Named(x.Category, "(тодорхойгүй)"); }
+        public static string PartitionKey(BbBarItem x) { return Named(x.Partition, NoPartition); }
+        public static string RoleKey(BbBarItem x) { return Named(x.Role, NoRole); }
+
+        public static List<BbBarItem> Filter(IEnumerable<BbBarItem> items, Scope sc)
+        {
+            var all = (items ?? Enumerable.Empty<BbBarItem>()).ToList();
+            if (sc == null || !sc.Any) return all;
+            Func<HashSet<string>, string, bool> ok = (set, v) => set == null || set.Count == 0 || set.Contains(v);
+            return all.Where(x => ok(sc.Categories, CategoryKey(x)) && ok(sc.Partitions, PartitionKey(x)) && ok(sc.Roles, RoleKey(x))).ToList();
+        }
+
+        /// <summary>Сонгох жагсаалтад: утга бүр ба түүний жин (кг), нэрээр эрэмбэлсэн; хоосон нэртэй нь төгсгөлд.</summary>
+        public static List<KeyValuePair<string, double>> Values(IEnumerable<BbBarItem> items, Func<BbBarItem, string> key)
+        {
+            return (items ?? Enumerable.Empty<BbBarItem>()).GroupBy(key).Select(g => new KeyValuePair<string, double>(g.Key, g.Sum(x => x.Kg)))
+                .OrderBy(kv => kv.Key.StartsWith("(", StringComparison.Ordinal) ? 1 : 0).ThenBy(kv => Natural(kv.Key), StringComparer.Ordinal).ToList();
+        }
         /// <summary>Дүрсний баганын өргөн (тэмдэгт) ба пиксел; мөрийн өндөр (pt) — нугалаастай / шулуун саваа.</summary>
         const double SketchChars = 32, SketchPx = 7 * SketchChars + 5, BentPt = 66, StraightPt = 30;
 

@@ -124,9 +124,15 @@ namespace MglBb.Flows
             public string Path = "", Error = "", Summary = "";
         }
 
-        public static Res Compute(Document doc, ICollection<ElementId> ids, double stockMm, bool write, string path = null)
+        public static Res Compute(Document doc, ICollection<ElementId> ids, double stockMm, bool write, string path = null, BbQuantity.Scope scope = null)
         {
-            var r = new Res { Items = BbRebarScan.Items(doc, BbRebarScan.Rebars(doc, ids)) };
+            return Compute(doc, BbQuantity.Filter(BbRebarScan.Items(doc, BbRebarScan.Rebars(doc, ids)), scope), stockMm, write, path, scope);
+        }
+
+        /// <summary>Аль хэдийн уншиж, шүүсэн олонлогуудаас (цонх нэг удаа уншаад сонголтын дараа дахин уншихгүй).</summary>
+        public static Res Compute(Document doc, List<BbBarItem> items, double stockMm, bool write, string path, BbQuantity.Scope scope)
+        {
+            var r = new Res { Items = items };
             r.Plans = BbStock.Plan(BbQuantity.CutItems(r.Items), stockMm);
             var ci = CultureInfo.InvariantCulture;
             var sb = new StringBuilder();
@@ -141,26 +147,69 @@ namespace MglBb.Flows
             r.Summary = sb.ToString();
             if (write && r.Items.Count > 0)
             {
-                try { r.Path = path ?? CheckCommon.OutPath(doc, "quantity"); BbXlsx.Write(r.Path, BbQuantity.Sheets(r.Items, r.Plans, doc.Title ?? "")); }
+                try { r.Path = path ?? CheckCommon.OutPath(doc, "quantity"); BbXlsx.Write(r.Path, BbQuantity.Sheets(r.Items, r.Plans, (doc.Title ?? "") + (scope != null && scope.Any ? " — " + scope.Text : ""))); }
                 catch (Exception ex) { r.Error = ex.Message; r.Path = ""; }
             }
             return r;
         }
 
-        public static Result Run(UIDocument uidoc)
+        static string Row(KeyValuePair<string, double> kv) { return kv.Key + "  —  " + (kv.Value / 1000).ToString("0.00", CultureInfo.InvariantCulture) + " т"; }
+
+        static HashSet<string> Picked(System.Windows.Controls.ListBox lb, List<KeyValuePair<string, double>> vals)
+        {
+            var res = new HashSet<string>(StringComparer.Ordinal);
+            for (int q = 0; q < vals.Count; q++) if (lb.SelectedItems.Contains(lb.Items[q])) res.Add(vals[q].Key);
+            return res;
+        }
+
+        /// <param name="test">Туршилтад: «cats=Багана|Хана» маягаар урьдчилан сонгоно (gate checkui).</param>
+        public static Result Run(UIDocument uidoc, string test = null)
         {
             Document doc = uidoc.Document;
+            const string title = "Арматурын зарцуулалт";
             ICollection<ElementId> sel = uidoc.Selection.GetElementIds();
-            var dlg = new BbDialog("MGL ББ — Арматурын зарцуулалт", (sel.Count > 0 ? "Сонгосон " + sel.Count + " элементийн" : "Бүх загварын") +
+            List<BbBarItem> all = BbRebarScan.Items(doc, BbRebarScan.Rebars(doc, sel));
+            if (all.Count == 0) { TaskDialog.Show("MGL ББ — " + title, "Арматур олдсонгүй."); return Result.Cancelled; }
+            var dlg = new BbDialog("MGL ББ — " + title, (sel.Count > 0 ? "Сонгосон " + sel.Count + " элементийн" : "Бүх загварын") +
                 " арматур: диаметр, давхар, ангилал, тэмдгээр жин; гулзайлтын хүснэгт; шилбэнээс тайрах схем ба захиалга. Excel-д гарна, загварт юу ч өөрчлөхгүй.");
             string[] stocks = { "12.0", "11.7", "9.0", "6.0" };
             var st = dlg.Combo("Шилбэний урт, м", stocks, 0);
             dlg.Note("Шилбэнээс урт савааг 40d давхцалтай хэсгүүдэд хувааж тооцно.");
+
+            // Хэсэгчилсэн түүвэр: бүтээцийн элемент, Partition, арматурын үүргээр.
+            dlg.Section("Хэсэгчилсэн түүвэр");
+            dlg.Note("Юу ч сонгоогүй жагсаалт = бүгд. Гурван нөхцөл хамт үйлчилнэ (жишээ нь Багана + «Хомут» үүрэг). Тоо = тухайн хэсгийн арматурын жин.");
+            List<KeyValuePair<string, double>> cats = BbQuantity.Values(all, BbQuantity.CategoryKey), parts = BbQuantity.Values(all, BbQuantity.PartitionKey), roles = BbQuantity.Values(all, BbQuantity.RoleKey);
+            dlg.Group("Бүтээцийн элемент (" + cats.Count + ")", true);
+            var catBoxes = cats.Select(c => dlg.Check(Row(c), true)).ToList();
+            dlg.EndGroup();
+            dlg.Group("Partition (" + parts.Count + ")");
+            var partList = dlg.Picker(parts.Select(Row), 150, parts.Count > 8);
+            dlg.EndGroup();
+            dlg.Group("Арматурын үүрэг (" + roles.Count + ")");
+            var roleList = dlg.Picker(roles.Select(Row), 130, roles.Count > 8);
+            dlg.EndGroup();
+            if (test != null)
+                foreach (string kvp in test.Split('&'))
+                {
+                    string[] p = kvp.Split('=');
+                    if (p.Length != 2) continue;
+                    var want = new HashSet<string>(p[1].Split('|'), StringComparer.Ordinal);
+                    if (p[0] == "cats") for (int q = 0; q < cats.Count; q++) catBoxes[q].IsChecked = want.Contains(cats[q].Key);
+                    if (p[0] == "parts") for (int q = 0; q < parts.Count; q++) if (want.Contains(parts[q].Key)) partList.SelectedItems.Add(partList.Items[q]);
+                    if (p[0] == "roles") for (int q = 0; q < roles.Count; q++) if (want.Contains(roles[q].Key)) roleList.SelectedItems.Add(roleList.Items[q]);
+                }
             if (!dlg.Show(CheckCommon.Owner(uidoc))) return Result.Cancelled;
             double stock = double.Parse(stocks[Math.Max(0, st.SelectedIndex)], CultureInfo.InvariantCulture) * 1000;
-            Res r = Compute(doc, sel, stock, true);
-            if (r.Items.Count == 0) { TaskDialog.Show("MGL ББ — Арматурын зарцуулалт", "Арматур олдсонгүй."); return Result.Cancelled; }
-            CheckCommon.Report("Арматурын зарцуулалт", r.Items.Count + " олонлог, " + r.Items.Sum(x => x.Count) + " саваа", r.Summary, r.Path, r.Error.Length > 0 ? "Excel бичиж чадсангүй: " + r.Error : null);
+            var scope = new BbQuantity.Scope { Partitions = Picked(partList, parts), Roles = Picked(roleList, roles) };
+            var picked = new HashSet<string>(cats.Where((c, q) => catBoxes[q].IsChecked == true).Select(c => c.Key), StringComparer.Ordinal);
+            if (picked.Count == 0) { TaskDialog.Show("MGL ББ — " + title, "Бүтээцийн элементээс ядаж нэгийг сонгоно уу."); return Result.Cancelled; }
+            // Бүх ангилал чагттай = хязгаарлахгүй (гарчигт бичихгүй).
+            if (picked.Count < cats.Count) scope.Categories = picked;
+            Res r = Compute(doc, BbQuantity.Filter(all, scope), stock, true, null, scope);
+            if (r.Items.Count == 0) { TaskDialog.Show("MGL ББ — " + title, "Сонгосон нөхцөлд тохирох арматур алга: " + scope.Text); return Result.Cancelled; }
+            CheckCommon.Report(title, r.Items.Count + " олонлог, " + r.Items.Sum(x => x.Count) + " саваа" + (scope.Any ? "  ·  " + scope.Text : ""), r.Summary, r.Path,
+                r.Error.Length > 0 ? "Excel бичиж чадсангүй: " + r.Error : null);
             return Result.Succeeded;
         }
     }

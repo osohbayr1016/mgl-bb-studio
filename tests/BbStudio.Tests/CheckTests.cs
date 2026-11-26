@@ -171,6 +171,25 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void QuantityScopeFiltersByCategoryPartitionAndRole()
+        {
+            var bars = Bars();
+            bars[0].Partition = "Б-1"; bars[1].Partition = "Б-1"; bars[1].Role = "Хомут"; bars[2].Partition = "ДН-1";
+            Assert.Eq(4, BbQuantity.Filter(bars, null).Count);
+            Assert.Eq(4, BbQuantity.Filter(bars, new BbQuantity.Scope { Categories = new HashSet<string>() }).Count);
+            var cols = new BbQuantity.Scope { Categories = new HashSet<string> { "Багана" } };
+            Assert.Eq("1,2", string.Join(",", BbQuantity.Filter(bars, cols).Select(x => x.Id)));
+            cols.Roles = new HashSet<string> { "Хомут" };
+            Assert.Eq("2", string.Join(",", BbQuantity.Filter(bars, cols).Select(x => x.Id)));
+            Assert.Eq("Элемент: Багана; Үүрэг: Хомут", cols.Text);
+            var none = new BbQuantity.Scope { Partitions = new HashSet<string> { BbQuantity.NoPartition }, Roles = new HashSet<string> { BbQuantity.NoRole } };
+            Assert.Eq("4", string.Join(",", BbQuantity.Filter(bars, none).Select(x => x.Id)));
+            var pv = BbQuantity.Values(bars, BbQuantity.PartitionKey);
+            Assert.Eq("Б-1|ДН-1|" + BbQuantity.NoPartition, string.Join("|", pv.Select(x => x.Key)));
+            Assert.Near(bars[0].Kg + bars[1].Kg, pv[0].Value, 1e-6);
+        }
+
+        [Test]
         public static void CutItemsUseEachBarOfVaryingSets()
         {
             var c = BbQuantity.CutItems(Bars());

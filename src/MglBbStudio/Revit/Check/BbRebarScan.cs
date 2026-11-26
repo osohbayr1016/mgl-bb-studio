@@ -144,6 +144,7 @@ namespace MglBb.RevitSide
                         Partition = (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").Trim(),
                         Pos = (r.get_Parameter(BuiltInParameter.REBAR_NUMBER)?.AsString() ?? "").Trim(),
                         Shape = doc.GetElement(r.GetShapeId())?.Name ?? "",
+                        Role = (BbRebarRoleApply.RoleOf(r) ?? "").Trim(),
                     };
                     bool varying = mx - mn > 5;
                     if (varying || one <= 0)

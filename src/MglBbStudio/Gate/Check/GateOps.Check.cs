@@ -55,7 +55,19 @@ namespace MglBb.Gate
                     {
                         // qty[:ids=…|marks=…][;stock=12000][;xlsx=1] — зарцуулалт, тайралт.
                         double stock = kv.TryGetValue("stock", out string ss) ? double.Parse(ss, ci) : BbStock.DefaultStockMm;
-                        QuantityFlow.Res r = QuantityFlow.Compute(doc, IdsArg(doc, kv), stock, kv.ContainsKey("xlsx"), Path.Combine(outDir, "qty.xlsx"));
+                        // …[;cats=Багана|Хана][;parts=…][;roles=…] — хэсэгчилсэн түүвэр; values=1 → сонгох жагсаалтууд.
+                        Func<string, HashSet<string>> setOf = k => kv.TryGetValue(k, out string sv) ? new HashSet<string>(sv.Split('|'), StringComparer.Ordinal) : null;
+                        var qsc = new BbQuantity.Scope { Categories = setOf("cats"), Partitions = setOf("parts"), Roles = setOf("roles") };
+                        QuantityFlow.Res r = QuantityFlow.Compute(doc, IdsArg(doc, kv), stock, kv.ContainsKey("xlsx"), Path.Combine(outDir, "qty.xlsx"), qsc);
+                        if (qsc.Any) sb.AppendLine("scope " + qsc.Text);
+                        if (kv.ContainsKey("values"))
+                        {
+                            foreach (var v in BbQuantity.Values(r.Items, BbQuantity.CategoryKey)) sb.AppendLine("CAT\t" + v.Key + "\t" + v.Value.ToString("0.0", ci));
+                            foreach (var v in BbQuantity.Values(r.Items, BbQuantity.RoleKey)) sb.AppendLine("ROLE\t" + v.Key + "\t" + v.Value.ToString("0.0", ci));
+                            var pv = BbQuantity.Values(r.Items, BbQuantity.PartitionKey);
+                            sb.AppendLine("PARTS " + pv.Count);
+                            foreach (var v in pv.Take(12)) sb.AppendLine("PART\t" + v.Key + "\t" + v.Value.ToString("0.0", ci));
+                        }
                         sb.AppendLine("sets " + r.Items.Count + " bars " + r.Items.Sum(x => x.Count) + " kg " + r.Items.Sum(x => x.Kg).ToString("0.0", ci) + (r.Path.Length > 0 ? " xlsx " + r.Path : "") + (r.Error.Length > 0 ? " ERR " + r.Error : ""));
                         sb.Append(r.Summary);
                         foreach (BbCutPlan p in r.Plans)
@@ -138,7 +150,7 @@ namespace MglBb.Gate
                         switch (kv.TryGetValue("cmd", out string cmd) ? cmd : "")
                         {
                             case "qa": QaFlow.TypeForTest = kv.TryGetValue("type", out string tft) ? int.Parse(tft) : -1; try { res = QaFlow.Run(ud); } finally { QaFlow.TypeForTest = -1; } break;
-                            case "quantity": res = QuantityFlow.Run(ud); break;
+                            case "quantity": res = QuantityFlow.Run(ud, kv.TryGetValue("pick", out string qpk) ? qpk : null); break;
                             case "clash": res = ClashFlow.Run(ud); break;
                             case "stale": res = StaleFlow.Run(ud); break;
                             case "snapshot": res = SnapshotFlow.Run(ud); break;
