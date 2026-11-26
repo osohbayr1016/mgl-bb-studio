@@ -343,6 +343,8 @@ namespace MglBb.BeamRebar
                 return s + ".  Арматур ≈ " + (mk + tk).ToString("0") + " кг (ажлын " + mk.ToString("0") + ", хомут " + tk.ToString("0") + "), 12 м савааны хорогдол ≈ " + w.ToString("0") + " %.";
             }
         }
+        /// <summary>«Давтагдах давхрыг алгасах» дүрмээр арматурлахгүй (цувааны дундах давхар) — цонх <c>MarkRepeats</c>-аар тавина.</summary>
+        public bool Repeat { get; internal set; }
         /// <summary>Үүсэх арматур шаардлагаас бага.</summary>
         public bool Short { get { BbColumnRebar r = PlanNow(); return r != null && Item.Input.RequiredAs > 0 && r.AreaProvided < Item.Input.RequiredAs - 1; } }
         public string Warn { get { BbColumnRebar r = PlanNow(); return r != null && r.Warnings.Count > 0 ? r.Warnings.Count.ToString() : ""; } }
@@ -353,6 +355,7 @@ namespace MglBb.BeamRebar
             {
                 if (Item.Skip != null) return "алгасна: " + Item.Skip;
                 var s = new List<string>();
+                if (Repeat) s.Add("давтагдах — арматурлахгүй");
                 if (Item.Input.OnFoundation) s.Add("суурь дээр");
                 if (!Item.Input.ContinuesAbove) s.Add("дээд давхар");
                 if (Item.Own > 0) s.Add("өмнө үүсгэсэн " + Item.Own);
@@ -557,6 +560,11 @@ namespace MglBb.BeamRebar
             var offTrig = new DataTrigger { Binding = new WBinding("On"), Value = false };
             offTrig.Setters.Add(new Setter(WControl.ForegroundProperty, Brushes.Gray));
             rowStyle.Triggers.Add(offTrig);
+            // Давтагдах давхар (арматурлахгүй) — саарал, налуу.
+            var repTrig = new DataTrigger { Binding = new WBinding("Repeat"), Value = true };
+            repTrig.Setters.Add(new Setter(WControl.ForegroundProperty, Brushes.Gray));
+            repTrig.Setters.Add(new Setter(WControl.FontStyleProperty, FontStyles.Italic));
+            rowStyle.Triggers.Add(repTrig);
             // As дутуу (даалгавар / LIRA-аас бага) — мөр ягаан дэвсгэртэй.
             var shortTrig = new DataTrigger { Binding = new WBinding("Short"), Value = true };
             shortTrig.Setters.Add(new Setter(WControl.BackgroundProperty, new SolidColorBrush(System.Windows.Media.Color.FromRgb(0xFD, 0xE2, 0xE2))));
@@ -666,7 +674,7 @@ namespace MglBb.BeamRebar
             PreviewKeyDown += OnPreviewKey;
             _grid.SelectionChanged += (s, e) => { _sel = null; _selExtra = -1; _clip = null; _tiePick.Clear(); LoadMark(); Preview(); };
             _grid.CellEditEnding += (s, e) => Dispatcher.BeginInvoke(new Action(RefreshAll), System.Windows.Threading.DispatcherPriority.Background);
-            Loaded += (s, e) => { if (_rows.Count > 0) _grid.SelectedItem = _rows.FirstOrDefault(r => r.Item.Skip == null) ?? _rows[0]; LoadMark(); Preview(); };
+            Loaded += (s, e) => { MarkRepeats(); _grid.Items.Refresh(); if (_rows.Count > 0) _grid.SelectedItem = _rows.FirstOrDefault(r => r.Item.Skip == null) ?? _rows[0]; LoadMark(); Preview(); };
         }
 
         /// <summary>Маркийн бүлгийн толгой: «☑ Б-1 · 5 давхар · 1000×1000» — чагт = маркийг арматурлах эсэх.</summary>
@@ -780,6 +788,7 @@ namespace MglBb.BeamRebar
         {
             if (_grid == null) return;
             foreach (ColumnRebarRowVm r in _rows) r.Invalidate();
+            MarkRepeats();
             _grid.Items.Refresh();
             Preview();
         }
@@ -893,6 +902,15 @@ namespace MglBb.BeamRebar
             if (e.Key == System.Windows.Input.Key.C && ctrl && _sel != null) { CopySel(); e.Handled = true; }
             else if (e.Key == System.Windows.Input.Key.Delete && _sel != null && _selExtra >= 0) { DeleteSel(); e.Handled = true; }
             else if (e.Key == System.Windows.Input.Key.Escape && (_clip != null || _sel != null)) { _clip = null; _sel = null; _selExtra = -1; Preview(); e.Handled = true; }
+        }
+
+        /// <summary>«Давтагдах давхрыг алгасах» дүрмээр арматурлахгүй мөрүүд (үүсгэхтэй ижил шалгуур — <see cref="BbColumnRules.RepeatSkipped"/>).</summary>
+        void MarkRepeats()
+        {
+            HashSet<BbColumnGenItem> rep;
+            try { rep = BbColumnRules.RepeatSkipped(_rows.Select(r => r.Item), _book); }
+            catch { rep = new HashSet<BbColumnGenItem>(); }
+            foreach (ColumnRebarRowVm r in _rows) r.Repeat = rep.Contains(r.Item);
         }
 
         /// <summary>

@@ -39,6 +39,47 @@ namespace MglBb.RevitSide
             return BbBeamRebarGen.RebarsOf(doc, it.Column).Where(BbBeamRebarGen.IsOwn).Select(r => r.Id);
         }
 
+        /// <summary>
+        /// Давтагдах давхрын шалгуур (2026-11-26 засвар): огтлол (дугуй эсэх орно), өндөр (50 мм), ажлын арматур (тор × Ø, булангийн Ø), маркийн хомут
+        /// ба тухайн давхрын НЭМСЭН саваа, ГАР хомут — засвартай давхар цуваанаас салж өөрөө арматурлагдана.  Алгасагдсан элемент = "".
+        /// </summary>
+        static string RepeatSig(BbColumnGenItem x, BbRebarBook book)
+        {
+            if (x.Skip != null) return "";
+            BbColumnRow row = book.Col(x.Mark);
+            BbColumnPreset p = book.ColumnPreset(row, x.Input.B, x.Input.H, null, x.Level, x.Input.Round);
+            string lv = x.Level ?? "";
+            return x.Size + "|" + (x.Input.Round ? "R" : "") + "|" + Math.Round(x.Input.Height / 50) + "|" + p.Nb + "x" + p.Nh + "d" + p.D + "c" + p.CornerD
+                + "|t" + p.TieD + "/" + p.S + "/" + p.SDense + "/" + p.TieLayout
+                + "|e" + (row.ExtraByLevel.TryGetValue(lv, out string ex) ? ex : "") + "|h" + (row.TiesByLevel.TryGetValue(lv, out string ct) ? ct : "");
+        }
+
+        /// <summary>Нэг босоо мөрийн (доороос дээш) давтагдах цуваануудын ДУНДАХ давхрууд — арматурлахгүй (≥ 3 ижил давхрын эхний, сүүлийнх үлдэнэ).</summary>
+        internal static List<BbColumnGenItem> RepeatDropped(List<BbColumnGenItem> s, BbRebarBook book)
+        {
+            var res = new List<BbColumnGenItem>();
+            var sigs = s.Select(x => RepeatSig(x, book)).ToList();
+            int i = 0;
+            while (i < s.Count)
+            {
+                int j = i;
+                while (sigs[i].Length > 0 && j + 1 < s.Count && sigs[j + 1] == sigs[i]) j++;
+                if (j - i >= 2) for (int k = i + 1; k < j; k++) res.Add(s[k]);
+                i = j + 1;
+            }
+            return res;
+        }
+
+        /// <summary>Цонхонд: <paramref name="items"/>-ийн босоо мөрүүдээс давтагдах тул арматурлахгүй элементүүд (дүрэм асаалттай үед).</summary>
+        internal static HashSet<BbColumnGenItem> RepeatSkipped(IEnumerable<BbColumnGenItem> items, BbRebarBook book)
+        {
+            var res = new HashSet<BbColumnGenItem>();
+            if (!book.ColSkipRepeats) return res;
+            foreach (var g in items.GroupBy(Root))
+                foreach (BbColumnGenItem x in RepeatDropped(Chain(g.Key), book)) res.Add(x);
+            return res;
+        }
+
         public static Plan Prepare(Document doc, List<BbColumnGenItem> items, BbRebarBook book, bool explicitSelection)
         {
             var plan = new Plan();
@@ -60,23 +101,9 @@ namespace MglBb.RevitSide
             if (book.ColSkipRepeats)
                 foreach (List<BbColumnGenItem> s in stacks)
                 {
-                    Func<BbColumnGenItem, string> sig = x =>
-                    {
-                        if (x.Skip != null) return "";
-                        BbColumnPreset p = book.ColumnPreset(book.Col(x.Mark), x.Input.B, x.Input.H, null, x.Level);
-                        return x.Size + "|" + Math.Round(x.Input.Height / 50) + "|" + p.Nb + "x" + p.Nh + "d" + p.D;
-                    };
-                    int i = 0, dropped = 0;
-                    while (i < s.Count)
-                    {
-                        int j = i;
-                        string a = sig(s[i]);
-                        while (a.Length > 0 && j + 1 < s.Count && sig(s[j + 1]) == a) j++;
-                        if (j - i >= 2)
-                            for (int k = i + 1; k < j; k++)
-                                if (keep.Remove(s[k].Column.Id.Value)) { plan.RemoveRebar.AddRange(OwnRebar(doc, s[k])); dropped++; }
-                        i = j + 1;
-                    }
+                    int dropped = 0;
+                    foreach (BbColumnGenItem x in RepeatDropped(s, book))
+                        if (keep.Remove(x.Column.Id.Value)) { plan.RemoveRebar.AddRange(OwnRebar(doc, x)); dropped++; }
                     if (dropped > 0) plan.Notes.Add(s[0].Mark + ": давтагдах " + dropped + " давхрыг арматурлахгүй (цувааны эхний ба сүүлийн давхар төлөөлнө).");
                 }
 
