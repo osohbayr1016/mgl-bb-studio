@@ -356,7 +356,7 @@ namespace MglBb.BeamRebar
                 if (Item.Skip != null) return "алгасна: " + Item.Skip;
                 var s = new List<string>();
                 if (Repeat) s.Add("давтагдах — арматурлахгүй");
-                if (Item.Input.OnFoundation) s.Add("суурь дээр");
+                if (Item.Input.OnFoundation) s.Add("суурь дээр" + (!string.IsNullOrWhiteSpace(Row.Starter) ? " (гаргалгаа " + Row.Starter.Trim() + ")" : ""));
                 if (!Item.Input.ContinuesAbove) s.Add("дээд давхар");
                 if (Item.Own > 0) s.Add("өмнө үүсгэсэн " + Item.Own);
                 if (Item.Foreign > 0) s.Add("гараар " + Item.Foreign);

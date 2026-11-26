@@ -75,6 +75,11 @@ namespace MglBb.Core
         /// (гүдгэр бүрхүүл).  <see cref="BbColumnTies"/>.
         /// </summary>
         public List<double[][]> CustomTies;
+        /// <summary>
+        /// Даалгаврын суурийн гаргалгаа (2026-11-26, «Гар даалгавар»-ын суурийн план → <see cref="BbColumnRow.Starter"/>): нийт ширхэг × Ø; 0 = доод давхрын
+        /// ажлын арматураар.  Зөвхөн суурь дээрх элементэд.
+        /// </summary>
+        public int TaskStarterN, TaskStarterD;
         /// <summary>Хуучин нэр: доор багана байхгүй.</summary>
         public bool OnFoundation { get { return Below == BbBelow.Foundation; } set { if (value) Below = BbBelow.Foundation; else if (Below == BbBelow.Foundation) Below = BbBelow.Same; } }
     }
@@ -168,7 +173,7 @@ namespace MglBb.Core
             for (int x = 2; x <= sum - 2; x++)
             {
                 int y = sum - x;
-                if (x > 12 || y > 12) continue;
+                if (x > 20 || y > 20) continue;      // 2026-11-26: GATEWAY B гаргалгаа 52Ø28 = 14 × 14 (өмнө нь ≤ 12)
                 double sx = b / (x - 1), sy = h / (y - 1), sc = Math.Abs(sx - sy);
                 if (sc < best - 1e-6) { best = sc; nb = x; nh = y; }
             }
@@ -944,9 +949,24 @@ namespace MglBb.Core
             else if (anyStop && c.ContinuesAbove) r.Warnings.Add("Дээд давхрын огтлол өөр — дээд баганы шинэ арматур энэ баганад доош суулгана (dowel).");
             if (fromBelow != null && unmatchedDown > 0) r.Warnings.Add("Доод давхрын тор өөр — " + unmatchedDown + " шинэ саваа доош " + Math.Round(embed) + " мм суулгана.");
             if (up == null && anyCrank && p.CrankLen < 6 * p.CrankMax) r.Warnings.Add("Тахирын налуу 1:6-аас эгц.");
+            bool taskDiff = c.TaskStarterN > 0 && c.TaskStarterD > 0 && (c.TaskStarterN != ring.Count || c.TaskStarterD != p.D);
             if (c.Below == BbBelow.Foundation && !starterNote)
-                r.Warnings.Add(p.MakeStarters ? "Суурь дээр — гаргалгаа алга: сууринд " + ring.Count + "Ø" + p.D + " гаргалгаа үүсгэнэ (L хөлтэй)."
-                    : "Суурь дээр — сууриас гарц арматур тавигдсан байх ёстой («Сууринд гаргалгаа үүсгэх»-ийг асаавал энэ хэрэгсэл үүсгэнэ).");
+                r.Warnings.Add(p.MakeStarters ? "Суурь дээр — гаргалгаа алга: сууринд " + (taskDiff ? c.TaskStarterN + "Ø" + c.TaskStarterD + " (даалгавраар)" : ring.Count + "Ø" + p.D) + " гаргалгаа үүсгэнэ (L хөлтэй)."
+                    : "Суурь дээр — сууриас гарц арматур тавигдсан байх ёстой («Сууринд гаргалгаа үүсгэх»-ийг асаавал энэ хэрэгсэл үүсгэнэ"
+                      + (taskDiff ? " — даалгаврын " + c.TaskStarterN + "Ø" + c.TaskStarterD + "-аар" : "") + ").");
+            // Даалгаврын гаргалгаа ↔ загварт байгаа гаргалгаа / баганын доод давхар.
+            if (c.Below == BbBelow.Foundation && c.TaskStarterN > 0 && c.TaskStarterD > 0)
+            {
+                if (c.Starters != null && c.Starters.Count > 0)
+                {
+                    var sd = c.Starters.Where(q => q.Length > 3 && q[3] > 0).Select(q => (int)q[3]).Distinct().ToList();
+                    if (c.Starters.Count != c.TaskStarterN || sd.Any(x => x != c.TaskStarterD))
+                        r.Warnings.Add(StarterMismatch + ": даалгаврын гаргалгаа " + c.TaskStarterN + "Ø" + c.TaskStarterD + ", загварт " + c.Starters.Count
+                            + (sd.Count > 0 ? "Ø" + string.Join("/Ø", sd) : "") + " — суурийн арматурыг даалгавраар засна уу.");
+                }
+                else if (taskDiff && !p.MakeStarters)
+                    r.Warnings.Add("Даалгаврын гаргалгаа " + c.TaskStarterN + "Ø" + c.TaskStarterD + " ≠ баганын доод давхар " + ring.Count + "Ø" + p.D + ".");
+            }
             if (shortStarters > 0) r.Warnings.Add("Гаргалгаа " + shortStarters + " ширхэг давхцлын уртаас (" + Math.Round(r.Lap) + ") богино — саваа шалнаас эхэлнэ, давхцал дутуу.");
 
             // Хомутын алхам.
@@ -1210,11 +1230,19 @@ namespace MglBb.Core
             if (c.FoundDepth < 200) { r.Warnings.Add("Гаргалгаа үүсгэх: баганын доорх суурь олдсонгүй (эсвэл зузаан < 200) — үүсгэхгүй."); return; }
             double zb = -c.FoundDepth + StarterBottom;
             double ocx = c.B / 2, ocy = c.H / 2;
-            foreach (BbColumnBar b in r.Bars)
+            // Үүсгэх гаргалгаа {x, y, Ø, орой, бүлэг, булан}: анхдагч — баганын саваа бүрд; даалгаврын тоо / Ø өөр бол даалгавраар (TaskStarters).
+            var specs = new List<double[]>();
+            if (!TaskStarters(c, p, r, specs))
+                foreach (BbColumnBar b in r.Bars)
+                {
+                    double zs = b.Path[0][2];
+                    specs.Add(new[] { b.Path[0][0], b.Path[0][1], b.D > 0 ? b.D : r.D, p.Couplers ? zs : zs + r.Lap, b.Group, b.Corner ? 1 : 0, b.Extra ? 1 : 0 });
+                }
+            foreach (double[] sp in specs)
             {
-                int d = b.D > 0 ? b.D : r.D;
-                double x = b.Path[0][0], y = b.Path[0][1], zs = b.Path[0][2];
-                double top = p.Couplers ? zs : zs + r.Lap;
+                int d = (int)sp[2];
+                double x = sp[0], y = sp[1];
+                double top = sp[3];
                 if (top < 200) top = 200;
                 double lan = BbRebarCode.Anchorage(d, p.Steel, p.Concrete, tension: true);
                 double foot = BbRebarCode.CeilTo(Math.Max(12 * d, lan - (-zb)), 50);
@@ -1235,10 +1263,68 @@ namespace MglBb.Core
                     && (x + fx < c.FoundBox[0] + 50 || x + fx > c.FoundBox[2] - 50 || y + fy < c.FoundBox[1] + 50 || y + fy > c.FoundBox[3] - 50)) { fx = -fx; fy = -fy; }
                 r.NewStarters.Add(new BbColumnBar
                 {
-                    X = x, Y = y, Group = b.Group, D = d, Extra = b.Extra, Corner = b.Corner,
+                    X = x, Y = y, Group = (int)sp[4], D = d, Extra = sp[6] > 0, Corner = sp[5] > 0,
                     Path = new List<double[]> { new[] { x + fx, y + fy, zb }, new[] { x, y, zb }, new[] { x, y, top } },
                 });
             }
+        }
+
+        /// <summary>
+        /// Даалгаврын гаргалгаа (<see cref="BbColumnInput.TaskStarterN"/> × Ø, 2026-11-26 «Гар даалгавар» сесстэй хуваасан ажил): тоо эсвэл Ø доод давхрын
+        /// ажлын тороос өөр бол гаргалгааг даалгавраар — тэгш өнцөгтөд <see cref="BbColumnPresets.Grid"/> тор (ижил хамгаалах үе), дугуйд тойрог.
+        /// Баганын саваатай (≤ <see cref="StarterReach"/>) хосолсон гаргалгаа тэр савааны тэнхлэгт: давхцалтай — орой = эхлэл + max(давхцал, хоёр Ø-ийн их нь),
+        /// муфтэн — орой = эхлэл (Ø өөр бол шилжилтийн муфт).  Хосгүй илүү гаргалгаа шалнаас анкерлах уртаар (l_an) баганад орж зогсоно; гаргалгаагүй
+        /// баганын саваа — анхааруулга.  Нэмсэн саваа өөрийн гаргалгаатай хэвээр.  false = даалгавар хэрэглэгдээгүй.
+        /// </summary>
+        static bool TaskStarters(BbColumnInput c, BbColumnPreset p, BbColumnRebar r, List<double[]> specs)
+        {
+            int n = c.TaskStarterN, ds = c.TaskStarterD;
+            var ring = r.Bars.Where(b => !b.Extra).ToList();
+            if (n <= 0 || ds <= 0 || (n == ring.Count && ds == r.D)) return false;
+            double cc = r.Cc - r.D / 2.0 + ds / 2.0;
+            List<double[]> pos;
+            if (c.Round) pos = RoundRing(n, c.B / 2, c.H / 2, c.B / 2 - cc);
+            else if (BbColumnPresets.Grid(n, c.B, c.H, out int nb, out int nh)) pos = Ring(nb, nh, cc, c.B - cc, cc, c.H - cc);
+            else { r.Warnings.Add(StarterMismatch + ": даалгаврын гаргалгаа " + n + "Ø" + ds + " торонд буухгүй (тэгш, ≥ 4) — баганын савааны тоогоор үүсгэнэ."); return false; }
+            // Хосолго: хамгийн ойр хосоос.
+            var pairs = new List<double[]>();
+            for (int i = 0; i < ring.Count; i++)
+                for (int j = 0; j < pos.Count; j++)
+                {
+                    double dd = Math.Sqrt(Math.Pow(ring[i].X - pos[j][0], 2) + Math.Pow(ring[i].Y - pos[j][1], 2));
+                    if (dd <= StarterReach) pairs.Add(new[] { dd, i, j });
+                }
+            var colUsed = new bool[ring.Count];
+            var posUsed = new bool[pos.Count];
+            foreach (double[] pr in pairs.OrderBy(q => q[0]))
+            {
+                int i = (int)pr[1], j = (int)pr[2];
+                if (colUsed[i] || posUsed[j]) continue;
+                colUsed[i] = posUsed[j] = true;
+                BbColumnBar b = ring[i];
+                int db = b.D > 0 ? b.D : r.D;
+                double zs = b.Path[0][2];
+                double lap = Math.Max(r.Lap, BbRebarCode.Lap(Math.Max(db, ds), p.Steel, p.Concrete));
+                specs.Add(new[] { b.X, b.Y, ds, p.Couplers ? zs : zs + lap, b.Group, b.Corner ? 1 : 0, 0 });
+            }
+            double lan = BbRebarCode.Anchorage(ds, p.Steel, p.Concrete, tension: true);
+            int extraStarters = 0;
+            for (int j = 0; j < pos.Count; j++)
+                if (!posUsed[j]) { specs.Add(new[] { pos[j][0], pos[j][1], ds, BbRebarCode.CeilTo(lan, 50), 0, 0, 0 }); extraStarters++; }
+            int noStarter = colUsed.Count(u => !u);
+            // Нэмсэн саваа — өөрийн гаргалгаа (өмнөх дүрэм).
+            foreach (BbColumnBar b in r.Bars.Where(x => x.Extra))
+            {
+                double zs = b.Path[0][2];
+                specs.Add(new[] { b.X, b.Y, b.D > 0 ? b.D : r.D, p.Couplers ? zs : zs + r.Lap, b.Group, 0, 1 });
+            }
+            r.Warnings.Add("Даалгаврын гаргалгаа " + n + "Ø" + ds + " (баганын доод давхар " + ring.Count + "Ø" + r.D + "): " + (ring.Count - noStarter) + " нь баганын саваатай "
+                + (p.Couplers ? "муфтээр" : "давхцлаар") + " холбогдоно"
+                + (extraStarters > 0 ? ", илүү " + extraStarters + " нь баганад l_an = " + BbRebarCode.CeilTo(lan, 50) + " мм анкерлана" : "")
+                + (noStarter > 0 ? ", " + noStarter + " баганын саваанд гаргалгаа АЛГА" : "")
+                + (p.Couplers && ds != r.D ? "; шилжилтийн муфт Ø" + ds + "/Ø" + r.D : "") + ".");
+            if (noStarter > 0) r.Warnings.Add(StarterMismatch + ": " + noStarter + " баганын саваа даалгаврын гаргалгаатай таарахгүй — инженерээр шалгуулна уу.");
+            return true;
         }
 
         /// <summary>

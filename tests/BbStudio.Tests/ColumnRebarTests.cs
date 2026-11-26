@@ -680,6 +680,32 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void TaskStartersCountAndDiameter()
+        {
+            // GATEWAY B BY1/X3': гаргалгаа 52Ø28, B2 давхар 44Ø28 (1200×1200, муфтэн).
+            var c = new BbColumnInput { B = 1200, H = 1200, Height = 4500, Joint = 700, ContinuesAbove = true, Below = BbBelow.Foundation, FoundDepth = 1500,
+                FoundBox = new double[] { -2000, -2000, 3200, 3200 }, TaskStarterN = 52, TaskStarterD = 28 };
+            BbColumnPreset p = BbColumnPresets.Company(1200, 1200);
+            p.Nb = 12; p.Nh = 12; p.D = 28;                                   // 44 саваа
+            p.MakeStarters = true;
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
+            Assert.Eq(44, r.Bars.Count);
+            Assert.Eq(52, r.NewStarters.Count);
+            Assert.True(r.NewStarters.All(s => s.D == 28));
+            // 44 нь баганын саваатай хосолно (тэнхлэгт), 8 илүү нь l_an-аар зогсоно.
+            int onBar = r.NewStarters.Count(s => r.Bars.Any(b => Math.Abs(b.X - s.X) < 1e-6 && Math.Abs(b.Y - s.Y) < 1e-6));
+            Assert.Eq(44, onBar);
+            Assert.True(r.Warnings.Any(w => w.StartsWith("Даалгаврын гаргалгаа 52Ø28") && w.Contains("илүү 8")), string.Join(" | ", r.Warnings));
+            // Ижил бол хуучин дүрэм (савааны тоогоор).
+            c.TaskStarterN = 44;
+            Assert.Eq(44, BbColumnRebarPlan.Plan(c, p).NewStarters.Count);
+            // Загварт гаргалгаа байгаа ба даалгавраас өөр — анхааруулна.
+            c.TaskStarterN = 52;
+            c.Starters = r.Bars.Take(44).Select(b => new[] { b.X, b.Y, 1200.0, 28, 0 }).ToList();
+            Assert.True(BbColumnRebarPlan.Plan(c, p).Warnings.Any(w => w.StartsWith(BbColumnRebarPlan.StarterMismatch) && w.Contains("52Ø28")));
+        }
+
+        [Test]
         public static void DenseZoneLengthFromBook()
         {
             var book = new BbRebarBook { Company = false };

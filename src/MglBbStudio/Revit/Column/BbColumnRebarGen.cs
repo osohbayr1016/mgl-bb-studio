@@ -380,6 +380,14 @@ namespace MglBb.RevitSide
             it.Input.RequiredAs = row.Requirement(it.Level, out string src);
             it.Input.RequiredSrc = src;
             it.Input.CustomTies = row.TiesByLevel.TryGetValue(it.Level ?? "", out string ct) ? BbColumnTies.Parse(ct) : null;
+            // Даалгаврын суурийн гаргалгаа («52Ø28», «Гар даалгавар»-ын суурийн план) — зөвхөн суурь дээрх (доод) элементэд.
+            it.Input.TaskStarterN = it.Input.TaskStarterD = 0;
+            if (it.Input.Below == BbBelow.Foundation && !string.IsNullOrWhiteSpace(row.Starter))
+            {
+                if (BbColumnRow.TryParseTotal(row.Starter, out int sn, out int sd)) { it.Input.TaskStarterN = sn; it.Input.TaskStarterD = sd; }
+                else if (BbColumnRow.TryParse(row.Starter, out int snb, out int snh, out sd)) { it.Input.TaskStarterN = 2 * (snb + snh) - 4; it.Input.TaskStarterD = sd; }
+                else errors?.Add(it.Mark + ": гаргалгаа «" + row.Starter + "» уншигдсангүй (жишээ нь 52Ø28).");
+            }
             // Давхцлын горим: хэрэглэгчийн «дээш гарах урт» = давхцлын урт (норм зөрчихгүй — EnforceCode үед нормынхоос багагүй).
             if (!p.Couplers && row.TryLap(it.Level, out double lapUser)) p.Lap = lapUser;
             p.FillStarters = book.ColFillStarters;
