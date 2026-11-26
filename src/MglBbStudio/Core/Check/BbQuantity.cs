@@ -209,9 +209,9 @@ namespace MglBb.Core
             res.Add(d1);
 
             var byLevel = items.OrderBy(x => x.LevelZ).ToList();
-            res.Add(PivotSheet("Давхраар", "ДАВХАР БҮРИЙН АРМАТУР, кг", "Давхар", Pivot(byLevel, x => x.Level)));
-            res.Add(PivotSheet("Ангиллаар", "ЭЛЕМЕНТИЙН АНГИЛЛААР АРМАТУР, кг", "Ангилал", Pivot(items, x => x.Category)));
-            res.Add(PivotSheet("Тэмдгээр", "ЭЛЕМЕНТИЙН ТЭМДГЭЭР АРМАТУР, кг", "Тэмдэг",
+            res.Add(PivotSheet("Жин давхраар", "ДАВХАР БҮРИЙН АРМАТУР, кг", "Давхар", Pivot(byLevel, x => x.Level)));
+            res.Add(PivotSheet("Жин ангиллаар", "ЭЛЕМЕНТИЙН АНГИЛЛААР АРМАТУР, кг", "Ангилал", Pivot(items, x => x.Category)));
+            res.Add(PivotSheet("Жин тэмдгээр", "ЭЛЕМЕНТИЙН ТЭМДГЭЭР АРМАТУР, кг", "Тэмдэг",
                 Pivot(items.OrderBy(x => x.Category, StringComparer.Ordinal).ThenBy(x => x.Mark, StringComparer.Ordinal), x => (x.Category + " " + x.Mark).Trim())));
 
             res.Add(BendingSheet(items));
