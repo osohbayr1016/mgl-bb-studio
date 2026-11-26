@@ -79,7 +79,7 @@ namespace MglBb.EndSymbols
                             using (var t = new Transaction(doc, "MGL ББ: төгсгөлийн тэмдэг солих"))
                             {
                                 t.Start();
-                                BbEndSymbolsCleanup(doc, x.Key);
+                                Cleanup(doc, x.Key);
                                 t.Commit();
                             }
                             placed += BbElevEndSymbols.Apply(doc, x.Key, BbAnnotate.ElevationHosts(doc, x.Key, x.Value), ms, rep, x.Value.Mark);
@@ -101,14 +101,15 @@ namespace MglBb.EndSymbols
         }
 
         /// <summary>Энэ хэрэгслийн (бүртгэлд байгаа) төгсгөлийн тэмдгийг устгана — дэлгээсийн бусад тэмдэглэгээг хөндөхгүй.</summary>
-        private static void BbEndSymbolsCleanup(Document doc, View view)
+        internal static void Cleanup(Document doc, View view)
         {
             var mine = new HashSet<string>(BbAnnoStore.Read(view), StringComparer.Ordinal);
             if (mine.Count == 0) return;
             foreach (var p in RevitMcpAddin.Reinforcement.RfEndSymbolStore.Previous(doc, view).Values)
             {
                 foreach (Element e in p.Parts.Concat(p.Instance != null ? new Element[] { p.Instance } : new Element[0]))
-                    if (e != null && mine.Contains(e.UniqueId) && e.IsValidObject) { try { doc.Delete(e.Id); } catch { } }
+                    // IsValidObject ЭХЭНД: нэг хэсгийг устгахад холбоотой нь хамт устдаг — UniqueId-г устсан объектоос уншвал алдаа (GATEWAY B, 2026-11-26).
+                    if (e != null && e.IsValidObject && mine.Contains(e.UniqueId)) { try { doc.Delete(e.Id); } catch { } }
             }
         }
     }

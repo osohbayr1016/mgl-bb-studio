@@ -305,7 +305,9 @@ def bb_drawings_fix(sheets: list[str] | None = None, views: list[str] | None = N
     learned standard.json are NOT used. sheets = sheet numbers (e.g. ["5-11"], all their viewports), views = view names
     or "#id". parts (empty = all): "views" (view template + scale), "annot" (dims, tags, MRA - replaces BB's previous
     annotation, manual ones stay), "schedules" (copy + place the member's required schedules that are on no sheet),
-    "sheets" (title-block flags, empty sheet parameters only). Rebar, members, walls, slabs are never changed: a model
+    "sheets" (title-block flags, empty sheet parameters only), "endsym" (coupler / bar-end marks on elevations without
+    re-annotating; only when "annot" is not chosen), "layout" (column transition sections «Б-n S X» that overlap other
+    views or schedules move to the nearest free spot, or to the mark's «ЕРӨНХИЙ МЭДЭЭЛЭЛ» sheet). Rebar, members, walls, slabs are never changed: a model
     fingerprint is compared before/after and everything is rolled back if anything would change. Views carrying other
     people's annotations are skipped unless touch_others=True (ask the engineer first). dry_run=True runs and rolls back.
     """

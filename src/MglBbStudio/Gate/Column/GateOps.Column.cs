@@ -618,134 +618,18 @@ namespace MglBb.Gate
                     }
                 case "colcrankplace":
                     {
-                        // colcrankplace[:dry=1] — шилжвэрийн огтлолын («Б-n S <үсэг>») viewport бусадтай (харагдац, түүвэр, хүрээний доод хүснэгт) давхцвал src огтлолд
-                        // хамгийн ойр сул зайд зөөнө.
-                        var rx = new System.Text.RegularExpressions.Regex(@"^(Б-[\d-]+) S [А-Я]$");
-                        double mmf = 1 / 304.8;
-                        int moved = 0, ok = 0, nofit = 0;
+                        // colcrankplace[:dry=1][;info=1][;datums=1][;sheet=<дугаар>] — шилжвэрийн огтлолыг сул зайд / мэдээллийн хуудсанд (BbColCrankPlace).
+                        HashSet<long> only = null;
+                        if (kv.TryGetValue("sheet", out string sn0))
+                            only = new HashSet<long>(new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().Where(x => x.SheetNumber == sn0).Select(x => x.Id.Value));
                         using (var t = new Transaction(doc, "MGL ББ: шилжвэрийн огтлолын байрлал"))
                         {
                             t.Start();
-                            var vps = new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().ToList();
-                            foreach (Viewport vp in vps.Where(v => doc.GetElement(v.ViewId) is ViewSection s && rx.IsMatch(s.Name)).ToList())
-                            {
-                                var sh = doc.GetElement(vp.SheetId) as ViewSheet;
-                                BoundingBoxXYZ tb = new FilteredElementCollector(doc, sh.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().Select(e => e.get_BoundingBox(sh)).FirstOrDefault(b => b != null);
-                                if (tb == null) continue;
-                                // Бодит агуулга: crop + харагдацын тэмдэглэгээ (хэмжээс, шошго, MRA, бичвэр) + түвшин/тэнхлэгийн толгой + гарчиг —
-                                // viewport-ын хүрээ (annotation crop) хэт том тул сул зай олдохгүй байв (хэрэглэгч: «шахаж багтаа»).
-                                Func<Viewport, double[]> rectOf = v =>
-                                {
-                                    View vv = doc.GetElement(v.ViewId) as View;
-                                    double ax0 = double.MaxValue, ay0 = double.MaxValue, ax1 = double.MinValue, ay1 = double.MinValue;
-                                    try
-                                    {
-                                        Transform mp = Transform.Identity;
-                                        var tws = vv.GetModelToProjectionTransforms();
-                                        if (tws != null && tws.Count > 0) mp = tws[0].GetModelToProjectionTransform();
-                                        Transform ps = v.GetProjectionToSheetTransform();
-                                        Action<XYZ> add = p => { XYZ q = ps.OfPoint(mp.OfPoint(p)); ax0 = Math.Min(ax0, q.X); ax1 = Math.Max(ax1, q.X); ay0 = Math.Min(ay0, q.Y); ay1 = Math.Max(ay1, q.Y); };
-                                        BoundingBoxXYZ cb2 = vv.CropBox; Transform ct = cb2.Transform ?? Transform.Identity;
-                                        foreach (double x in new[] { cb2.Min.X, cb2.Max.X }) foreach (double y in new[] { cb2.Min.Y, cb2.Max.Y }) add(ct.OfPoint(new XYZ(x, y, cb2.Max.Z)));
-                                        foreach (Element e in new FilteredElementCollector(doc, vv.Id).OwnedByView(vv.Id).WhereElementIsNotElementType())
-                                        {
-                                            if (!(e is Dimension || e is IndependentTag || e is MultiReferenceAnnotation || e is TextNote)) continue;
-                                            BoundingBoxXYZ b2; try { b2 = e.get_BoundingBox(vv); } catch { continue; }
-                                            if (b2 == null) continue;
-                                            Transform bt = b2.Transform ?? Transform.Identity;
-                                            foreach (double x in new[] { b2.Min.X, b2.Max.X }) foreach (double y in new[] { b2.Min.Y, b2.Max.Y }) foreach (double z in new[] { b2.Min.Z, b2.Max.Z }) add(bt.OfPoint(new XYZ(x, y, z)));
-                                        }
-                                        // Тэнхлэг / түвшний шугамыг тооцохгүй — огтлолын урт тэнхлэгийн шугам хүрээг хуудас дамжуулан томруулдаг.
-                                        // Төлөвлөгөөнд (байршлын схем) тэнхлэгийн бөмбөлөг хүрээний нэг хэсэг.
-                                        if (kv.ContainsKey("datums") || vv is ViewPlan)
-                                        {
-                                            MglBb.RevitSide.BbDatums.AddExtents(doc, vv, add);
-                                            if (vv is ViewPlan) { ax0 -= 6 * mmf; ay0 -= 8 * mmf; ax1 += 6 * mmf; }   // бөмбөлгийн радиус
-                                        }
-                                    }
-                                    catch { }
-                                    if (ax0 > ax1) { Outline b = v.GetBoxOutline(); ax0 = b.MinimumPoint.X; ay0 = b.MinimumPoint.Y; ax1 = b.MaximumPoint.X; ay1 = b.MaximumPoint.Y; }
-                                    try { Outline l = v.GetLabelOutline(); if (l != null && !l.IsEmpty) { ax0 = Math.Min(ax0, l.MinimumPoint.X); ay0 = Math.Min(ay0, l.MinimumPoint.Y); ax1 = Math.Max(ax1, l.MaximumPoint.X); ay1 = Math.Max(ay1, l.MaximumPoint.Y); } } catch { }
-                                    return new[] { ax0, ay0, ax1, ay1 };
-                                };
-                                var occ = new List<double[]>();
-                                foreach (Viewport o in vps.Where(v => v.IsValidObject && v.SheetId == sh.Id && v.Id != vp.Id)) occ.Add(rectOf(o));
-                                foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc, sh.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
-                                {
-                                    if (si.IsTitleblockRevisionSchedule) continue;
-                                    BoundingBoxXYZ b = si.get_BoundingBox(sh);
-                                    if (b != null) occ.Add(new[] { b.Min.X, b.Min.Y, b.Max.X, b.Max.Y });
-                                }
-                                // Хүрээ: зүүн 20, бусад 5 мм; доод тайлбар / булангийн хүснэгтийн зурвас 50 мм.
-                                double fx0 = tb.Min.X + 22 * mmf, fx1 = tb.Max.X - 7 * mmf, fy0 = tb.Min.Y + 52 * mmf, fy1 = tb.Max.Y - 7 * mmf;
-                                // Ерөнхий мэдээллийн хуудсанд огтлолын тэнхлэгийн шугам хүрээнээс гарахгүй — дээд талд 40 мм.
-                                if ((sh.Name ?? "").EndsWith("ЕРӨНХИЙ МЭДЭЭЛЭЛ")) fy1 = tb.Max.Y - 40 * mmf;
-                                double[] me = rectOf(vp);
-                                double w = me[2] - me[0], h = me[3] - me[1], gap = 3 * mmf;
-                                Func<double[], double[], bool> hit = (a, b) => a[0] < b[2] + gap && b[0] < a[2] + gap && a[1] < b[3] + gap && b[1] < a[3] + gap;
-                                if (me[0] >= fx0 && me[2] <= fx1 && me[1] >= fy0 && me[3] <= fy1 && !occ.Any(o => hit(me, o))) { ok++; continue; }
-                                // src = ижил тэмдгийн огтлол (хуудсанд) — хамгийн ойр viewport.
-                                XYZ c0 = vp.GetBoxCenter();
-                                double[] best = null; double bd = double.MaxValue;
-                                for (double x = fx0; x + w <= fx1; x += 5 * mmf)
-                                    for (double y = fy0; y + h <= fy1; y += 5 * mmf)
-                                    {
-                                        var r = new[] { x, y, x + w, y + h };
-                                        if (occ.Any(o => hit(r, o))) continue;
-                                        double d = Math.Pow(x + w / 2 - c0.X, 2) + Math.Pow(y + h / 2 - c0.Y, 2);
-                                        if (d < bd) { bd = d; best = r; }
-                                    }
-                                string nm = doc.GetElement(vp.ViewId).Name;
-                                if (best == null && kv.ContainsKey("info"))
-                                {
-                                    // Багтахгүй бол тэмдгийн «ЕРӨНХИЙ МЭДЭЭЛЭЛ» хуудсанд (схем, түүврээс бусад нь хоосон) — алтан дүрэм SecTagBands-ыг хөндөхгүйгээр
-                                    // шинэ хуудас нэмэхгүйгээр багтаана (хэрэглэгч: «шахаж багтаа»).
-                                    string mkn = rx.Match(nm).Groups[1].Value;
-                                    ViewSheet info = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().FirstOrDefault(s => s.Name == "БАГАНА " + mkn + " ЕРӨНХИЙ МЭДЭЭЛЭЛ");
-                                    if (info != null && !kv.ContainsKey("dry"))
-                                    {
-                                        ElementId vid = vp.ViewId, vtype = vp.GetTypeId();
-                                        string det = vp.get_Parameter(BuiltInParameter.VIEWPORT_DETAIL_NUMBER)?.AsString();
-                                        doc.Delete(vp.Id);
-                                        BoundingBoxXYZ itb = new FilteredElementCollector(doc, info.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().Select(e => e.get_BoundingBox(info)).FirstOrDefault(b => b != null);
-                                        Viewport nvp = Viewport.Create(doc, info.Id, vid, new XYZ((itb.Min.X + itb.Max.X) / 2, (itb.Min.Y + itb.Max.Y) / 2, 0));
-                                        try { nvp.ChangeTypeId(vtype); } catch { }
-                                        try { if (!string.IsNullOrEmpty(det)) nvp.get_Parameter(BuiltInParameter.VIEWPORT_DETAIL_NUMBER)?.Set(det); } catch { }
-                                        doc.Regenerate();
-                                        // Мэдээллийн хуудасны сул зай: зүүнээс баруун, дээрээс доош (схем, түүврийн доор).
-                                        var occ2 = new List<double[]>();
-                                        foreach (Viewport o in new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().Where(v => v.SheetId == info.Id && v.Id != nvp.Id)) occ2.Add(rectOf(o));
-                                        foreach (ScheduleSheetInstance si in new FilteredElementCollector(doc, info.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
-                                        { if (si.IsTitleblockRevisionSchedule) continue; BoundingBoxXYZ b = si.get_BoundingBox(info); if (b != null) occ2.Add(new[] { b.Min.X, b.Min.Y, b.Max.X, b.Max.Y }); }
-                                        double[] m2 = rectOf(nvp);
-                                        double w2 = m2[2] - m2[0], h2 = m2[3] - m2[1];
-                                        double gx0 = itb.Min.X + 22 * mmf, gx1 = itb.Max.X - 7 * mmf, gy0 = itb.Min.Y + 52 * mmf, gy1 = itb.Max.Y - 7 * mmf;
-                                        double[] pick = null;
-                                        // Схем, түүврийн ДООР мөр мөрөөр (хуудасны дээд ирмэгт наалдахгүй).
-                                        double startY = occ2.Count > 0 ? Math.Min(gy1, occ2.Max(o => o[3])) - h2 : gy1 - h2;
-                                        double lowTop = occ2.Where(o => o[1] < gy1 - 150 * mmf).Select(o => o[1]).DefaultIfEmpty(double.NaN).Min();
-                                        if (!double.IsNaN(lowTop)) startY = Math.Min(startY, lowTop - gap - h2);
-                                        for (double y = startY; y >= gy0 && pick == null; y -= 5 * mmf)
-                                            for (double x = gx0; x + w2 <= gx1; x += 5 * mmf)
-                                            {
-                                                var r = new[] { x, y, x + w2, y + h2 };
-                                                if (!occ2.Any(o => hit(r, o))) { pick = r; break; }
-                                            }
-                                        if (pick != null) nvp.SetBoxCenter(nvp.GetBoxCenter() + new XYZ(pick[0] - m2[0], pick[1] - m2[1], 0));
-                                        sb.AppendLine("  «" + nm + "» " + sh.SheetNumber + " → " + info.SheetNumber + (pick == null ? " (⚠ сул зай алга)" : ""));
-                                        moved++;
-                                        continue;
-                                    }
-                                }
-                                if (best == null) { nofit++; sb.AppendLine("  «" + nm + "» " + sh.SheetNumber + ": сул зай алга"); continue; }
-                                XYZ shift = new XYZ(best[0] - me[0], best[1] - me[1], 0);
-                                if (!kv.ContainsKey("dry")) vp.SetBoxCenter(vp.GetBoxCenter() + shift);
-                                moved++;
-                                sb.AppendLine("  «" + nm + "» " + sh.SheetNumber + ": зөөв (" + Math.Round(shift.X * 304.8) + ", " + Math.Round(shift.Y * 304.8) + " мм)");
-                            }
+                            var cr = BbColCrankPlace.Place(doc, only, kv.ContainsKey("info"), kv.ContainsKey("dry"), kv.ContainsKey("datums"));
+                            foreach (string ln in cr.Lines) sb.AppendLine("  " + ln);
+                            sb.AppendLine("ok " + cr.Ok + " moved " + cr.Moved + " info " + cr.ToInfo + " nofit " + cr.NoFit);
                             if (kv.ContainsKey("dry")) t.RollBack(); else t.Commit();
                         }
-                        sb.AppendLine("ok " + ok + " moved " + moved + " nofit " + nofit);
                         break;
                     }
                 case "colcrankdepth":
