@@ -24,6 +24,7 @@ namespace MglBb.RevitSide
 
         /// <summary>Сүүлийн сурахын тулгуурын дээд хэмжилт (gate оношлогоо).</summary>
         public static List<string> LastSupTopLog = new List<string>();
+        public static string LastCenteredLog = "";
 
         static BbRebarStyle FromModelCore(Document doc, IList<BbBeamGenItem> items, int maxChains)
         {
@@ -195,13 +196,49 @@ namespace MglBb.RevitSide
                             BbBeamPreset.ApplyAux(p, BbFrameSystem.Moment);
                             BbBeamRebar plan = BbBeamRebarPlan.Plan(it.Input, p);
                             var ours = plan.Stirrups.SelectMany(q => Enumerable.Range(0, q.Count).Select(j => q.X0 + j * q.Spacing)).ToList();
-                            score[v] = ex.Count(x => ours.Any(y => Math.Abs(y - x) <= 30));
+                            score[v] = MatchScore(ex, ours);
                         }
                         smp.AuxBand(score[0], score[1], st.LoadPointBand.Value);
                     }
                     catch { }
                 }
                 st.AuxLoadPointBand = smp.Build().AuxLoadPointBand;
+            }
+            // Зурвасгүй огтлолцолтой гинж (ТДН эсвэл зурвасгүй төсөл): огтлолцлын хоорондох s2 хэсгийн захын завсар ≥ 50 / > s1 (2026-11-26).
+            if (!st.Empty)
+            {
+                int k = 0;
+                var sc = new double[2];
+                foreach (BbBeamGenItem it in items)
+                {
+                    if (it.Foreign == 0 || it.Skip != null || it.Members.Count == 0 || it.Input.LoadPoints.Count == 0) continue;
+                    if (it.Input.B > 1500 || it.Input.B > 3 * it.Input.H) continue;
+                    double dir = Math.Atan2(it.Chain.Axis.Y, it.Chain.Axis.X) * 180 / Math.PI;
+                    Func<BbBeamPreset> preset = () =>
+                    {
+                        BbBeamPreset q = BbBeamPreset.Company(it.Input.B);
+                        st.Apply(q, it.Input.B, it.Input.H, dir, it.Aux, it.Key);
+                        if (it.Aux) BbBeamPreset.ApplyAux(q, BbFrameSystem.Moment);
+                        return q;
+                    };
+                    if (preset().LoadPointBand > 0) continue;   // зурвастай — хамаарахгүй (хязгаарт тоолохгүй)
+                    if (++k > 300) break;
+                    try
+                    {
+                        List<double> ex = ExampleStirrups(doc, it);
+                        if (ex.Count < 6) continue;
+                        for (int v = 0; v < 2; v++)
+                        {
+                            BbBeamPreset p = preset();
+                            p.CenteredGapOverS1 = v == 1;
+                            BbBeamRebar plan = BbBeamRebarPlan.Plan(it.Input, p);
+                            sc[v] += MatchScore(ex, plan.Stirrups.SelectMany(q => Enumerable.Range(0, q.Count).Select(j => q.X0 + j * q.Spacing)).ToList());
+                        }
+                    }
+                    catch { }
+                }
+                LastCenteredLog = "chains " + k + " score " + sc[0] + " / " + sc[1];
+                if (Math.Abs(sc[1] - sc[0]) >= 3) st.CenteredGapOverS1 = sc[1] > sc[0];
             }
             return st;
         }
@@ -211,6 +248,15 @@ namespace MglBb.RevitSide
         /// уншиж ЖИШЭЭ-1-д сурах 53 → 184 с болсон (2026-11-24).
         /// </summary>
         [ThreadStatic] static Dictionary<BbBeamGenItem, List<double>> _exCache;
+
+        /// <summary>
+        /// Жишээний хомутын ±30 мм-т манайх байгаа тоо − жишээнээс алслагдсан манай илүүдэл хомут: нягт төлөвлөгөө зөвхөн таарцаар үргэлж ялдаг байсан
+        /// (ЖИШЭЭ-1 ТДН 88/91 огтлолцолд зурвасгүй байхад «700» сурсан; 2026-11-26).
+        /// </summary>
+        static double MatchScore(List<double> ex, List<double> ours)
+        {
+            return ex.Count(x => ours.Any(y => Math.Abs(y - x) <= 30)) - ours.Count(y => !ex.Any(x => Math.Abs(y - x) <= 30));
+        }
 
         static List<double> ExampleStirrups(Document doc, BbBeamGenItem it)
         {

@@ -52,6 +52,7 @@ namespace MglBb.Gate
                 BbRebarStyle s = BbRebarLearn.FromModel(doc, BbBeamRebarGen.Collect(doc, BbBeamRebarGen.AllBeams(doc)));
                 if (_styleDoc != key || _style == null || s.Chains >= _style.Chains) { _style = s; _styleDoc = key; }
                 sb.AppendLine("style learned in " + (DateTime.Now - t0).TotalMilliseconds.ToString("0") + " ms");
+                sb.AppendLine("CENTERED " + BbRebarLearn.LastCenteredLog);
                 if (kv.TryGetValue("suptop", out string stp) && stp == "1")
                     foreach (string ln in BbRebarLearn.LastSupTopLog) sb.AppendLine("SUPTOP " + ln);
             }

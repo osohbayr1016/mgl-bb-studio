@@ -61,6 +61,8 @@ namespace MglBb.Core
         public readonly Dictionary<string, bool> ZoneTopByMark = new Dictionary<string, bool>();
         /// <summary>ТДН-ийн огтлолцлын хажуугийн @100 зурвас (null = үндсэнийх); ЖИШЭЭ-1: 0.</summary>
         public double? AuxLoadPointBand;
+        /// <summary>Зурвасгүй огтлолцлын хооронд s2 хэсгийн захын завсар &gt; s1 (null = мэдэгдэхгүй; ЖИШЭЭ-1 ТДН: true).</summary>
+        public bool? CenteredGapOverS1;
         /// <summary>
         /// Огтлолоор («600x800», ТДН нь «a300x500») тулгуурын дээд арматурын дүрэм (2026-11-26): нэг төсөлд инженер хоёр янз — ЖИШЭЭ-1 ДДН тулгуурынх
         /// ⅓l + 550, ДН-4 / ТДН ⅓l-т дуусч голынх гадагш давхцана.  Сурсан бол ерөнхий <see cref="SupportTopFrac"/>-аас давуу, ТДН-ийн тасралтгүй дээдийг ч солино.
@@ -130,6 +132,7 @@ namespace MglBb.Core
             if (ZoneFrac.HasValue && ZoneFrac.Value > 0) p.ZoneFrac = ZoneFrac.Value;
             if (ZoneTopBySize.TryGetValue(SizeKey(b, h), out bool zt)) p.ZoneToSupportTop = zt;
             if (AuxLoadPointBand.HasValue) p.AuxLoadPointBand = AuxLoadPointBand.Value;
+            if (CenteredGapOverS1.HasValue) p.CenteredGapOverS1 = CenteredGapOverS1.Value;
             if (p.Bent.Any)
             {
                 int n;
@@ -187,6 +190,7 @@ namespace MglBb.Core
             if (ZoneFrac.HasValue) parts.Add("нягт бүс " + (ZoneFrac.Value > 0.3 ? "l/3" : "l/4"));
             if (AuxLoadPointBand.HasValue) parts.Add(AuxLoadPointBand.Value > 0 ? "ТДН-ийн огтлолцлын хажууд @100 зурвас " + F(AuxLoadPointBand.Value) : "ТДН-ийн огтлолцлын хажууд зурвасгүй");
             if (ZoneTopBySize.Any(kv => kv.Value)) parts.Add("нягт бүс дээд арматурын төгсгөл хүртэл: " + string.Join(", ", ZoneTopBySize.Where(kv => kv.Value).Select(kv => kv.Key).OrderBy(k => k)));
+            if (CenteredGapOverS1 == true) parts.Add("огтлолцлын хооронд захын завсар ≥ s1");
             if (AuxBent.HasValue) parts.Add(AuxBent.Value ? "ТДН-ийн огтлолцолд муруйтай" : "ТДН-д муруйгүй");
             if (MaxMid.HasValue) parts.Add(MaxMid.Value ? "голын хомут олон (завсар ≥ s1/2)" : "голын завсар ≤ s2");
             if (InnerTie != null) parts.Add("дотоод хомут " + (InnerTie == "S" ? "S" : InnerTie == "Tri" ? "гурвалжин" : "босоо C"));
@@ -228,6 +232,7 @@ namespace MglBb.Core
                 { "zoneTopBySize", ZoneTopBySize.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "zoneTopByMark", ZoneTopByMark.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "auxLpBand", AuxLoadPointBand.HasValue ? (object)AuxLoadPointBand.Value : null },
+                { "centeredGap", CenteredGapOverS1.HasValue ? (object)CenteredGapOverS1.Value : null },
                 { "topGapW", GapJson(TopGapW) }, { "botGapW", GapJson(BotGapW) },
                 { "supTopBySize", SupportTopBySize.ToDictionary(kv => kv.Key, kv => (object)kv.Value.ToJson()) },
                 { "supTopByMark", SupportTopByMark.ToDictionary(kv => kv.Key, kv => (object)kv.Value.ToJson()) },
@@ -283,6 +288,7 @@ namespace MglBb.Core
             string it = BbJson.Str(o, "innerTie", "");
             s.InnerTie = it == "C" || it == "S" || it == "Tri" ? it : null;
             if (d != null && d.TryGetValue("auxLpBand", out object alb) && alb is double) s.AuxLoadPointBand = (double)alb;
+            if (d != null && d.TryGetValue("centeredGap", out object cg) && cg is bool) s.CenteredGapOverS1 = (bool)cg;
             foreach (var kv in BbJson.Obj(o, "zoneTopBySize") ?? new Dictionary<string, object>()) if (kv.Value is bool zb) s.ZoneTopBySize[kv.Key] = zb;
             foreach (var kv in BbJson.Obj(o, "zoneTopByMark") ?? new Dictionary<string, object>()) if (kv.Value is bool zb) s.ZoneTopByMark[kv.Key] = zb;
             GapRead(o, "topGapW", s.TopGapW);
