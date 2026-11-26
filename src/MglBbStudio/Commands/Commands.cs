@@ -305,6 +305,17 @@ namespace MglBb.Commands
     }
 
     [Transaction(TransactionMode.Manual)]
+    public sealed class ColumnNumberCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return Flows.ColumnNumberFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Багана дугаарлах", ex); }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
     public sealed class TitleTopCommand : IExternalCommand
     {
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)

@@ -1170,6 +1170,27 @@ namespace MglBb.Gate
                 case "colgen":
                     sb.Append(GateCols.ColGen(doc, kv));
                     break;
+                case "colnum":
+                    {
+                        // colnum:[src=task|model|section][;task=<хавтас>][;prefix=Б-][;start=1][;first=v][;commit=1] — баганыг даалгавар / арматур / огтлолоор дугаарлана.
+                        string pre = kv.TryGetValue("prefix", out string p1) ? p1 : "Б-";
+                        int st0 = kv.TryGetValue("start", out string s1) ? int.Parse(s1) : 1;
+                        BbLiraTask ct = kv.TryGetValue("task", out string td) ? BbLiraTask.Load(td) : null;
+                        string src = kv.TryGetValue("src", out string sr) ? sr : (ct != null ? "task" : "model");
+                        var want = src == "task" ? BbColumnNumbering.Source.Task : src == "section" ? BbColumnNumbering.Source.Section : BbColumnNumbering.Source.Model;
+                        BbColumnNumbering.Plan np = BbColumnNumbering.Build(doc, pre, want, ct, st0, !kv.TryGetValue("first", out string fv) || fv != "v");
+                        sb.Append(BbColumnNumbering.Report(np, kv.TryGetValue("max", out string mx1) ? int.Parse(mx1) : 400));
+                        if (kv.TryGetValue("commit", out string cm) && cm == "1")
+                            using (var t = new Transaction(doc, "MGL ББ: багана дугаарлах"))
+                            {
+                                t.Start();
+                                MglBb.Flows.FlowCommon.Swallow(t);
+                                int done = BbColumnNumbering.Apply(doc, np, out int skip, out List<string> nn);
+                                sb.AppendLine("set " + done + " skipped " + skip + " commit " + t.Commit());
+                                foreach (string n9 in nn.Take(30)) sb.AppendLine("  NOTE " + n9);
+                            }
+                        break;
+                    }
                 case "coltest":
                     sb.Append(GateColTest.Run(doc, kv));
                     break;
