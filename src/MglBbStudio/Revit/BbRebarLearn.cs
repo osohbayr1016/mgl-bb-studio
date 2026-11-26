@@ -22,6 +22,9 @@ namespace MglBb.RevitSide
             finally { _exCache = null; }
         }
 
+        /// <summary>Сүүлийн сурахын тулгуурын дээд хэмжилт (gate оношлогоо).</summary>
+        public static List<string> LastSupTopLog = new List<string>();
+
         static BbRebarStyle FromModelCore(Document doc, IList<BbBeamGenItem> items, int maxChains)
         {
             var smp = new BbRebarStyleSamples();
@@ -36,6 +39,7 @@ namespace MglBb.RevitSide
                 catch { /* нэг гинжийн алдаа сурахыг зогсоохгүй */ }
             }
             BbRebarStyle st = smp.Build();
+            LastSupTopLog = smp.SupTopLog;
             // @150 шилжилт: туслахгүй, гар хомуттай гинжүүдэд хоёр хувилбарыг төлөвлөж жишээтэй таарсныг тоолно (ЖИШЭЭ-1 — шилжилттэй, ЖИШЭЭ 3 — үгүй).
             // Дараа нь туслахтай гинжүүдэд зурвас (шилжилт тогтсоны дараа).
             for (int pass = 0; pass < 2 && !st.Empty; pass++)
@@ -57,7 +61,7 @@ namespace MglBb.RevitSide
                         for (int v = 0; v < 2; v++)
                         {
                             BbBeamPreset p = BbBeamPreset.Company(it.Input.B);
-                            st.Apply(p, it.Input.B, it.Input.H, dir);
+                            st.Apply(p, it.Input.B, it.Input.H, dir, it.Aux, it.Key);
                             if (lp) p.LoadPointBand = v == 1 ? 700 : 0;   // туслахтай: зурвас
                             else p.AverageTransition = v == 1;            // туслахгүй: @150 шилжилт
                             BbBeamRebar plan = BbBeamRebarPlan.Plan(it.Input, p);
@@ -91,7 +95,7 @@ namespace MglBb.RevitSide
                         for (int v = 0; v < 2; v++)
                         {
                             BbBeamPreset p = BbBeamPreset.Company(it.Input.B);
-                            st.Apply(p, it.Input.B, it.Input.H, dir);
+                            st.Apply(p, it.Input.B, it.Input.H, dir, it.Aux, it.Key);
                             p.ZoneFrac = v == 1 ? 1.0 / 3 : 0.25;
                             BbBeamRebar plan = BbBeamRebarPlan.Plan(it.Input, p);
                             var ours = plan.Stirrups.SelectMany(q => Enumerable.Range(0, q.Count).Select(j => q.X0 + j * q.Spacing)).ToList();
@@ -121,7 +125,7 @@ namespace MglBb.RevitSide
                         for (int v = 0; v < 2; v++)
                         {
                             BbBeamPreset p = BbBeamPreset.Company(it.Input.B);
-                            st.Apply(p, it.Input.B, it.Input.H, dir);
+                            st.Apply(p, it.Input.B, it.Input.H, dir, it.Aux, it.Key);
                             p.ExampleMaxMid = v == 1;
                             BbBeamRebar plan = BbBeamRebarPlan.Plan(it.Input, p);
                             var ours = plan.Stirrups.SelectMany(q => Enumerable.Range(0, q.Count).Select(j => q.X0 + j * q.Spacing)).ToList();
@@ -153,17 +157,19 @@ namespace MglBb.RevitSide
                         for (int v = 0; v < 2; v++)
                         {
                             BbBeamPreset p = BbBeamPreset.Company(it.Input.B);
-                            st.Apply(p, it.Input.B, it.Input.H, dir);
+                            st.Apply(p, it.Input.B, it.Input.H, dir, it.Aux, it.Key);
                             p.ZoneToSupportTop = v == 1;
                             BbBeamRebar plan = BbBeamRebarPlan.Plan(it.Input, p);
                             var ours = plan.Stirrups.SelectMany(q => Enumerable.Range(0, q.Count).Select(j => q.X0 + j * q.Spacing)).ToList();
                             score[v] = ex.Count(x => ours.Any(y => Math.Abs(y - x) <= 30));
                         }
-                        smp.ZoneTop(BbRebarStyle.SizeKey(it.Input.B, it.Input.H), score[0], score[1]);
+                        smp.ZoneTop(BbRebarStyle.SizeKey(it.Input.B, it.Input.H), score[0], score[1], it.Key);
                     }
                     catch { }
                 }
-                foreach (var kv in smp.Build().ZoneTopBySize) st.ZoneTopBySize[kv.Key] = kv.Value;
+                BbRebarStyle zb = smp.Build();
+                foreach (var kv in zb.ZoneTopBySize) st.ZoneTopBySize[kv.Key] = kv.Value;
+                foreach (var kv in zb.ZoneTopByMark) st.ZoneTopByMark[kv.Key] = kv.Value;
             }
             // Огтлолцолтой ТДН-ийн зурвас (2026-11-26): үндсэн дамнуруунаас сурсан зурвас эсвэл зурвасгүй — ТДН-ийн жишээгээр.  (Хоёр огтлолцлын хоорондох
             // зурвасыг тэгш хэмтэй тааруулахыг туршсан — ЖИШЭЭ-1-д 93 алгасал муудаж 95 сайжирсан, нэг маркийн дотор ч инженер хоёр янз — орхисон.)
@@ -184,7 +190,7 @@ namespace MglBb.RevitSide
                         for (int v = 0; v < 2; v++)
                         {
                             BbBeamPreset p = BbBeamPreset.Company(it.Input.B);
-                            st.Apply(p, it.Input.B, it.Input.H, dir);
+                            st.Apply(p, it.Input.B, it.Input.H, dir, it.Aux, it.Key);
                             p.AuxLoadPointBand = v == 0 ? 0 : st.LoadPointBand.Value;
                             BbBeamPreset.ApplyAux(p, BbFrameSystem.Moment);
                             BbBeamRebar plan = BbBeamRebarPlan.Plan(it.Input, p);
@@ -419,11 +425,18 @@ namespace MglBb.RevitSide
                     smp.SupportTop(l, ext);
                     // Голын дээд: энэ алгаслын дотор (тулгуурын нүүр хооронд) — тулгуурынхтай давхцсан урт.
                     double end = side < 0 ? s.Lo - ext : s.Hi + ext;
+                    var laps = new List<double>();
                     foreach (double[] q in runs.Where(q => q[0] > lo - 1 && q[1] < hi + 1))
                     {
                         double lap = side < 0 ? q[1] - end : end - q[0];
                         smp.SpanTopLap(lap);
+                        if (lap >= 150 && lap <= 1500) laps.Add(lap);
                     }
+                    // Огтлолоор (ТДН тусдаа): тулгуурын нөгөө талын алгасал — хоёр алгаслын ихээр уу гэдгийг ялгана.
+                    int o = i - side;
+                    double lOther = o >= 0 && o < sup.Count ? (side < 0 ? sup[o].Lo - s.Hi : s.Lo - sup[o].Hi) : 0;
+                    smp.SupportTopSized(BbRebarStyle.SupKey(it.Input.B, it.Input.H, it.Aux), it.Key, l, Math.Max(0, lOther), ext,
+                        laps.Count > 0 ? laps.OrderBy(x => x).ElementAt(laps.Count / 2) : double.NaN);
                 }
         }
 

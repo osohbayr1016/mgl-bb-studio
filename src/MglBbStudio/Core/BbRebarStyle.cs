@@ -57,8 +57,19 @@ namespace MglBb.Core
         public readonly Dictionary<int, double[]> TopGapW = new Dictionary<int, double[]>(), BotGapW = new Dictionary<int, double[]>();
         /// <summary>Огтлол «500x701» → нягт бүс тулгуурын дээд арматурын төгсгөл хүртэл (true) эсэх — тухайн огтлолын жишээ хомуттай илүү таарсан бол.</summary>
         public readonly Dictionary<string, bool> ZoneTopBySize = new Dictionary<string, bool>();
+        /// <summary>Гинжийн түлхүүрээр (огтлолынхоос давуу).</summary>
+        public readonly Dictionary<string, bool> ZoneTopByMark = new Dictionary<string, bool>();
         /// <summary>ТДН-ийн огтлолцлын хажуугийн @100 зурвас (null = үндсэнийх); ЖИШЭЭ-1: 0.</summary>
         public double? AuxLoadPointBand;
+        /// <summary>
+        /// Огтлолоор («600x800», ТДН нь «a300x500») тулгуурын дээд арматурын дүрэм (2026-11-26): нэг төсөлд инженер хоёр янз — ЖИШЭЭ-1 ДДН тулгуурынх
+        /// ⅓l + 550, ДН-4 / ТДН ⅓l-т дуусч голынх гадагш давхцана.  Сурсан бол ерөнхий <see cref="SupportTopFrac"/>-аас давуу, ТДН-ийн тасралтгүй дээдийг ч солино.
+        /// </summary>
+        public readonly Dictionary<string, BbSupTopRule> SupportTopBySize = new Dictionary<string, BbSupTopRule>();
+        /// <summary>Гинжийн түлхүүрээр («ДН-15», «ДДН-16 (500×700)») — огтлолынхоос давуу (давтагдах маркийн инженерийн урт).</summary>
+        public readonly Dictionary<string, BbSupTopRule> SupportTopByMark = new Dictionary<string, BbSupTopRule>();
+
+        public static string SupKey(double b, double h, bool aux) { return (aux ? "a" : "") + SizeKey(b, h); }
         /// <summary>Хэдэн гинжээс сурсан (0 = хоосон).</summary>
         public int Chains;
 
@@ -74,7 +85,34 @@ namespace MglBb.Core
         public static string SizeKey(double b, double h) { return Math.Round(b) + "x" + Math.Round(h); }
 
         /// <summary>Preset-д: компанийн анхдагчийн оронд сурсан утга (тодорхойгүй нь хэвээр).  <paramref name="dirDeg"/> = гинжийн чиглэл.</summary>
-        public void Apply(BbBeamPreset p, double b, double h, double dirDeg)
+        public void Apply(BbBeamPreset p, double b, double h, double dirDeg, bool aux = false, string mark = null)
+        {
+            ApplyCore(p, b, h, dirDeg);
+            if (!Empty && mark != null && ZoneTopByMark.TryGetValue(mark, out bool zm)) p.ZoneToSupportTop = zm;
+            ApplySupportTopSize(p, b, h, aux, mark);
+        }
+
+        /// <summary>
+        /// Маркийн, үгүй бол огтлолын тулгуурын дээд дүрмийг (байвал) тавина — дэвтэр үеийн хэв маягийн дараа ч дахин дуудна (ТДН тасралтгүй дээдийг солино).
+        /// </summary>
+        public bool ApplySupportTopSize(BbBeamPreset p, double b, double h, bool aux, string mark = null)
+        {
+            if (Empty || !p.Top.Any) return false;
+            BbSupTopRule r = null;
+            if (!(mark != null && SupportTopByMark.TryGetValue(mark, out r)) && !SupportTopBySize.TryGetValue(SupKey(b, h, aux), out r)) return false;
+            p.SupportTop = true;
+            p.SupportTopFixed = r.Fixed;
+            p.SupportTopFrac = r.Frac;
+            p.SupportTopStep = r.Step;
+            p.SupportTopRound = r.Round;
+            p.SupportTopMaxSpan = r.MaxSpan;
+            p.SpanTopLapInside = r.Inside;
+            if (r.Lap > 0) p.SpanTopLap = r.Lap;
+            if (!p.SpanTop.Any) p.SpanTop = new BbBarSpec(p.Top.N, 12);
+            return true;
+        }
+
+        void ApplyCore(BbBeamPreset p, double b, double h, double dirDeg)
         {
             if (Empty) return;
             int sd;
@@ -159,6 +197,10 @@ namespace MglBb.Core
             if (SideRowsByH.Count > 0) parts.Add("хажуугийн эгнээ " + string.Join(", ", SideRowsByH.OrderBy(kv => kv.Key).Select(kv => "h" + kv.Key + " → " + kv.Value)));
             if (SupportTopFrac > 0) parts.Add("тулгуурын дээд нүүрээс " + (Math.Abs(SupportTopFrac - 1.0 / 3) < 1e-6 ? "l/3" : SupportTopFrac.ToString("0.##", CultureInfo.InvariantCulture) + "l")
                 + (SupportTopNearest ? " (50-ийн ойрын)" : " (50-аар дээш)") + (SpanTopLap > 0 ? ", голынх " + F(SpanTopLap) + " давхцана" : ""));
+            if (SupportTopBySize.Count > 0)
+                parts.Add("тулгуурын дээд огтлолоор: " + string.Join(", ", SupportTopBySize.OrderBy(kv => kv.Key).Select(kv => (kv.Key.StartsWith("a") ? "ТДН " + kv.Key.Substring(1) : kv.Key) + " " + kv.Value.Describe())));
+            if (SupportTopByMark.Count > 0)
+                parts.Add("тулгуурын дээд маркаар " + SupportTopByMark.Count + " (" + SupportTopByMark.Count(kv => kv.Value.Fixed > 0) + " нь тогтмол урт)");
             return string.Join("; ", parts) + ".";
         }
 
@@ -184,8 +226,11 @@ namespace MglBb.Core
                 { "sideRowsByH", SideRowsByH.ToDictionary(kv => kv.Key.ToString(CultureInfo.InvariantCulture), kv => (object)kv.Value) },
                 { "innerTie", InnerTie },
                 { "zoneTopBySize", ZoneTopBySize.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
+                { "zoneTopByMark", ZoneTopByMark.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "auxLpBand", AuxLoadPointBand.HasValue ? (object)AuxLoadPointBand.Value : null },
                 { "topGapW", GapJson(TopGapW) }, { "botGapW", GapJson(BotGapW) },
+                { "supTopBySize", SupportTopBySize.ToDictionary(kv => kv.Key, kv => (object)kv.Value.ToJson()) },
+                { "supTopByMark", SupportTopByMark.ToDictionary(kv => kv.Key, kv => (object)kv.Value.ToJson()) },
             };
         }
 
@@ -239,9 +284,67 @@ namespace MglBb.Core
             s.InnerTie = it == "C" || it == "S" || it == "Tri" ? it : null;
             if (d != null && d.TryGetValue("auxLpBand", out object alb) && alb is double) s.AuxLoadPointBand = (double)alb;
             foreach (var kv in BbJson.Obj(o, "zoneTopBySize") ?? new Dictionary<string, object>()) if (kv.Value is bool zb) s.ZoneTopBySize[kv.Key] = zb;
+            foreach (var kv in BbJson.Obj(o, "zoneTopByMark") ?? new Dictionary<string, object>()) if (kv.Value is bool zb) s.ZoneTopByMark[kv.Key] = zb;
             GapRead(o, "topGapW", s.TopGapW);
             GapRead(o, "botGapW", s.BotGapW);
+            foreach (var kv in BbJson.Obj(o, "supTopBySize") ?? new Dictionary<string, object>())
+            {
+                BbSupTopRule r = BbSupTopRule.FromJson(kv.Value);
+                if (r != null) s.SupportTopBySize[kv.Key] = r;
+            }
+            foreach (var kv in BbJson.Obj(o, "supTopByMark") ?? new Dictionary<string, object>())
+            {
+                BbSupTopRule r = BbSupTopRule.FromJson(kv.Value);
+                if (r != null) s.SupportTopByMark[kv.Key] = r;
+            }
             return s;
+        }
+    }
+
+    /// <summary>Тулгуурын дээд арматурын урт нүүрээс: frac·l (MaxSpan бол хоёр алгаслын их нь) [+ <see cref="Lap"/> гадагш], <see cref="Step"/>-ээр бүхэлчилнэ.</summary>
+    public sealed class BbSupTopRule
+    {
+        public double Frac, Step = 50, Lap, Err;
+        /// <summary>&gt; 0 = алгаслаас үл хамаарах тогтмол урт нүүрээс (маркаар сурсан; голынх түүнээс <see cref="Lap"/>-аар).</summary>
+        public double Fixed;
+        /// <summary>0 ойрын, 1 дээш, 2 доош.</summary>
+        public int Round;
+        public bool MaxSpan;
+        /// <summary>true = тулгуурынх frac·l-т дуусч голынх <see cref="Lap"/>-аар гадагш (тулгуур руу); false = тулгуурынх frac·l + <see cref="Lap"/>.</summary>
+        public bool Inside;
+        public int N;
+
+        public double Ext(double l, double lOther)
+        {
+            if (Fixed > 0) return Fixed;
+            double L = MaxSpan && lOther > 0 ? Math.Max(l, lOther) : l;
+            return BbBeamRebarPlan.RoundBy(Frac * L + (Inside ? 0 : Lap), Step, Round);
+        }
+
+        public string Describe()
+        {
+            if (Fixed > 0) return "= " + Fixed.ToString("0", CultureInfo.InvariantCulture) + (Lap > 0 ? " (голынх " + Lap.ToString("0", CultureInfo.InvariantCulture) + " давхцана)" : "");
+            string f = Math.Abs(Frac - 1.0 / 3) < 1e-6 ? "l/3" : Math.Abs(Frac - 0.25) < 1e-6 ? "l/4" : Frac.ToString("0.##", CultureInfo.InvariantCulture) + "l";
+            return (MaxSpan ? f.Replace("l", "lmax") : f) + (Inside ? "" : " + " + Lap.ToString("0", CultureInfo.InvariantCulture)) + " (" + Step.ToString("0", CultureInfo.InvariantCulture)
+                + (Round == 0 ? "-ийн ойрын" : Round == 1 ? "-аар дээш" : "-аар доош") + (Inside && Lap > 0 ? ", голынх " + Lap.ToString("0", CultureInfo.InvariantCulture) + " давхцана" : "") + ")";
+        }
+
+        public Dictionary<string, object> ToJson()
+        {
+            return new Dictionary<string, object> { { "frac", Frac }, { "step", Step }, { "round", Round }, { "max", MaxSpan }, { "inside", Inside }, { "lap", Lap }, { "fixed", Fixed }, { "err", Math.Round(Err, 1) }, { "n", N } };
+        }
+
+        public static BbSupTopRule FromJson(object o)
+        {
+            if (!(o is Dictionary<string, object>)) return null;
+            var r = new BbSupTopRule
+            {
+                Frac = BbJson.Num(o, "frac", 0), Step = BbJson.Num(o, "step", 50), Round = (int)BbJson.Num(o, "round", 0),
+                MaxSpan = BbJson.Bool(o, "max", false), Inside = BbJson.Bool(o, "inside", true), Lap = BbJson.Num(o, "lap", 0),
+                Err = BbJson.Num(o, "err", 0), N = (int)BbJson.Num(o, "n", 0), Fixed = BbJson.Num(o, "fixed", 0),
+            };
+            foreach (double f in BbRebarStyle.SupportTopFracs) if (Math.Abs(r.Frac - f) < 1e-4) r.Frac = f;
+            return r.Frac > 0 ? r : null;
         }
     }
 
@@ -288,17 +391,26 @@ namespace MglBb.Core
         readonly Dictionary<string, double[]> zoneTop = new Dictionary<string, double[]>();
 
         /// <summary>Огтлол бүрээр: нягт бүс frac·l / дээд арматурын төгсгөл хүртэл төлөвлөгөөний жишээтэй таарсан хомутын тоо.</summary>
-        public void ZoneTop(string size, double off, double on)
+        public void ZoneTop(string size, double off, double on, string mark = null)
         {
             if (!zoneTop.TryGetValue(size, out double[] v)) zoneTop[size] = v = new double[2];
             v[0] += off; v[1] += on;
+            if (string.IsNullOrEmpty(mark)) return;
+            if (!zoneTopMark.TryGetValue(mark, out double[] w)) zoneTopMark[mark] = w = new double[2];
+            w[0] += off; w[1] += on;
         }
+        readonly Dictionary<string, double[]> zoneTopMark = new Dictionary<string, double[]>();
 
-        /// <summary>Тухайн огтлолд асаавал ≥ 3 хомутаар, ≥ 2 %-иар илүү таарсан бол true; эсрэг бол false (бичихгүй — анхдагч).</summary>
+        /// <summary>
+        /// Тухайн огтлолд асаавал ≥ 3 хомутаар, ≥ 2 %-иар илүү таарсан бол true; эсрэг бол false (бичихгүй — анхдагч).  Маркаар: ≥ 2 хомутын зөрүүтэй бол
+        /// аль нь ч (огтлолынхоос давуу; ЖИШЭЭ-1 ДН-15 тулгуурын дээд 2000 — нягт бүс түүнийг дагахгүй).
+        /// </summary>
         void BuildZoneTop(BbRebarStyle s)
         {
             foreach (var kv in zoneTop)
                 if (kv.Value[1] - kv.Value[0] >= Math.Max(3, 0.02 * kv.Value[0])) s.ZoneTopBySize[kv.Key] = true;
+            foreach (var kv in zoneTopMark)
+                if (Math.Abs(kv.Value[1] - kv.Value[0]) >= 2) s.ZoneTopByMark[kv.Key] = kv.Value[1] > kv.Value[0];
         }
 
         readonly int[] auxBent = new int[2];
@@ -401,6 +513,65 @@ namespace MglBb.Core
         /// <summary>Голын дээд арматур тулгуурынхтай давхцсан урт (мм).</summary>
         public void SpanTopLap(double lap) { if (lap >= 150 && lap <= 1500) spanLaps.Add(Math.Round(lap / 50) * 50); }
 
+        readonly Dictionary<string, List<double[]>> supTopSized = new Dictionary<string, List<double[]>>(), supTopByMark = new Dictionary<string, List<double[]>>();
+        /// <summary>Оношлогоо: огтлол бүрийн хэмжилт («key mark l lOther ext lap»).</summary>
+        public readonly List<string> SupTopLog = new List<string>();
+
+        /// <summary>Огтлолоор: алгасал <paramref name="l"/>, тулгуурын нөгөө талын алгасал (0 = байхгүй), нүүрээс урт, голынхтой давхцал (NaN = хэмжээгүй).</summary>
+        public void SupportTopSized(string key, string mark, double l, double lOther, double ext, double lap)
+        {
+            if (l < 1500 || ext <= 0.05 * l || ext >= 0.6 * l) return;
+            Add(supTopSized, key, new[] { l, lOther, ext, lap });
+            if (!string.IsNullOrEmpty(mark) && !mark.StartsWith("#")) Add(supTopByMark, mark, new[] { l, lOther, ext, lap });
+            SupTopLog.Add(key + " " + mark + " " + Math.Round(l) + " " + Math.Round(lOther) + " " + Math.Round(ext) + " " + (double.IsNaN(lap) ? "-" : Math.Round(lap).ToString(CultureInfo.InvariantCulture)));
+        }
+
+        /// <summary>
+        /// Огтлол бүрд (≥ 3 хэмжилт): хувь × алхам (50/100) × бүхэлчлэл × (нэг / хоёр алгаслын их) × давхцлын тал — хамгийн бага дундаж зөрүү ≤ 75 мм бол.
+        /// Тэнцвэл энгийнийг (нэг алгасал, 50, ойрын) авна.
+        /// </summary>
+        void BuildSupportTopBySize(BbRebarStyle s)
+        {
+            double globalLap = spanLaps.Count > 0 ? Mode(spanLaps) : 0;
+            foreach (var kv in supTopSized) { BbSupTopRule r = Fit(kv.Value, globalLap, 3, 75, false); if (r != null) s.SupportTopBySize[kv.Key] = r; }
+            // Маркаар (давтагдах гинж — ЖИШЭЭ-1 ДН-15 бүх давхарт 2000, ДН-1 2500/2600): тогтмол урт ч болно.
+            foreach (var kv in supTopByMark) { BbSupTopRule r = Fit(kv.Value, globalLap, 2, 60, true); if (r != null) s.SupportTopByMark[kv.Key] = r; }
+        }
+
+        static BbSupTopRule Fit(List<double[]> q, double globalLap, int minN, double maxErr, bool allowFixed)
+        {
+            if (q.Count < minN) return null;
+            var laps = q.Where(x => !double.IsNaN(x[3]) && x[3] >= 150 && x[3] <= 1500).Select(x => Math.Round(x[3] / 50) * 50).ToList();
+            double lap = laps.Count > 0 ? Mode(laps) : globalLap;
+            BbSupTopRule best = null;
+            Action<BbSupTopRule> tryRule = r =>
+            {
+                r.N = q.Count;
+                r.Err = q.Average(x => Math.Abs(r.Ext(x[0], x[1]) - x[2]));
+                if (best == null || r.Err < best.Err - 1e-6) best = r;
+            };
+            foreach (bool max in new[] { false, true })
+                foreach (double step in new[] { 50.0, 100.0 })
+                    foreach (int round in new[] { 0, 1, 2 })
+                        foreach (double f in new[] { 1.0 / 3, 0.3, 0.25 })
+                            foreach (bool inside in new[] { true, false })
+                            {
+                                if (!inside && lap <= 0) continue;
+                                tryRule(new BbSupTopRule { Frac = f, Step = step, Round = round, MaxSpan = max, Inside = inside, Lap = lap });
+                            }
+            if (allowFixed)
+            {
+                // Тогтмол урт: томьёоноос 15 мм-ээс илүү сайн бол л (тэнцвэл томьёо).
+                double formula = best?.Err ?? double.MaxValue;
+                var e = q.Select(x => Math.Round(x[2] / 50) * 50).OrderBy(x => x).ToList();
+                double med = e[e.Count / 2];
+                var fx = new BbSupTopRule { Frac = 1.0 / 3, Fixed = med, Inside = true, Lap = lap, N = q.Count };
+                fx.Err = q.Average(x => Math.Abs(med - x[2]));
+                if (fx.Err < formula - 15) best = fx;
+            }
+            return best != null && best.Err <= maxErr ? best : null;
+        }
+
         /// <summary>Хамгийн бага дундаж зөрүүтэй дүрэм (≥ 4 хэмжилт, дундаж зөрүү ≤ 100 мм; MODERN LIFE C 0.3l = 90, A ⌈l/3⌉ ≈ 20) — эс бөгөөс 0.</summary>
         void BuildSupportTop(BbRebarStyle s)
         {
@@ -457,6 +628,7 @@ namespace MglBb.Core
             foreach (var kv in types) s.TypeNames[kv.Key] = Mode(kv.Value);
             foreach (var kv in shapes) if (kv.Value.Count >= 2) s.ShapeNames[kv.Key] = Mode(kv.Value);
             BuildSupportTop(s);
+            BuildSupportTopBySize(s);
             foreach (var kv in sideRows) if (kv.Value.Count >= 2) s.SideRowsByH[kv.Key] = Mode(kv.Value);
             // Дотоод хомут: дийлэнх гинжинд C / S / гурвалжин (≥ 3 гинж) — эс бөгөөс анхдагч (битүү).
             int tot = innerTie.Values.Sum();

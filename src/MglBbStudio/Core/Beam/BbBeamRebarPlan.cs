@@ -151,6 +151,15 @@ namespace MglBb.Core
         /// тулгуурынх ⅓l + давхцал, голынх ⅓l-аас).
         /// </summary>
         public bool SpanTopLapInside;
+        /// <summary>
+        /// Тулгуурын дээд арматурын уртын бүхэлчлэл (огтлолоор сурсан, 2026-11-26): алхам (0 = <see cref="EndStep"/>), арга (−1 = <see cref="EndRoundNearest"/>,
+        /// 0 ойрын, 1 дээш, 2 доош); <see cref="SupportTopMaxSpan"/> = завсрын тулгуурт хоёр алгаслын ихээр (тал бүрд адил урт).
+        /// </summary>
+        public double SupportTopStep;
+        public int SupportTopRound = -1;
+        public bool SupportTopMaxSpan;
+        /// <summary>&gt; 0 = тулгуурын дээд нүүрээс тогтмол урт (маркаар сурсан, ЖИШЭЭ-1 ДН-15: 2000) — frac·l-ийн оронд.</summary>
+        public double SupportTopFixed;
         /// <summary>Консолын үзүүрийн дээд хөл доод эгнээнээс энэ хэмжээгээр дээш дуусна (ЖИШЭЭ-4: 30; 0 = доод эгнээ хүртэл).</summary>
         public double TipHookClear;
         /// <summary>Консолын доод арматур үзүүрт дээш хөлтэй, тулгуурт шулуун (ЖИШЭЭ-4 ДН-4-1; false = эсрэгээр).</summary>
@@ -550,7 +559,7 @@ namespace MglBb.Core
             if (contE)
             {
                 // ЖИШЭЭ-4: тулгуурын алс нүүрээс хөршийн ⅓l (тасралтгүй дээд арматурт давхцлаас багагүй); консол бол үзүүрээс хамгаалах үе хүртэл.
-                double ext = beam.ContinueTopEndTip ? beam.ContinueTopEnd - eT : EndRound(p.SupportTopFrac * beam.ContinueTopEnd, p);
+                double ext = beam.ContinueTopEndTip ? beam.ContinueTopEnd - eT : p.SupportTopFixed > 0 ? Math.Min(p.SupportTopFixed, 0.6 * beam.ContinueTopEnd) : TopRound(p.SupportTopFrac * beam.ContinueTopEnd, p);
                 if (!p.SupportTop && !beam.ContinueTopEndTip) ext = Math.Max(ext, r.LapTop);
                 xeT = sup[last].Hi + ext;
             }
@@ -1236,10 +1245,27 @@ namespace MglBb.Core
             return Math.Floor(v / s + 1e-9) * s;
         }
 
-        static double EndRound(double len, BbBeamPreset p)
+        public static double EndRound(double len, BbBeamPreset p)
         {
             if (p.EndStep <= 0) return len;
             return (p.EndRoundNearest ? Math.Round(len / p.EndStep, MidpointRounding.AwayFromZero) : Math.Ceiling(len / p.EndStep - 1e-9)) * p.EndStep;
+        }
+
+        /// <summary>Тулгуурын дээд арматурын урт: <see cref="BbBeamPreset.SupportTopStep"/> / <see cref="BbBeamPreset.SupportTopRound"/> (сураагүй бол <see cref="EndRound"/>).</summary>
+        public static double TopRound(double len, BbBeamPreset p)
+        {
+            if (p.SupportTopStep <= 0 && p.SupportTopRound < 0) return EndRound(len, p);
+            double step = p.SupportTopStep > 0 ? p.SupportTopStep : p.EndStep;
+            int mode = p.SupportTopRound >= 0 ? p.SupportTopRound : p.EndRoundNearest ? 0 : 1;
+            return RoundBy(len, step, mode);
+        }
+
+        /// <summary>0 = ойрын, 1 = дээш, 2 = доош (<paramref name="step"/> ≤ 0 бол хэвээр).</summary>
+        public static double RoundBy(double len, double step, int mode)
+        {
+            if (step <= 0) return len;
+            double v = len / step;
+            return (mode == 1 ? Math.Ceiling(v - 1e-9) : mode == 2 ? Math.Floor(v + 1e-9) : Math.Round(v, MidpointRounding.AwayFromZero)) * step;
         }
 
         static void SupportTopBars(BbBeamRebar r, List<BbSupport> sup, int spanOffset, bool cantL, bool cantR, double xsT, double xeT, double zTop,
@@ -1249,19 +1275,26 @@ namespace MglBb.Core
             int last = sup.Count - 1;
             var runs = new List<BbBarRun>();
             double lapOut = p.SpanTopLapInside ? 0 : p.SpanTopLap, lapIn = p.SpanTopLapInside ? p.SpanTopLap : 0;
+            // Тулгуур бүрийн хоёр талын суурь урт (frac·l; MaxSpan бол хоёр алгаслын их нь) — голын дээд нь хөрш тулгуурынхаас эхэлнэ.
+            Func<int, int, double> baseLen = (i, side) =>
+            {
+                double lL = i > 0 ? Len(r.Spans[i - 1 + spanOffset]) : 0, lR = i < last ? Len(r.Spans[i + spanOffset]) : 0;
+                double l = side < 0 ? lL : lR;
+                if (p.SupportTopFixed > 0) return Math.Min(p.SupportTopFixed, 0.6 * l);
+                if (p.SupportTopMaxSpan && lL > 0 && lR > 0) l = Math.Max(lL, lR);
+                return p.SupportTopFrac * l;
+            };
             for (int i = 0; i < sup.Count; i++)
             {
                 if (i == 0 && skipFirst) continue;   // өмнөх хэсэг тавьсан (ContinueTopStart)
                 BbBarSpec a = p.TopBySupport != null && i < p.TopBySupport.Length && p.TopBySupport[i].HasValue ? p.TopBySupport[i].Value : p.Top;
                 if (!a.Any) continue;
-                double lL = i > 0 ? Len(r.Spans[i - 1 + spanOffset]) : 0;
-                double lR = i < last ? Len(r.Spans[i + spanOffset]) : 0;
                 var run = new BbBarRun
                 {
                     Role = BbRunRole.Top, D = a.D, Z = zTop + (p.Top.D - a.D) / 2.0, Layer = 1,
                     Y = a.N == p.Top.N ? top.Main : Spread(a.N, w, c, a.D),
-                    X0 = i == 0 ? xsT : sup[i].Lo - EndRound(p.SupportTopFrac * lL + lapOut, p),
-                    X1 = i == last ? xeT : sup[i].Hi + EndRound(p.SupportTopFrac * lR + lapOut, p),
+                    X0 = i == 0 ? xsT : sup[i].Lo - TopRound(baseLen(i, -1) + lapOut, p),
+                    X1 = i == last ? xeT : sup[i].Hi + TopRound(baseLen(i, 1) + lapOut, p),
                 };
                 if (i == 0) run.HookStart = topHook(0, sup[0].Hi - xsT, a.D, "Дээд");
                 if (i == last) run.HookEnd = topHook(1, xeT - sup[last].Lo, a.D, "Дээд");
@@ -1283,7 +1316,7 @@ namespace MglBb.Core
             for (int j = 0; j < last; j++)
             {
                 BbSupport s = r.Spans[j + spanOffset];
-                double x0 = s.Lo + EndRound(p.SupportTopFrac * Len(s), p) - lapIn, x1 = s.Hi - EndRound(p.SupportTopFrac * Len(s), p) + lapIn;
+                double x0 = s.Lo + TopRound(baseLen(j, 1), p) - lapIn, x1 = s.Hi - TopRound(baseLen(j + 1, -1), p) + lapIn;
                 if (runs.Any(u => u.X0 < x0 && u.X1 > x1)) continue;   // нэгтгэсэн
                 r.Bars.Add(new BbBarRun { Role = BbRunRole.SpanTop, D = spanTop.D, X0 = x0, X1 = x1, Z = z, Y = spanTop.N == top.Main.Length ? top.Main : Spread(spanTop.N, w, c, spanTop.D) });
             }
