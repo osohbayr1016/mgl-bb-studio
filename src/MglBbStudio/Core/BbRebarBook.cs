@@ -114,6 +114,8 @@ namespace MglBb.Core
         public bool ColMakeStarters, ColCouplers3D;
         /// <summary>Үүсгэсний дараа зангилааны мөргөлдөөнийг (дамнуруу, хавтан, суурийн арматуртай) шалгаж мэдэгдэх (2026-11-26, анхдагч асаалттай).</summary>
         public bool ColJointCheck = true;
+        /// <summary>Сейсмийн шалгалт (EN 1998 DCM) — нягт бүсийн алхам, урт, хомутын Ø, зангилааны хомут; анхааруулга л (2026-11-26).</summary>
+        public bool ColSeismic;
 
         public BbColumnRow Col(string mark)
         {
@@ -139,9 +141,12 @@ namespace MglBb.Core
             p.Exposure = Exposure;
             p.MakeStarters = ColMakeStarters;
             p.Couplers3D = ColCouplers3D && p.Couplers;
+            p.Seismic = ColSeismic;
             if (row == null) return p;
             string bars = row.Bars;
             if (string.IsNullOrWhiteSpace(bars) && level != null && row.ByLevel.TryGetValue(level, out string lvBars)) bars = lvBars;
+            // Булангийн өөр Ø: «4×4Ø25+4Ø32».
+            if (!round && BbColumnRow.SplitCorner(bars, out string baseBars, out int cornerD)) { bars = baseBars; p.CornerD = cornerD; }
             if (!string.IsNullOrWhiteSpace(bars))
             {
                 int nb, nh, d;
@@ -353,7 +358,7 @@ namespace MglBb.Core
                 { "replace", ReplaceForeign }, { "hostCover", UseHostCover }, { "tieHook", (double)TieHookDeg }, { "learn", LearnStyle }, { "barStyle", BarStyle }, { "style", Style?.ToJson() }, { "colStyle", ColStyle?.ToJson() }, { "rows", Rows.Select(r => (object)r.ToJson()).ToList() },
                 { "cols", Cols.Select(r => (object)r.ToJson()).ToList() },
                 { "colOnePerMark", ColOnePerMark }, { "colSkipRepeats", ColSkipRepeats }, { "colFollowStarters", ColFollowStarters }, { "colStockLengths", ColStockLengths }, { "colGroupByName", ColGroupByName }, { "colFillStarters", ColFillStarters },
-                { "colMakeStarters", ColMakeStarters }, { "colCouplers3D", ColCouplers3D }, { "colJointCheck", ColJointCheck },
+                { "colMakeStarters", ColMakeStarters }, { "colCouplers3D", ColCouplers3D }, { "colJointCheck", ColJointCheck }, { "colSeismic", ColSeismic },
             };
         }
 
@@ -366,7 +371,7 @@ namespace MglBb.Core
             };
             b.ColOnePerMark = BbJson.Bool(o, "colOnePerMark", true); b.ColSkipRepeats = BbJson.Bool(o, "colSkipRepeats", true); b.ColFollowStarters = BbJson.Bool(o, "colFollowStarters", true);
             b.ColStockLengths = BbJson.Bool(o, "colStockLengths", true); b.ColGroupByName = BbJson.Bool(o, "colGroupByName", true); b.ColFillStarters = BbJson.Bool(o, "colFillStarters", true);
-            b.ColMakeStarters = BbJson.Bool(o, "colMakeStarters", false); b.ColCouplers3D = BbJson.Bool(o, "colCouplers3D", false); b.ColJointCheck = BbJson.Bool(o, "colJointCheck", true);
+            b.ColMakeStarters = BbJson.Bool(o, "colMakeStarters", false); b.ColCouplers3D = BbJson.Bool(o, "colCouplers3D", false); b.ColJointCheck = BbJson.Bool(o, "colJointCheck", true); b.ColSeismic = BbJson.Bool(o, "colSeismic", false);
             BbSteel st;
             if (Enum.TryParse(BbJson.Str(o, "steel", "A500"), out st)) b.Steel = st;
             BbExposure ex;
@@ -524,8 +529,27 @@ namespace MglBb.Core
         }
 
         /// <summary>«4×7Ø28» эсвэл «28Ø28» → нийт талбай, мм² (уншигдахгүй бол 0).</summary>
+        static readonly Regex RxCorner = new Regex(@"^(.*?)\s*\+\s*4\s*[ØøΦφФфdD⌀]\s*(\d+)\s*$");
+
+        /// <summary>«4×4Ø25+4Ø32» → «4×4Ø25» ба булангийн Ø 32 (Ø нь стандартын жагсаалтад); үгүй бол false.</summary>
+        public static bool SplitCorner(string text, out string baseBars, out int cornerD)
+        {
+            baseBars = text; cornerD = 0;
+            Match m = RxCorner.Match(text ?? "");
+            if (!m.Success || !int.TryParse(m.Groups[2].Value, out int d) || !BbRebarCode.Diameters.Contains(d)) return false;
+            baseBars = m.Groups[1].Value.Trim();
+            cornerD = d;
+            return baseBars.Length > 0;
+        }
+
         public static double BarsArea(string text)
         {
+            if (SplitCorner(text, out string bb, out int cd))
+            {
+                double a0 = BarsArea(bb);
+                int d0 = TryParseTotal(bb, out int _, out int dt) ? dt : TryParse(bb, out int _, out int _, out int dg) ? dg : 0;
+                return a0 > 0 && d0 > 0 ? a0 - 4 * BbRebarCode.Area(d0) + 4 * BbRebarCode.Area(cd) : 0;
+            }
             if (TryParseTotal(text, out int n, out int d)) return n * BbRebarCode.Area(d);
             if (TryParse(text, out int nb, out int nh, out d)) return (2 * (nb + nh) - 4) * BbRebarCode.Area(d);
             Match m = RxTotal.Match(text ?? "");

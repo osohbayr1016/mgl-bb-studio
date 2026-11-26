@@ -651,6 +651,35 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void CornerBarsAndSeismicAndWeight()
+        {
+            var book = new BbRebarBook();
+            BbColumnRow row = book.Col("Б-1");
+            row.Bars = "4×4Ø25+4Ø32";
+            BbColumnPreset p = book.ColumnPreset(row, 600, 600);
+            Assert.Eq(25, p.D); Assert.Eq(32, p.CornerD);
+            BbColumnRebar r = BbColumnRebarPlan.Plan(new BbColumnInput { B = 600, H = 600, Height = 3300, Joint = 600, ContinuesAbove = true }, p);
+            Assert.Eq(4, r.Bars.Count(b => b.Corner && b.D == 32));
+            Assert.Eq(8, r.Bars.Count(b => !b.Corner && (b.D == 0 || b.D == 25)));
+            Assert.Near(8 * BbRebarCode.Area(25) + 4 * BbRebarCode.Area(32), BbColumnRow.BarsArea("4×4Ø25+4Ø32"), 1e-6);
+            Assert.Near(r.AreaProvided, BbColumnRow.BarsArea("4×4Ø25+4Ø32"), 1e-6);
+
+            // Сейсм: нягт бүсийн алхам 250 > min(b0/2, 175, 8·20 = 160) → анхааруулна; @100 бол үгүй.
+            var s = new BbColumnPreset { Nb = 4, Nh = 4, D = 20, TieD = 8, S = 250, SDense = 250, Seismic = true };
+            BbColumnInput c = Mid();
+            Assert.True(BbColumnRebarPlan.Plan(c, s).Warnings.Any(w => w.StartsWith(BbColumnRebarPlan.SeismicTag) && w.Contains("алхам")));
+            s.SDense = 100;
+            Assert.False(BbColumnRebarPlan.Plan(c, s).Warnings.Any(w => w.StartsWith(BbColumnRebarPlan.SeismicTag) && w.Contains("алхам")));
+
+            // Жин: 12 саваа × урт × 0.00617·20² + хомут > 0; хорогдол 0…100 %.
+            BbColumnRebar q = BbColumnRebarPlan.Plan(Mid(), new BbColumnPreset { Nb = 4, Nh = 4, D = 20 });
+            BbColumnRebarPlan.Quantity(q, out double mk, out double tk, out double w);
+            double expect = q.Bars.Sum(b => BbColumnRebarPlan.PathLength(b.Path)) / 1000 * 0.00617 * 400;
+            Assert.Near(expect, mk, 1e-6);
+            Assert.True(tk > 0 && w >= 0 && w < 100, tk + " " + w);
+        }
+
+        [Test]
         public static void CustomTiesFromPickedBars()
         {
             // 500×500, 4×4Ø20 (саваа нүүрээс 41): тал бүрийн завсрын хоёр, 3 + тэгш өнцөгт + C.

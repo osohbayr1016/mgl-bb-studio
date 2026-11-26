@@ -318,6 +318,28 @@ namespace MglBb.BeamRebar
             }
         }
         public string NeedText { get { PlanNow(); return Item.Input.RequiredSrc; } }
+        /// <summary>Давхрын арматурын ойролцоо жин, кг (ажлын + хомут).</summary>
+        public string Kg
+        {
+            get
+            {
+                if (Item.Skip != null) return "";
+                BbColumnRebar r = PlanNow();
+                if (r == null) return "";
+                BbColumnRebarPlan.Quantity(r, out double m, out double t, out double _);
+                return (m + t).ToString("0");
+            }
+        }
+        public string KgText
+        {
+            get
+            {
+                BbColumnRebar r = PlanNow();
+                if (r == null) return null;
+                BbColumnRebarPlan.Quantity(r, out double m, out double t, out double w);
+                return "Ажлын " + m.ToString("0") + " кг, хомут " + t.ToString("0") + " кг (ойролцоо).  12 м савааны хорогдол ≈ " + w.ToString("0") + " % — «Зарцуулалт» хэрэгсэл бүрэн тооцоог Excel-ээр гаргана.";
+            }
+        }
         /// <summary>Үүсэх арматур шаардлагаас бага.</summary>
         public bool Short { get { BbColumnRebar r = PlanNow(); return r != null && Item.Input.RequiredAs > 0 && r.AreaProvided < Item.Input.RequiredAs - 1; } }
         public string Warn { get { BbColumnRebar r = PlanNow(); return r != null && r.Warnings.Count > 0 ? r.Warnings.Count.ToString() : ""; } }
@@ -459,6 +481,8 @@ namespace MglBb.BeamRebar
                 book.ColCouplers3D, v => _book.ColCouplers3D = v);
             rule("Зангилааны мөргөлдөөн шалгах", "Үүсгэсний дараа баганын арматур дамнуруу, хавтан, суурийн арматуртай нэвтэрч байгааг шалгаж үр дүнд зангилаа бүрээр бичнэ («Мөргөлдөөн» хэрэгслийн аргаар).  Загварт юу ч өөрчлөхгүй.",
                 book.ColJointCheck, v => _book.ColJointCheck = v);
+            rule("Сейсмийн шалгалт (EN 1998)", "EN 1998-1 5.4.3.2.2 (DCM): нягт бүсийн хомутын алхам ≤ min(b₀/2, 175, 8d), нягт бүсийн урт ≥ max(h, l/6, 450), хомут Ø ≥ max(6, d/4), зангилаанд хомут.  Анхааруулга л — арматурыг өөрчлөхгүй.",
+                book.ColSeismic, v => _book.ColSeismic = v);
             var optPanel = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
             _replace = new CheckBox { Content = "Гараар тавьсан арматурыг устгаж солих", IsChecked = book.ReplaceForeign, Margin = new Thickness(0, 3, 18, 3),
                 ToolTip = "Тэмдэглэвэл багана дахь бусдын (гараар) тавьсан арматурыг устгаад шинээр үүсгэнэ.  Үгүй бол тийм багануудыг алгасна." };
@@ -496,6 +520,7 @@ namespace MglBb.BeamRebar
             Btn("Тооцооны даалгавар…", "«MGL Лира даалгавар»-ын тэнхлэгийн зүсэлтэд зурсан арматураас (эсвэл LIRA-ийн As-аас) давхар бүрийн ажлын арматурыг «Энэ давхарт» баганад бөглөнө.", LoadTask, leftBtns);
             Btn("Албом", "Г1.000-1Г албомын баганын дүрэм (хомут, завсрын арматур, холбоос, суурь …).",
                 () => MglBb.Album.AlbumWindow.Show(new WindowInteropHelper(this).Handle, "багана хомут давхцал"), leftBtns);
+            Btn("Ижил маркууд", "Бүх давхрын огтлол, үүсэх арматур, хомут ижил гарсан маркуудыг жагсаана — «Багана дугаарлах»-аар нэг марк болгож болно.", SameMarks, leftBtns);
             DockPanel.SetDock(leftBtns, Dock.Left);
             bar.Children.Add(leftBtns);
             var buttons = MglBb.DimLines.DimLineWindow.Buttons("Үүсгэх", Go, 10);
@@ -543,6 +568,7 @@ namespace MglBb.BeamRebar
             Col("Нэмсэн", "Extra", true, 64, "Урьдчилсан зураг дээр хуулж нэмсэн саваа.");
             Col("Дээш гарах", "Splice", false, 98,
                 "Дээд давхрын шалнаас дээш гарах урт.  Муфт: «булангийн / завсрын» (жишээ нь 2500 / 1250); давхцал: нэг тоо.  Хоосон = сурсан / нормын утга.");
+            Col("кг", "Kg", true, 46, "Давхрын арматурын ойролцоо жин (ажлын + хомут).  Хулганаа барихад задаргаа ба 12 м савааны хорогдол.");
             Col("⚠", "Warn", true, 34, "Анхааруулгын тоо — мөрийг сонговол баруун доор жагсаана.");
             Col("Төлөв", "Status", true, 0, "Суурь дээр, дээд давхар, өмнө үүсгэсэн / гараар тавьсан арматур, алгасах шалтгаан.");
             var leftDock = new DockPanel();
@@ -861,6 +887,26 @@ namespace MglBb.BeamRebar
             else if (e.Key == System.Windows.Input.Key.Escape && (_clip != null || _sel != null)) { _clip = null; _sel = null; _selExtra = -1; Preview(); e.Handled = true; }
         }
 
+        /// <summary>
+        /// Ижил маркууд (2026-11-26, «Багана дугаарлах»-тай уялдсан): марк бүрийн давхруудын «огтлол | үр дүн | хомут» дарааллыг харьцуулж, бүрэн ижил
+        /// маркуудыг бүлэглэн харуулна.  Юу ч өөрчлөхгүй.
+        /// </summary>
+        void SameMarks()
+        {
+            _grid.CommitEdit(DataGridEditingUnit.Row, true);
+            var sig = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach (var g in _rows.Where(r => r.Item.Skip == null).GroupBy(r => r.Mark))
+            {
+                string s = string.Join(" / ", g.OrderBy(r => r.Item.Z0).Select(r => r.Size + " " + r.Result + " " + r.Layout + " Ø" + (r.TieD.Length > 0 ? r.TieD : "-")));
+                if (!sig.TryGetValue(s, out List<string> l)) sig[s] = l = new List<string>();
+                l.Add(g.Key);
+            }
+            var same = sig.Where(kv => kv.Value.Count > 1).ToList();
+            MessageBox.Show(this, same.Count == 0 ? "Бүх давхрын үр дүн нь бүрэн ижил марк алга."
+                : "Бүх давхрын огтлол, арматур, хомут ижил маркууд:\n\n" + string.Join("\n", same.Select(kv => "  " + string.Join(" = ", kv.Value) + "   (" + kv.Key.Split('/').Length + " давхар)"))
+                  + "\n\n«Багана дугаарлах» хэрэгслээр нэг марк болгож болно (зураг, түүвэр цөөрнө).", Title);
+        }
+
         // ── Хомут угсрах (2026-11-26): огтлол дээр саваа сонгож C / битүү хомут — BbColumnRow.TiesByLevel.
         bool _tieMode;
         readonly List<double[]> _tiePick = new List<double[]>();
@@ -989,6 +1035,7 @@ namespace MglBb.BeamRebar
                 cs.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, new WBinding("WarnText")));
             }
             if (path == "Need") cs.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, new WBinding("NeedText")));
+            if (path == "Kg") cs.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, new WBinding("KgText")));
             col.ElementStyle = cs;
             _grid.Columns.Add(col);
         }

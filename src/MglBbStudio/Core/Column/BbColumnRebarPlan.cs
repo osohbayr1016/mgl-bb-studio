@@ -133,6 +133,10 @@ namespace MglBb.Core
         public bool MakeStarters;
         /// <summary>Муфтэн залгаасад Revit-ийн 3D Rebar Coupler тавих (Revit тал; төсөлд coupler төрөл байвал).</summary>
         public bool Couplers3D;
+        /// <summary>Булангийн 4 савааны өөр Ø (0 = <see cref="D"/>) — «4×4Ø25+4Ø32» (2026-11-26).</summary>
+        public int CornerD;
+        /// <summary>Сейсмийн шалгалт (EN 1998-1 5.4.3.2.2 DCM): нягт бүсийн алхам, урт — зөвхөн анхааруулна.</summary>
+        public bool Seismic;
 
         public BbColumnPreset Clone()
         {
@@ -868,6 +872,10 @@ namespace MglBb.Core
             }
             // Хэрэглэгчийн нэмсэн саваа: эх савааны бүлэг; хөрш давхарт ижил байрлалд нэмсэн бол залгаасаар үргэлжилнэ, үгүй бол доош суулгаж /
             // оройд шулуун зогсоно (зангилааны бетонд).  Суурь дээр — гаргалгаа (FillStarters үед хамгийн ойрынхыг хуулна).
+            // Булангийн өөр Ø («4×4Ø25+4Ø32», 2026-11-26) — 4 булангийн саваа.
+            if (!round && p.CornerD > 0 && p.CornerD != p.D)
+                for (int i = 0; i < r.Bars.Count; i++)
+                    if (r.Bars[i].Corner) { BbColumnBar cb = r.Bars[i]; cb.D = p.CornerD; r.Bars[i] = cb; }
             int nRing = r.Bars.Count, extraBad = 0;
             foreach (double[] e in c.Extra ?? new List<double[]>())
             {
@@ -959,6 +967,7 @@ namespace MglBb.Core
             // Доод нягт бүс ≥ давхцал (доод давхрын арматуртай холбогдох бүс).
             double denseBot = dense > 0 ? Math.Max(dense, c.OnFoundation ? 0 : r.Lap) : 0;
             r.Ties = Zones(bot, top, denseBot, dense, r.SDense, r.S);
+            if (p.Seismic) SeismicChecks(c, p, r, td, dense, clearH);
 
             NewStarters(c, p, r);
 
@@ -1035,6 +1044,75 @@ namespace MglBb.Core
             }
             AddCustomTies(c, r, td);
             return r;
+        }
+
+        /// <summary>Савааны 1 м-ийн жин, кг (0.00617·d²).</summary>
+        public static double KgPerM(int d) { return 0.00617 * d * d; }
+
+        /// <summary>Хэрчмүүдийн урт, мм.</summary>
+        public static double PathLength(List<double[]> path)
+        {
+            double l = 0;
+            for (int i = 1; i < path.Count; i++)
+                l += Math.Sqrt(Math.Pow(path[i][0] - path[i - 1][0], 2) + Math.Pow(path[i][1] - path[i - 1][1], 2) + Math.Pow(path[i][2] - path[i - 1][2], 2));
+            return l;
+        }
+
+        /// <summary>
+        /// Давхрын арматурын жин (2026-11-26, «Зарцуулалт»-тай уялдсан ойролцоо тооцоо): ажлын саваа (тэнхлэгийн урт), хомут (хэлбэр бүрийн периметр +
+        /// дэгээ 2×10d) × тоо; хорогдол = 12 м-ийн савааг энэ уртаар хуваахад үлдэх хэсэг (жингээр жигнэсэн, %).
+        /// </summary>
+        public static void Quantity(BbColumnRebar r, out double mainKg, out double tieKg, out double wastePct)
+        {
+            mainKg = 0; tieKg = 0;
+            double used = 0, bought = 0;
+            foreach (BbColumnBar b in r.Bars)
+            {
+                int d = b.D > 0 ? b.D : r.D;
+                double len = PathLength(b.Path);
+                mainKg += len / 1000 * KgPerM(d);
+                if (len <= 0) continue;
+                int per = Math.Max(1, (int)Math.Floor(BbColumnStock.Stock / len + 1e-9));
+                used += len * KgPerM(d);
+                bought += (len <= BbColumnStock.Stock ? BbColumnStock.Stock / per : len) * KgPerM(d);
+            }
+            int ties = r.Ties.Sum(t => t.Count);
+            double per1 = 0;
+            foreach (BbTieShape s in r.Shapes)
+            {
+                double p;
+                if (s.Circle) p = 2 * Math.PI * (s.R - r.TieD / 2.0);
+                else if (s.Pts != null) { p = 0; for (int i = 0; i < s.Pts.Count; i++) { double[] a = s.Pts[i], c = s.Pts[(i + 1) % s.Pts.Count]; p += Math.Sqrt(Math.Pow(c[0] - a[0], 2) + Math.Pow(c[1] - a[1], 2)); } }
+                else if (s.Closed) p = 2 * (s.X1 - s.X0 + s.Y1 - s.Y0) - 4 * r.TieD;
+                else p = Math.Sqrt(Math.Pow(s.X1 - s.X0, 2) + Math.Pow(s.Y1 - s.Y0, 2));
+                per1 += p + 20 * r.TieD;
+            }
+            tieKg = ties * per1 / 1000 * KgPerM(r.TieD);
+            wastePct = bought > 0 ? Math.Max(0, 100 * (bought - used) / bought) : 0;
+        }
+
+        /// <summary>Сейсмийн анхааруулгын эхлэл.</summary>
+        public const string SeismicTag = "Сейсм (EN 1998 DCM)";
+
+        /// <summary>
+        /// Сейсмийн шалгалт (EN 1998-1 5.4.3.2.2, DCM; 2026-11-26): нягт бүсийн хомутын алхам ≤ min(b₀/2, 175, 8·d_L), нягт бүсийн урт ≥ max(h_c, l_cl/6, 450),
+        /// хомутын Ø ≥ 6 ба ≥ d_L/4, зангилаанд хомут.  Зөвхөн анхааруулна — арматурыг өөрчлөхгүй.
+        /// </summary>
+        static void SeismicChecks(BbColumnInput c, BbColumnPreset p, BbColumnRebar r, int td, double dense, double clearH)
+        {
+            int dL = r.Bars.Count > 0 ? r.Bars.Where(b => !b.Extra).Min(b => b.D > 0 ? b.D : r.D) : r.D;
+            double b0 = Math.Min(c.B, c.H) - 2 * p.Cover - td;
+            double sMax = Math.Min(Math.Min(b0 / 2, 175), 8 * dL);
+            double sCrit = dense > 0 ? r.SDense : r.S;      // нягт бүсгүй (бүх өндөрт нэг алхам) бол тэр алхам
+            if (sCrit > sMax + 1e-6)
+                r.Warnings.Add(SeismicTag + ": нягт бүсийн хомутын алхам " + Math.Round(sCrit) + " > min(b₀/2, 175, 8d) = " + Math.Round(sMax) + " мм.");
+            double lcr = Math.Max(Math.Max(c.B, c.H), Math.Max(clearH / 6, 450));
+            if (dense > 0 && dense < lcr - 1)
+                r.Warnings.Add(SeismicTag + ": нягт бүсийн урт " + Math.Round(dense) + " < max(h, l_cl/6, 450) = " + Math.Round(lcr) + " мм.");
+            if (td < Math.Max(6, r.Bars.Max(b => b.D > 0 ? b.D : r.D) / 4.0) - 1e-6)
+                r.Warnings.Add(SeismicTag + ": хомут Ø" + td + " < max(6, d/4).");
+            if (!p.TiesInJoint && p.LastTieFromTop <= 0)
+                r.Warnings.Add(SeismicTag + ": дамнуруу-баганын зангилаанд хомут үргэлжлэхгүй байна.");
         }
 
         /// <summary>Гараар угсарсан хомут (<see cref="BbColumnInput.CustomTies"/>) — тор өөрчлөгдөж саваа олдохгүй бол анхааруулна.</summary>
