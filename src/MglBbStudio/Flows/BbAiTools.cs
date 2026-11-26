@@ -45,6 +45,7 @@ namespace MglBb.Ai
                 case "bb_members": return Members(doc, a);
                 case "bb_issues": return Issues(doc, a);
                 case "bb_view_image": return ViewImage(doc, a);
+                case "bb_column_plan": return BbAiColumnTools.Plan(doc, a);
             }
             if (busy) return BbAiHttp.Error("ББ-ийн өөр ажил (явцын цонх) дуусаагүй байна — дуусахыг хүлээнэ үү.");
             switch (name)
@@ -61,6 +62,7 @@ namespace MglBb.Ai
                 case "bb_dev_run": return DevRun(a);
                 case "bb_frame_sections_fix": return FrameSectionsFix(doc, a);
                 case "bb_drawings_fix": return DrawingsFix(doc, a);
+                case "bb_column_set": return BbAiColumnTools.Set(doc, a);
                 default: return BbAiHttp.Error("Үл мэдэгдэх хэрэгсэл «" + name + "».");
             }
         }

@@ -619,5 +619,111 @@ namespace MglBb.Tests
             Assert.False(small.ExtraByLevel.ContainsKey("Давхар 1"));
             Assert.True(BbColumnScheme.Read("{\"kind\":\"other\"}", out err) == null && err != null);
         }
+
+        [Test]
+        public static void RequirementFromTaskAndLiraAs()
+        {
+            var row = new BbColumnRow { Mark = "Б-1" };
+            Assert.Near(0, row.Requirement("Давхар 1", out string src), 1e-9);
+            row.ByLevel["Давхар 1"] = "12Ø25";
+            Assert.Near(12 * BbRebarCode.Area(25), row.Requirement("Давхар 1", out src), 1e-6);
+            Assert.True(src.Contains("даалгавар"));
+            row.AsByLevel["Давхар 1"] = 70;                          // LIRA 70 см² > 58.9 — их нь
+            Assert.Near(7000, row.Requirement("Давхар 1", out src), 1e-6);
+            Assert.True(src.Contains("LIRA"));
+            Assert.Near(16 * BbRebarCode.Area(20), BbColumnRow.BarsArea("5×5Ø20"), 1e-6);
+            BbColumnRow back = BbColumnRow.FromJson(BbJson.Parse(BbJson.Write(row.ToJson())));
+            Assert.Near(70, back.AsByLevel["Давхар 1"], 1e-9);
+        }
+
+        [Test]
+        public static void PlanWarnsWhenBelowRequirement()
+        {
+            BbColumnInput c = Mid();
+            var p = new BbColumnPreset { Nb = 4, Nh = 4, D = 20 };
+            c.RequiredAs = 12 * BbRebarCode.Area(25);
+            c.RequiredSrc = "даалгавар 12Ø25";
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
+            Assert.True(r.AreaProvided < c.RequiredAs);
+            Assert.True(r.Warnings.Any(w => w.StartsWith(BbColumnRebarPlan.AsShort) && w.Contains("12Ø25")), string.Join("; ", r.Warnings));
+            p.D = 25;
+            Assert.False(BbColumnRebarPlan.Plan(c, p).Warnings.Any(w => w.StartsWith(BbColumnRebarPlan.AsShort)));
+        }
+
+        [Test]
+        public static void CornerBarsAndSeismicAndWeight()
+        {
+            var book = new BbRebarBook();
+            BbColumnRow row = book.Col("Б-1");
+            row.Bars = "4×4Ø25+4Ø32";
+            BbColumnPreset p = book.ColumnPreset(row, 600, 600);
+            Assert.Eq(25, p.D); Assert.Eq(32, p.CornerD);
+            BbColumnRebar r = BbColumnRebarPlan.Plan(new BbColumnInput { B = 600, H = 600, Height = 3300, Joint = 600, ContinuesAbove = true }, p);
+            Assert.Eq(4, r.Bars.Count(b => b.Corner && b.D == 32));
+            Assert.Eq(8, r.Bars.Count(b => !b.Corner && (b.D == 0 || b.D == 25)));
+            Assert.Near(8 * BbRebarCode.Area(25) + 4 * BbRebarCode.Area(32), BbColumnRow.BarsArea("4×4Ø25+4Ø32"), 1e-6);
+            Assert.Near(r.AreaProvided, BbColumnRow.BarsArea("4×4Ø25+4Ø32"), 1e-6);
+
+            // Сейсм: нягт бүсийн алхам 250 > min(b0/2, 175, 8·20 = 160) → анхааруулна; @100 бол үгүй.
+            var s = new BbColumnPreset { Nb = 4, Nh = 4, D = 20, TieD = 8, S = 250, SDense = 250, Seismic = true };
+            BbColumnInput c = Mid();
+            Assert.True(BbColumnRebarPlan.Plan(c, s).Warnings.Any(w => w.StartsWith(BbColumnRebarPlan.SeismicTag) && w.Contains("алхам")));
+            s.SDense = 100;
+            Assert.False(BbColumnRebarPlan.Plan(c, s).Warnings.Any(w => w.StartsWith(BbColumnRebarPlan.SeismicTag) && w.Contains("алхам")));
+
+            // Жин: 12 саваа × урт × 0.00617·20² + хомут > 0; хорогдол 0…100 %.
+            BbColumnRebar q = BbColumnRebarPlan.Plan(Mid(), new BbColumnPreset { Nb = 4, Nh = 4, D = 20 });
+            BbColumnRebarPlan.Quantity(q, out double mk, out double tk, out double w);
+            double expect = q.Bars.Sum(b => BbColumnRebarPlan.PathLength(b.Path)) / 1000 * 0.00617 * 400;
+            Assert.Near(expect, mk, 1e-6);
+            Assert.True(tk > 0 && w >= 0 && w < 100, tk + " " + w);
+        }
+
+        [Test]
+        public static void DenseZoneLengthFromBook()
+        {
+            var book = new BbRebarBook { Company = false };
+            BbColumnRow row = book.Col("Б-1");
+            BbColumnInput c = Mid();
+            row.DenseLen = 900;
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, book.ColumnPreset(row, 500, 500));
+            Assert.True(r.Ties.Count == 3, "доод / дунд / дээд");
+            Assert.True(r.Ties[2].Z1 - r.Ties[2].Z0 >= 900 - 1, "дээд нягт ≥ 900");
+            row.DenseLen = -1;
+            Assert.Eq(1, BbColumnRebarPlan.Plan(c, book.ColumnPreset(row, 500, 500)).Ties.Count);
+            Assert.Near(-1, BbColumnRow.FromJson(BbJson.Parse(BbJson.Write(row.ToJson()))).DenseLen, 1e-9);
+        }
+
+        [Test]
+        public static void CustomTiesFromPickedBars()
+        {
+            // 500×500, 4×4Ø20 (саваа нүүрээс 41): тал бүрийн завсрын хоёр, 3 + тэгш өнцөгт + C.
+            BbColumnInput c = Mid();
+            var p = new BbColumnPreset { Nb = 4, Nh = 4, D = 20, TieLayout = BbColumnTieLayout.Outer };
+            BbColumnRebar r0 = BbColumnRebarPlan.Plan(c, p);
+            double m1 = r0.Bars.Where(b => Math.Abs(b.Y - 41) < 1).Select(b => b.X).OrderBy(x => x).ElementAt(1);   // 180
+            double m2 = r0.Bars.Where(b => Math.Abs(b.Y - 41) < 1).Select(b => b.X).OrderBy(x => x).ElementAt(2);   // 320
+            string text = BbColumnTies.Format(new List<double[][]>
+            {
+                new[] { new[] { m1 + 3, 41.0 }, new[] { m2, 41.0 }, new[] { m2, 459.0 }, new[] { m1, 459.0 } },        // тэгш өнцөгт (≤ 40 мм наалдана)
+                new[] { new[] { 41.0, m1 }, new[] { 459.0, m1 } },                                                          // C
+                new[] { new[] { 41.0, 41.0 }, new[] { m2, 41.0 }, new[] { 41.0, m2 } },                                     // гурвалжин
+            });
+            c.CustomTies = BbColumnTies.Parse(text);
+            Assert.Eq(3, c.CustomTies.Count);
+            BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
+            Assert.Eq(1 + 3, r.Shapes.Count);
+            BbTieShape rect = r.Shapes[1], cs = r.Shapes[2], tri = r.Shapes[3];
+            Assert.True(rect.Closed && rect.Pts == null, "rect " + rect.Closed + " " + (rect.Pts?.Count ?? -1));
+            Assert.Near(m1 - 13 - 3, rect.X0, 1e-6);                 // гадна ирмэг: төв − (20 + 6)/2 − 6/2
+            Assert.Near(459 + 13 + 3, rect.Y1, 1e-6);
+            Assert.False(cs.Closed);
+            Assert.Near(41 - 13, cs.X0, 1e-6);                       // C: савааг гаднаас тэврэх
+            Assert.Near(459 + 13, cs.X1, 1e-6);
+            Assert.True(tri.Closed && tri.Pts != null && tri.Pts.Count == 3, "tri " + tri.Closed + " " + (tri.Pts?.Count ?? -1));
+            // Тор өөрчлөгдөж саваа олдохгүй бол анхааруулна.
+            c.CustomTies = new List<double[][]> { new[] { new[] { 250.0, 250 }, new[] { 260.0, 260 } } };
+            Assert.True(BbColumnRebarPlan.Plan(c, p).Warnings.Any(w => w.Contains("олдсонгүй")), string.Join(" | ", BbColumnRebarPlan.Plan(c, p).Warnings));
+        }
     }
 }

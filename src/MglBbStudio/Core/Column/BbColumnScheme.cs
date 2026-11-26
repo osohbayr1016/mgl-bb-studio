@@ -19,16 +19,18 @@ namespace MglBb.Core
         public bool Round;
         public string Bars = "", TieLayout = "";
         public int TieD;
-        public double S, SDense;
+        public double S, SDense, DenseLen;
         /// <summary><see cref="BbColumnExtra"/>-ийн бичвэр (хоосон = алга).</summary>
         public string Extra = "";
+        /// <summary>Гараар угсарсан хомут (<see cref="BbColumnTies"/>-ийн бичвэр) — нэмсэн савааны адил ижил огтлолд л.</summary>
+        public string Ties = "";
 
-        public static BbColumnScheme From(BbColumnRow row, string name, double b, double h, bool round, string extra)
+        public static BbColumnScheme From(BbColumnRow row, string name, double b, double h, bool round, string extra, string ties = null)
         {
             return new BbColumnScheme
             {
-                Name = name ?? "", B = b, H = h, Round = round, Bars = row.Bars ?? "", TieLayout = row.TieLayout ?? "", TieD = row.TieD, S = row.S, SDense = row.SDense,
-                Extra = extra ?? "",
+                Name = name ?? "", B = b, H = h, Round = round, Bars = row.Bars ?? "", TieLayout = row.TieLayout ?? "", TieD = row.TieD, S = row.S, SDense = row.SDense, DenseLen = row.DenseLen,
+                Extra = extra ?? "", Ties = ties ?? "",
             };
         }
 
@@ -42,7 +44,11 @@ namespace MglBb.Core
             row.TieD = TieD;
             row.S = S;
             row.SDense = SDense;
-            if (string.IsNullOrWhiteSpace(Extra) || level == null || !SameSection(b, h, round)) return 0;
+            row.DenseLen = DenseLen;
+            if (level == null || !SameSection(b, h, round)) return 0;
+            List<double[][]> ct = BbColumnTies.Parse(Ties);
+            if (ct.Count > 0) row.TiesByLevel[level] = BbColumnTies.Format(ct);
+            if (string.IsNullOrWhiteSpace(Extra)) return 0;
             List<double[]> ex = BbColumnExtra.Parse(Extra);
             if (ex.Count == 0) return 0;
             row.ExtraByLevel[level] = BbColumnExtra.Format(ex);
@@ -64,6 +70,8 @@ namespace MglBb.Core
             s.Add(tie);
             int ne = BbColumnExtra.Parse(Extra).Count;
             if (ne > 0) s.Add("+" + ne + " нэмсэн");
+            int nt = BbColumnTies.Parse(Ties).Count;
+            if (nt > 0) s.Add(nt + " гар хомут");
             return (string.IsNullOrWhiteSpace(Name) ? "" : Name + "  ·  ") + string.Join("  ·  ", s);
         }
 
@@ -72,7 +80,7 @@ namespace MglBb.Core
             return new Dictionary<string, object>
             {
                 { "kind", Kind }, { "version", 1.0 }, { "name", Name }, { "b", B }, { "h", H }, { "round", Round },
-                { "bars", Bars }, { "layout", TieLayout }, { "td", (double)TieD }, { "s", S }, { "sd", SDense }, { "ex", Extra },
+                { "bars", Bars }, { "layout", TieLayout }, { "td", (double)TieD }, { "s", S }, { "sd", SDense }, { "dl", DenseLen }, { "ex", Extra }, { "ct", Ties },
             };
         }
 
@@ -84,7 +92,7 @@ namespace MglBb.Core
             {
                 Name = BbJson.Str(o, "name", ""), B = BbJson.Num(o, "b", 0), H = BbJson.Num(o, "h", 0), Round = BbJson.Bool(o, "round", false),
                 Bars = BbJson.Str(o, "bars", ""), TieLayout = BbJson.Str(o, "layout", ""), TieD = (int)BbJson.Num(o, "td", 0), S = BbJson.Num(o, "s", 0),
-                SDense = BbJson.Num(o, "sd", 0), Extra = BbJson.Str(o, "ex", ""),
+                SDense = BbJson.Num(o, "sd", 0), DenseLen = BbJson.Num(o, "dl", 0), Extra = BbJson.Str(o, "ex", ""), Ties = BbJson.Str(o, "ct", ""),
             };
             BbColumnTieLayout tl;
             if (!string.IsNullOrWhiteSpace(s.TieLayout) && !Enum.TryParse(s.TieLayout, out tl)) { error = "хомутын хэлбэр «" + s.TieLayout + "» танигдсангүй."; return null; }

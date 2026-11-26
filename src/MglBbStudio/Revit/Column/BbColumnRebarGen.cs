@@ -376,6 +376,10 @@ namespace MglBb.RevitSide
             BbColumnRow row = book.Col(it.Mark);
             BbColumnPreset p = book.ColumnPreset(row, it.Input.B, it.Input.H, errors, it.Level, it.Input.Round);
             if (book.UseHostCover && it.Cover > 0) p.Cover = it.Cover;
+            // Даалгавар / LIRA-ийн шаардлага (үүсэх арматуртай тулгах).
+            it.Input.RequiredAs = row.Requirement(it.Level, out string src);
+            it.Input.RequiredSrc = src;
+            it.Input.CustomTies = row.TiesByLevel.TryGetValue(it.Level ?? "", out string ct) ? BbColumnTies.Parse(ct) : null;
             // Давхцлын горим: хэрэглэгчийн «дээш гарах урт» = давхцлын урт (норм зөрчихгүй — EnforceCode үед нормынхоос багагүй).
             if (!p.Couplers && row.TryLap(it.Level, out double lapUser)) p.Lap = lapUser;
             p.FillStarters = book.ColFillStarters;
@@ -482,6 +486,43 @@ namespace MglBb.RevitSide
             if (bad > 0) o.Notes.Add("3D муфт " + bad + " тавьж чадсангүй" + (err != null ? " (" + err + ")" : "") + ".");
         }
 
+        /// <summary>
+        /// Зангилааны мөргөлдөөн (2026-11-26, «Мөргөлдөөн» хэрэгсэлтэй уялдсан): шинэ баганын арматур ба баганын хүрээ (+50 мм) дайрсан бусад гишүүний
+        /// (дамнуруу, хавтан, суурь) арматурыг <see cref="BbClash.Find"/>-аар — зангилаа бүрээр тэмдэглэлд.  Загварт юу ч өөрчлөхгүй.
+        /// </summary>
+        internal static void JointClashes(Document doc, BbColumnGenItem it, BbBeamRebarGen.Outcome o)
+        {
+            try
+            {
+                BoundingBoxXYZ bb = it.Column.get_BoundingBox(null);
+                if (bb == null) return;
+                double m = Ft(50);
+                var outline = new Outline(new XYZ(bb.Min.X - m, bb.Min.Y - m, bb.Min.Z - m), new XYZ(bb.Max.X + m, bb.Max.Y + m, bb.Max.Z + m));
+                List<Rebar> mine = BbBeamRebarGen.RebarsOf(doc, it.Column).Where(BbBeamRebarGen.IsOwn).ToList();
+                if (mine.Count == 0) return;
+                List<Rebar> others = new FilteredElementCollector(doc).OfClass(typeof(Rebar)).WherePasses(new BoundingBoxIntersectsFilter(outline)).Cast<Rebar>()
+                    .Where(r => r.GetHostId() != it.Column.Id).ToList();
+                if (others.Count == 0) return;
+                long cid = it.Column.Id.Value;
+                List<BbBarSeg> segs = BbRebarScan.Segs(doc, mine.Concat(others));
+                List<BbBarClash> cl = BbClash.Find(segs, false).Where(c => (c.A.HostId == cid) != (c.B.HostId == cid)).ToList();
+                if (cl.Count == 0) return;
+                List<BbClashSpot> spots = BbClash.Spots(cl, 300);
+                o.Notes.Add(JointClashTag + ": " + cl.Count + " (" + spots.Count + " цэгт) — " + string.Join("; ", spots.Take(3).Select(s =>
+                {
+                    BbBarClash w = s.Clashes.OrderByDescending(c => c.Depth).First();
+                    BbBarSeg other = w.A.HostId == cid ? w.B : w.A;
+                    return (other.Mark.Length > 0 ? other.Mark : other.Cat) + " Ø" + Math.Round(other.Dia) + " ↔ Ø" + Math.Round((w.A.HostId == cid ? w.A : w.B).Dia)
+                        + " z " + BbNames.LevelText(w.Z) + " (" + Math.Round(w.Depth) + " мм)";
+                })) + (spots.Count > 3 ? " …" : "") + ".  «Мөргөлдөөн» хэрэгслээр 3D-д харна уу.");
+            }
+            catch (Exception ex) { o.Notes.Add(JointClashTag + ": шалгаж чадсангүй — " + ex.Message); }
+        }
+
+        public const string JointClashTag = "Зангилааны мөргөлдөөн";
+        /// <summary>Үүсгэсний дараа зангилааны мөргөлдөөн шалгах (дэвтрийн «colJointCheck», анхдагч асаалттай).</summary>
+        internal static bool JointCheck = true;
+
         /// <summary>Баганын (BB-ийн, нэг байрлалтай, Standard) ажлын савааны эхлэл / төгсгөл (дэлхийн).</summary>
         static IEnumerable<Tuple<ElementId, XYZ[]>> Ends(Document doc, Element host, bool ownOnly)
         {
@@ -551,6 +592,7 @@ namespace MglBb.RevitSide
             {
                 BbColumnInput si = it.Segments[k].Input;
                 si.Extra = pi.Extra;
+                si.CustomTies = pi.CustomTies;
                 si.ExtraBelow = k == 0 ? pi.ExtraBelow : pi.Extra;
                 si.ExtraAbove = k + 1 == it.Segments.Count ? pi.ExtraAbove : pi.Extra;
             }
@@ -564,6 +606,7 @@ namespace MglBb.RevitSide
             CopyStarters(doc, plans[0].Item1, plans[0].Item2, o);
             MakeStarters(doc, plans[0].Item1, plans[0].Item2, o);
             if (presetOf(it.Segments[0]).Couplers3D) Couplers3D(doc, it, o);
+            if (JointCheck) JointClashes(doc, it, o);
             BbRebarPosApply.Apply(doc, Partition(it), o.Notes);
             return o;
         }
@@ -579,6 +622,7 @@ namespace MglBb.RevitSide
             CopyStarters(doc, it, plan, o);
             MakeStarters(doc, it, plan, o);
             if (p.Couplers3D) Couplers3D(doc, it, o);
+            if (JointCheck) JointClashes(doc, it, o);
             BbRebarPosApply.Apply(doc, Partition(it), o.Notes);
             return o;
         }

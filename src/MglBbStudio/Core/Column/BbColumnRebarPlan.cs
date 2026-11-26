@@ -64,6 +64,17 @@ namespace MglBb.Core
         /// <summary>Баганын доорх суурийн (хавтан / тулгуур) зузаан, мм (0 = олдоогүй) ба огтлолын хүрээ {x0, y0, x1, y1} баганын локалд — гаргалгаа үүсгэхэд.</summary>
         public double FoundDepth;
         public double[] FoundBox;
+        /// <summary>
+        /// Энэ давхрын ШААРДЛАГАТАЙ ажлын арматурын талбай, мм² (0 = мэдэгдэхгүй) ба эх сурвалж («даалгавар 12Ø25», «LIRA As 58.9 см²») — үүсэх
+        /// арматур бага бол <see cref="BbColumnRebarPlan.AsShort"/> анхааруулга (2026-11-26: даалгавартай тулгалт цонхонд).
+        /// </summary>
+        public double RequiredAs;
+        public string RequiredSrc;
+        /// <summary>
+        /// Хэрэглэгчийн угсарсан хомут (2026-11-26 «хомутыг гараар угсрах»): тэврэх саваануудын төв {x, y}[] — 2 саваа = C хомут, ≥ 3 = битүү
+        /// (гүдгэр бүрхүүл).  <see cref="BbColumnTies"/>.
+        /// </summary>
+        public List<double[][]> CustomTies;
         /// <summary>Хуучин нэр: доор багана байхгүй.</summary>
         public bool OnFoundation { get { return Below == BbBelow.Foundation; } set { if (value) Below = BbBelow.Foundation; else if (Below == BbBelow.Foundation) Below = BbBelow.Same; } }
     }
@@ -122,6 +133,10 @@ namespace MglBb.Core
         public bool MakeStarters;
         /// <summary>Муфтэн залгаасад Revit-ийн 3D Rebar Coupler тавих (Revit тал; төсөлд coupler төрөл байвал).</summary>
         public bool Couplers3D;
+        /// <summary>Булангийн 4 савааны өөр Ø (0 = <see cref="D"/>) — «4×4Ø25+4Ø32» (2026-11-26).</summary>
+        public int CornerD;
+        /// <summary>Сейсмийн шалгалт (EN 1998-1 5.4.3.2.2 DCM): нягт бүсийн алхам, урт — зөвхөн анхааруулна.</summary>
+        public bool Seismic;
 
         public BbColumnPreset Clone()
         {
@@ -389,6 +404,121 @@ namespace MglBb.Core
         }
     }
 
+    /// <summary>
+    /// Гараар угсарсан хомутын бичвэр: «x,y|x,y|x,y;x,y|x,y» (хомут бүр «;»-аар, саваа бүр «|»-аар, баганын локалд мм) ↔ жагсаалт; хэлбэр гаргах.
+    /// </summary>
+    public static class BbColumnTies
+    {
+        static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
+
+        public static List<double[][]> Parse(string text)
+        {
+            var res = new List<double[][]>();
+            foreach (string tie in (text ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var pts = new List<double[]>();
+                foreach (string p in tie.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string[] f = p.Split(',');
+                    if (f.Length == 2 && double.TryParse(f[0].Trim(), System.Globalization.NumberStyles.Float, Inv, out double x)
+                        && double.TryParse(f[1].Trim(), System.Globalization.NumberStyles.Float, Inv, out double y)) pts.Add(new[] { x, y });
+                }
+                if (pts.Count >= 2) res.Add(pts.ToArray());
+            }
+            return res;
+        }
+
+        public static string Format(IEnumerable<double[][]> ties)
+        {
+            return string.Join(";", (ties ?? new double[0][][]).Select(t => string.Join("|", t.Select(q => Math.Round(q[0]).ToString("0", Inv) + "," + Math.Round(q[1]).ToString("0", Inv)))));
+        }
+
+        /// <summary>
+        /// Хомутын хэлбэр: цэг бүрийг одоогийн саваанд (≤ 40 мм) наалдуулна (олдохгүй бол алгасна).  2 саваа — C (төв шугам); ≥ 3 — гүдгэр бүрхүүлийг
+        /// (d + d_хомут)/2-оор гадагш; тэнхлэгт зэрэгцээ тэгш өнцөгт бол <see cref="BbTieShape"/> X0…Y1 гадна ирмэгээр (Revit-ийн 51 хэлбэр), эс бол олон
+        /// өнцөгт.  null = хэлбэр гарсангүй.
+        /// </summary>
+        public static BbTieShape Shape(double[][] pts, IList<BbColumnBar> bars, int d, int td)
+        {
+            var snapped = new List<double[]>();
+            foreach (double[] q in pts)
+            {
+                BbColumnBar best = default(BbColumnBar);
+                double bd = 40;
+                bool found = false;
+                foreach (BbColumnBar b in bars)
+                {
+                    double dd = Math.Sqrt(Math.Pow(b.X - q[0], 2) + Math.Pow(b.Y - q[1], 2));
+                    if (dd <= bd) { bd = dd; best = b; found = true; }
+                }
+                if (found && !snapped.Any(s => Math.Abs(s[0] - best.X) < 1 && Math.Abs(s[1] - best.Y) < 1)) snapped.Add(new[] { best.X, best.Y, best.D > 0 ? best.D : d });
+            }
+            if (snapped.Count < 2) return null;
+            // C хомут: хоёр савааг гаднаас нь тэврэх — тэнхлэгийн төгсгөл савааны төвөөс (d + d_хомут)/2-оор гадагш (дэгээ ороож барина).
+            Func<double[], double[], BbTieShape> cTie = (a, b) =>
+            {
+                double dx = b[0] - a[0], dy = b[1] - a[1], l = Math.Sqrt(dx * dx + dy * dy);
+                double ea = (a[2] + td) / 2.0, eb = (b[2] + td) / 2.0;
+                if (l < 1e-6) return null;
+                dx /= l; dy /= l;
+                return new BbTieShape { X0 = a[0] - dx * ea, Y0 = a[1] - dy * ea, X1 = b[0] + dx * eb, Y1 = b[1] + dy * eb };
+            };
+            if (snapped.Count == 2) return cTie(snapped[0], snapped[1]);
+            List<double[]> hull = Hull(snapped);
+            if (hull.Count < 3)
+            {
+                // Нэг шугаман дээр — хамгийн алс хоёрыг C-ээр.
+                var ends = snapped.OrderBy(s => s[0]).ThenBy(s => s[1]).ToList();
+                return cTie(ends[0], ends[ends.Count - 1]);
+            }
+            double e = (snapped.Max(s => s[2]) + td) / 2.0;
+            double x0 = hull.Min(h => h[0]), x1 = hull.Max(h => h[0]), y0 = hull.Min(h => h[1]), y1 = hull.Max(h => h[1]);
+            bool rect = hull.Count == 4 && hull.All(h => (Math.Abs(h[0] - x0) < 1 || Math.Abs(h[0] - x1) < 1) && (Math.Abs(h[1] - y0) < 1 || Math.Abs(h[1] - y1) < 1));
+            if (rect) return new BbTieShape { Closed = true, X0 = x0 - e - td / 2.0, Y0 = y0 - e - td / 2.0, X1 = x1 + e + td / 2.0, Y1 = y1 + e + td / 2.0 };
+            // Олон өнцөгт: орой бүрийг хоёр талын нормалийн биссектрисээр e / cos(θ/2)-оор гадагш (тэнхлэгийн шугам).
+            var pl = new List<double[]>();
+            int n = hull.Count;
+            for (int i = 0; i < n; i++)
+            {
+                double[] a = hull[(i + n - 1) % n], b = hull[i], c = hull[(i + 1) % n];
+                double[] n1 = Normal(a, b), n2 = Normal(b, c);
+                double bx = n1[0] + n2[0], by = n1[1] + n2[1], bl = Math.Sqrt(bx * bx + by * by);
+                if (bl < 1e-9) { bx = n1[0]; by = n1[1]; bl = 1; }
+                bx /= bl; by /= bl;
+                double cosHalf = Math.Max(0.2, bx * n1[0] + by * n1[1]);
+                pl.Add(new[] { b[0] + bx * e / cosHalf, b[1] + by * e / cosHalf });
+            }
+            return new BbTieShape
+            {
+                Closed = true, Pts = pl,
+                X0 = pl.Min(q => q[0]), Y0 = pl.Min(q => q[1]), X1 = pl.Max(q => q[0]), Y1 = pl.Max(q => q[1]),
+            };
+        }
+
+        /// <summary>Цагийн зүүний эсрэг тойрох гүдгэр бүрхүүлийн гадагш нормаль (a → b).</summary>
+        static double[] Normal(double[] a, double[] b)
+        {
+            double dx = b[0] - a[0], dy = b[1] - a[1], l = Math.Sqrt(dx * dx + dy * dy);
+            return l < 1e-9 ? new[] { 0.0, 0.0 } : new[] { dy / l, -dx / l };
+        }
+
+        /// <summary>Гүдгэр бүрхүүл (Andrew monotone chain), цагийн зүүний эсрэг.</summary>
+        public static List<double[]> Hull(IList<double[]> pts)
+        {
+            var p = pts.OrderBy(q => q[0]).ThenBy(q => q[1]).ToList();
+            if (p.Count < 3) return p;
+            Func<double[], double[], double[], double> cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+            var lower = new List<double[]>();
+            foreach (double[] q in p) { while (lower.Count >= 2 && cross(lower[lower.Count - 2], lower[lower.Count - 1], q) <= 1e-9) lower.RemoveAt(lower.Count - 1); lower.Add(q); }
+            var upper = new List<double[]>();
+            for (int i = p.Count - 1; i >= 0; i--) { double[] q = p[i]; while (upper.Count >= 2 && cross(upper[upper.Count - 2], upper[upper.Count - 1], q) <= 1e-9) upper.RemoveAt(upper.Count - 1); upper.Add(q); }
+            lower.RemoveAt(lower.Count - 1);
+            upper.RemoveAt(upper.Count - 1);
+            lower.AddRange(upper);
+            return lower;
+        }
+    }
+
     /// <summary>Хомутын бүлэг: эхний хомут <see cref="Z0"/>, <see cref="Count"/>, <see cref="Spacing"/>.</summary>
     public sealed class BbTieSet
     {
@@ -428,6 +558,8 @@ namespace MglBb.Core
         public List<double[]> AddStarters = new List<double[]>();
         /// <summary>Сууринд ШИНЭЭР үүсгэх гаргалгаа (баганын локалд, z &lt; 0 = суурь дотор) — <see cref="BbColumnPreset.MakeStarters"/>.</summary>
         public List<BbColumnBar> NewStarters = new List<BbColumnBar>();
+        /// <summary>Ажлын арматурын нийт талбай, мм² (нэмсэн саваа орно).</summary>
+        public double AreaProvided;
     }
 
     /// <summary>
@@ -441,6 +573,8 @@ namespace MglBb.Core
         public const double StarterSnap = 30, StarterReach = 230;
         /// <summary>Гаргалгаа ба баганын арматур таарахгүй гэсэн анхааруулгын эхлэл (дуудагч үүгээр таньж хэрэглэгчид тусад нь харуулна).</summary>
         public const string StarterMismatch = "⚠ ГАРГАЛГАА ТААРАХГҮЙ";
+        /// <summary>Үүсэх ажлын арматур даалгавар / LIRA-ийн As-аас бага (дуудагч үүгээр таньж улаанаар харуулна).</summary>
+        public const string AsShort = "⚠ As ДУТУУ";
 
         static double ZS(BbColumnInput c, double zFloor, int g) { return c.SpliceStart != null && g < c.SpliceStart.Length && c.SpliceStart[g] > 0 ? c.SpliceStart[g] : zFloor * (g + 1); }
         static double ZE(BbColumnInput c, double zUp, int g) { return c.SpliceEnd != null && g < c.SpliceEnd.Length && c.SpliceEnd[g] > 0 ? c.SpliceEnd[g] : zUp * (g + 1); }
@@ -738,6 +872,10 @@ namespace MglBb.Core
             }
             // Хэрэглэгчийн нэмсэн саваа: эх савааны бүлэг; хөрш давхарт ижил байрлалд нэмсэн бол залгаасаар үргэлжилнэ, үгүй бол доош суулгаж /
             // оройд шулуун зогсоно (зангилааны бетонд).  Суурь дээр — гаргалгаа (FillStarters үед хамгийн ойрынхыг хуулна).
+            // Булангийн өөр Ø («4×4Ø25+4Ø32», 2026-11-26) — 4 булангийн саваа.
+            if (!round && p.CornerD > 0 && p.CornerD != p.D)
+                for (int i = 0; i < r.Bars.Count; i++)
+                    if (r.Bars[i].Corner) { BbColumnBar cb = r.Bars[i]; cb.D = p.CornerD; r.Bars[i] = cb; }
             int nRing = r.Bars.Count, extraBad = 0;
             foreach (double[] e in c.Extra ?? new List<double[]>())
             {
@@ -790,6 +928,11 @@ namespace MglBb.Core
                 double ar = r.Bars.Sum(b => BbRebarCode.Area(b.D > 0 ? b.D : p.D)) / concArea;
                 if (ar > 0.04) r.Warnings.Add("Нэмсэн савааг оруулаад μ = " + (ar * 100).ToString("0.00") + " % > 4 %.");
             }
+            // Даалгавар / LIRA-ийн As-тай тулгалт: нийт талбай (нэмсэн саваа орно).
+            r.AreaProvided = r.Bars.Sum(b => BbRebarCode.Area(b.D > 0 ? b.D : r.D));
+            if (c.RequiredAs > 0 && r.AreaProvided < c.RequiredAs - 1)
+                r.Warnings.Add(AsShort + ": " + r.Bars.Count + " саваа = " + (r.AreaProvided / 100).ToString("0.0") + " см² < шаардлага " + (c.RequiredAs / 100).ToString("0.0") + " см²"
+                    + (string.IsNullOrEmpty(c.RequiredSrc) ? "" : " (" + c.RequiredSrc + ")") + " — ширхэг / Ø-ийг нэмнэ үү.");
             BbColumnBar b0 = r.Bars[0];
             r.BarZ0 = b0.Path[0][2];
             r.BarZ1 = b0.Path.Count > 1 ? b0.Path[anyStop ? 1 : b0.Path.Count - 1][2] : 0;
@@ -824,6 +967,7 @@ namespace MglBb.Core
             // Доод нягт бүс ≥ давхцал (доод давхрын арматуртай холбогдох бүс).
             double denseBot = dense > 0 ? Math.Max(dense, c.OnFoundation ? 0 : r.Lap) : 0;
             r.Ties = Zones(bot, top, denseBot, dense, r.SDense, r.S);
+            if (p.Seismic) SeismicChecks(c, p, r, td, dense, clearH);
 
             NewStarters(c, p, r);
 
@@ -833,6 +977,7 @@ namespace MglBb.Core
                 bool spiral = p.TieLayout == BbColumnTieLayout.Spiral;
                 r.Shapes.Add(new BbTieShape { Closed = true, Circle = true, Spiral = spiral, X0 = ocx, Y0 = ocy, R = c.B / 2 - p.Cover });
                 if (spiral) r.Warnings.Add("Спираль хомут: алхам " + string.Join(" / ", r.Ties.Select(t => Math.Round(t.Spacing)).Distinct()) + " мм (бүс бүр тусдаа спираль).");
+                AddCustomTies(c, r, td);
                 return r;
             }
             // Хомутын хэлбэр: гадна битүү + дотоод.
@@ -897,7 +1042,93 @@ namespace MglBb.Core
                         r.Shapes.Add(new BbTieShape { X0 = p.Cover + td / 2.0, Y0 = y, X1 = c.B - p.Cover - td / 2.0, Y1 = y });
                     }
             }
+            AddCustomTies(c, r, td);
             return r;
+        }
+
+        /// <summary>Савааны 1 м-ийн жин, кг (0.00617·d²).</summary>
+        public static double KgPerM(int d) { return 0.00617 * d * d; }
+
+        /// <summary>Хэрчмүүдийн урт, мм.</summary>
+        public static double PathLength(List<double[]> path)
+        {
+            double l = 0;
+            for (int i = 1; i < path.Count; i++)
+                l += Math.Sqrt(Math.Pow(path[i][0] - path[i - 1][0], 2) + Math.Pow(path[i][1] - path[i - 1][1], 2) + Math.Pow(path[i][2] - path[i - 1][2], 2));
+            return l;
+        }
+
+        /// <summary>
+        /// Давхрын арматурын жин (2026-11-26, «Зарцуулалт»-тай уялдсан ойролцоо тооцоо): ажлын саваа (тэнхлэгийн урт), хомут (хэлбэр бүрийн периметр +
+        /// дэгээ 2×10d) × тоо; хорогдол = 12 м-ийн савааг энэ уртаар хуваахад үлдэх хэсэг (жингээр жигнэсэн, %).
+        /// </summary>
+        public static void Quantity(BbColumnRebar r, out double mainKg, out double tieKg, out double wastePct)
+        {
+            mainKg = 0; tieKg = 0;
+            double used = 0, bought = 0;
+            foreach (BbColumnBar b in r.Bars)
+            {
+                int d = b.D > 0 ? b.D : r.D;
+                double len = PathLength(b.Path);
+                mainKg += len / 1000 * KgPerM(d);
+                if (len <= 0) continue;
+                int per = Math.Max(1, (int)Math.Floor(BbColumnStock.Stock / len + 1e-9));
+                used += len * KgPerM(d);
+                bought += (len <= BbColumnStock.Stock ? BbColumnStock.Stock / per : len) * KgPerM(d);
+            }
+            int ties = r.Ties.Sum(t => t.Count);
+            double per1 = 0;
+            foreach (BbTieShape s in r.Shapes)
+            {
+                double p;
+                if (s.Circle) p = 2 * Math.PI * (s.R - r.TieD / 2.0);
+                else if (s.Pts != null) { p = 0; for (int i = 0; i < s.Pts.Count; i++) { double[] a = s.Pts[i], c = s.Pts[(i + 1) % s.Pts.Count]; p += Math.Sqrt(Math.Pow(c[0] - a[0], 2) + Math.Pow(c[1] - a[1], 2)); } }
+                else if (s.Closed) p = 2 * (s.X1 - s.X0 + s.Y1 - s.Y0) - 4 * r.TieD;
+                else p = Math.Sqrt(Math.Pow(s.X1 - s.X0, 2) + Math.Pow(s.Y1 - s.Y0, 2));
+                per1 += p + 20 * r.TieD;
+            }
+            tieKg = ties * per1 / 1000 * KgPerM(r.TieD);
+            wastePct = bought > 0 ? Math.Max(0, 100 * (bought - used) / bought) : 0;
+        }
+
+        /// <summary>Сейсмийн анхааруулгын эхлэл.</summary>
+        public const string SeismicTag = "Сейсм (EN 1998 DCM)";
+
+        /// <summary>
+        /// Сейсмийн шалгалт (EN 1998-1 5.4.3.2.2, DCM; 2026-11-26): нягт бүсийн хомутын алхам ≤ min(b₀/2, 175, 8·d_L), нягт бүсийн урт ≥ max(h_c, l_cl/6, 450),
+        /// хомутын Ø ≥ 6 ба ≥ d_L/4, зангилаанд хомут.  Зөвхөн анхааруулна — арматурыг өөрчлөхгүй.
+        /// </summary>
+        static void SeismicChecks(BbColumnInput c, BbColumnPreset p, BbColumnRebar r, int td, double dense, double clearH)
+        {
+            int dL = r.Bars.Count > 0 ? r.Bars.Where(b => !b.Extra).Min(b => b.D > 0 ? b.D : r.D) : r.D;
+            double b0 = Math.Min(c.B, c.H) - 2 * p.Cover - td;
+            double sMax = Math.Min(Math.Min(b0 / 2, 175), 8 * dL);
+            double sCrit = dense > 0 ? r.SDense : r.S;      // нягт бүсгүй (бүх өндөрт нэг алхам) бол тэр алхам
+            if (sCrit > sMax + 1e-6)
+                r.Warnings.Add(SeismicTag + ": нягт бүсийн хомутын алхам " + Math.Round(sCrit) + " > min(b₀/2, 175, 8d) = " + Math.Round(sMax) + " мм.");
+            double lcr = Math.Max(Math.Max(c.B, c.H), Math.Max(clearH / 6, 450));
+            if (dense > 0 && dense < lcr - 1)
+                r.Warnings.Add(SeismicTag + ": нягт бүсийн урт " + Math.Round(dense) + " < max(h, l_cl/6, 450) = " + Math.Round(lcr) + " мм.");
+            if (td < Math.Max(6, r.Bars.Max(b => b.D > 0 ? b.D : r.D) / 4.0) - 1e-6)
+                r.Warnings.Add(SeismicTag + ": хомут Ø" + td + " < max(6, d/4).");
+            if (!p.TiesInJoint && p.LastTieFromTop <= 0)
+                r.Warnings.Add(SeismicTag + ": дамнуруу-баганын зангилаанд хомут үргэлжлэхгүй байна.");
+        }
+
+        /// <summary>Гараар угсарсан хомут (<see cref="BbColumnInput.CustomTies"/>) — тор өөрчлөгдөж саваа олдохгүй бол анхааруулна.</summary>
+        static void AddCustomTies(BbColumnInput c, BbColumnRebar r, int td)
+        {
+            if (c.CustomTies == null || c.CustomTies.Count == 0) return;
+            int made = 0, lost = 0;
+            foreach (double[][] t in c.CustomTies)
+            {
+                BbTieShape s = BbColumnTies.Shape(t, r.Bars, r.D, td);
+                if (s == null) { lost++; continue; }
+                r.Shapes.Add(s);
+                made++;
+            }
+            if (made > 0) r.Warnings.Add("Гараар угсарсан хомут " + made + ".");
+            if (lost > 0) r.Warnings.Add("Гараар угсарсан " + lost + " хомутын саваа олдсонгүй (тор өөрчлөгдсөн) — дахин угсарна уу.");
         }
 
         /// <summary>Бетоны огтлолын талбай (дугуй — πd²/4).</summary>

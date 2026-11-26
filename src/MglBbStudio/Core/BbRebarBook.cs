@@ -112,6 +112,10 @@ namespace MglBb.Core
         /// үүсгэх; муфтэн залгаасад Revit-ийн 3D Rebar Coupler тавих (төсөлд coupler төрөл байвал).  Анхдагч — унтраалттай (бусад элементэд хүрнэ).
         /// </summary>
         public bool ColMakeStarters, ColCouplers3D;
+        /// <summary>Үүсгэсний дараа зангилааны мөргөлдөөнийг (дамнуруу, хавтан, суурийн арматуртай) шалгаж мэдэгдэх (2026-11-26, анхдагч асаалттай).</summary>
+        public bool ColJointCheck = true;
+        /// <summary>Сейсмийн шалгалт (EN 1998 DCM) — нягт бүсийн алхам, урт, хомутын Ø, зангилааны хомут; анхааруулга л (2026-11-26).</summary>
+        public bool ColSeismic;
 
         public BbColumnRow Col(string mark)
         {
@@ -137,9 +141,12 @@ namespace MglBb.Core
             p.Exposure = Exposure;
             p.MakeStarters = ColMakeStarters;
             p.Couplers3D = ColCouplers3D && p.Couplers;
+            p.Seismic = ColSeismic;
             if (row == null) return p;
             string bars = row.Bars;
             if (string.IsNullOrWhiteSpace(bars) && level != null && row.ByLevel.TryGetValue(level, out string lvBars)) bars = lvBars;
+            // Булангийн өөр Ø: «4×4Ø25+4Ø32».
+            if (!round && BbColumnRow.SplitCorner(bars, out string baseBars, out int cornerD)) { bars = baseBars; p.CornerD = cornerD; }
             if (!string.IsNullOrWhiteSpace(bars))
             {
                 int nb, nh, d;
@@ -154,6 +161,7 @@ namespace MglBb.Core
             if (row.TieD > 0) p.TieD = row.TieD;
             if (row.S > 0) p.S = row.S;
             if (row.SDense > 0) p.SDense = row.SDense;
+            if (Math.Abs(row.DenseLen) > 1e-9) { p.DenseLen = row.DenseLen > 0 ? row.DenseLen : -1; p.DenseFrac = 0; }
             BbColumnTieLayout tl;
             if (!string.IsNullOrWhiteSpace(row.TieLayout))
             {
@@ -356,7 +364,7 @@ namespace MglBb.Core
                 { "replace", ReplaceForeign }, { "hostCover", UseHostCover }, { "tieHook", (double)TieHookDeg }, { "learn", LearnStyle }, { "barStyle", BarStyle }, { "style", Style?.ToJson() }, { "colStyle", ColStyle?.ToJson() }, { "rows", Rows.Select(r => (object)r.ToJson()).ToList() },
                 { "cols", Cols.Select(r => (object)r.ToJson()).ToList() },
                 { "colOnePerMark", ColOnePerMark }, { "colSkipRepeats", ColSkipRepeats }, { "colFollowStarters", ColFollowStarters }, { "colStockLengths", ColStockLengths }, { "colGroupByName", ColGroupByName }, { "colFillStarters", ColFillStarters },
-                { "colMakeStarters", ColMakeStarters }, { "colCouplers3D", ColCouplers3D },
+                { "colMakeStarters", ColMakeStarters }, { "colCouplers3D", ColCouplers3D }, { "colJointCheck", ColJointCheck }, { "colSeismic", ColSeismic },
             };
         }
 
@@ -369,7 +377,7 @@ namespace MglBb.Core
             };
             b.ColOnePerMark = BbJson.Bool(o, "colOnePerMark", true); b.ColSkipRepeats = BbJson.Bool(o, "colSkipRepeats", true); b.ColFollowStarters = BbJson.Bool(o, "colFollowStarters", true);
             b.ColStockLengths = BbJson.Bool(o, "colStockLengths", true); b.ColGroupByName = BbJson.Bool(o, "colGroupByName", true); b.ColFillStarters = BbJson.Bool(o, "colFillStarters", true);
-            b.ColMakeStarters = BbJson.Bool(o, "colMakeStarters", false); b.ColCouplers3D = BbJson.Bool(o, "colCouplers3D", false);
+            b.ColMakeStarters = BbJson.Bool(o, "colMakeStarters", false); b.ColCouplers3D = BbJson.Bool(o, "colCouplers3D", false); b.ColJointCheck = BbJson.Bool(o, "colJointCheck", true); b.ColSeismic = BbJson.Bool(o, "colSeismic", false);
             BbSteel st;
             if (Enum.TryParse(BbJson.Str(o, "steel", "A500"), out st)) b.Steel = st;
             BbExposure ex;
@@ -512,6 +520,64 @@ namespace MglBb.Core
         /// саваа сонгож хуулж тавьсан (2026-11-24).
         /// </summary>
         public Dictionary<string, string> ExtraByLevel = new Dictionary<string, string>(StringComparer.Ordinal);
+        /// <summary>LIRA-ийн шаардлагатай ажлын арматурын нийт As давхар бүрээр, см² (2026-11-26; «Тооцооны даалгавар» бөглөнө).</summary>
+        public Dictionary<string, double> AsByLevel = new Dictionary<string, double>(StringComparer.Ordinal);
+        /// <summary>Гараар угсарсан хомут давхар бүрээр (<see cref="BbColumnTies"/>-ийн бичвэр, 2026-11-26).</summary>
+        public Dictionary<string, string> TiesByLevel = new Dictionary<string, string>(StringComparer.Ordinal);
+        /// <summary>Хомутын нягт бүсийн урт, мм (маркийн бүх давхарт; 0 = анхдагч, &lt; 0 = нягт бүсгүй) — 2026-11-26.</summary>
+        public double DenseLen;
+
+        /// <summary>
+        /// Энэ давхрын шаардлагатай ажлын арматурын талбай, мм²: даалгаврын арматур («Энэ давхарт», PDF / LIRA даалгавар) ба LIRA-ийн As-ийн их нь;
+        /// <paramref name="src"/> = тайлбар.  0 = мэдэгдэхгүй.
+        /// </summary>
+        public double Requirement(string level, out string src)
+        {
+            src = null;
+            double need = 0;
+            var parts = new List<string>();
+            if (ByLevel.TryGetValue(level ?? "", out string t) && !string.IsNullOrWhiteSpace(t))
+            {
+                double a = BarsArea(t);
+                if (a > 0) { need = a; parts.Add("даалгавар " + t.Trim()); }
+            }
+            if (AsByLevel.TryGetValue(level ?? "", out double asCm2) && asCm2 > 0)
+            {
+                need = Math.Max(need, asCm2 * 100);
+                parts.Add("LIRA As " + asCm2.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " см²");
+            }
+            if (parts.Count > 0) src = string.Join(", ", parts);
+            return need;
+        }
+
+        /// <summary>«4×7Ø28» эсвэл «28Ø28» → нийт талбай, мм² (уншигдахгүй бол 0).</summary>
+        static readonly Regex RxCorner = new Regex(@"^(.*?)\s*\+\s*4\s*[ØøΦφФфdD⌀]\s*(\d+)\s*$");
+
+        /// <summary>«4×4Ø25+4Ø32» → «4×4Ø25» ба булангийн Ø 32 (Ø нь стандартын жагсаалтад); үгүй бол false.</summary>
+        public static bool SplitCorner(string text, out string baseBars, out int cornerD)
+        {
+            baseBars = text; cornerD = 0;
+            Match m = RxCorner.Match(text ?? "");
+            if (!m.Success || !int.TryParse(m.Groups[2].Value, out int d) || !BbRebarCode.Diameters.Contains(d)) return false;
+            baseBars = m.Groups[1].Value.Trim();
+            cornerD = d;
+            return baseBars.Length > 0;
+        }
+
+        public static double BarsArea(string text)
+        {
+            if (SplitCorner(text, out string bb, out int cd))
+            {
+                double a0 = BarsArea(bb);
+                int d0 = TryParseTotal(bb, out int _, out int dt) ? dt : TryParse(bb, out int _, out int _, out int dg) ? dg : 0;
+                return a0 > 0 && d0 > 0 ? a0 - 4 * BbRebarCode.Area(d0) + 4 * BbRebarCode.Area(cd) : 0;
+            }
+            if (TryParseTotal(text, out int n, out int d)) return n * BbRebarCode.Area(d);
+            if (TryParse(text, out int nb, out int nh, out d)) return (2 * (nb + nh) - 4) * BbRebarCode.Area(d);
+            Match m = RxTotal.Match(text ?? "");
+            if (m.Success && int.TryParse(m.Groups[1].Value, out n) && int.TryParse(m.Groups[2].Value, out d) && n > 0 && d > 0) return n * BbRebarCode.Area(d);
+            return 0;
+        }
 
         /// <summary>Хоёр бүлгийн гарах уртын хамгийн бага зөрүү, мм (<see cref="BbColumnStock.MinGroupGap"/>) — нэг огтлолд бүх саваа залгагдахгүй.</summary>
         public const double SpliceMinGap = 400;
@@ -574,6 +640,9 @@ namespace MglBb.Core
                 { "lv", ByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "sp", SpliceByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
                 { "ex", ExtraByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
+                { "as", AsByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
+                { "ct", TiesByLevel.ToDictionary(kv => kv.Key, kv => (object)kv.Value) },
+                { "dl", DenseLen },
             };
         }
 
@@ -590,6 +659,11 @@ namespace MglBb.Core
             if (sp != null) foreach (var kv in sp) if (kv.Value is string v2 && v2.Length > 0) r.SpliceByLevel[kv.Key] = v2;
             Dictionary<string, object> ex = BbJson.Obj(o, "ex");
             if (ex != null) foreach (var kv in ex) if (kv.Value is string v3 && v3.Length > 0) r.ExtraByLevel[kv.Key] = v3;
+            Dictionary<string, object> asl = BbJson.Obj(o, "as");
+            if (asl != null) foreach (var kv in asl) if (kv.Value is double v4 && v4 > 0) r.AsByLevel[kv.Key] = v4;
+            r.DenseLen = BbJson.Num(o, "dl", 0);
+            Dictionary<string, object> ctl = BbJson.Obj(o, "ct");
+            if (ctl != null) foreach (var kv in ctl) if (kv.Value is string v5 && v5.Length > 0) r.TiesByLevel[kv.Key] = v5;
             return r;
         }
 

@@ -119,6 +119,34 @@ def bb_rebar_fill(dir: str | None = None, marks: list[str] | None = None, save: 
 
 
 @mcp.tool()
+def bb_column_plan(marks: list[str] | None = None, levels: list[str] | None = None, limit: int = 200) -> dict[str, Any]:
+    """Column rebar plan per storey, read-only: bars, grid, ties, lap, couplers, provided vs required area
+    (task bars / LIRA As; short=true means the planned bars are below the requirement), warnings and the book values.
+
+    marks: e.g. ["Б-1"]; levels: Revit level names. Use it before and after bb_column_set.
+    """
+    return _call("bb_column_plan", {"marks": _marks(marks), "levels": _marks(levels), "limit": limit}, timeout=600)
+
+
+@mcp.tool()
+def bb_column_set(mark: str, level: str | None = None, bars: str | None = None, tie_layout: str | None = None,
+                  tie_d: int | None = None, s: float | None = None, s_dense: float | None = None, dense_len: float | None = None,
+                  enabled: bool | None = None,
+                  custom_ties: str | None = None, scheme_file: str | None = None, overwrite: bool = False) -> dict[str, Any]:
+    """Write one column mark's settings into the project rebar book (no rebar is created; then call bb_rebar_generate).
+
+    bars: "4×4Ø25" or total "12Ø20" — for the whole mark, or only `level` when given ("" clears).
+    tie_layout: Auto | Outer | Pairs | CEvery | CAlternate | OuterInner | Diamond | Hoop | Spiral (round columns: Hoop / Spiral).
+    tie_d, s, s_dense: tie diameter and spacings (mm); dense_len: dense tie zone length at each storey end (mm, -1 = none). custom_ties (needs level): "x,y|x,y;x,y|x,y|x,y" bar centres in the
+    column's local mm (see bb_column_plan) — 2 bars = C tie, 3+ = closed tie. scheme_file: a saved column scheme (.json).
+    Engineer values are refused unless overwrite=true — ask the engineer first. Returns changed / refused and the new plan.
+    """
+    return _call("bb_column_set", {"mark": mark, "level": level, "bars": bars, "tie_layout": tie_layout, "tie_d": tie_d, "s": s,
+                                   "s_dense": s_dense, "dense_len": dense_len, "enabled": enabled, "custom_ties": custom_ties, "scheme_file": scheme_file,
+                                   "overwrite": overwrite}, timeout=600)
+
+
+@mcp.tool()
 def bb_rebar_generate(marks: list[str] | None = None, all: bool = False, fill: bool = True, dir: str | None = None, style: str | None = None,
                       frame_system: str | None = None) -> dict[str, Any]:
     """Create beam/column rebar in Revit, exactly like the «Даалгавраас зураг» button.
