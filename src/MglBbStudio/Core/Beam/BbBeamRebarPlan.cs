@@ -41,6 +41,25 @@ namespace MglBb.Core
         /// (ЖИШЭЭ-4 ДН-4: консол ТДН-3-ын тэнхлэгт дуусна, арматур ТДН-3-ын алс нүүрээс 30 / 50 дотор).
         /// </summary>
         public double TipExtStart, TipExtEnd;
+        /// <summary>
+        /// Хувьсах өндөр (haunch): доод нүүрийн шугам {x, z} (мм, z = дамнурууны хамгийн доод цэгээс), x-ээр эрэмбэлсэн; null = хавтгай.  Дээд нүүр хавтгай
+        /// (<see cref="H"/> = хамгийн их өндөр).  MODERN LIFE B ДН-8: консол 800 → 500.
+        /// </summary>
+        public List<double[]> Soffit;
+
+        /// <summary>Доод нүүрийн өндөр <paramref name="x"/>-т (мм; хавтгай бол 0).</summary>
+        public double SoffitAt(double x)
+        {
+            if (Soffit == null || Soffit.Count == 0) return 0;
+            if (x <= Soffit[0][0]) return Soffit[0][1];
+            for (int i = 1; i < Soffit.Count; i++)
+                if (x <= Soffit[i][0])
+                {
+                    double[] a = Soffit[i - 1], b = Soffit[i];
+                    return b[0] - a[0] < 1e-6 ? Math.Max(a[1], b[1]) : a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]);
+                }
+            return Soffit[Soffit.Count - 1][1];
+        }
     }
 
     /// <summary>Туслах дамнурууны тэнхлэгийн дагуух өргөн <see cref="Lo"/>…<see cref="Hi"/>, доод нүүр нь дамнурууны дээд нүүрээс доош <see cref="SoffitDepth"/>.</summary>
@@ -333,8 +352,31 @@ namespace MglBb.Core
         /// <summary>Огтлолын өргөний дагуу (зүүн нүүрээс) төвүүд.</summary>
         public double[] Y;
         public int Layer = 1;
+        /// <summary>Хувьсах өндөрт доод арматурын тэнхлэг {x, z} (<see cref="X0"/>…<see cref="X1"/>, налууг дагана); null = <see cref="Z"/>-д шулуун.</summary>
+        public List<double[]> Path;
         public int N { get { return Y.Length; } }
-        public double Length { get { return X1 - X0 + HookStart + HookEnd; } }
+        public double Length
+        {
+            get
+            {
+                double l = X1 - X0;
+                if (Path != null && Path.Count >= 2)
+                {
+                    l = 0;
+                    for (int i = 1; i < Path.Count; i++) l += Math.Sqrt(Math.Pow(Path[i][0] - Path[i - 1][0], 2) + Math.Pow(Path[i][1] - Path[i - 1][1], 2));
+                }
+                return l + HookStart + HookEnd;
+            }
+        }
+        /// <summary>Тэнхлэгийн өндөр <paramref name="x"/>-т (<see cref="Path"/> эсвэл <see cref="Z"/>).</summary>
+        public double ZAt(double x)
+        {
+            if (Path == null || Path.Count < 2) return Z;
+            if (x <= Path[0][0]) return Path[0][1];
+            for (int i = 1; i < Path.Count; i++)
+                if (x <= Path[i][0]) return Path[i - 1][1] + (Path[i][1] - Path[i - 1][1]) * (x - Path[i - 1][0]) / Math.Max(1e-6, Path[i][0] - Path[i - 1][0]);
+            return Path[Path.Count - 1][1];
+        }
     }
 
     /// <summary>Нэг алхамтай хомутын бүлэг: эхний хомут <see cref="X0"/>, <see cref="Count"/> ширхэг, <see cref="Spacing"/> алхам.</summary>
@@ -782,6 +824,7 @@ namespace MglBb.Core
 
             if (p.Bottom.Any && (p.Bottom.Area) / (beam.B * r.H0) < BbRebarCode.MinRatio)
                 r.Warnings.Add("Доод арматур μ < " + (BbRebarCode.MinRatio * 100).ToString(CultureInfo.InvariantCulture) + " %.");
+            if (beam.Soffit != null && beam.Soffit.Count >= 2) ApplySoffit(r, beam, p.Cover);
             // Огтлолын нийт уртааш арматур (хажуугийнхаас бусад) ≤ 4 % (EN 1992-1-1 9.2.1.1(3)) — тулгуурын нүүр ба алгаслын голд, давхцлын бүсийг алгасна.
             {
                 double worst = 0, wx = 0;
@@ -1397,6 +1440,71 @@ namespace MglBb.Core
         /// Шилжилтгүй гурван бүс.  <paramref name="example"/> (компани, ЖИШЭЭ 3-аас хэмжсэн — 5 алгасал бүгд таарсан): нягт бүсийн завсар = round((frac·l −
         /// эхний) / s1), голынх floor(frac·l / s2) + 1 хомут төвд; эс бол (норм) нягт бүс frac·l-ээс богиносохгүй.
         /// </summary>
+        /// <summary>Доод нүүрийн цэгүүдийг x-ээр эрэмбэлж, ойролцоо (±1 мм) шулуун дээрхийг хасна.</summary>
+        public static List<double[]> SimplifySoffit(List<double[]> pts)
+        {
+            var s = pts.OrderBy(p => p[0]).Aggregate(new List<double[]>(), (acc, p) => { if (acc.Count == 0 || p[0] - acc[acc.Count - 1][0] > 1) acc.Add(p); else acc[acc.Count - 1][1] = Math.Min(acc[acc.Count - 1][1], p[1]); return acc; });
+            for (int i = s.Count - 2; i >= 1; i--)
+            {
+                double[] a = s[i - 1], b = s[i], c = s[i + 1];
+                double z = a[1] + (c[1] - a[1]) * (b[0] - a[0]) / Math.Max(1e-6, c[0] - a[0]);
+                if (Math.Abs(z - b[1]) < 1) s.RemoveAt(i);
+            }
+            return s;
+        }
+
+        /// <summary>
+        /// Хувьсах өндөр (haunch): доод / нэмэлт доод арматур доод нүүрийг дагана (<see cref="BbBarRun.Path"/>; хөл нь дээд арматур хүртэл багтана);
+        /// хажуугийн арматур доод нүүрээс <paramref name="cover"/> + Ø-ээс ойртох хэсэгт тасарна (хамгийн урт тасралтгүй хэсэг).  Хомут / C-хомутын өндрийг
+        /// Revit тал станц бүрт <see cref="BbBeamInput.SoffitAt"/>-аар тааруулна.
+        /// </summary>
+        static void ApplySoffit(BbBeamRebar r, BbBeamInput beam, double cover)
+        {
+            double zTopBars = r.Bars.Where(b => b.Role == BbRunRole.Top || b.Role == BbRunRole.SpanTop).Select(b => b.Z).DefaultIfEmpty(beam.H - cover).Min();
+            foreach (BbBarRun b in r.Bars.ToList())
+            {
+                if (b.Role == BbRunRole.Bottom || b.Role == BbRunRole.AddBottom)
+                {
+                    var path = new List<double[]> { new[] { b.X0, b.Z + beam.SoffitAt(b.X0) } };
+                    foreach (double[] q in beam.Soffit) if (q[0] > b.X0 + 1 && q[0] < b.X1 - 1) path.Add(new[] { q[0], b.Z + q[1] });
+                    path.Add(new[] { b.X1, b.Z + beam.SoffitAt(b.X1) });
+                    if (path.Max(q => q[1]) - path.Min(q => q[1]) < 1) { b.Z = path[0][1]; continue; }
+                    b.Path = path;
+                    // Хөл (дээш) нь дээд арматурын доор багтана.
+                    double room0 = zTopBars - path[0][1] - b.D, room1 = zTopBars - path[path.Count - 1][1] - b.D;
+                    if (b.HookStart > room0) b.HookStart = Math.Max(0, Math.Floor(room0 / 10) * 10);
+                    if (b.HookEnd > room1) b.HookEnd = Math.Max(0, Math.Floor(room1 / 10) * 10);
+                }
+                else if (b.Role == BbRunRole.Top || b.Role == BbRunRole.AddTop || b.Role == BbRunRole.SpanTop)
+                {
+                    // Дээд арматурын доош хөл доод нүүрээс хамгаалах үе + Ø-д багтана (консолын нимгэн үзүүр — MODERN LIFE B ДН-8: z 42 хүртэл бууж байв).
+                    double room0 = b.Z - (beam.SoffitAt(b.X0) + cover + b.D), room1 = b.Z - (beam.SoffitAt(b.X1) + cover + b.D);
+                    if (b.HookStart > room0) b.HookStart = Math.Max(0, Math.Floor(room0 / 10) * 10);
+                    if (b.HookEnd > room1) b.HookEnd = Math.Max(0, Math.Floor(room1 / 10) * 10);
+                }
+                else if (b.Role == BbRunRole.Side)
+                {
+                    double need = cover + b.D;
+                    double best0 = 0, best1 = -1, cur0 = double.NaN;
+                    for (double x = b.X0; x <= b.X1 + 1e-6; x += 25)
+                    {
+                        bool ok = b.Z - beam.SoffitAt(x) >= need;
+                        if (ok && double.IsNaN(cur0)) cur0 = x;
+                        if ((!ok || x + 25 > b.X1 + 1e-6) && !double.IsNaN(cur0))
+                        {
+                            double end = ok ? b.X1 : x - 25;
+                            if (end - cur0 > best1 - best0) { best0 = cur0; best1 = end; }
+                            cur0 = double.NaN;
+                        }
+                    }
+                    if (best1 - best0 < 300) { r.Bars.Remove(b); continue; }
+                    if (best0 > b.X0 + 1) { b.X0 = best0; b.HookStart = 0; }
+                    if (best1 < b.X1 - 1) { b.X1 = best1; b.HookEnd = 0; }
+                }
+            }
+            if (r.Bent.Count > 0) r.Warnings.Add("Хувьсах өндөртэй дамнуруу: муруй арматурыг доод нүүрийн налуугаар шалгана уу.");
+        }
+
         /// <summary>
         /// Тулгуурын дээд арматурын (тулгуурын нүүрийг дайрч алгасал дотор 0.7l-ээс өмнө дуусдаг, хамгийн богино) төгсгөл нүүрээс (мм); байхгүй = null
         /// (тасралтгүй дээд арматур).

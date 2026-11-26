@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -21,9 +21,12 @@ namespace MglBb.Gate
             // Workshared загварын ХУУЛБАРыг төвөөс салгаж нээх (туршилтын Revit-д): opendetach:<файл>
             if ((args ?? "").StartsWith("opendetach:", StringComparison.Ordinal))
             {
-                var oo = new OpenOptions { DetachFromCentralOption = DetachFromCentralOption.DetachAndPreserveWorksets };
-                oo.SetOpenWorksetsConfiguration(new WorksetConfiguration(WorksetConfigurationOption.OpenAllWorksets));
-                UIDocument ud = app.OpenAndActivateDocument(ModelPathUtils.ConvertUserVisiblePathToModelPath(args.Substring("opendetach:".Length).Trim()), oo, false);
+                // «файл|audit|discard»: audit = Revit-ийн Audit (эвдэрсэн загвар — MODERN LIFE B InternalException), discard = workset-ийг хаях.
+                string[] odo = args.Substring("opendetach:".Length).Split('|');
+                bool discard = odo.Skip(1).Any(x => x.Trim() == "discard");
+                var oo = new OpenOptions { DetachFromCentralOption = discard ? DetachFromCentralOption.DetachAndDiscardWorksets : DetachFromCentralOption.DetachAndPreserveWorksets, Audit = odo.Skip(1).Any(x => x.Trim() == "audit") };
+                if (!discard) oo.SetOpenWorksetsConfiguration(new WorksetConfiguration(WorksetConfigurationOption.OpenAllWorksets));
+                UIDocument ud = app.OpenAndActivateDocument(ModelPathUtils.ConvertUserVisiblePathToModelPath(odo[0].Trim()), oo, false);
                 return "opened detached «" + ud.Document.Title + "» workshared " + ud.Document.IsWorkshared;
             }
             // Төв файлаас ШИНЭ локал үүсгэж бүх workset-тэй нээх (хэрэглэгчийн нээлттэй локалд хүрэхгүйгээр зэрэг ажиллахад): newlocal:<төв>|<локал>

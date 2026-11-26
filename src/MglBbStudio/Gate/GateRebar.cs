@@ -82,7 +82,8 @@ namespace MglBb.Gate
             {
                 sb.AppendLine("CHAIN " + it.Key + " " + it.Size + " part=" + it.Part + "/" + it.Parts + " join=" + (it.Input.JoinStart ? "S" : "") + (it.Input.JoinEnd ? "E" : "") + " cover=" + it.CoverTop + "/" + it.CoverBottom + "/" + it.CoverSide + " L=" + F(it.Input.Length) + " members=" + it.Chain.Members.Count + " own=" + it.Own + " foreign=" + it.Foreign
                     + " sup=" + string.Join(" ", it.Input.Supports.Select(s => F(s.Lo) + ".." + F(s.Hi)))
-                    + " lp=" + string.Join(" ", it.Input.LoadPoints.Select(s => F(s.Lo) + ".." + F(s.Hi) + "/" + F(s.SoffitDepth))));
+                    + " lp=" + string.Join(" ", it.Input.LoadPoints.Select(s => F(s.Lo) + ".." + F(s.Hi) + "/" + F(s.SoffitDepth)))
+                    + (it.Input.Soffit != null ? " soffit=" + string.Join(" ", it.Input.Soffit.Select(q => F(q[0]) + ":" + F(q[1]))) : ""));
                 if (kv.ContainsKey("posts"))
                 {
                     // Тулгуур болсон багана / хана (FramingIndex.Supports-ийн адил шүүлтүүр): ангилал, нэр, станц, z.
@@ -112,6 +113,20 @@ namespace MglBb.Gate
                             + " z=" + F(BbGeom.ToMm(bb.Min.Z - it.Chain.Bottom)) + ".." + F(BbGeom.ToMm(bb.Max.Z - it.Chain.Bottom)));
                     }
                 }
+                if (kv.ContainsKey("openings"))
+                {
+                    // Дамнурууны хананд нээлхий: гишүүнд суурилсан Opening ба огтлох void family (3-р шат, 8-р ажлын судалгаа).
+                    int hosted = 0, voids = 0;
+                    var opens = new FilteredElementCollector(doc).OfClass(typeof(Opening)).Cast<Opening>().ToList();
+                    foreach (FamilyInstance mm in it.Members)
+                    {
+                        hosted += opens.Count(o => o.Host != null && o.Host.Id == mm.Id);
+                        try { voids += InstanceVoidCutUtils.GetCuttingVoidInstances(mm).Count; } catch { }
+                    }
+                    if (hosted + voids > 0) sb.AppendLine("  OPENINGS hosted " + hosted + " voids " + voids);
+                }
+                // exdump=1 — инженерийн (гар) арматурын тэнхлэг (haunch г.м. судлахад).
+                if (kv.ContainsKey("exdump")) Dump(doc, it, sb, true);
                 if (it.Skip != null) { sb.AppendLine("  skip " + it.Skip); skipped++; continue; }
                 if (it.Foreign > 0 && !replace) { sb.AppendLine("  skip: гараар тавьсан арматуртай"); skipped++; continue; }
                 if (kv.ContainsKey("dry")) continue;
@@ -534,7 +549,7 @@ namespace MglBb.Gate
             return sb.ToString();
         }
 
-        static void Dump(Document doc, BbBeamGenItem it, StringBuilder sb)
+        static void Dump(Document doc, BbBeamGenItem it, StringBuilder sb, bool foreign = false)
         {
             BbBeamChain ch = it.Chain;
             var fr = new BbFrame { O = ch.Origin, R = ch.Axis, U = XYZ.BasisZ, V = ch.Axis.CrossProduct(XYZ.BasisZ).Normalize() };
@@ -544,7 +559,7 @@ namespace MglBb.Gate
                 return F(BbGeom.ToMm(lc.X - it.S0)) + "," + F(BbGeom.ToMm(lc.Z - ch.Far)) + "," + F(BbGeom.ToMm(q.Z - ch.Bottom));
             };
             foreach (FamilyInstance m in ch.Members)
-                foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, m).Where(BbBeamRebarGen.IsOwn))
+                foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, m).Where(x => BbBeamRebarGen.IsOwn(x) != foreign))
                 {
                     var bt = doc.GetElement(r.GetTypeId()) as RebarBarType;
                     var shape = doc.GetElement(r.GetShapeId()) as RebarShape;
