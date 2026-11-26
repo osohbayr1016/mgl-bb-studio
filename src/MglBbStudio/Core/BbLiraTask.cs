@@ -52,6 +52,19 @@ namespace MglBb.Core
         public double AsBottom, AsTop;        // см², LIRA-ийн тооцоо
         /// <summary>Огтлол бүрийн дээд As (см², <see cref="X0"/>-аас <see cref="X1"/> руу жигд); null = зөвхөн <see cref="AsTop"/>.</summary>
         public double[] SecTop;
+        /// <summary>Огтлол бүрийн доод As (см², <see cref="X0"/>-аас <see cref="X1"/> руу жигд); null = зөвхөн <see cref="AsBottom"/>.</summary>
+        public double[] SecBottom;
+
+        /// <summary><paramref name="x"/> (мм) дахь As (см²): огтлолуудын хооронд шугамаар; огтлолгүй бол их нь.  Савааны гадна бол −1.</summary>
+        public double At(double x, bool top)
+        {
+            if (x < X0 - 1e-6 || x > X1 + 1e-6) return -1;
+            double[] s = top ? SecTop : SecBottom;
+            if (s == null || s.Length < 2 || X1 - X0 < 1) return top ? AsTop : AsBottom;
+            double t = (x - X0) / (X1 - X0) * (s.Length - 1);
+            int i0 = Math.Max(0, Math.Min(s.Length - 2, (int)Math.Floor(t)));
+            return s[i0] + (s[i0 + 1] - s[i0]) * (t - i0);
+        }
 
         /// <summary>
         /// Тулгуурын (<paramref name="lo"/>…<paramref name="hi"/>, мм) нүүрээс гадна талын хамгийн их дээд As: тулгуурын дотор талын огтлолыг (зангилааны
@@ -90,8 +103,16 @@ namespace MglBb.Core
         public readonly Dictionary<int, double> AsTopBySupport = new Dictionary<int, double>();
         /// <summary>As-аас санал болгосон нэмэлт нэг эгнээнд багтахгүй гэх мэт — инженерт харуулна.</summary>
         public readonly List<string> Warnings = new List<string>();
+        /// <summary>
+        /// As-аас нэмэлтийн урт (<see cref="BbLiraTask.AddFromAs"/>, огтлол бүрийн As-аар): тулгуур k → {зүүн, баруун} нүүрээс (мм, 0 = тухайн тал алга);
+        /// алгасал k → {зүүн, баруун} нүүрээс тасрах зай (мм).  Онолын тасрах цэг (As ≤ үндсэн) + анкерлах урт, 50-аар.
+        /// </summary>
+        public readonly Dictionary<int, double[]> AddTopExt = new Dictionary<int, double[]>(), AddBottomCut = new Dictionary<int, double[]>();
         public bool FromTask;
         public int Hits;
+        /// <summary>Дүүргэлтийн эх (<see cref="BbLiraTask.FillBeam"/>): LIRA-ийн саваанууд ба нэгтгэсэн тулгуур — нэмэлтийн уртад.</summary>
+        public List<BbLiraBeamHit> HitList = new List<BbLiraBeamHit>();
+        public List<double[]> Supports = new List<double[]>();
     }
 
     /// <summary>
@@ -367,6 +388,8 @@ namespace MglBb.Core
             f.FromTask = hits.Any(h => h.Bottom.Any || h.Top.Any);
             List<double[]> sup = supports.OrderBy(s => s[0]).ToList();
             if (sup.Count < 2) sup = new List<double[]> { new double[] { 0, 0 }, new[] { length, length } };
+            f.HitList = hits.ToList();
+            f.Supports = sup;
             int spans = sup.Count - 1;
             Func<double, double, IEnumerable<BbLiraBeamHit>> within = (a, b) => hits.Where(h => Math.Min(h.X1, b) - Math.Max(h.X0, a) > 1e-6);
             // As
@@ -417,7 +440,79 @@ namespace MglBb.Core
         /// нэмэлт дээд, алгасал бүрийн нэмэлт доод болгоно — хамгийн бага талбайтай n×Ø (Ø16…32, n 2…үндсэний тоо, <paramref name="w"/> хомут доторх
         /// цэвэр өргөнд багтах; багтахгүй бол тоог нэмнэ).  Бичвэр нь <see cref="BbLiraBeamFill.AddBottom"/> / <see cref="BbLiraBeamFill.AddTopAtSupport"/>-д.
         /// </summary>
-        public static void AddFromAs(BbLiraBeamFill f, BbBarSpec mainTop, BbBarSpec mainBottom, double w)
+        /// <param name="hits">Байвал (огтлол бүрийн As-тай) нэмэлтийн уртыг <see cref="BbLiraBeamFill.AddTopExt"/> / <see cref="BbLiraBeamFill.AddBottomCut"/>-д
+        /// тооцно: <paramref name="supports"/> = нэгтгэсэн тулгуур (Lo, Hi мм), <paramref name="anchor"/> = Ø → анкерлах урт (мм).</param>
+        /// <param name="provided">Байвал (x мм, дээд эсэх) → нэмэлтгүй төлөвлөгөөний тэр цэг дэх байгаа арматур (мм²: тулгуурын дээд + голын дээд / доод);
+        /// эс бөгөөс тогтмол үндсэн.  Онолын тасрах цэг = LIRA-ийн As ≤ байгаа.</param>
+        public static void AddFromAs(BbLiraBeamFill f, BbBarSpec mainTop, BbBarSpec mainBottom, double w,
+            IList<BbLiraBeamHit> hits = null, IList<double[]> supports = null, Func<int, double> anchor = null, Func<double, bool, double> provided = null,
+            Func<int, double> develop = null)
+        {
+            // develop = анкерлах урт: бүрэн ачаалалтай огтлолоос (тулгуурын нүүр / доодын хамгийн их цэг) саваа наад зах нь энэ уртаар үргэлжилнэ.
+            develop = develop ?? (d => 0);
+            AddFromAsBars(f, mainTop, mainBottom, w);
+            if (hits == null || supports == null || anchor == null || hits.Count == 0) return;
+            Func<double, bool, double> have = provided ?? ((x, top) => top ? (mainTop.Any ? mainTop.Area : 0) : (mainBottom.Any ? mainBottom.Area : 0));
+            List<double[]> sup = supports.OrderBy(s => s[0]).ToList();
+            if (sup.Count < 2) return;
+            Func<double, bool, double> req = (x, top) =>
+            {
+                double v = -1;
+                foreach (BbLiraBeamHit h in hits) v = Math.Max(v, h.At(x, top));
+                return v;
+            };
+            const double step = 10;
+            Func<double, double> up50 = v => Math.Ceiling(v / 50 - 1e-9) * 50;
+            foreach (var kv in f.AddTopAtSupport)
+            {
+                int k = kv.Key;
+                if (k < 0 || k >= sup.Count || !BbBarSpecs.TryParse(kv.Value, out BbBarSpec a) || !a.Any) continue;
+                double lan = anchor(a.D);
+                var ext = new double[2];
+                for (int side = 0; side < 2; side++)
+                {
+                    // Зүүн: тулгуурын зүүн нүүрээс өмнөх тулгуурын баруун нүүр хүртэл; баруун: баруун нүүрээс дараагийн тулгуур хүртэл.
+                    int nb = side == 0 ? k - 1 : k + 1;
+                    if (nb < 0 || nb >= sup.Count) continue;
+                    double face = side == 0 ? sup[k][0] : sup[k][1], far = side == 0 ? sup[nb][1] : sup[nb][0], len = Math.Abs(face - far);
+                    // Нүүрээс гадагш тасралтгүй хүрэлцэхгүй хэсэг л (эсрэг тулгуурын оргилыг энэ нэмэлтэд тооцохгүй — GATEWAY C ДДН-10).
+                    double dT = 0;
+                    for (double d = 0; d <= len + 1e-6; d += step)
+                    {
+                        double x = face + (side == 0 ? -d : d);
+                        if (req(x, true) * 100 > have(x, true) + 1e-6) dT = d; else if (d > 0) break;
+                    }
+                    // Онолын цэгээс цааш анкерлах урт; алгаслаас хэтэрвэл бүтэн алгасал (дараагийн тулгуурын нүүр).
+                    ext[side] = Math.Min(len, up50(Math.Max(dT + lan, develop(a.D))));
+                }
+                f.AddTopExt[k] = ext;
+            }
+            foreach (var kv in f.AddBottom)
+            {
+                int k = kv.Key;
+                if (k < 0 || k + 1 >= sup.Count || !BbBarSpecs.TryParse(kv.Value, out BbBarSpec a) || !a.Any) continue;
+                double lan = anchor(a.D);
+                double lo = sup[k][1], hi = sup[k + 1][0];
+                // Алгаслын голын (0.2…0.8) хамгийн их хүрэлцэхгүй цэгээс хоёр тийш тасралтгүй — тулгуурын дэргэдэх (сейсмийн) доод оргил нь энэ нэмэлтэд биш.
+                double L = hi - lo, xm = double.NaN, worst = 0;
+                for (double x = lo + 0.2 * L; x <= hi - 0.2 * L + 1e-6; x += step)
+                {
+                    double dd = req(x, false) * 100 - have(x, false);
+                    if (dd > worst + 1e-6) { worst = dd; xm = x; }
+                }
+                if (double.IsNaN(xm)) continue;
+                double xa = xm, xb = xm;
+                while (xa - step >= lo - 1e-6 && req(xa - step, false) * 100 > have(xa - step, false) + 1e-6) xa -= step;
+                while (xb + step <= hi + 1e-6 && req(xb + step, false) * 100 > have(xb + step, false) + 1e-6) xb += step;
+                double dv = develop(a.D);
+                xa = Math.Min(xa, xm - dv + lan); xb = Math.Max(xb, xm + dv - lan);
+                // Тасрах зай нүүрээс: онолын цэгээс анкерлах уртаар цааш, 50-аар доош (саваа уртсана).
+                Func<double, double> down50 = v => Math.Max(0, Math.Floor(v / 50 + 1e-9) * 50);
+                f.AddBottomCut[k] = new[] { down50(xa - lan - lo), down50(hi - (xb + lan)) };
+            }
+        }
+
+        static void AddFromAsBars(BbLiraBeamFill f, BbBarSpec mainTop, BbBarSpec mainBottom, double w)
         {
             Func<double, BbBarSpec, bool, string, string> add = (asReq, main, top, where) =>
             {

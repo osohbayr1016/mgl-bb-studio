@@ -82,10 +82,10 @@ namespace MglBb.RevitSide
                 if (v < Math.Min(ch.Near, ch.Far) - tolFt || v > Math.Max(ch.Near, ch.Far) + tolFt) continue;
                 if (mid.Z < it.Bottom - 0.5 / M || mid.Z > ch.Top + 0.5 / M) continue;
                 double x0 = (ch.Station(p0) - it.S0) * 304.8, x1 = (ch.Station(p1) - it.S0) * 304.8;
-                double[] secTop = (double[])b.SecTop.Clone();
-                if (x0 > x1) { double t = x0; x0 = x1; x1 = t; Array.Reverse(secTop); }   // огтлолууд X0 → X1 дараалалтай
+                double[] secTop = (double[])b.SecTop.Clone(), secBot = (double[])b.SecBottom.Clone();
+                if (x0 > x1) { double t = x0; x0 = x1; x1 = t; Array.Reverse(secTop); Array.Reverse(secBot); }   // огтлолууд X0 → X1 дараалалтай
                 if (x1 < -300 || x0 > it.Input.Length + 300) continue;
-                res.Add(new BbLiraBeamHit { X0 = x0, X1 = x1, Bottom = Task.BeamSpec(b, 0), Top = Task.BeamSpec(b, 1), AsBottom = b.AsBottom, AsTop = b.AsTop, SecTop = secTop });
+                res.Add(new BbLiraBeamHit { X0 = x0, X1 = x1, Bottom = Task.BeamSpec(b, 0), Top = Task.BeamSpec(b, 1), AsBottom = b.AsBottom, AsTop = b.AsTop, SecTop = secTop, SecBottom = secBot });
                 if (double.IsNaN(liraZ)) liraZ = b.Cz;
             }
             return res;

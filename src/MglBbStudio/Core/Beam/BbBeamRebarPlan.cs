@@ -85,6 +85,11 @@ namespace MglBb.Core
         public double AddTopInner = 1.0 / 3, AddTopEnd = 0.25;
         /// <summary>Нэмэлт доод арматур нүүр бүрээс алгаслын 0.1-д тасарна.</summary>
         public double AddBottomCut = 0.1;
+        /// <summary>
+        /// LIRA-ийн огтлол бүрийн As-аас тооцсон нэмэлтийн урт (null мөр / сөрөг утга = дүрмээр): тулгуур бүр {зүүн, баруун} нүүрээс; алгасал бүр {зүүн,
+        /// баруун} нүүрээс тасрах зай (мм).
+        /// </summary>
+        public double[][] AddTopExtBySupport, AddBottomCutBySpan;
         /// <summary>Хэрэглэгч: нэмэлт доод арматур үргэлж 2-р эгнээнд, үндсэн доодоос дээш энэ цэвэр зайтай (0 = нормын хамгийн бага / нэг эгнээ).</summary>
         public double AddBottomRowGap = 60;
 
@@ -631,6 +636,10 @@ namespace MglBb.Core
                 bool endL = i == 0 && !cantL, endR = i == sup.Count - 1 && !cantR;
                 double frac = endL || endR ? p.AddTopEnd : p.AddTopInner;
                 double extL = frac * (p.AddPerSide ? lL : Math.Max(lL, lR)), extR = frac * (p.AddPerSide ? lR : Math.Max(lL, lR));
+                // LIRA-ийн As-аас тооцсон урт (онолын тасрах цэг + анкерлах) — байвал дүрмийн оронд.
+                double[] lx = p.AddTopExtBySupport != null && i < p.AddTopExtBySupport.Length ? p.AddTopExtBySupport[i] : null;
+                if (lx != null && lx[0] > 0 && lL > 0) extL = Math.Min(lL, lx[0]);
+                if (lx != null && lx[1] > 0 && lR > 0) extR = Math.Min(lR, lx[1]);
                 double x0, x1, k0 = 0, k1 = 0;
                 if (i == 0) { x0 = xsT; k0 = topHook(0, sup[0].Hi - xsT, a.D, "Нэмэлт дээд"); }
                 else x0 = sup[i].Lo - extL;
@@ -649,12 +658,16 @@ namespace MglBb.Core
                 BbBarSpec a = addBot[i];
                 if (!a.Any) continue;
                 BbSupport s = r.Spans[i + spanOffset];
-                double cut = p.AddBottomCut * Len(s);
+                double cut = p.AddBottomCut * Len(s), cutL = cut, cutR = cut;
+                double[] bc = p.AddBottomCutBySpan != null && i < p.AddBottomCutBySpan.Length ? p.AddBottomCutBySpan[i] : null;
+                if (bc != null && bc[0] >= 0) cutL = bc[0];
+                if (bc != null && bc[1] >= 0) cutR = bc[1];
+                if (Len(s) - cutL - cutR < 300) { cutL = cut; cutR = cut; }
                 double gap = p.AddBottomRowGap > 0 ? p.AddBottomRowGap : BbRebarCode.MinClear(Math.Max(p.Bottom.D, a.D), false);
                 double z = bot.SecondLayer ? zBot + p.Bottom.D / 2.0 + gap + a.D / 2.0 : cb + a.D / 2.0;
                 r.Bars.Add(new BbBarRun
                 {
-                    Role = BbRunRole.AddBottom, D = a.D, X0 = s.Lo + cut, X1 = s.Hi - cut, Z = z,
+                    Role = BbRunRole.AddBottom, D = a.D, X0 = s.Lo + cutL, X1 = s.Hi - cutR, Z = z,
                     Y = bot.Add.Take(a.N).ToArray(), Layer = bot.SecondLayer ? 2 : 1,
                 });
             }

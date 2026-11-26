@@ -123,6 +123,15 @@ namespace MglBb.Core
         }
 
         /// <summary>
+        /// Алгаслын дунд таслагдах арматурыг онолын тасрах цэгээс (тооцоогоор шаардлагагүй болох цэг) цааш үргэлжлүүлэх урт: ≥ h0 ба ≥ 20d
+        /// (СП 52-101-2003 8.3.28, СП 63.13330 10.3.28-тай ижил), 10-аар дээш.
+        /// </summary>
+        public static double CutoffExtension(int d, double h0)
+        {
+            return Math.Ceiling(Math.Max(Math.Max(0, h0), 20.0 * d) / 10 - 1e-9) * 10;
+        }
+
+        /// <summary>
         /// Шаардлагатай анкерлах урт lan = l0,an·As,cal/As,ef — l0,an албомын хүснэгт 2.13-аас (суналт / шахалт); ≥ 0.3·l0,an, ≥ 15d, ≥ 200 мм (2.6.3).
         /// </summary>
         public static double Anchorage(int d, BbSteel s, string concrete, bool tension = true, double asRatio = 1)

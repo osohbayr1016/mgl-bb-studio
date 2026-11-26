@@ -182,10 +182,15 @@ namespace MglBb.Core
             p.AddBottomBySpan = new BbBarSpec?[spanCount];
             p.S1BySpan = new double?[spanCount];
             p.S2BySpan = new double?[spanCount];
+            p.AddTopExtBySupport = new double[spanCount + 1][];
+            p.AddBottomCutBySpan = new double[spanCount][];
             for (int k = 0; k < spanCount; k++)
             {
                 BbSpanRow s = row.Spans.FirstOrDefault(x => x.Index == firstSpan + k);
                 if (s == null) continue;
+                if (s.TopExtL >= 0 || s.TopExtR >= 0) p.AddTopExtBySupport[k] = new[] { s.TopExtL, s.TopExtR };
+                if (s.EndExtL >= 0 || s.EndExtR >= 0) p.AddTopExtBySupport[k + 1] = new[] { s.EndExtL, s.EndExtR };
+                if (s.BotCutL >= 0 || s.BotCutR >= 0) p.AddBottomCutBySpan[k] = new[] { s.BotCutL, s.BotCutR };
                 BbBarSpec v;
                 if (Spec(s.AddTop, out v, row.Mark, "алгасал " + (s.Index + 1) + " нэмэлт дээд", errors)) p.AddTopBySupport[k] = v;
                 if (Spec(s.AddTopEnd, out v, row.Mark, "алгасал " + (s.Index + 1) + " төгсгөлийн нэмэлт дээд", errors)) p.AddTopBySupport[k + 1] = v;
@@ -447,22 +452,36 @@ namespace MglBb.Core
         public bool Off;
         public string AddTop = "", AddTopEnd = "", AddBottom = "";
         public double S1, S2;
+        /// <summary>
+        /// LIRA-ийн огтлол бүрийн As-аас тооцсон нэмэлтийн урт (мм, −1 = дүрмээр): <see cref="AddTop"/>-ын тулгуурын зүүн / баруун нүүрээс, <see cref="AddTopEnd"/>-ийн
+        /// (төгсгөлийн тулгуур) зүүн / баруун нүүрээс; <see cref="AddBottom"/>-ын зүүн / баруун нүүрээс тасрах зай.
+        /// </summary>
+        public double TopExtL = -1, TopExtR = -1, EndExtL = -1, EndExtR = -1, BotCutL = -1, BotCutR = -1;
 
         public Dictionary<string, object> ToJson()
         {
-            return new Dictionary<string, object>
+            var d = new Dictionary<string, object>
             {
                 { "i", Index }, { "off", Off }, { "addTop", AddTop }, { "addTopEnd", AddTopEnd }, { "addBottom", AddBottom }, { "s1", S1 }, { "s2", S2 },
             };
+            if (TopExtL >= 0 || TopExtR >= 0 || EndExtL >= 0 || EndExtR >= 0 || BotCutL >= 0 || BotCutR >= 0)
+                d["len"] = new List<object> { TopExtL, TopExtR, EndExtL, EndExtR, BotCutL, BotCutR };
+            return d;
         }
 
         public static BbSpanRow FromJson(object o)
         {
-            return new BbSpanRow
+            var s = new BbSpanRow
             {
                 Index = (int)BbJson.Num(o, "i", 0), Off = BbJson.Bool(o, "off", false), AddTop = BbJson.Str(o, "addTop", ""), AddTopEnd = BbJson.Str(o, "addTopEnd", ""),
                 AddBottom = BbJson.Str(o, "addBottom", ""), S1 = BbJson.Num(o, "s1", 0), S2 = BbJson.Num(o, "s2", 0),
             };
+            if (BbJson.Arr(o, "len") is List<object> l && l.Count == 6)
+            {
+                Func<int, double> v = i => Convert.ToDouble(l[i], System.Globalization.CultureInfo.InvariantCulture);
+                s.TopExtL = v(0); s.TopExtR = v(1); s.EndExtL = v(2); s.EndExtR = v(3); s.BotCutL = v(4); s.BotCutR = v(5);
+            }
+            return s;
         }
     }
 

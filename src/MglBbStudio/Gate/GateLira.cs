@@ -413,11 +413,47 @@ namespace MglBb.Gate
             var book = new BbRebarBook { ReplaceForeign = true };
             sb.AppendLine(LiraTaskFill.FillBeams(doc, task, beams.Select(b => new KeyValuePair<BbBeamGenItem, BbRebarRow>(b, book.Row(b.Key))).ToList(), book));
             sb.AppendLine(LiraTaskFill.FillColumns(doc, task, cols.Select(c => new KeyValuePair<BbColumnGenItem, BbColumnRow>(c, book.Col(c.Mark))).ToList(), book));
+            if (kv.TryGetValue("prof", out string pm))
+            {
+                // LIRA-ийн шаардлагатай As (см²) ба нэмэлтгүй төлөвлөгөөний байгаа (см²) — алгасал бүрийн 11 цэгт, дээд / доод.
+                BbLiraLink lk = BbLiraLink.Build(doc, task);
+                BbBeamGenItem b = beams.FirstOrDefault(x => x.Key.StartsWith(pm, StringComparison.Ordinal));
+                if (b != null)
+                {
+                    BbLiraBeamFill f = lk.Beam(b);
+                    BbBeamPreset p0 = BbBeamRebarGen.PresetFor(new BbRebarBook(), b, null);
+                    BbBeamRebar plan0 = BbBeamRebarPlan.Plan(b.Input, p0);
+                    foreach (BbSupport s in BbBeamRebarPlan.InteriorSpans(b.Input))
+                        foreach (bool top in new[] { true, false })
+                        {
+                            var pts = Enumerable.Range(0, 11).Select(i => s.Lo + (s.Hi - s.Lo) * i / 10.0).ToList();
+                            sb.AppendLine("PROF " + b.Key + " " + (top ? "top" : "bot") + " span " + Math.Round(s.Lo) + ".." + Math.Round(s.Hi) + " req " +
+                                string.Join(" ", pts.Select(x => f.HitList.Select(h => h.At(x, top)).DefaultIfEmpty(-1).Max().ToString("0.0"))) + " | have " +
+                                string.Join(" ", pts.Select(x => (plan0.Bars.Where(q => q.X0 <= x && q.X1 >= x && (top ? q.Role == BbRunRole.Top || q.Role == BbRunRole.SpanTop : q.Role == BbRunRole.Bottom))
+                                    .Sum(q => q.N * BbRebarCode.Area(q.D)) / 100).ToString("0.0"))));
+                        }
+                }
+            }
+            if (kv.ContainsKey("lens"))
+            {
+                // Нэмэлтийн урт (As-аар) — алгасал бүрийн цэвэр урт ба тулгуурын тал бүрийн сунгалт / доод тасрах зай.
+                foreach (BbBeamGenItem b in beams)
+                {
+                    BbRebarRow r = book.Row(b.Key);
+                    var sp = BbBeamRebarPlan.InteriorSpans(b.Input).Select(s => Math.Round(s.Hi - s.Lo)).ToList();
+                    string ln = string.Join(" | ", r.Spans.OrderBy(s => s.Index).Where(s => s.TopExtL >= 0 || s.TopExtR >= 0 || s.EndExtL >= 0 || s.BotCutL >= 0)
+                        .Select(s => (s.Index + 1) + ": " + (s.AddTop.Length > 0 ? "+" + s.AddTop + " ext " + s.TopExtL + "/" + s.TopExtR : "") + (s.AddTopEnd.Length > 0 ? " end +" + s.AddTopEnd + " " + s.EndExtL + "/" + s.EndExtR : "")
+                                     + (s.AddBottom.Length > 0 ? " bot +" + s.AddBottom + " cut " + s.BotCutL + "/" + s.BotCutR : "")));
+                    if (ln.Length > 0) sb.AppendLine("LEN " + b.Key + " " + b.Size + " L " + string.Join(",", sp) + " As " + (r.AsTop / 100).ToString("0.0") + "/" + (r.AsBottom / 100).ToString("0.0") + " · " + ln);
+                }
+            }
             foreach (BbBeamGenItem b in beams.Take(8))
             {
                 BbRebarRow r = book.Row(b.Key);
                 sb.AppendLine("  beam " + b.Key + " " + b.Size + " spans " + BbBeamRebarPlan.SpanCount(b.Input) + " · top «" + r.Top + "» bottom «" + r.Bottom + "» As " + (r.AsTop / 100).ToString("0.0") + "/" + (r.AsBottom / 100).ToString("0.0") +
-                              " · spans " + string.Join(" | ", r.Spans.OrderBy(s => s.Index).Select(s => (s.Index + 1) + ": +доод " + s.AddBottom + " +дээд " + s.AddTop + (s.AddTopEnd.Length > 0 ? " / " + s.AddTopEnd : ""))));
+                              " · spans " + string.Join(" | ", r.Spans.OrderBy(s => s.Index).Select(s => (s.Index + 1) + ": +доод " + s.AddBottom + " +дээд " + s.AddTop + (s.AddTopEnd.Length > 0 ? " / " + s.AddTopEnd : "")
+                                  + (s.TopExtL >= 0 || s.TopExtR >= 0 ? " ext " + s.TopExtL + "/" + s.TopExtR : "") + (s.EndExtL >= 0 ? " end " + s.EndExtL + "/" + s.EndExtR : "")
+                                  + (s.BotCutL >= 0 ? " cut " + s.BotCutL + "/" + s.BotCutR : ""))));
             }
             foreach (BbColumnGenItem c in cols.Take(10))
             {
