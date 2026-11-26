@@ -222,6 +222,7 @@ namespace MglBb.Flows
         readonly StackPanel _pensPanel = new StackPanel();
         readonly TextBlock _hint = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DarkBlue, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 6) };
         readonly WTextBox _report = new WTextBox { IsReadOnly = true, Height = 130, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Consolas, Segoe UI"), FontSize = 11 };
+        readonly Button _applySug = new Button { Visibility = System.Windows.Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 6), Padding = new Thickness(8, 3, 8, 3), FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Left };
         readonly TextBlock _total = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) };
 
         enum Pick { None, G1, G2, L1, L2, Pen, Area1, Area2 }
@@ -283,6 +284,14 @@ namespace MglBb.Flows
 
         internal void TestRead() { Read(); }
 
+        /// <summary>Туршилт: «Саналыг хэрэглэх» товчийг дарсантай ижил.</summary>
+        internal string TestApply()
+        {
+            string label = _applySug.Visibility == System.Windows.Visibility.Visible ? _applySug.Content as string : "(товч алга)";
+            _applySug.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            return label;
+        }
+
         internal string TestState()
         {
             return "page " + _page + " calibrated " + (_cur?.Calibrated ?? false) + " pens " + (_cur?.Pens.Count ?? 0) + " (" + string.Join(", ", (_cur?.Pens ?? new List<BbPen>()).Select(p => p.ToString())) + ")" +
@@ -339,6 +348,16 @@ namespace MglBb.Flows
             side.Children.Add(CalRow("Түвшин 1", _l1, _levelNames, _v3, Pick.L1));
             side.Children.Add(CalRow("Түвшин 2", _l2, _levelNames, _v4, Pick.L2));
             side.Children.Add(_hint);
+            // Буруу тааруулгад санал болгосон тэнхлэгийн хосыг нэг товчоор (хэрэглэгч 2026-11-26: BX0/Bx4-ийг дахин сонгосон) — дарсан цэгүүд хэвээр, нэр л солигдоно.
+            _applySug.Click += (s, e) =>
+            {
+                if (_result == null || _result.SuggestG1.Length == 0) return;
+                _g1.SelectedItem = _result.SuggestG1; _g2.SelectedItem = _result.SuggestG2;
+                _cur.G1 = _result.SuggestG1; _cur.G2 = _result.SuggestG2;
+                ShowCalibration();
+                Read();
+            };
+            side.Children.Add(_applySug);
 
             side.Children.Add(Head("4. Өнгө → арматур: «＋ Өнгө сонгох» дараад зураг дээрх өнгөн дээр (домгийн үсэг эсвэл шугам) дарна, ард нь арматурыг бичээд Enter"));
             side.Children.Add(_pensPanel);
@@ -474,6 +493,7 @@ namespace MglBb.Flows
         }
 
         BbPen _rePick;
+        string _autoFixed = "";
 
         static bool Same(BbPen a, BbPen b) { double dh = Math.Abs(a.H - b.H); if (dh > 180) dh = 360 - dh; return dh <= 12 && Math.Abs(a.V - b.V) <= 0.25; }
 
@@ -518,19 +538,23 @@ namespace MglBb.Flows
                 if (like != null) { _cur.G1 = like.G1; _cur.G2 = like.G2; _cur.L1 = like.L1; _cur.L2 = like.L2; }
                 // Өнгийг хэрэглэгч зургаас сонгоно (хэрэглэгч 2026-11-26: «өнгийг зургаас сонгож … ард нь арматур бичдэг»); өмнөх хуудсанд сонгосон өнгө
                 // энэ хуудсанд байвал арматуртай нь хамт автоматаар нэмнэ.
-                var known = Store.Pages.SelectMany(q => q.Pens).Where(q => q.Text.Length > 0).Reverse().ToList();
-                foreach (BbPen k in known)
-                {
-                    if (_cur.Pens.Any(q => Same(q, k))) continue;
-                    if (!_autoPens.Any(ap => Same(ap, k))) continue;
-                    _cur.Pens.Add(new BbPen { H = k.H, S = k.S, V = k.V, Text = k.Text });
-                }
+            }
+            // Бусад хуудсанд сонгосон өнгө энэ хуудсанд байгаа ч энд сонгоогүй бол нэмнэ — хадгалсан хуудсанд ч (хэрэглэгч 2026-11-26 GATEWAY B BY3, BY5: ногоон
+            // 20Ø25-ыг сонгоогүйгээс 9–11-р давхар хоосон).  Ижил арматур энд өөр өнгөөр бичигдсэн бөгөөд тэр өнгө хуудсанд байвал нэмэхгүй.
+            foreach (BbPen k in Store.Pages.Where(q => q.Key != _cur.Key).SelectMany(q => q.Pens).Where(q => BbSketch.ParseBars(q.Text).Length > 0).Reverse().ToList())
+            {
+                if (_cur.Pens.Any(q => Same(q, k))) continue;
+                if (!_autoPens.Any(ap => Same(ap, k))) continue;
+                string bars = BbSketch.ParseBars(k.Text);
+                if (_cur.Pens.Any(q => BbSketch.ParseBars(q.Text) == bars && _autoPens.Any(ap => Same(ap, q)))) continue;
+                _cur.Pens.Add(new BbPen { H = k.H, S = k.S, V = k.V, Text = k.Text });
             }
             Fit();
             ShowCalibration();
             ShowPens();
             DrawOverlay();
             _report.Text = "";
+            _applySug.Visibility = System.Windows.Visibility.Collapsed;
             SetHint(_cur.Calibrated ? "Тааруулга хадгалагдсан — «Унших»." : "2) Тэнхлэгийг сонгоно.  3) Хоёр тэнхлэг, хоёр түвшинг зааж тааруулна.");
         }
 
@@ -603,6 +627,26 @@ namespace MglBb.Flows
             {
                 Cursor = Cursors.Wait;
                 _result = BbSketchRevit.ReadElevation(_doc, _raster, _cur);
+                // Тэнхлэгийн НЭРИЙГ андуурсан нь илт (масштаб ≤ 3% таарах, ижил чиглэл, зураасны ≥ 80% баганын хажууд) бол өөрөө засаж дахин уншина
+                // (хэрэглэгч 2026-11-26 «Багана арматурын даалгавар … зөв унших боломжтой болгож зас»: зургийн X2' дугуйд «BX0»-ыг дахин дахин сонгосон).
+                _autoFixed = "";
+                if (_result.CalWarning.Length > 0 && _result.SuggestG1.Length > 0 && _result.SuggestScore >= 0.8 && _result.SuggestDev <= 0.03)
+                {
+                    _autoFixed = "Тэнхлэгийн нэрийг засав: «" + _cur.G1 + "» → «" + _result.SuggestG1 + "», «" + _cur.G2 + "» → «" + _result.SuggestG2 + "» (зураг дээрх дугуйн байрлалд таарсан).  ";
+                    _cur.G1 = _result.SuggestG1; _cur.G2 = _result.SuggestG2;
+                    _g1.SelectedItem = _cur.G1; _g2.SelectedItem = _cur.G2;
+                    ShowCalibration();
+                    _result = BbSketchRevit.ReadElevation(_doc, _raster, _cur);
+                }
+                else if (_result.CalWarning.Length > 0 && _result.AutoG1.Length > 0)
+                {
+                    // Дарсан цэг тэнхлэг дээр биш — зурагт ил тэнхлэгийн шугамаар олсон тааруулга (нэр + байрлал).
+                    _autoFixed = "Тэнхлэгийн тааруулгыг зурагт ил тэнхлэгийн шугамаар засав: «" + _result.AutoG1 + "» x " + Math.Round(_result.AutoX1) + ", «" + _result.AutoG2 + "» x " + Math.Round(_result.AutoX2) + ".  ";
+                    _cur.G1 = _result.AutoG1; _cur.X1 = _result.AutoX1; _cur.G2 = _result.AutoG2; _cur.X2 = _result.AutoX2;
+                    _g1.SelectedItem = _cur.G1; _g2.SelectedItem = _cur.G2;
+                    ShowCalibration();
+                    _result = BbSketchRevit.ReadElevation(_doc, _raster, _cur);
+                }
             }
             catch (Exception ex) { SetHint("Уншиж чадсангүй: " + ex.Message); return false; }
             finally { Cursor = null; }
@@ -628,7 +672,11 @@ namespace MglBb.Flows
                 : _result.CalWarning.Length > 0 ? "⚠ " + _result.CalWarning
                 : holes.Count > 0 ? got + " / " + all + " давхрын элементэд арматур." + holeTxt
                 : got + " / " + all + " давхрын элементэд арматур.  Саарал тасархай (Revit-ийн багана) зурсан баганатай давхцаж, өнгөт шугам тод болсон эсэхийг шалгана уу.");
-            _hint.Foreground = _result.CalWarning.Length > 0 || holes.Count > 0 ? Brushes.Firebrick : Brushes.DarkBlue;
+            if (_autoFixed.Length > 0) SetHint(_autoFixed + _hint.Text);
+            _hint.Foreground = _result.CalWarning.Length > 0 || holes.Count > 0 ? Brushes.Firebrick : _autoFixed.Length > 0 ? Brushes.DarkGreen : Brushes.DarkBlue;
+            bool sug = _result.CalWarning.Length > 0 && _result.SuggestG1.Length > 0;
+            _applySug.Content = sug ? "Саналыг хэрэглэх: Тэнхлэг 1 = " + _result.SuggestG1 + ", Тэнхлэг 2 = " + _result.SuggestG2 + " → дахин унших" : "";
+            _applySug.Visibility = sug ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
             return _result.Notes.Count == 0;
         }
 

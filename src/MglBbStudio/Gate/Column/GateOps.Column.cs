@@ -1228,6 +1228,7 @@ namespace MglBb.Gate
                         if (kv.TryGetValue("cal", out string cal9)) w9.TestCal(cal9.Split(','));
                         if (kv.ContainsKey("dbg")) MglBb.Core.Sketch.BbSketch.Debug = m9 => sb.AppendLine("DBG " + m9);
                         try { if (kv.ContainsKey("read")) w9.TestRead(); } finally { MglBb.Core.Sketch.BbSketch.Debug = null; }
+                        if (kv.ContainsKey("apply")) sb.AppendLine("APPLY " + w9.TestApply());
                         w9.Show();
                         w9.UpdateLayout();
                         System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
