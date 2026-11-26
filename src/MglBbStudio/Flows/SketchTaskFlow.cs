@@ -159,6 +159,11 @@ namespace MglBb.Flows
             Title = SketchTaskFlow.Title;
             Width = 1380; Height = 900; WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Build();
+            PreviewKeyDown += (s, e) =>
+            {
+                if (e.Key != Key.Escape || _pick == Pick.None) return;
+                _pick = Pick.None; _rePick = null; _stage.Cursor = null; SetHint("Болив."); e.Handled = true;
+            };
             string last = Store.Pages.LastOrDefault()?.File;
             if (!string.IsNullOrEmpty(last) && File.Exists(last)) { _file = last; LoadPage(Store.Pages.Last().Page); }
             else SetHint("1) «PDF / зураг нээх» — баганын даалгаврын файлаа сонгоно.");
@@ -171,6 +176,33 @@ namespace MglBb.Flows
             LoadPage(page);
             if (read) Read();
         }
+
+        /// <summary>Туршилт: зураг дээр өнгө сонгосонтой ижил (x, y пиксел) + арматур бичих.</summary>
+        internal void TestPick(int x, int y, string text)
+        {
+            StartPick(Pick.Pen);
+            BbPen pen = BbSketch.PenAt(_raster, x, y);
+            if (pen == null) return;
+            BbPen t = _cur.Pens.FirstOrDefault(q => Same(q, pen));
+            if (t == null) { t = pen; _cur.Pens.Add(pen); }
+            t.Text = text;
+            _pick = Pick.None;
+            ShowPens(t);
+        }
+
+        /// <summary>Туршилт: axis, G1, x1, G2, x2, L1, y1, L2, y2.</summary>
+        internal void TestCal(string[] a)
+        {
+            _axis.SelectedItem = a[0];
+            _cur.Axis = a[0];
+            _g1.SelectedItem = _cur.G1 = a[1]; _cur.X1 = double.Parse(a[2], CultureInfo.InvariantCulture);
+            _g2.SelectedItem = _cur.G2 = a[3]; _cur.X2 = double.Parse(a[4], CultureInfo.InvariantCulture);
+            _l1.SelectedItem = _cur.L1 = a[5]; _cur.Y1 = double.Parse(a[6], CultureInfo.InvariantCulture);
+            _l2.SelectedItem = _cur.L2 = a[7]; _cur.Y2 = double.Parse(a[8], CultureInfo.InvariantCulture);
+            ShowCalibration();
+        }
+
+        internal void TestRead() { Read(); }
 
         internal string TestState()
         {
@@ -217,19 +249,22 @@ namespace MglBb.Flows
 
             side.Children.Add(Head("2. Энэ хуудас аль тэнхлэгийн өргөлт"));
             foreach (string g in _gridNames) _axis.Items.Add(g);
+            // Тааруулах тэнхлэгийн жагсаалтад зөвхөн хуудасны тэнхлэгтэй огтлолцох (зураг дээр босоо харагдах) тэнхлэгүүд — хуудасны тэнхлэгийг өөрийг нь
+            // андуурч сонгодог байсан (хэрэглэгч 2026-11-26: BY2 / X3').
+            _axis.SelectionChanged += (s, e) => CrossGrids(_axis.SelectedItem as string);
             side.Children.Add(_axis);
 
-            side.Children.Add(Head("3. Тааруулах — нэрийг сонгоод «Заах», зураг дээр тэр шугам дээр дарна"));
+            side.Children.Add(Head("3. Тааруулах — зурагт харагдах (доор дугуйтай) хоёр босоо тэнхлэг, хоёр түвшин: нэрийг сонгоод «Заах», зураг дээр тэр шугам дээр дарна"));
             side.Children.Add(CalRow("Тэнхлэг 1", _g1, _gridNames, _v1, Pick.G1));
             side.Children.Add(CalRow("Тэнхлэг 2", _g2, _gridNames, _v2, Pick.G2));
             side.Children.Add(CalRow("Түвшин 1", _l1, _levelNames, _v3, Pick.L1));
             side.Children.Add(CalRow("Түвшин 2", _l2, _levelNames, _v4, Pick.L2));
             side.Children.Add(_hint);
 
-            side.Children.Add(Head("4. Өнгө → арматур (домгоос, жишээ нь 24Ø28 эсвэл 16Ø25+16Ø12)"));
+            side.Children.Add(Head("4. Өнгө → арматур: «＋ Өнгө сонгох» дараад зураг дээрх өнгөн дээр (домгийн үсэг эсвэл шугам) дарна, ард нь арматурыг бичээд Enter"));
             side.Children.Add(_pensPanel);
             var rowA = new StackPanel { Orientation = Orientation.Horizontal };
-            rowA.Children.Add(Btn("Өнгө нэмэх (домог дээр дарах)", (s, e) => StartPick(Pick.Pen)));
+            rowA.Children.Add(Btn("＋ Өнгө сонгох", (s, e) => StartPick(Pick.Pen)));
             rowA.Children.Add(Btn("Зургийн муж", (s, e) => StartPick(Pick.Area1)));
             side.Children.Add(rowA);
 
@@ -272,6 +307,21 @@ namespace MglBb.Flows
 
         void SetHint(string t) { _hint.Text = t; }
 
+        void CrossGrids(string axis)
+        {
+            List<BbSketchRevit.GridLine> all = BbSketchRevit.Grids(_doc);
+            BbSketchRevit.GridLine ax = all.FirstOrDefault(g => g.Name == axis);
+            List<string> names = ax == null ? _gridNames
+                : _gridNames.Where(n => { var g = all.FirstOrDefault(q => q.Name == n); return g != null && Math.Abs(g.D.X * ax.D.Y - g.D.Y * ax.D.X) > 0.5; }).ToList();
+            foreach (WComboBox cb in new[] { _g1, _g2 })
+            {
+                object keep = cb.SelectedItem;
+                cb.Items.Clear();
+                foreach (string n in names) cb.Items.Add(n);
+                if (keep is string k && names.Contains(k)) cb.SelectedItem = k;
+            }
+        }
+
         void StartPick(Pick p)
         {
             if (_raster == null) { SetHint("Эхлээд файл нээнэ үү."); return; }
@@ -281,7 +331,7 @@ namespace MglBb.Flows
             {
                 case Pick.G1: case Pick.G2: SetHint("Зураг дээр «" + ((p == Pick.G1 ? _g1 : _g2).SelectedItem ?? "сонгосон тэнхлэг") + "» тэнхлэгийн босоо шугам (дугуйн төв) дээр дарна."); break;
                 case Pick.L1: case Pick.L2: SetHint("Зураг дээр «" + ((p == Pick.L1 ? _l1 : _l2).SelectedItem ?? "сонгосон түвшин") + "» түвшний хэвтээ шугам дээр дарна."); break;
-                case Pick.Pen: SetHint("Домгийн өнгөт бичвэр (жишээ нь «24Ø28»-ын үсэг) дээр дарна."); break;
+                case Pick.Pen: SetHint(_rePick != null ? "Энэ мөрийн шинэ өнгө: зураг дээрх өнгөн дээр дарна (Esc — болих)." : "Зураг дээрх өнгөн дээр дарна — домгийн үсэг («24Ø28») эсвэл тэр өнгийн шугам (Esc — болих)."); break;
                 case Pick.Area1: SetHint("Зураасыг хайх мужийн зүүн дээд булан дээр дарна (домог, гарчгийг хасна)."); break;
             }
         }
@@ -300,10 +350,20 @@ namespace MglBb.Flows
                 case Pick.Pen:
                     {
                         BbPen pen = BbSketch.PenAt(_raster, x, y);
-                        if (pen == null) { SetHint("Тэнд өнгөт бичвэр алга — үсгийн яг дээр дарна уу."); return; }
-                        if (!_cur.Pens.Any(q => Same(q, pen))) _cur.Pens.Add(pen);
-                        ShowPens();
-                        break;
+                        if (pen == null) { SetHint("Тэнд өнгө алга (хар, саарал, цагаан) — өнгөт үсэг эсвэл шугамын яг дээр дарна уу."); return; }
+                        BbPen target;
+                        if (_rePick != null) { target = _rePick; target.H = pen.H; target.S = pen.S; target.V = pen.V; _rePick = null; }
+                        else
+                        {
+                            target = _cur.Pens.FirstOrDefault(q => Same(q, pen));
+                            if (target == null) { target = pen; _cur.Pens.Add(pen); }
+                        }
+                        _pick = Pick.None;
+                        _stage.Cursor = null;
+                        ShowPens(target);
+                        SetHint(target.Text.Length > 0 ? "Энэ өнгө аль хэдийн «" + target.Text + "» — засах бол бичнэ." : "Өнгө сонгогдлоо — ард нь арматурыг бичээд Enter (дараагийн өнгө сонгоно).");
+                        DrawOverlay();
+                        return;
                     }
                 case Pick.Area1: _areaA = p; _pick = Pick.Area2; SetHint("Одоо мужийн баруун доод булан дээр дарна."); return;
                 case Pick.Area2:
@@ -316,6 +376,8 @@ namespace MglBb.Flows
             ShowCalibration();
             DrawOverlay();
         }
+
+        BbPen _rePick;
 
         static bool Same(BbPen a, BbPen b) { double dh = Math.Abs(a.H - b.H); if (dh > 180) dh = 360 - dh; return dh <= 12 && Math.Abs(a.V - b.V) <= 0.25; }
 
@@ -358,11 +420,14 @@ namespace MglBb.Flows
                 _cur = new BbSketchPage { File = _file, Page = page };
                 BbSketchPage like = prev ?? Store.Pages.LastOrDefault(q => q.File.Equals(_file, StringComparison.OrdinalIgnoreCase));
                 if (like != null) { _cur.G1 = like.G1; _cur.G2 = like.G2; _cur.L1 = like.L1; _cur.L2 = like.L2; }
-                var known = Store.Pages.SelectMany(q => q.Pens).Where(q => q.Text.Length > 0).ToList();
-                foreach (BbPen ap in _autoPens)
+                // Өнгийг хэрэглэгч зургаас сонгоно (хэрэглэгч 2026-11-26: «өнгийг зургаас сонгож … ард нь арматур бичдэг»); өмнөх хуудсанд сонгосон өнгө
+                // энэ хуудсанд байвал арматуртай нь хамт автоматаар нэмнэ.
+                var known = Store.Pages.SelectMany(q => q.Pens).Where(q => q.Text.Length > 0).Reverse().ToList();
+                foreach (BbPen k in known)
                 {
-                    BbPen k = known.LastOrDefault(q => Same(q, ap));
-                    _cur.Pens.Add(new BbPen { H = ap.H, S = ap.S, V = ap.V, Pixels = ap.Pixels, Text = k?.Text ?? "" });
+                    if (_cur.Pens.Any(q => Same(q, k))) continue;
+                    if (!_autoPens.Any(ap => Same(ap, k))) continue;
+                    _cur.Pens.Add(new BbPen { H = k.H, S = k.S, V = k.V, Text = k.Text });
                 }
             }
             Fit();
@@ -394,7 +459,7 @@ namespace MglBb.Flows
             _v1.Text = f(_cur.X1); _v2.Text = f(_cur.X2); _v3.Text = g(_cur.Y1); _v4.Text = g(_cur.Y2);
         }
 
-        void ShowPens()
+        void ShowPens(BbPen focus = null)
         {
             _pensPanel.Children.Clear();
             if (_cur == null) return;
@@ -405,9 +470,12 @@ namespace MglBb.Flows
                 int c = p.Argb;
                 var sw = new Border { Width = 28, Height = 18, Margin = new Thickness(0, 0, 6, 0), Background = new SolidColorBrush(WColor.FromRgb((byte)((c >> 16) & 255), (byte)((c >> 8) & 255), (byte)(c & 255))), BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1) };
                 DockPanel.SetDock(sw, Dock.Left);
-                var del = new Button { Content = "×", Width = 22, Margin = new Thickness(4, 0, 0, 0) };
+                var del = new Button { Content = "×", Width = 22, Margin = new Thickness(4, 0, 0, 0), ToolTip = "Энэ өнгийг хасах" };
                 del.Click += (s, e) => { _cur.Pens.Remove(p); ShowPens(); };
                 DockPanel.SetDock(del, Dock.Right);
+                var re = new Button { Content = "◎", Width = 24, Margin = new Thickness(4, 0, 0, 0), ToolTip = "Өнгийг зургаас дахин сонгох" };
+                re.Click += (s, e) => { _rePick = p; StartPick(Pick.Pen); };
+                DockPanel.SetDock(re, Dock.Right);
                 var tb = new WTextBox { Text = p.Text };
                 tb.TextChanged += (s, e) =>
                 {
@@ -417,8 +485,11 @@ namespace MglBb.Flows
                     tb.ToolTip = parsed.Length > 0 ? "→ " + parsed : "Ширхэг Ø диаметр: 24Ø28, 16Ø25+16Ø12";
                 };
                 tb.Text = p.Text;
-                row.Children.Add(sw); row.Children.Add(del); row.Children.Add(tb);
+                // Enter — дараагийн өнгийг сонгоно (домгийг дараалан: өнгө дарах → бичих → Enter …).
+                tb.KeyDown += (s, e) => { if (e.Key == Key.Enter) { e.Handled = true; StartPick(Pick.Pen); } };
+                row.Children.Add(sw); row.Children.Add(del); row.Children.Add(re); row.Children.Add(tb);
                 _pensPanel.Children.Add(row);
+                if (focus == p) Dispatcher.BeginInvoke(new Action(() => { tb.Focus(); tb.SelectAll(); }), System.Windows.Threading.DispatcherPriority.Input);
             }
         }
 
@@ -511,9 +582,12 @@ namespace MglBb.Flows
             }
             if (_result == null) return;
             var pens = _cur.Pens.Where(p => BbSketch.ParseBars(p.Text).Length > 0).ToList();
-            foreach (BbStroke st in _result.Strokes)
+            for (int i = 0; i < _result.Strokes.Count; i++)
             {
+                BbStroke st = _result.Strokes[i];
                 if (st.Pen < 0 || st.Pen >= pens.Count) continue;
+                // Баганад хамаарах (тэнхлэг дээрх баганаас ≤ 2 м) шугамыг л — домгийн үсэг, тэнхлэгийн хэсэг зурагт тэмдэглэгдэхгүй.
+                if (i < _result.Lines.Count && !_result.Targets.Any(t => Math.Abs(t.U - _result.Lines[i].U) <= 2000)) continue;
                 // Танигдсан зураасыг хар хүрээтэй тод шугамаар (өнгө нь үзгийнх) — танигдаагүй нь зургийн нимгэн шугам хэвээр харагдана.
                 line(st.X + 6, st.Y0, st.X + 6, st.Y1, Brushes.Black, 7, null);
                 int c = pens[st.Pen].Argb;

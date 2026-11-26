@@ -1214,8 +1214,20 @@ namespace MglBb.Gate
                 case "sketchui":
                     {
                         // sketchui:file=<pdf>;page=3;out=<png>[;read=1] — цонхыг нээж (хадгалсан тааруулгаар) уншаад зургийг PNG болгож хаана (туршилт).
+                        // fresh=3|4 — тэдгээр хуудасны хадгалсан тохиргоог арилгана; picks=x,y,24Ø28|… — өнгийг зургаас сонгох; keep=G1,x,G2,x,L1,y,L2,y,axis — тааруулга.
+                        if (kv.TryGetValue("fresh", out string fr9))
+                        {
+                            var st9 = MglBb.Core.Sketch.BbSketchStore.Load(MglBb.Flows.SketchTaskFlow.StorePath(doc));
+                            foreach (string pgf in fr9.Split('|')) st9.Pages.RemoveAll(q => q.Page == int.Parse(pgf));
+                            st9.Save(MglBb.Flows.SketchTaskFlow.StorePath(doc));
+                        }
                         var w9 = new MglBb.Flows.SketchTaskWindow(new UIDocument(doc));
-                        w9.Test(kv["file"], int.Parse(kv["page"]), kv.ContainsKey("read"));
+                        w9.Test(kv["file"], int.Parse(kv["page"]), false);
+                        if (kv.TryGetValue("picks", out string pk9))
+                            foreach (string one in pk9.Split('|')) { string[] q9 = one.Split(','); w9.TestPick(int.Parse(q9[0]), int.Parse(q9[1]), q9[2]); }
+                        if (kv.TryGetValue("cal", out string cal9)) w9.TestCal(cal9.Split(','));
+                        if (kv.ContainsKey("dbg")) MglBb.Core.Sketch.BbSketch.Debug = m9 => sb.AppendLine("DBG " + m9);
+                        try { if (kv.ContainsKey("read")) w9.TestRead(); } finally { MglBb.Core.Sketch.BbSketch.Debug = null; }
                         w9.Show();
                         w9.UpdateLayout();
                         System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
