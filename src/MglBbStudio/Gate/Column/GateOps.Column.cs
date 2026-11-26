@@ -1170,6 +1170,69 @@ namespace MglBb.Gate
                 case "colgen":
                     sb.Append(GateCols.ColGen(doc, kv));
                     break;
+                case "sketch":
+                    {
+                        // sketch:file=<pdf|png>;page=3;dpi=200[;out=<png>][;axis=BY1;g1=X3'@505;g2=X6'@802;l1=Давхар 1@1210;l2=Давхар 16@600;pens=h268:16Ø25|h112:20Ø25;area=x0,y0,x1,y1]
+                        string sf = kv["file"];
+                        int pg = kv.TryGetValue("page", out string pgs) ? int.Parse(pgs) : 1, dpi = kv.TryGetValue("dpi", out string dps) ? int.Parse(dps) : 200;
+                        sb.AppendLine("pdf pages " + BbSketchRevit.PdfPages(sf));
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        MglBb.Core.Sketch.BbRaster rr = BbSketchRevit.Render(doc, sf, pg, dpi, out System.Windows.Media.Imaging.BitmapSource img);
+                        sb.AppendLine("raster " + rr.W + "×" + rr.H + " in " + sw.ElapsedMilliseconds + " ms");
+                        if (kv.TryGetValue("out", out string po)) BbSketchRevit.SavePng(img, po);
+                        var autoPens = MglBb.Core.Sketch.BbSketch.Pens(rr);
+                        sb.AppendLine("pens (" + sw.ElapsedMilliseconds + " ms): " + string.Join(" | ", autoPens.Select(p => p + " n" + p.Pixels)));
+                        if (!kv.ContainsKey("axis")) break;
+                        var ps = new MglBb.Core.Sketch.BbSketchPage { File = sf, Page = pg, Dpi = dpi, Axis = kv["axis"] };
+                        Func<string, Tuple<string, double>> at = v => { int k9 = v.LastIndexOf('@'); return Tuple.Create(v.Substring(0, k9), double.Parse(v.Substring(k9 + 1), CultureInfo.InvariantCulture)); };
+                        var a1 = at(kv["g1"]); var a2 = at(kv["g2"]); var b1 = at(kv["l1"]); var b2 = at(kv["l2"]);
+                        ps.G1 = a1.Item1; ps.X1 = a1.Item2; ps.G2 = a2.Item1; ps.X2 = a2.Item2; ps.L1 = b1.Item1; ps.Y1 = b1.Item2; ps.L2 = b2.Item1; ps.Y2 = b2.Item2;
+                        if (kv.TryGetValue("area", out string ar)) ps.Area = ar.Split(',').Select(int.Parse).ToArray();
+                        foreach (string pe in (kv.TryGetValue("pens", out string pz) ? pz : "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            int c9 = pe.IndexOf(':');
+                            double hue = double.Parse(pe.Substring(1, c9 - 1), CultureInfo.InvariantCulture);
+                            var pen = autoPens.OrderBy(p => Math.Min(Math.Abs(p.H - hue), 360 - Math.Abs(p.H - hue))).FirstOrDefault();
+                            if (pen == null) continue;
+                            pen.Text = pe.Substring(c9 + 1);
+                            if (!ps.Pens.Contains(pen)) ps.Pens.Add(pen);
+                        }
+                        if (kv.ContainsKey("dbg")) MglBb.Core.Sketch.BbSketch.Debug = m9 => sb.AppendLine("DBG " + m9);
+                        BbSketchRevit.PageResult pr;
+                        try { pr = BbSketchRevit.ReadElevation(doc, rr, ps); } finally { MglBb.Core.Sketch.BbSketch.Debug = null; }
+                        sb.AppendLine("read in " + sw.ElapsedMilliseconds + " ms");
+                        foreach (var st9 in pr.Strokes.OrderBy(q => q.X)) sb.AppendLine("  stroke x " + Math.Round(st9.X) + " y " + st9.Y0 + "…" + st9.Y1 + " w " + st9.Width + " pen " + ps.Pens[st9.Pen]);
+                        sb.Append(BbSketchRevit.Report(doc, pr));
+                        if (kv.ContainsKey("save"))
+                        {
+                            var store9 = MglBb.Core.Sketch.BbSketchStore.Load(MglBb.Flows.SketchTaskFlow.StorePath(doc));
+                            store9.Put(ps); store9.SetResult(ps, pr.Targets); store9.Save(MglBb.Flows.SketchTaskFlow.StorePath(doc));
+                            sb.AppendLine("saved store: " + store9.Bars.Count + " elements, " + store9.Pages.Count + " pages → " + MglBb.Flows.SketchTaskFlow.StorePath(doc));
+                        }
+                        break;
+                    }
+                case "sketchui":
+                    {
+                        // sketchui:file=<pdf>;page=3;out=<png>[;read=1] — цонхыг нээж (хадгалсан тааруулгаар) уншаад зургийг PNG болгож хаана (туршилт).
+                        var w9 = new MglBb.Flows.SketchTaskWindow(new UIDocument(doc));
+                        w9.Test(kv["file"], int.Parse(kv["page"]), kv.ContainsKey("read"));
+                        w9.Show();
+                        w9.UpdateLayout();
+                        System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                        var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)w9.ActualWidth, (int)w9.ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                        rtb.Render((System.Windows.Media.Visual)w9.Content);
+                        BbSketchRevit.SavePng(rtb, kv["out"]);
+                        sb.AppendLine(w9.TestState());
+                        w9.Close();
+                        break;
+                    }
+                case "sketchbook":
+                    {
+                        // sketchbook — гар даалгаврын уншилтыг баганын дэвтэрт (SketchTaskFlow.FillBook).
+                        var store8 = MglBb.Core.Sketch.BbSketchStore.Load(MglBb.Flows.SketchTaskFlow.StorePath(doc));
+                        sb.AppendLine(MglBb.Flows.SketchTaskFlow.FillBook(doc, store8));
+                        break;
+                    }
                 case "colnum":
                     {
                         // colnum:[src=task|model|section][;task=<хавтас>][;prefix=Б-][;start=1][;first=v][;commit=1] — баганыг даалгавар / арматур / огтлолоор дугаарлана.
@@ -1177,8 +1240,9 @@ namespace MglBb.Gate
                         int st0 = kv.TryGetValue("start", out string s1) ? int.Parse(s1) : 1;
                         BbLiraTask ct = kv.TryGetValue("task", out string td) ? BbLiraTask.Load(td) : null;
                         string src = kv.TryGetValue("src", out string sr) ? sr : (ct != null ? "task" : "model");
-                        var want = src == "task" ? BbColumnNumbering.Source.Task : src == "section" ? BbColumnNumbering.Source.Section : BbColumnNumbering.Source.Model;
-                        BbColumnNumbering.Plan np = BbColumnNumbering.Build(doc, pre, want, ct, st0, !kv.TryGetValue("first", out string fv) || fv != "v");
+                        var want = src == "task" ? BbColumnNumbering.Source.Task : src == "section" ? BbColumnNumbering.Source.Section : src == "sketch" ? BbColumnNumbering.Source.Sketch : BbColumnNumbering.Source.Model;
+                        var skb = MglBb.Core.Sketch.BbSketchStore.Load(MglBb.Flows.SketchTaskFlow.StorePath(doc)).Bars;
+                        BbColumnNumbering.Plan np = BbColumnNumbering.Build(doc, pre, want, ct, st0, !kv.TryGetValue("first", out string fv) || fv != "v", skb);
                         sb.Append(BbColumnNumbering.Report(np, kv.TryGetValue("max", out string mx1) ? int.Parse(mx1) : 400));
                         if (kv.TryGetValue("commit", out string cm) && cm == "1")
                             using (var t = new Transaction(doc, "MGL ББ: багана дугаарлах"))

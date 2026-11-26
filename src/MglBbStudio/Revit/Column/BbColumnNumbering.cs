@@ -17,7 +17,7 @@ namespace MglBb.RevitSide
     {
         const double Mm = 304.8;
 
-        public enum Source { Task, Model, Section }
+        public enum Source { Task, Model, Section, Sketch }
 
         public sealed class Plan
         {
@@ -33,7 +33,8 @@ namespace MglBb.RevitSide
         /// <summary>Хэвтээ шугам (X дагуу) эсвэл босоо шугам (Y дагуу) тэнхлэг.</summary>
         sealed class G { public string Name; public bool Horizontal; public double Pos; }
 
-        public static Plan Build(Document doc, string prefix, Source want, BbLiraTask task, int start = 1, bool firstHorizontal = true)
+        /// <param name="given">Source.Sketch: гар даалгавраас уншсан элемент бүрийн арматур (ElementId → «24Ø28»).</param>
+        public static Plan Build(Document doc, string prefix, Source want, BbLiraTask task, int start = 1, bool firstHorizontal = true, IDictionary<long, string> given = null)
         {
             var plan = new Plan();
             var cols = BbColumnRebarGen.AllColumns(doc)
@@ -84,6 +85,7 @@ namespace MglBb.RevitSide
                     Section(q.Item1, out sto.B, out sto.H);
                     if (want == Source.Task && link != null) sto.Bars = TaskBars(link, q.Item1, sto);
                     else if (want == Source.Model) sto.Bars = ModelBars(doc, q.Item1);
+                    else if (want == Source.Sketch) sto.Bars = given != null && given.TryGetValue(q.Item1.Id.Value, out string gb) ? gb : "";
                     if (want != Source.Section && sto.Bars.Length == 0) plan.NoBars++;
                     s.Storeys.Add(sto);
                     plan.Storeys++;

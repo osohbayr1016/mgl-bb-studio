@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="mn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Гар даалгаврын заавар</title>
+<style>
+  :root { --ink:#1d2430; --muted:#5b6575; --line:#d9dee6; --bg:#ffffff; --panel:#f5f7fa; --ok:#1b7f3b; --bad:#b42318; --accent:#2557c7; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --ink:#e6e9ef; --muted:#a3acb9; --line:#3a4250; --bg:#151a21; --panel:#1e242d; --ok:#5cc47e; --bad:#ff7a6e; --accent:#7ea2ff; } }
+  :root[data-theme="dark"] { --ink:#e6e9ef; --muted:#a3acb9; --line:#3a4250; --bg:#151a21; --panel:#1e242d; --ok:#5cc47e; --bad:#ff7a6e; --accent:#7ea2ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 16px 60px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  h2 { font-size: 19px; margin: 32px 0 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+  ol, ul { padding-left: 22px; }
+  li { margin: 5px 0; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card h3 { margin: 0 0 6px; font-size: 16px; }
+  .ok h3 { color: var(--ok); } .bad h3 { color: var(--bad); }
+  code { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-family: Consolas, monospace; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  td, th { border: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: var(--panel); }
+  .sw { display:inline-block; width:14px; height:14px; border-radius:3px; vertical-align:-2px; margin-right:6px; }
+  figure { margin: 10px 0; }
+  figcaption { color: var(--muted); font-size: 14px; }
+  svg text { font-family: "Segoe UI", sans-serif; }
+  .check li::marker { content: "☐  "; }
+</style>
+</head>
+<body>
+<main>
+<h1>Баганын арматурын гар даалгавар</h1>
+<p class="sub">Хэвлэсэн эсвэл PDF дээр өнгөт үзгээр зурсан даалгаврыг «MGL ББ Студи»-ийн «Гар даалгавар» хэрэгсэл алдаагүй уншдаг байхын тулд дараах дүрмээр зурна.  LIRA шаардлагагүй.</p>
+
+<h2>1. Суурь хуудас</h2>
+<ol>
+  <li><b>Нэг хуудас = нэг тэнхлэгийн өргөлт.</b>  Revit-ээс тухайн тэнхлэгийн (жишээ нь BY1) өргөлтийг хуудсанд гаргана.</li>
+  <li>Хуудсанд <b>тэнхлэгийн дугуй тэмдэг</b> (X3', Bx2 …) болон <b>түвшний нэр, тэмдэгт</b> (Давхар 1, Давхар 16 …) харагдах ёстой — програм эдгээрээр тааруулна.</li>
+  <li><b>Өнгөт дүүргэлтгүй</b> суурь хамгийн сайн: баганыг огтлолоор нь будсан шүүлтүүрийг (ногоон, шар, ягаан …) унтраагаад хар цагаанаар гаргана.  Будсан бол үзгийн өнгийг тэр өнгөнүүдээс ялгаатай сонгоно.</li>
+  <li>Хуудасны баруун талд домог бичих <b>хоосон зай</b> үлдээнэ.</li>
+  <li>Цаасан дээр зурсныг <b>өнгөөр, 200–300 dpi</b>, тэгш скан хийнэ (хазайлтгүй).</li>
+</ol>
+
+<h2>2. Үзэг ба өнгө</h2>
+<ol>
+  <li><b>Нэг өнгө = нэг арматур</b> (тухайн хуудсанд).  Бүх хуудсанд ижил өнгийг ижил арматурт хэрэглэвэл домгийг програмд нэг л удаа бичнэ.</li>
+  <li>Хоорондоо тод ялгаатай өнгө:
+    <table>
+      <tr><th>Санал болгох</th><th>Хэрэглэхгүй</th></tr>
+      <tr><td><span class="sw" style="background:#e3262b"></span>улаан  <span class="sw" style="background:#2b59d9"></span>хөх  <span class="sw" style="background:#24b23a"></span>ногоон  <span class="sw" style="background:#f39a12"></span>улбар шар<br>
+              <span class="sw" style="background:#7a1fd1"></span>нил ягаан  <span class="sw" style="background:#8a4f2a"></span>бор  <span class="sw" style="background:#13a8c9"></span>цэнхэр  <span class="sw" style="background:#f06fe6"></span>ягаан</td>
+          <td>хар, саарал (Revit-ийн шугам), цайвар шар (харагдахгүй), нэг өнгийн хоёр сүүдэр (цайвар ногоон ба ногоон)</td></tr>
+    </table>
+  </li>
+  <li>Үзгийн зузаан <b>дунд</b> (≈ 0.5 мм; таблет дээр 3–4 px).  Хэт нимгэн бол тэнхлэгийн шугамтай андуурагдана, хэт зузаан бол баганын дүүргэлттэй.</li>
+</ol>
+
+<h2>3. Домог</h2>
+<ul>
+  <li>Хуудасны баруун талд, зургаас гадна: өнгө бүрээр <code>24Ø28</code>, <code>16Ø25</code> гэх мэт — <b>ширхэг Ø диаметр</b>.</li>
+  <li>Нэмэлт арматуртай бол нэмэх тэмдгээр: <code>16Ø25+16Ø12</code>.</li>
+  <li>Програм гар бичмэлийг уншихгүй — домгийг хэрэглэгч програмд нэг удаа бичнэ.  Тиймээс домог <b>тод, ойлгомжтой</b> байхад хангалттай.</li>
+  <li>Тэнхлэгийн нэрийг (BY1) томоор бичиж болно — програмд жагсаалтаас сонгоно.</li>
+</ul>
+
+<h2>4. Шугам зурах</h2>
+<figure>
+<svg viewBox="0 0 760 330" width="100%" role="img" aria-label="Зөв ба буруу зурсан жишээ">
+  <rect x="0" y="0" width="760" height="330" fill="none"/>
+  <!-- left: correct -->
+  <text x="20" y="22" font-size="16" font-weight="600" fill="#1b7f3b">Зөв</text>
+  <g stroke="#8a93a3" stroke-width="1">
+    <line x1="20" y1="60" x2="340" y2="60"/><line x1="20" y1="120" x2="340" y2="120"/><line x1="20" y1="180" x2="340" y2="180"/><line x1="20" y1="240" x2="340" y2="240"/><line x1="20" y1="300" x2="340" y2="300"/>
+  </g>
+  <g fill="#c9ced8"><rect x="90" y="40" width="14" height="270"/><rect x="250" y="40" width="14" height="270"/></g>
+  <line x1="97" y1="30" x2="97" y2="318" stroke="#e3262b" stroke-width="1" stroke-dasharray="10 4 2 4"/>
+  <line x1="257" y1="30" x2="257" y2="318" stroke="#e3262b" stroke-width="1" stroke-dasharray="10 4 2 4"/>
+  <line x1="116" y1="300" x2="116" y2="180" stroke="#e3262b" stroke-width="4"/>
+  <line x1="116" y1="180" x2="116" y2="60" stroke="#24b23a" stroke-width="4"/>
+  <line x1="276" y1="300" x2="276" y2="120" stroke="#2b59d9" stroke-width="4"/>
+  <line x1="276" y1="120" x2="276" y2="60" stroke="#24b23a" stroke-width="4"/>
+  <text x="122" y="296" font-size="14" fill="#e3262b">28</text><text x="122" y="176" font-size="14" fill="#24b23a">20</text>
+  <text x="282" y="296" font-size="14" fill="#2b59d9">36</text><text x="282" y="116" font-size="14" fill="#24b23a">20</text>
+  <!-- right: wrong -->
+  <text x="420" y="22" font-size="16" font-weight="600" fill="#b42318">Буруу</text>
+  <g stroke="#8a93a3" stroke-width="1">
+    <line x1="420" y1="60" x2="740" y2="60"/><line x1="420" y1="120" x2="740" y2="120"/><line x1="420" y1="180" x2="740" y2="180"/><line x1="420" y1="240" x2="740" y2="240"/><line x1="420" y1="300" x2="740" y2="300"/>
+  </g>
+  <g fill="#c9ced8"><rect x="490" y="40" width="14" height="270"/><rect x="650" y="40" width="14" height="270"/></g>
+  <line x1="497" y1="30" x2="497" y2="318" stroke="#e3262b" stroke-width="1" stroke-dasharray="10 4 2 4"/>
+  <line x1="657" y1="30" x2="657" y2="318" stroke="#e3262b" stroke-width="1" stroke-dasharray="10 4 2 4"/>
+  <line x1="497" y1="290" x2="497" y2="200" stroke="#e3262b" stroke-width="4"/>
+  <text x="430" y="252" font-size="12" fill="#b42318">тэнхлэг дээр</text>
+  <line x1="580" y1="300" x2="580" y2="80" stroke="#2b59d9" stroke-width="4"/>
+  <text x="586" y="200" font-size="12" fill="#b42318">хоёр баганын дунд</text>
+  <line x1="674" y1="300" x2="674" y2="130" stroke="#e3262b" stroke-width="4"/>
+  <line x1="680" y1="210" x2="680" y2="60" stroke="#24b23a" stroke-width="4"/>
+  <text x="686" y="160" font-size="12" fill="#b42318">давхцсан</text>
+</svg>
+<figcaption>Зөв: баганын баруун талд, түвшний шугамаас түвшний шугам хүртэл, нэг өнгө дуусахад дараагийнх эхэлнэ.</figcaption>
+</figure>
+<ol>
+  <li><b>Босоо, шулуун</b> шугам — баганын <b>баруун талд, ойрхон</b> (багана хоорондын зайн ¼-ээс ойр), баганын дүүргэлт дээр биш.</li>
+  <li>Эхлэл ба төгсгөл <b>түвшний шугам дээр</b>: эхний давхрын доод түвшнээс сүүлийн давхрын дээд түвшин хүртэл.  Бага зэрэг дутуу / илүү бол програм ойрын түвшинд татна (давхрын өндрийн 40% хүртэл).</li>
+  <li>Арматур солигдоход шугамыг <b>тэр түвшинд дуусгаад</b> шинэ өнгөөр үргэлжлүүлнэ — <b>давхцуулахгүй</b>.  Давхцсан бол дээр эхэлсэн шугам давуу гэж уншина, анхааруулга гарна.</li>
+  <li>Улаан тэнхлэгийн шугам, харагдацын хүрээн дээр <b>давхарлан зурахгүй</b> — 1–2 мм зайтай.</li>
+  <li>Нэг багананд нэг мужид <b>нэг л шугам</b> (зэрэгцээ хоёр шугам зурахгүй).</li>
+  <li>Шугамын хажуугийн тоо (<code>20</code>, <code>24</code>) зөвхөн хүнд зориулсан — бичиж болно, програм тоолохгүй.</li>
+  <li>Арматургүй (зурагдаагүй) давхар «зураас алга» гэж мэдэгдэнэ — санаатай бол хэвээр үлдээнэ.</li>
+</ol>
+
+<h2>5. Програмд унших</h2>
+<ol>
+  <li>«MGL ББ» таб → <b>«Гар даалгавар»</b> → «PDF / зураг нээх».</li>
+  <li>Энэ хуудас аль тэнхлэгийн өргөлт болохыг сонгоно.</li>
+  <li><b>Тааруулах:</b> хоёр тэнхлэг (хамгийн зүүн ба хамгийн баруун) ба хоёр түвшин (хамгийн доод ба хамгийн дээд) — нэрийг сонгоод «Заах», зураг дээр тэр шугам дээр дарна.  Хол зайтай сонгох тусам нарийвчлал сайжирна.</li>
+  <li><b>Өнгө:</b> програм хуудсан дахь үзгийн өнгийг өөрөө олно — домгийн дагуу бичнэ.  Олдоогүй өнгийг «Өнгө нэмэх»-ээр домгийн үсэг дээр дарж нэмнэ.  Ногоон дэвсгэр = зөв бичлэг, улаан = буруу.</li>
+  <li>Шаардлагатай бол «Зургийн муж» — домог, гарчгийг мужаас гаргана.</li>
+  <li><b>«Унших»</b> — танигдсан шугам зураг дээр хар хүрээтэй тод өнгөөр гарна.  Зурсан шугамаас тодоор тэмдэглэгдээгүй хэсэг байвал тэр нь танигдаагүй.  Жагсаалтад тэнхлэгийн багана бүрийн давхар → арматур.</li>
+  <li>«Хадгалаад дараагийн хуудас» — тааруулах нэр, өнгө → арматур өөрөө бөглөгдөнө, зөвхөн дарах цэгүүдийг дахин заана.</li>
+  <li>Бүх хуудсыг уншсаны дараа: <b>«Багана дугаарлах…»</b> (ижил огтлол, арматуртай баганад нэг марк) → <b>«Дэвтэрт бичих»</b> (баганын арматурын дэвтэр).</li>
+</ol>
+
+<h2>6. Илгээхийн өмнө шалгах</h2>
+<ul class="check">
+  <li>Хуудас бүр нэг тэнхлэг, тэнхлэгийн дугуй ба түвшний нэр харагдана.</li>
+  <li>Өнгө бүр домогт бичигдсэн, хоёр өнгө ижил сүүдэртэй биш.</li>
+  <li>Шугам бүр баганын баруун талд, түвшнээс түвшин хүртэл, давхцалгүй.</li>
+  <li>Тэнхлэг, хүрээн дээр зураагүй.</li>
+  <li>Скан бол өнгөт, ≥ 200 dpi, тэгш.</li>
+</ul>
+
+<div class="grid" style="margin-top:22px">
+  <div class="card ok"><h3>Хурдан уншигдана</h3>Өнгөт дүүргэлтгүй суурь, ялгаатай 4–8 өнгө, баганын хажуугаар түвшнээс түвшин хүртэл тасралтгүй шугам.</div>
+  <div class="card bad"><h3>Алдаа гаргадаг</h3>Баганын дүүргэлттэй ижил өнгийн үзэг, тэнхлэг дээр зурсан шугам, давхцсан хоёр шугам, хар үзгээр бичсэн арматур.</div>
+</div>
+</main>
+</body>
+</html>

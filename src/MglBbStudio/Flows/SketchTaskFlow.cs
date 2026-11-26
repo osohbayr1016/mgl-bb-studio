@@ -1,0 +1,524 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.UI;
+using MglBb.BeamRebar;
+using MglBb.Core;
+using MglBb.Core.Sketch;
+using MglBb.Infra;
+using MglBb.RevitSide;
+using WGrid = System.Windows.Controls.Grid;
+using WLine = System.Windows.Shapes.Line;
+using WColor = System.Windows.Media.Color;
+using WTextBox = System.Windows.Controls.TextBox;
+using WComboBox = System.Windows.Controls.ComboBox;
+using Point = System.Windows.Point;
+using Rectangle = System.Windows.Shapes.Rectangle;
+using Line = System.Windows.Shapes.Line;
+using Grid = System.Windows.Controls.Grid;
+using Level = Autodesk.Revit.DB.Level;
+using Image = System.Windows.Controls.Image;
+using Ellipse = System.Windows.Shapes.Ellipse;
+
+namespace MglBb.Flows
+{
+    /// <summary>
+    /// «Гар даалгавар»: хэвлэсэн / PDF дээр гараар (өнгөт үзгээр) зурсан баганын арматурын даалгаврыг LIRA-гүйгээр уншина (хэрэглэгч 2026-11-26).
+    /// Хуудас бүр = нэг тэнхлэгийн өргөлт: хоёр тэнхлэг, хоёр түвшинд дарж тааруулна, өнгө бүрт арматурыг бичнэ (домгийг нэг удаа — дараагийн хуудсанд
+    /// ижил өнгө автоматаар).  Үр дүн төслийн файлд хадгалагдаж «Багана дугаарлах», баганын дэвтэрт ашиглагдана.
+    /// </summary>
+    internal static class SketchTaskFlow
+    {
+        public const string Title = "MGL ББ — Гар даалгавар унших";
+
+        public static string StorePath(Document doc) { return System.IO.Path.Combine(Paths.Root, "sketch", BbRebarBook.SafeName(doc.Title) + ".json"); }
+
+        public static Result Run(UIDocument uidoc)
+        {
+            var w = new SketchTaskWindow(uidoc);
+            try { new System.Windows.Interop.WindowInteropHelper(w).Owner = uidoc.Application.MainWindowHandle; } catch { }
+            w.ShowDialog();
+            if (w.NumberAfter) return ColumnNumber(uidoc, w.Store);
+            return Result.Succeeded;
+        }
+
+        static Result ColumnNumber(UIDocument uidoc, BbSketchStore store)
+        {
+            BbColumnNumbering.Plan plan = BbColumnNumbering.Build(uidoc.Document, "Б-", BbColumnNumbering.Source.Sketch, null, 1, true, store.Bars);
+            return ColumnNumberFlow.Confirm(uidoc, plan, BbColumnNumbering.Source.Sketch);
+        }
+
+        /// <summary>Баганын дэвтэрт (марк → давхар → «nb×nhØd»): уншсан арматурыг хоосон нүдэнд л.  Нэмэлттэй («16Ø25+16Ø12») бол үндсэнийг, нэмэлтийг тайлбарт.</summary>
+        public static string FillBook(Document doc, BbSketchStore store)
+        {
+            string path = TaskDrawFlow.BookPath(doc);
+            BbRebarBook book;
+            try { book = BbRebarBook.Load(path); } catch { book = new BbRebarBook(); }
+            int put = 0, kept = 0, noMark = 0, bad = 0;
+            var extra = new List<string>();
+            var badList = new List<string>();
+            foreach (var kv in store.Bars)
+            {
+                var fi = doc.GetElement(new ElementId(kv.Key)) as FamilyInstance;
+                if (fi == null) continue;
+                string mark = BbGeom.Mark(fi);
+                if (mark.Length == 0) { noMark++; continue; }
+                string lv = (doc.GetElement(fi.LevelId) as Level)?.Name ?? "";
+                string[] parts = kv.Value.Split('+');
+                // BbBarSpecs нь дамнурууных (≤ 20 ширхэг) — баганын 44Ø28-ыг энд задлана.
+                string[] nd = parts[0].Split('Ø');
+                BbBarSpec main = nd.Length == 2 && int.TryParse(nd[0], out int n0) && int.TryParse(nd[1], out int d0) ? new BbBarSpec(n0, d0) : new BbBarSpec(0, 0);
+                if (!main.Any) { bad++; badList.Add(mark + " " + lv + " «" + kv.Value + "»"); continue; }
+                BbColumnNumbering.Section(fi, out double b, out double h);
+                string cell = BbLiraTask.ColumnBars(main, b, h > 0 ? h : b);
+                if (cell.Length == 0) { bad++; badList.Add(mark + " " + lv + " " + main + " " + Math.Round(b) + "×" + Math.Round(h)); continue; }
+                BbColumnRow row = book.Col(mark);
+                if (row.ByLevel.ContainsKey(lv)) { kept++; continue; }
+                row.ByLevel[lv] = cell;
+                put++;
+                if (parts.Length > 1) extra.Add(mark + " " + lv + ": +" + string.Join("+", parts.Skip(1)));
+            }
+            book.Save(path);
+            return "Дэвтэрт бичсэн " + put + " нүд" + (kept > 0 ? ", аль хэдийн бичсэн " + kept + " (хөндөөгүй)" : "") + (noMark > 0 ? ", маркгүй " + noMark + " (эхлээд «Дугаарлах»)" : "") +
+                   (bad > 0 ? ", хэлбэрт багтаагүй " + bad + " (" + string.Join("; ", badList.Take(6)) + (badList.Count > 6 ? " …" : "") + ")" : "") + "." + (extra.Count > 0 ? Environment.NewLine + "Нэмэлт арматур (дэвтэрт үндсэн нь л, нэмэлтийг баганын цонхонд нэмнэ): " +
+                   string.Join("; ", extra.Distinct().Take(12)) + (extra.Distinct().Count() > 12 ? " …" : "") : "");
+        }
+    }
+
+    /// <summary>«Заавар»: даалгаврыг хэрхэн зурвал алдаагүй уншигдах — суулгацад шингэсэн HTML-ийг түр файлд бичиж хөтчөөр нээнэ.</summary>
+    internal static class SketchGuide
+    {
+        public static void Open()
+        {
+            try
+            {
+                string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "MGL-BB-gar-daalgavar-zaavar.html");
+                using (Stream s = typeof(SketchGuide).Assembly.GetManifestResourceStream("MglBb.sketch-guide.html"))
+                using (var fs = File.Create(path)) s.CopyTo(fs);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+            }
+            catch (Exception ex) { MessageBox.Show("Заавар нээгдсэнгүй: " + ex.Message, SketchTaskFlow.Title); }
+        }
+    }
+
+    /// <summary>Гар даалгаврын цонх: зүүн талд хуудасны зураг (Ctrl+дугуй — томруулах), баруун талд алхмууд.</summary>
+    internal sealed class SketchTaskWindow : Window
+    {
+        readonly UIDocument _uidoc;
+        readonly Document _doc;
+        public readonly BbSketchStore Store;
+        public bool NumberAfter;
+        readonly string _storePath;
+        readonly List<string> _gridNames, _levelNames;
+
+        string _file = "";
+        int _page = 1;
+        BbRaster _raster;
+        BitmapSource _image;
+        BbSketchPage _cur;
+        List<BbPen> _autoPens = new List<BbPen>();
+        BbSketchRevit.PageResult _result;
+
+        // UI
+        readonly Image _img = new Image { Stretch = Stretch.Fill };
+        readonly Canvas _overlay = new Canvas { IsHitTestVisible = false };
+        readonly Canvas _stage = new Canvas();
+        readonly ScaleTransform _zoom = new ScaleTransform(1, 1);
+        readonly ScrollViewer _scroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Background = Brushes.Gainsboro };
+        readonly TextBlock _fileLabel = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray };
+        readonly TextBlock _pageLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
+        readonly WComboBox _axis = new WComboBox();
+        readonly WComboBox _g1 = new WComboBox(), _g2 = new WComboBox(), _l1 = new WComboBox(), _l2 = new WComboBox();
+        readonly TextBlock _v1 = new TextBlock(), _v2 = new TextBlock(), _v3 = new TextBlock(), _v4 = new TextBlock();
+        readonly StackPanel _pensPanel = new StackPanel();
+        readonly TextBlock _hint = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DarkBlue, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 6) };
+        readonly WTextBox _report = new WTextBox { IsReadOnly = true, Height = 190, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Consolas, Segoe UI"), FontSize = 11 };
+        readonly TextBlock _total = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) };
+
+        enum Pick { None, G1, G2, L1, L2, Pen, Area1, Area2 }
+        Pick _pick = Pick.None;
+        Point _areaA;
+
+        public SketchTaskWindow(UIDocument uidoc)
+        {
+            _uidoc = uidoc; _doc = uidoc.Document;
+            _storePath = SketchTaskFlow.StorePath(_doc);
+            Store = BbSketchStore.Load(_storePath);
+            _gridNames = BbSketchRevit.Grids(_doc).Select(g => g.Name).OrderBy(n => n, Comparer<string>.Create(SheetKeys.NaturalCompare)).ToList();
+            _levelNames = BbSketchRevit.Levels(_doc).Select(l => l.Name).ToList();
+            Title = SketchTaskFlow.Title;
+            Width = 1380; Height = 900; WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Build();
+            string last = Store.Pages.LastOrDefault()?.File;
+            if (!string.IsNullOrEmpty(last) && File.Exists(last)) { _file = last; LoadPage(Store.Pages.Last().Page); }
+            else SetHint("1) «PDF / зураг нээх» — баганын даалгаврын файлаа сонгоно.");
+        }
+
+        /// <summary>Туршилт (gate sketchui): файл, хуудсыг нээж (хадгалсан тааруулгаар) уншина.</summary>
+        internal void Test(string file, int page, bool read)
+        {
+            _file = file;
+            LoadPage(page);
+            if (read) Read();
+        }
+
+        internal string TestState()
+        {
+            return "page " + _page + " calibrated " + (_cur?.Calibrated ?? false) + " pens " + (_cur?.Pens.Count ?? 0) + " (" + string.Join(", ", (_cur?.Pens ?? new List<BbPen>()).Select(p => p.ToString())) + ")" +
+                   Environment.NewLine + "hint: " + _hint.Text + Environment.NewLine + _report.Text + Environment.NewLine + _total.Text;
+        }
+
+        void Build()
+        {
+            var root = new WGrid();
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(390) });
+            _stage.Children.Add(_img);
+            _stage.Children.Add(_overlay);
+            _stage.LayoutTransform = _zoom;
+            _stage.MouseLeftButtonDown += StageClick;
+            _scroll.Content = _stage;
+            _scroll.PreviewMouseWheel += (s, e) =>
+            {
+                if ((Keyboard.Modifiers & ModifierKeys.Control) == 0) return;
+                double f = e.Delta > 0 ? 1.2 : 1 / 1.2;
+                _zoom.ScaleX = _zoom.ScaleY = Math.Max(0.1, Math.Min(6, _zoom.ScaleX * f));
+                e.Handled = true;
+            };
+            root.Children.Add(_scroll);
+
+            var side = new StackPanel { Margin = new Thickness(10) };
+            var sideScroll = new ScrollViewer { Content = side, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            WGrid.SetColumn(sideScroll, 1);
+            root.Children.Add(sideScroll);
+
+            side.Children.Add(Head("1. Файл, хуудас"));
+            var rowF = new StackPanel { Orientation = Orientation.Horizontal };
+            rowF.Children.Add(Btn("PDF / зураг нээх…", OpenFile));
+            rowF.Children.Add(Btn("Заавар", (s, e) => SketchGuide.Open()));
+            side.Children.Add(rowF);
+            side.Children.Add(_fileLabel);
+            var rowP = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
+            rowP.Children.Add(Btn("◀", (s, e) => { if (_page > 1) LoadPage(_page - 1); }));
+            rowP.Children.Add(_pageLabel);
+            rowP.Children.Add(Btn("▶", (s, e) => LoadPage(_page + 1)));
+            rowP.Children.Add(Btn("Багтаах", (s, e) => Fit()));
+            side.Children.Add(rowP);
+
+            side.Children.Add(Head("2. Энэ хуудас аль тэнхлэгийн өргөлт"));
+            foreach (string g in _gridNames) _axis.Items.Add(g);
+            side.Children.Add(_axis);
+
+            side.Children.Add(Head("3. Тааруулах — нэрийг сонгоод «Заах», зураг дээр тэр шугам дээр дарна"));
+            side.Children.Add(CalRow("Тэнхлэг 1", _g1, _gridNames, _v1, Pick.G1));
+            side.Children.Add(CalRow("Тэнхлэг 2", _g2, _gridNames, _v2, Pick.G2));
+            side.Children.Add(CalRow("Түвшин 1", _l1, _levelNames, _v3, Pick.L1));
+            side.Children.Add(CalRow("Түвшин 2", _l2, _levelNames, _v4, Pick.L2));
+            side.Children.Add(_hint);
+
+            side.Children.Add(Head("4. Өнгө → арматур (домгоос, жишээ нь 24Ø28 эсвэл 16Ø25+16Ø12)"));
+            side.Children.Add(_pensPanel);
+            var rowA = new StackPanel { Orientation = Orientation.Horizontal };
+            rowA.Children.Add(Btn("Өнгө нэмэх (домог дээр дарах)", (s, e) => StartPick(Pick.Pen)));
+            rowA.Children.Add(Btn("Зургийн муж", (s, e) => StartPick(Pick.Area1)));
+            side.Children.Add(rowA);
+
+            side.Children.Add(Head("5. Унших"));
+            var rowR = new StackPanel { Orientation = Orientation.Horizontal };
+            rowR.Children.Add(Btn("Унших", (s, e) => Read()));
+            rowR.Children.Add(Btn("Хадгалаад дараагийн хуудас", (s, e) => { if (Read()) LoadPage(_page + 1); }));
+            side.Children.Add(rowR);
+            side.Children.Add(_report);
+            side.Children.Add(_total);
+
+            side.Children.Add(Head("6. Дуусгах"));
+            var rowE = new StackPanel { Orientation = Orientation.Horizontal };
+            rowE.Children.Add(Btn("Багана дугаарлах…", (s, e) => { SaveStore(); NumberAfter = true; Close(); }));
+            rowE.Children.Add(Btn("Дэвтэрт бичих", (s, e) => { SaveStore(); MessageBox.Show(this, SketchTaskFlow.FillBook(_doc, Store), SketchTaskFlow.Title); }));
+            rowE.Children.Add(Btn("Хаах", (s, e) => { SaveStore(); Close(); }));
+            side.Children.Add(rowE);
+            Content = root;
+            UpdateTotal();
+        }
+
+        static TextBlock Head(string t) { return new TextBlock { Text = t, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 4), TextWrapping = TextWrapping.Wrap }; }
+        static Button Btn(string t, RoutedEventHandler h) { var b = new Button { Content = t, Margin = new Thickness(0, 2, 6, 2), Padding = new Thickness(8, 3, 8, 3) }; b.Click += h; return b; }
+
+        UIElement CalRow(string label, WComboBox cb, List<string> items, TextBlock val, Pick p)
+        {
+            var g = new WGrid { Margin = new Thickness(0, 2, 0, 2) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(70) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(60) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(70) });
+            var l = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
+            foreach (string s in items) cb.Items.Add(s);
+            WGrid.SetColumn(cb, 1);
+            var b = Btn("Заах", (s, e) => StartPick(p)); WGrid.SetColumn(b, 2);
+            val.VerticalAlignment = VerticalAlignment.Center; val.Foreground = Brushes.DimGray; WGrid.SetColumn(val, 3);
+            g.Children.Add(l); g.Children.Add(cb); g.Children.Add(b); g.Children.Add(val);
+            return g;
+        }
+
+        void SetHint(string t) { _hint.Text = t; }
+
+        void StartPick(Pick p)
+        {
+            if (_raster == null) { SetHint("Эхлээд файл нээнэ үү."); return; }
+            _pick = p;
+            _stage.Cursor = Cursors.Cross;
+            switch (p)
+            {
+                case Pick.G1: case Pick.G2: SetHint("Зураг дээр «" + ((p == Pick.G1 ? _g1 : _g2).SelectedItem ?? "сонгосон тэнхлэг") + "» тэнхлэгийн босоо шугам (дугуйн төв) дээр дарна."); break;
+                case Pick.L1: case Pick.L2: SetHint("Зураг дээр «" + ((p == Pick.L1 ? _l1 : _l2).SelectedItem ?? "сонгосон түвшин") + "» түвшний хэвтээ шугам дээр дарна."); break;
+                case Pick.Pen: SetHint("Домгийн өнгөт бичвэр (жишээ нь «24Ø28»-ын үсэг) дээр дарна."); break;
+                case Pick.Area1: SetHint("Зураасыг хайх мужийн зүүн дээд булан дээр дарна (домог, гарчгийг хасна)."); break;
+            }
+        }
+
+        void StageClick(object sender, MouseButtonEventArgs e)
+        {
+            if (_pick == Pick.None || _raster == null || _cur == null) return;
+            Point p = e.GetPosition(_img);
+            int x = (int)Math.Round(p.X), y = (int)Math.Round(p.Y);
+            switch (_pick)
+            {
+                case Pick.G1: _cur.X1 = p.X; _cur.G1 = _g1.SelectedItem as string ?? ""; break;
+                case Pick.G2: _cur.X2 = p.X; _cur.G2 = _g2.SelectedItem as string ?? ""; break;
+                case Pick.L1: _cur.Y1 = p.Y; _cur.L1 = _l1.SelectedItem as string ?? ""; break;
+                case Pick.L2: _cur.Y2 = p.Y; _cur.L2 = _l2.SelectedItem as string ?? ""; break;
+                case Pick.Pen:
+                    {
+                        BbPen pen = BbSketch.PenAt(_raster, x, y);
+                        if (pen == null) { SetHint("Тэнд өнгөт бичвэр алга — үсгийн яг дээр дарна уу."); return; }
+                        if (!_cur.Pens.Any(q => Same(q, pen))) _cur.Pens.Add(pen);
+                        ShowPens();
+                        break;
+                    }
+                case Pick.Area1: _areaA = p; _pick = Pick.Area2; SetHint("Одоо мужийн баруун доод булан дээр дарна."); return;
+                case Pick.Area2:
+                    _cur.Area = new[] { (int)Math.Min(_areaA.X, p.X), (int)Math.Min(_areaA.Y, p.Y), (int)Math.Max(_areaA.X, p.X), (int)Math.Max(_areaA.Y, p.Y) };
+                    break;
+            }
+            _pick = Pick.None;
+            _stage.Cursor = null;
+            SetHint(_cur.Calibrated ? "Тааруулсан.  Өнгө бүрт арматурыг бичээд «Унших»." : "Үлдсэн тэнхлэг / түвшнийг заана.");
+            ShowCalibration();
+            DrawOverlay();
+        }
+
+        static bool Same(BbPen a, BbPen b) { double dh = Math.Abs(a.H - b.H); if (dh > 180) dh = 360 - dh; return dh <= 12 && Math.Abs(a.V - b.V) <= 0.25; }
+
+        void OpenFile(object s, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog { Title = "Баганын арматурын даалгавар (PDF, зураг)", Filter = "Даалгавар (*.pdf;*.png;*.jpg)|*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff|Бүх файл|*.*" };
+            if (dlg.ShowDialog(this) != true) return;
+            _file = dlg.FileName;
+            LoadPage(1);
+        }
+
+        void LoadPage(int page)
+        {
+            if (string.IsNullOrEmpty(_file)) return;
+            if (_cur != null) Store.Put(_cur);
+            BbRaster r; BitmapSource img;
+            try
+            {
+                Cursor = Cursors.Wait;
+                r = BbSketchRevit.Render(_doc, _file, page, 200, out img);
+            }
+            catch (Exception ex)
+            {
+                Cursor = null;
+                SetHint(page > 1 ? "Хуудас " + page + " алга (файлын төгсгөл)." : "Файлыг уншиж чадсангүй: " + ex.Message);
+                return;
+            }
+            finally { Cursor = null; }
+            BbSketchPage prev = _cur;
+            _page = page; _raster = r; _image = img; _result = null;
+            _img.Source = img; _img.Width = img.PixelWidth; _img.Height = img.PixelHeight;
+            _stage.Width = img.PixelWidth; _stage.Height = img.PixelHeight;
+            _fileLabel.Text = System.IO.Path.GetFileName(_file);
+            _pageLabel.Text = "хуудас " + page;
+            _autoPens = BbSketch.Pens(r);
+            _cur = Store.Page(_file, page);
+            if (_cur == null)
+            {
+                // Шинэ хуудас: өмнөх хуудасны тааруулах нэрс, өнгө → арматурыг (ижил өнгөөр) авна — домгийг дахин бичих хэрэггүй.
+                _cur = new BbSketchPage { File = _file, Page = page };
+                BbSketchPage like = prev ?? Store.Pages.LastOrDefault(q => q.File.Equals(_file, StringComparison.OrdinalIgnoreCase));
+                if (like != null) { _cur.G1 = like.G1; _cur.G2 = like.G2; _cur.L1 = like.L1; _cur.L2 = like.L2; }
+                var known = Store.Pages.SelectMany(q => q.Pens).Where(q => q.Text.Length > 0).ToList();
+                foreach (BbPen ap in _autoPens)
+                {
+                    BbPen k = known.LastOrDefault(q => Same(q, ap));
+                    _cur.Pens.Add(new BbPen { H = ap.H, S = ap.S, V = ap.V, Pixels = ap.Pixels, Text = k?.Text ?? "" });
+                }
+            }
+            Fit();
+            ShowCalibration();
+            ShowPens();
+            DrawOverlay();
+            _report.Text = "";
+            SetHint(_cur.Calibrated ? "Тааруулга хадгалагдсан — «Унших»." : "2) Тэнхлэгийг сонгоно.  3) Хоёр тэнхлэг, хоёр түвшинг зааж тааруулна.");
+        }
+
+        void Fit()
+        {
+            if (_image == null) return;
+            double w = Math.Max(200, _scroll.ActualWidth > 0 ? _scroll.ActualWidth - 20 : 950), h = Math.Max(200, _scroll.ActualHeight > 0 ? _scroll.ActualHeight - 20 : 820);
+            double f = Math.Min(w / _image.PixelWidth, h / _image.PixelHeight);
+            _zoom.ScaleX = _zoom.ScaleY = f;
+        }
+
+        void ShowCalibration()
+        {
+            if (_cur == null) return;
+            if (_cur.Axis.Length > 0) _axis.SelectedItem = _cur.Axis;
+            if (_cur.G1.Length > 0) _g1.SelectedItem = _cur.G1;
+            if (_cur.G2.Length > 0) _g2.SelectedItem = _cur.G2;
+            if (_cur.L1.Length > 0) _l1.SelectedItem = _cur.L1;
+            if (_cur.L2.Length > 0) _l2.SelectedItem = _cur.L2;
+            Func<double, string> f = v => double.IsNaN(v) ? "—" : "x " + Math.Round(v);
+            Func<double, string> g = v => double.IsNaN(v) ? "—" : "y " + Math.Round(v);
+            _v1.Text = f(_cur.X1); _v2.Text = f(_cur.X2); _v3.Text = g(_cur.Y1); _v4.Text = g(_cur.Y2);
+        }
+
+        void ShowPens()
+        {
+            _pensPanel.Children.Clear();
+            if (_cur == null) return;
+            foreach (BbPen pen in _cur.Pens.ToList())
+            {
+                BbPen p = pen;
+                var row = new DockPanel { Margin = new Thickness(0, 1, 0, 1) };
+                int c = p.Argb;
+                var sw = new Border { Width = 28, Height = 18, Margin = new Thickness(0, 0, 6, 0), Background = new SolidColorBrush(WColor.FromRgb((byte)((c >> 16) & 255), (byte)((c >> 8) & 255), (byte)(c & 255))), BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1) };
+                DockPanel.SetDock(sw, Dock.Left);
+                var del = new Button { Content = "×", Width = 22, Margin = new Thickness(4, 0, 0, 0) };
+                del.Click += (s, e) => { _cur.Pens.Remove(p); ShowPens(); };
+                DockPanel.SetDock(del, Dock.Right);
+                var tb = new WTextBox { Text = p.Text };
+                tb.TextChanged += (s, e) =>
+                {
+                    p.Text = tb.Text;
+                    string parsed = BbSketch.ParseBars(tb.Text);
+                    tb.Background = tb.Text.Trim().Length == 0 ? Brushes.White : parsed.Length > 0 ? new SolidColorBrush(WColor.FromRgb(230, 250, 230)) : new SolidColorBrush(WColor.FromRgb(255, 225, 225));
+                    tb.ToolTip = parsed.Length > 0 ? "→ " + parsed : "Ширхэг Ø диаметр: 24Ø28, 16Ø25+16Ø12";
+                };
+                tb.Text = p.Text;
+                row.Children.Add(sw); row.Children.Add(del); row.Children.Add(tb);
+                _pensPanel.Children.Add(row);
+            }
+        }
+
+        bool Read()
+        {
+            if (_cur == null || _raster == null) { SetHint("Эхлээд файл нээнэ үү."); return false; }
+            _cur.Axis = _axis.SelectedItem as string ?? "";
+            // Нэрийг заасны дараа сольсон бол
+            if (_g1.SelectedItem is string a) _cur.G1 = a; if (_g2.SelectedItem is string b) _cur.G2 = b;
+            if (_l1.SelectedItem is string c) _cur.L1 = c; if (_l2.SelectedItem is string d) _cur.L2 = d;
+            if (_cur.Axis.Length == 0) { SetHint("2) Энэ хуудас аль тэнхлэгийн өргөлт болохыг сонгоно уу."); return false; }
+            if (!_cur.Calibrated) { SetHint("3) Хоёр өөр тэнхлэг, хоёр өөр түвшинг зураг дээр заана уу."); return false; }
+            if (!_cur.Pens.Any(p => BbSketch.ParseBars(p.Text).Length > 0)) { SetHint("4) Ядаж нэг өнгөнд арматурыг бичнэ үү (жишээ нь 24Ø28)."); return false; }
+            try
+            {
+                Cursor = Cursors.Wait;
+                _result = BbSketchRevit.ReadElevation(_doc, _raster, _cur);
+            }
+            catch (Exception ex) { SetHint("Уншиж чадсангүй: " + ex.Message); return false; }
+            finally { Cursor = null; }
+            Store.Put(_cur);
+            Store.SetResult(_cur, _result.Targets);
+            SaveStore();
+            _report.Text = Summary(_result);
+            DrawOverlay();
+            UpdateTotal();
+            int got = _result.Targets.Count(t => t.Bars.Length > 0), all = _result.Targets.Count;
+            SetHint(_result.Notes.Count > 0 ? string.Join("; ", _result.Notes) : got + " / " + all + " давхрын элементэд арматур.  Зураг дээрх өнгөт шугамыг шалгана уу — тасархай нь танигдаагүй.");
+            return _result.Notes.Count == 0;
+        }
+
+        string Summary(BbSketchRevit.PageResult pr)
+        {
+            var sb = new StringBuilder();
+            var lvOf = new Dictionary<long, string>();
+            foreach (BbSketchTarget t in pr.Targets) { var fi = _doc.GetElement(new ElementId(t.Id)) as FamilyInstance; lvOf[t.Id] = fi != null ? (_doc.GetElement(fi.LevelId) as Level)?.Name ?? "" : ""; }
+            foreach (var g in pr.Targets.GroupBy(t => Math.Round(t.U / 1000)).OrderBy(g => g.Key))
+            {
+                sb.AppendLine("u≈" + g.Key + " м:");
+                // Дараалсан ижил арматурыг нэг мөрөнд: «Давхар B2 – Давхар B1: 36Ø28».
+                var list = g.OrderBy(t => t.Z0).ToList();
+                int i = 0;
+                while (i < list.Count)
+                {
+                    int j = i;
+                    while (j + 1 < list.Count && list[j + 1].Bars == list[i].Bars) j++;
+                    sb.AppendLine("   " + lvOf[list[i].Id] + (j > i ? " – " + lvOf[list[j].Id] : "") + ": " + (list[i].Bars.Length > 0 ? list[i].Bars : "— (зураас алга)"));
+                    i = j + 1;
+                }
+                foreach (BbSketchTarget t in list.Where(t => t.Note.Length > 0)) sb.AppendLine("   ⚠ " + lvOf[t.Id] + ": " + t.Note);
+            }
+            return sb.ToString();
+        }
+
+        void UpdateTotal()
+        {
+            _total.Text = "Нийт уншсан: " + Store.Bars.Count + " элемент, " + Store.Pages.Count(p => Store.From.ContainsValue(p.Key)) + " хуудаснаас.";
+        }
+
+        void SaveStore()
+        {
+            try { if (_cur != null) Store.Put(_cur); Store.Save(_storePath); } catch (Exception ex) { SetHint("Хадгалж чадсангүй: " + ex.Message); }
+        }
+
+        void DrawOverlay()
+        {
+            _overlay.Children.Clear();
+            if (_cur == null || _image == null) return;
+            double W = _image.PixelWidth, H = _image.PixelHeight;
+            Action<double, double, double, double, Brush, double, string> line = (x1, y1, x2, y2, br, th, label) =>
+            {
+                _overlay.Children.Add(new WLine { X1 = x1, Y1 = y1, X2 = x2, Y2 = y2, Stroke = br, StrokeThickness = th, StrokeDashArray = th < 3 ? new DoubleCollection { 6, 4 } : null, Opacity = 0.85 });
+                if (!string.IsNullOrEmpty(label))
+                {
+                    var t = new TextBlock { Text = label, Foreground = br, Background = new SolidColorBrush(WColor.FromArgb(220, 255, 255, 255)), FontSize = 16, FontWeight = FontWeights.Bold };
+                    Canvas.SetLeft(t, Math.Min(x1, x2) + 4); Canvas.SetTop(t, Math.Min(y1, y2) + 2);
+                    _overlay.Children.Add(t);
+                }
+            };
+            var blue = Brushes.RoyalBlue;
+            if (!double.IsNaN(_cur.X1)) line(_cur.X1, 0, _cur.X1, H, blue, 2, _cur.G1);
+            if (!double.IsNaN(_cur.X2)) line(_cur.X2, 0, _cur.X2, H, blue, 2, _cur.G2);
+            if (!double.IsNaN(_cur.Y1)) line(0, _cur.Y1, W, _cur.Y1, blue, 2, _cur.L1);
+            if (!double.IsNaN(_cur.Y2)) line(0, _cur.Y2, W, _cur.Y2, blue, 2, _cur.L2);
+            if (_cur.Area != null)
+            {
+                var r = new Rectangle { Width = _cur.Area[2] - _cur.Area[0], Height = _cur.Area[3] - _cur.Area[1], Stroke = Brushes.DarkOrange, StrokeThickness = 2, StrokeDashArray = new DoubleCollection { 8, 4 } };
+                Canvas.SetLeft(r, _cur.Area[0]); Canvas.SetTop(r, _cur.Area[1]);
+                _overlay.Children.Add(r);
+            }
+            if (_result == null) return;
+            var pens = _cur.Pens.Where(p => BbSketch.ParseBars(p.Text).Length > 0).ToList();
+            foreach (BbStroke st in _result.Strokes)
+            {
+                if (st.Pen < 0 || st.Pen >= pens.Count) continue;
+                // Танигдсан зураасыг хар хүрээтэй тод шугамаар (өнгө нь үзгийнх) — танигдаагүй нь зургийн нимгэн шугам хэвээр харагдана.
+                line(st.X + 6, st.Y0, st.X + 6, st.Y1, Brushes.Black, 7, null);
+                int c = pens[st.Pen].Argb;
+                line(st.X + 6, st.Y0, st.X + 6, st.Y1, new SolidColorBrush(WColor.FromRgb((byte)((c >> 16) & 255), (byte)((c >> 8) & 255), (byte)(c & 255))), 4, BbSketch.ParseBars(pens[st.Pen].Text));
+            }
+        }
+    }
+}

@@ -64,7 +64,9 @@ namespace MglBb.Core
                 if (x > 0 && int.TryParse(n.Substring(0, x), out int nb) && int.TryParse(n.Substring(x + 1), out int nh)) return (2 * (nb + nh) - 4) + "Ø" + d;
                 return n + "Ø" + d;
             });
-            return string.Join("+", parts.OrderBy(p => p, StringComparer.Ordinal));
+            // Их диаметр эхэнд: «16Ø25+16Ø12».
+            Func<string, int> dia = p => { int o = p.IndexOf('Ø'); return o >= 0 && int.TryParse(p.Substring(o + 1), out int v) ? v : 0; };
+            return string.Join("+", parts.OrderByDescending(dia).ThenBy(p => p, StringComparer.Ordinal));
         }
 
         /// <summary>
