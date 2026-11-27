@@ -179,6 +179,13 @@ namespace MglBb.RevitSide
             return res;
         }
 
+        /// <summary>Гаргалгааны арматур (Partition-д «ГАРГАЛГАА» — БГ, ЦХГ, ЛЦХГ): баганын арматурт тооцохгүй, хөндөхгүй.</summary>
+        internal static bool IsStarter(Rebar r)
+        {
+            try { return (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").IndexOf("ГАРГАЛГАА", StringComparison.Ordinal) >= 0; }
+            catch { return false; }
+        }
+
         /// <summary>Баганын доорх байгаа гаргалгааны тоо (Partition «БАГАНЫН ГАРГАЛГАА», «Гаргалгааг дагах» дүрмээс үл хамааран) — шинээр үүсгэхээс өмнө.</summary>
         internal static int ExistingStarters(Document doc, BbColumnGenItem it)
         {
@@ -204,9 +211,10 @@ namespace MglBb.RevitSide
         public static int Ungroup(Document doc, IEnumerable<FamilyInstance> columns)
         {
             var groups = new HashSet<long>();
+            // Зөвхөн ББ-ийн өөрийн баганын арматурын group — хэрэглэгчийн group (гаргалгаа г.м.) задлахгүй (хэрэглэгч 2026-11-27).
             foreach (FamilyInstance c in columns)
                 foreach (Rebar r in BbBeamRebarGen.RebarsOf(doc, c))
-                    if (r.GroupId != ElementId.InvalidElementId) groups.Add(r.GroupId.Value);
+                    if (r.GroupId != ElementId.InvalidElementId && BbBeamRebarGen.IsOwn(r) && !IsStarter(r)) groups.Add(r.GroupId.Value);
             int n = 0;
             foreach (long id in groups)
             {

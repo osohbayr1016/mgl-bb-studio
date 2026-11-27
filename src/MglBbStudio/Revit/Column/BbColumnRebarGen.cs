@@ -73,6 +73,18 @@ namespace MglBb.RevitSide
                     .ThenByDescending(f => f.Value.Max.Z - f.Value.Min.Z).FirstOrDefault();
             }
 
+            /// <summary>
+            /// Багана сууринд СУУЛГАЖ загварчлагдсан (доод нүүр нь суурийн дотор, дээд нүүрээс ≥ 100 мм доош; GATEWAY B Б-8 / Б-9 / Б-14: −11.20-оос, суурийн
+            /// дээд нүүр −8.80) — баганын төвийг хамарсан, дээд нүүр нь баганын дотор байх хамгийн өндөр суурь.
+            /// </summary>
+            public KeyValuePair<Element, BoundingBoxXYZ> Embedding(BoundingBoxXYZ bb)
+            {
+                double cx = (bb.Min.X + bb.Max.X) / 2, cy = (bb.Min.Y + bb.Max.Y) / 2;
+                return founds.Where(f => f.Value.Max.Z - bb.Min.Z >= Ft(100) && f.Value.Max.Z < bb.Max.Z - Ft(1000) && f.Value.Min.Z <= bb.Min.Z + Ft(100)
+                        && f.Value.Max.Z - f.Value.Min.Z >= Ft(200) && f.Value.Min.X <= cx && f.Value.Max.X >= cx && f.Value.Min.Y <= cy && f.Value.Max.Y >= cy)
+                    .OrderByDescending(f => f.Value.Max.Z).FirstOrDefault();
+            }
+
             /// <summary>Баганын дээд нүүрт (±150 мм) тулсан хамгийн гүн дамнуруу / хучилт (≥ 200).</summary>
             public double Joint(BoundingBoxXYZ bb)
             {
@@ -253,7 +265,17 @@ namespace MglBb.RevitSide
             else
             {
                 // Суурь (гаргалгаа үүсгэх хост): зузаан ба огтлолын хүрээ баганын локалд.
-                KeyValuePair<Element, BoundingBoxXYZ> f = joints.Foundation(bb);
+                // Сууринд суулгаж загварчилсан багана ЭХЭНД: арматурын хувьд багана суурийн ДЭЭД нүүрээс эхэлнэ (гаргалгаа тэндээс; хэрэглэгч 2026-11-27).
+                // Эс бөгөөс баганын ёроолд тулсан нимгэн бэлтгэл бетоныг суурь гэж авдаг байв (GATEWAY B Б-8 B2).
+                KeyValuePair<Element, BoundingBoxXYZ> f = joints.Embedding(bb);
+                if (f.Key != null)
+                {
+                    double top = f.Value.Max.Z;
+                    it.Input.Height = Mm(mx.Z - top);
+                    it.Z0 = top;
+                    mn = new XYZ(mn.X, mn.Y, top);
+                }
+                else f = joints.Foundation(bb);
                 if (f.Key != null)
                 {
                     it.Foundation = f.Key;
@@ -267,7 +289,9 @@ namespace MglBb.RevitSide
             foreach (Rebar rb in BbBeamRebarGen.RebarsOf(doc, c))
             {
                 if (BbBeamRebarGen.IsOwn(rb)) it.Own++;
-                else it.Foreign++;
+                // Гаргалгаа (Partition «…ГАРГАЛГАА…», баганад хостлогдсон суурийн доторх хомут г.м.) — баганын гар арматур БИШ: B2 давхрыг алгасахгүй
+                // (хэрэглэгч 2026-11-27, GATEWAY B Б-8 / Б-9 / Б-14: «баганын гаргалгааг мэдэрч арматурыг байрлуулж болно»).
+                else if (!BbColumnRules.IsStarter(rb)) it.Foreign++;
             }
             return it;
         }
