@@ -1533,6 +1533,69 @@ namespace MglBb.Gate
                 case "collayout":
                     sb.AppendLine(GateColLayout.Run(doc, kv, outDir));
                     break;
+                case "tagdeduptest":
+                    {
+                        // tagdeduptest:view=<нэр> — нэг арматурын шошгыг байранд нь хуулж давхарлаад BbTagDedupe-г ажиллуулж, бүгдийг буцаана (туршилт).
+                        View tv = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().First(v => v.Name == kv["view"]);
+                        using (var t = new Transaction(doc, "tagdeduptest"))
+                        {
+                            t.Start();
+                            IndependentTag src = new FilteredElementCollector(doc, tv.Id).OfClass(typeof(IndependentTag)).Cast<IndependentTag>()
+                                .First(x => x.GetTaggedLocalElementIds().Any(id => doc.GetElement(id) is Autodesk.Revit.DB.Structure.Rebar) && x.GetTaggedReferences().Count > 1);
+                            string stxt = src.TagText; long sid = src.Id.Value;
+                            try
+                            {
+                                // Хуулбар: ижил reference-үүдтэй шинэ шошго, толгой нь яг ижил байрлалд (давхарласан).
+                                IList<Reference> refs = src.GetTaggedReferences();
+                                IndependentTag cp = IndependentTag.Create(doc, src.GetTypeId(), tv.Id, refs[0], true, TagOrientation.Horizontal, src.TagHeadPosition);
+                                cp.AddReferences(refs.Skip(1).ToList());
+                                cp.TagHeadPosition = src.TagHeadPosition;
+                                doc.Regenerate();
+                                sb.AppendLine("copied «" + stxt + "» " + sid + " -> " + cp.Id.Value);
+                                BbTagDedupe.Result r = BbTagDedupe.Run(doc, tv, true, false);
+                                foreach (string ln in r.Lines) sb.AppendLine("  " + ln);
+                                sb.AppendLine("merged " + r.Merged + " deleted " + r.Deleted + " leaders " + r.LeadersRemoved + " src alive " + (doc.GetElement(new ElementId(sid)) != null));
+                            }
+                            catch (Exception ex) { sb.AppendLine("ex " + ex.GetType().Name + " " + ex.Message.Split((char)10)[0] + " @ " + ex.StackTrace?.Split((char)10).FirstOrDefault()); }
+                            t.RollBack();
+                        }
+                        break;
+                    }
+                case "colsectagrestore":
+                    {
+                        // colsectagrestore[:mark=Б-8] — баганын огтлолын («Б-n S …») шошгыг ажлын зургийн кодоор (BbColSecTags.Apply, баталсан стандарт) дахин
+                        // тавина; байгаа шошготой нэг ширхгийг давхар заасан хөл / шошгыг тэр дор нь хасна (DedupeView).  Хэрэглэгч 2026-11-27: буруу
+                        // устгасан (ижил дугаартай өөр ширхгийн) шошгыг сэргээх.
+                        string rm = kv.TryGetValue("mark", out string rm0) ? rm0 : null;
+                        var rrx = new System.Text.RegularExpressions.Regex(@"^(Б-[\d-]+) S \S+$");
+                        BbStandard rstd = MglBb.Infra.BbStore.LoadForProject(doc, out string _, out string _);
+                        var rrep = new BbAnnoReport();
+                        int rviews = 0, rtags = 0, rskip = 0;
+                        using (var tg = new TransactionGroup(doc, "MGL ББ: баганын огтлолын шошго сэргээх"))
+                        {
+                            tg.Start();
+                            foreach (ViewSection v in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>().ToList())
+                            {
+                                if (v.IsTemplate) continue;
+                                var mm = rrx.Match(v.Name ?? "");
+                                if (!mm.Success || (rm != null && mm.Groups[1].Value != rm)) continue;
+                                BbViewSample smp = BbLearner.Classify(doc, v);
+                                if (smp == null || !smp.IsSection || smp.Kind != BbMemberKind.Column) { rskip++; sb.AppendLine("  skip «" + v.Name + "»"); continue; }
+                                BbMemberStandard ms = rstd.For(BbMemberKind.Column);
+                                bool hidden = BbHiddenColRebarGen.Analyze(doc, smp.Host as FamilyInstance) != null;
+                                int before = new FilteredElementCollector(doc, v.Id).OfClass(typeof(IndependentTag)).GetElementCount();
+                                try { BbColSecTags.Apply(doc, v, smp.Host, ms, rrep, smp.Mark, hidden); }
+                                catch (Exception ex) { sb.AppendLine("  ! «" + v.Name + "» " + ex.Message.Split((char)10)[0]); continue; }
+                                int after = new FilteredElementCollector(doc, v.Id).OfClass(typeof(IndependentTag)).GetElementCount();
+                                rviews++; rtags += after - before;
+                                if (after != before) sb.AppendLine("  «" + v.Name + "» +" + (after - before));
+                            }
+                            if (kv.ContainsKey("dry")) tg.RollBack(); else tg.Assimilate();
+                        }
+                        foreach (string nt in rrep.Notes.Take(20)) sb.AppendLine("  NOTE " + nt);
+                        sb.AppendLine("views " + rviews + " tags added " + rtags + " skipped " + rskip);
+                        break;
+                    }
                 case "colsectagdedupe":
                     {
                         // colsectagdedupe[:mark=Б-8][;dry=1] — баганын огтлолд («Б-n S …») ижил позицын шошго давхар бол НЭГИЙГ л үлдээнэ (BbColSecTags.DedupeView;

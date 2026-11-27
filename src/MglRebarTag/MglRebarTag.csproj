@@ -25,8 +25,8 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <EnableDefaultPageItems>false</EnableDefaultPageItems>
     <NoWarn>$(NoWarn);NU1510;CS1591;CA1416;CS0618</NoWarn>
-    <Version>0.2.2</Version>
-    <FileVersion>0.2.2.0</FileVersion>
+    <Version>0.3.0</Version>
+    <FileVersion>0.3.0.0</FileVersion>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>
     <InformationalVersion>$(Version)</InformationalVersion>
   </PropertyGroup>
@@ -68,6 +68,7 @@
   <ItemGroup>
     <!-- «Tag align»-ийн логик ББ Студитэй НЭГ эх файл (зөвхөн Revit API-аас хамаарна). -->
     <Compile Include="..\MglBbStudio\Revit\BbTagAlign.cs" Link="BbTagAlign.cs" />
+    <Compile Include="..\MglBbStudio\Revit\BbTagDedupe.cs" Link="BbTagDedupe.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="$(RevitApiPackageVersion)" ExcludeAssets="runtime" />

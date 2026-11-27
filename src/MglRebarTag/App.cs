@@ -35,6 +35,16 @@ namespace MglRebarTag
                     Image = Glyph("A", 16),
                 };
                 panel.AddItem(data);
+                // «Давхар шошго» (хэрэглэгч 2026-11-27): давхарласан / нэг ширхгийг давхар заасан арматурын шошгыг арилгана.
+                var dd = new PushButtonData("MglTagDedupe", "Давхар\nшошго", Assembly.GetExecutingAssembly().Location, typeof(TagDedupeCommand).FullName)
+                {
+                    ToolTip = "Давхардсан арматурын шошгыг устгана: яг ижил байрлалд давхарласан ижил шошгыг нэгтгэж, нэг ширхгийг хоёр шошго заасан бол " +
+                              "илүүг нь хасна.  Ижил дугаартай өөр ширхгийн шошгыг хөндөхгүй.  Хүрээ: сонгосон хуудас / харагдац, сонгоогүй бол идэвхтэй " +
+                              "харагдац (хуудас бол бүх viewport).  Ctrl+Z нэг удаа.",
+                    LargeImage = Glyph("D", 32),
+                    Image = Glyph("D", 16),
+                };
+                panel.AddItem(dd);
             }
             catch (Exception ex)
             {
