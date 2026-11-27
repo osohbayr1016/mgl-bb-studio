@@ -8,7 +8,9 @@ param(
   [string]$Version = '',
   [string[]]$Years = @('2024', '2025', '2026', '2027'),
   # Лицензийн шалгалтгүй туршилтын багц (үндсэн MGL plugin шаардахгүй) — zip нэрэнд «-nolicense».
-  [switch]$NoLicense
+  [switch]$NoLicense,
+  # «MGL Арматурын шошго» (Tag align, Давхар шошго) нэмэлтийг мөн багцад: RebarTag\ дэд хавтас, Install.bat хоёуланг суулгана (хэрэглэгч 2026-11-27).
+  [switch]$WithRebarTag
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,13 +44,30 @@ foreach ($y in $Years) {
 $Lira = Join-Path $Here '..\MglLiraSections\MglLiraSections.csproj'
 & dotnet build $Lira -c Release -v q -nologo
 if ($LASTEXITCODE -ne 0) { throw 'Бүтээлт унав: MglLiraSections' }
-foreach ($y in $Years) { Copy-Item (Join-Path $Here '..\MglLiraSections\bin\Release\MglLiraSections.exe') (Join-Path $Stage "$y") }
+foreach ($y in $Years) {
+  Copy-Item (Join-Path $Here '..\MglLiraSections\bin\Release\MglLiraSections.exe') (Join-Path $Stage "$y")
+  $cfgFile = Join-Path $Here '..\MglLiraSections\bin\Release\MglLiraSections.exe.config'
+  if (Test-Path $cfgFile) { Copy-Item $cfgFile (Join-Path $Stage "$y") }
+}
 
 Copy-Item (Join-Path $Here 'installer\install.ps1') $Stage
 Set-Content -Path (Join-Path $Stage 'version.txt') -Value $Version -Encoding UTF8
-$bat = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0install.ps1`"`r`npause`r`n"
+$tagInstall = ''
+$tagUninstall = ''
+if ($WithRebarTag) {
+  $TagHere = Join-Path $Here '..\MglRebarTag'
+  $tm = Select-String -Path (Join-Path $TagHere 'MglRebarTag.csproj') -Pattern '<Version>([^<]+)</Version>' | Select-Object -First 1
+  $TagVersion = $tm.Matches[0].Groups[1].Value
+  & (Join-Path $TagHere 'package.ps1') -Years ($Years -join ',')
+  $TagStage = Join-Path $Here "..\..\dist\RebarTag\$TagVersion\stage"
+  if (-not (Test-Path (Join-Path $TagStage 'install.ps1'))) { throw 'RebarTag stage not found' }
+  Copy-Item $TagStage (Join-Path $Stage 'RebarTag') -Recurse
+  $tagInstall = "powershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0RebarTag\install.ps1`"`r`n"
+  $tagUninstall = "powershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0RebarTag\install.ps1`" -Uninstall`r`n"
+}
+$bat = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0install.ps1`"`r`n${tagInstall}pause`r`n"
 [IO.File]::WriteAllText((Join-Path $Stage 'Install.bat'), $bat, (New-Object Text.ASCIIEncoding))
-$ubat = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0install.ps1`" -Uninstall`r`npause`r`n"
+$ubat = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0install.ps1`" -Uninstall`r`n${tagUninstall}pause`r`n"
 [IO.File]::WriteAllText((Join-Path $Stage 'Uninstall.bat'), $ubat, (New-Object Text.ASCIIEncoding))
 Copy-Item (Join-Path $Here 'installer\README.txt') $Stage
 
