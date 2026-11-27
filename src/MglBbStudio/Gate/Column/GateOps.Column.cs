@@ -1533,6 +1533,61 @@ namespace MglBb.Gate
                 case "collayout":
                     sb.AppendLine(GateColLayout.Run(doc, kv, outDir));
                     break;
+                case "rebarbox":
+                    {
+                        // rebarbox:x0=;x1=;y0=;y1=;z0=;z1= (мм) — хайрцагт орсон арматур: Partition, хост (ангилал, тэмдэг), Ø, group, BB эсэх, босоо хэсгийн Z муж.
+                        Func<string, double> N = k => double.Parse(kv[k], CultureInfo.InvariantCulture) / 304.8;
+                        var ol = new Outline(new XYZ(N("x0"), N("y0"), N("z0")), new XYZ(N("x1"), N("y1"), N("z1")));
+                        foreach (var g in new FilteredElementCollector(doc).OfClass(typeof(Autodesk.Revit.DB.Structure.Rebar)).WherePasses(new BoundingBoxIntersectsFilter(ol))
+                            .Cast<Autodesk.Revit.DB.Structure.Rebar>().GroupBy(r => (r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "") + "|" + r.GetHostId().Value))
+                        {
+                            var r0 = g.First();
+                            Element h = doc.GetElement(r0.GetHostId());
+                            BoundingBoxXYZ bb = null; double zl = double.MaxValue, zh = double.MinValue;
+                            foreach (var r in g) { bb = r.get_BoundingBox(null); if (bb != null) { zl = Math.Min(zl, bb.Min.Z); zh = Math.Max(zh, bb.Max.Z); } }
+                            sb.AppendLine("«" + g.Key.Split('|')[0] + "» host " + r0.GetHostId().Value + " " + h?.Category?.Name + " «" + (h == null ? "" : BbGeom.Mark(h)) + "» n " + g.Count()
+                                + " Ø " + string.Join(",", g.Select(r => Math.Round(((Autodesk.Revit.DB.Structure.RebarBarType)doc.GetElement(r.GetTypeId())).BarModelDiameter * 304.8)).Distinct())
+                                + " own " + g.Count(BbBeamRebarGen.IsOwn) + " grouped " + g.Count(r => r.GroupId != ElementId.InvalidElementId)
+                                + " z " + Math.Round(zl * 304.8) + "…" + Math.Round(zh * 304.8));
+                        }
+                        break;
+                    }
+                case "startergroups":
+                    {
+                        // startergroups[:fix=1] — хэрэглэгчийн хоосон болсон group type (instance 0) ба group-гүй гаргалгааны арматур (Partition «ГАРГАЛГАА»)-ыг
+                        // Partition-оор жагсаана; fix=1: Partition бүрийн group-гүй гаргалгааг нэг group болгож, ижил нэртэй хоосон type байвал тэр нэрийг өгнө.
+                        var emptyTypes = new FilteredElementCollector(doc).OfClass(typeof(GroupType)).Cast<GroupType>().Where(g => g.Groups.Size == 0).ToList();
+                        sb.AppendLine("empty group types " + emptyTypes.Count + ": " + string.Join(" | ", emptyTypes.Select(g => g.Name).Take(60)));
+                        var loose = new FilteredElementCollector(doc).OfClass(typeof(Autodesk.Revit.DB.Structure.Rebar)).Cast<Autodesk.Revit.DB.Structure.Rebar>()
+                            .Where(r => r.GroupId == ElementId.InvalidElementId && BbColumnRules.IsStarter(r))
+                            .GroupBy(r => r.get_Parameter(BuiltInParameter.NUMBER_PARTITION_PARAM)?.AsString() ?? "").OrderBy(g => g.Key).ToList();
+                        foreach (var g in loose) sb.AppendLine("  loose «" + g.Key + "» " + g.Count() + " (hosts " + string.Join(",", g.Select(r => r.GetHostId().Value).Distinct().Take(4)) + ")");
+                        if (kv.ContainsKey("fix"))
+                        {
+                            int made = 0;
+                            foreach (var g in loose)
+                                using (var t = new Transaction(doc, "MGL ББ: гаргалгааны group сэргээх " + g.Key))
+                                {
+                                    t.Start();
+                                    MglBb.Flows.FlowCommon.Swallow(t);
+                                    try
+                                    {
+                                        Group grp = doc.Create.NewGroup(g.Select(r => r.Id).ToList());
+                                        // Хуучин хоосон type: Partition-ийн сүүлийн хэсэг (БГ-6-1) нэрэнд орсон бол тэр нэр.
+                                        string token = g.Key.Split(' ').Last();
+                                        GroupType old = emptyTypes.FirstOrDefault(x => x.IsValidObject && (x.Name == g.Key || x.Name.IndexOf(token, StringComparison.Ordinal) >= 0));
+                                        string nm = old != null ? old.Name : g.Key;
+                                        if (old != null) { doc.Delete(old.Id); }
+                                        try { grp.GroupType.Name = nm; } catch { }
+                                        t.Commit(); made++;
+                                        sb.AppendLine("  grouped «" + g.Key + "» → type «" + grp.GroupType.Name + "»");
+                                    }
+                                    catch (Exception ex) { t.RollBack(); sb.AppendLine("  ! «" + g.Key + "» " + ex.Message.Split((char)10)[0]); }
+                                }
+                            sb.AppendLine("groups made " + made);
+                        }
+                        break;
+                    }
                 case "tagdeduptest":
                     {
                         // tagdeduptest:view=<нэр> — нэг арматурын шошгыг байранд нь хуулж давхарлаад BbTagDedupe-г ажиллуулж, бүгдийг буцаана (туршилт).
