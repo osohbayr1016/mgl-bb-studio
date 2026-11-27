@@ -517,9 +517,12 @@ namespace MglBb.Annotate
         {
             Document doc = uidoc.Document;
             var picked = uidoc.Selection.GetElementIds().Select(id => doc.GetElement(id)).Where(e => e != null).ToList();
-            if (picked.Count == 0 && uidoc.ActiveView != null) picked.Add(uidoc.ActiveView);
+            // Дүрэм (хэрэглэгч 2026-11-27): заагаагүй бол ЗӨВХӨН одоо харж буй (идэвхтэй) хуудас / харагдац — өөр хуудас нээлттэй байсан ч хамаагүй;
+            // олон хуудас засах бол хуудсаа Project Browser-оос заана.  Хуудас, viewport, харагдац биш сонголт (бичвэр, шугам г.м.) = заагаагүйтэй адил.
             var sheets = new List<ViewSheet>();
             List<View> views = BbDrawingFix.Targets(doc, picked, sheets);
+            if (views.Count == 0 && sheets.Count == 0 && uidoc.ActiveView != null)
+                views = BbDrawingFix.Targets(doc, new List<Element> { uidoc.ActiveView }, sheets);
             if (views.Count == 0 && sheets.Count == 0)
             {
                 TaskDialog.Show(Title, "Засах хуудас, дэлгээс эсвэл огтлолоо Project Browser-оос сонгох, эсвэл нээнэ үү.");
@@ -536,6 +539,7 @@ namespace MglBb.Annotate
             var cH = dlg.Check("Хуудас — хүрээний тэмдэг, хоосон параметр", true);
             var cE = dlg.Check("Муфт / төгсгөлийн тэмдэг — дэлгээсийг дахин тэмдэглэхгүйгээр (тэмдэглэгээг сонгоогүй үед)", true);
             var cL = dlg.Check("Шилжвэрийн огтлол — давхцвал сул зайд, багтахгүй бол «ЕРӨНХИЙ МЭДЭЭЛЭЛ» хуудсанд", true);
+            dlg.Note("Заагаагүй бол зөвхөн одоо харж буй хуудас / харагдац засагдана.  Олон хуудас засах бол Project Browser-оос хуудсаа сонгоно.");
             dlg.Note("Эх сурвалж: " + src);
             if (!dlg.Show(uidoc.Application.MainWindowHandle)) return Result.Cancelled;
             var parts = new BbFixParts
