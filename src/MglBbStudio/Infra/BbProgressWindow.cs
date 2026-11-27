@@ -18,15 +18,22 @@ namespace MglBb.Infra
         private readonly TextBlock _current = new TextBlock { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold };
         private readonly TextBlock _hint = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 0, 0, 8) };
         private readonly ListBox _log = new ListBox { Height = 240, Margin = new Thickness(0, 6, 0, 0) };
-        private readonly Button _stop, _first, _excel, _album, _close;
-        private bool _done;
+        private readonly Button _stop, _first, _excel, _close, _go;
+        private bool _done, _hasTargets;
 
         public bool StopRequested { get; private set; }
         public bool IsOpen { get; private set; }
+        /// <summary>Очих хуудастай мөр байгаа эсэх («Хуудас руу очих» идэвхтэй).</summary>
+        public bool HasTargets { get { return _hasTargets; } }
 
         /// <summary>«Эхний зургийг нээх» — гүйцэтгэгч ExternalEvent-ээр нээнэ.</summary>
         public event EventHandler OpenFirst;
         public event EventHandler OpenExcel;
+        /// <summary>
+        /// «Хуудас руу очих» (хэрэглэгч 2026-11-27): сонгосон мөрийн гишүүний хуудас (сонгоогүй бол хамгийн сүүлд дууссан гишүүнийх) — гүйцэтгэгч
+        /// ExternalEvent-ээр нээнэ.  Ажил явж байх үед ч, дууссаны дараа ч идэвхтэй; дамнуруу, багана, хана, хучилт, хэвний зураг бүгд энэ цонхоор.
+        /// </summary>
+        public event Action<long> GoTo;
 
         public BbProgressWindow(string title, int total, string source)
         {
@@ -46,10 +53,14 @@ namespace MglBb.Infra
             DockPanel.SetDock(buttons, Dock.Bottom);
             _first = Btn("Эхний зургийг нээх", false);
             _excel = Btn("«Асуудал – Шийдэл» нээх", false);
-            _album = Btn("Албомын дүрэм", true);
-            _album.ToolTip = "Сонгосон мөрийн (анхааруулгын) асуултаар албомын (Г1.000-1Г) заалтыг харуулна.  Мөр дээр давхар товшиж ч болно.";
-            _album.Click += (s, e) => Album();
-            _log.MouseDoubleClick += (s, e) => Album();
+            // «Албомын дүрэм» товч энэ цонхноос хасагдсан (хэрэглэгч 2026-11-27) — албомын хайлт ribbon-ий өөрийн товчоор.
+            _go = Btn("Хуудас руу очих", false);
+            _go.ToolTip = "Сонгосон мөрийн гишүүний хуудсыг нээнэ; мөр сонгоогүй бол хамгийн сүүлд дууссан гишүүнийхийг.";
+            _go.Visibility = Visibility.Collapsed;
+            // Ажил дууссаны дараа дарвал хуудас руу очоод цонх хаагдана (нэг товшилт); явцын үед цонх үлдэнэ.
+            // Мөр дээр давхар товшвол тэр гишүүний хуудас руу.
+            _log.MouseDoubleClick += (s, e) => { if (_log.SelectedItem is TextBlock tb && tb.Tag is long t && t > 0) GoTo?.Invoke(t); };
+            _go.Click += (s, e) => { long id = Target(); if (id <= 0) return; GoTo?.Invoke(id); if (_done) { try { _w.Close(); } catch { } } };
             _stop = Btn("Зогсоох", true);
             _close = Btn("Хаах", true);
             _first.Visibility = Visibility.Collapsed;
@@ -58,7 +69,7 @@ namespace MglBb.Infra
             _first.Click += (s, e) => OpenFirst?.Invoke(this, EventArgs.Empty);
             _excel.Click += (s, e) => OpenExcel?.Invoke(this, EventArgs.Empty);
             _close.Click += (s, e) => _w.Close();
-            foreach (Button b in new[] { _album, _first, _excel, _stop, _close }) buttons.Children.Add(b);
+            foreach (Button b in new[] { _go, _first, _excel, _stop, _close }) buttons.Children.Add(b);
             root.Children.Add(buttons);
 
             var body = new StackPanel();
@@ -101,18 +112,30 @@ namespace MglBb.Infra
             _bar.Value = index;
         }
 
-        private void Album()
-        {
-            string q = (_log.SelectedItem as TextBlock)?.Text;
-            MglBb.Album.AlbumWindow.Show(new WindowInteropHelper(_w).Handle, q);
-        }
-
-        public void Line(string text)
+        /// <param name="target">Энэ мөрийн гишүүний хуудас (эсвэл харагдац)-ын ElementId; байхгүй бол −1.</param>
+        public void Line(string text, long target = -1)
         {
             text = MglBb.Core.BbAlbumRules.Cite(text);
-            _log.Items.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = _w.Width - 70 });
+            _log.Items.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, MaxWidth = _w.Width - 70, Tag = target });
             _log.ScrollIntoView(_log.Items[_log.Items.Count - 1]);
+            if (target > 0 && !_hasTargets)
+            {
+                _hasTargets = true;
+                _go.Visibility = Visibility.Visible;
+                _go.IsEnabled = true;
+            }
         }
+
+        /// <summary>Сонгосон мөрийн хуудас; тэр мөр хуудасгүй / сонгоогүй бол хамгийн сүүлд хуудастай дууссан мөрийнх; байхгүй бол −1.</summary>
+        private long Target()
+        {
+            if (_log.SelectedItem is TextBlock sel && sel.Tag is long st && st > 0) return st;
+            for (int i = _log.Items.Count - 1; i >= 0; i--)
+                if (_log.Items[i] is TextBlock tb && tb.Tag is long t && t > 0) return t;
+            return -1;
+        }
+
+        public void Say(string text) { try { if (IsOpen && !string.IsNullOrEmpty(text)) _current.Text = text; } catch { } }
 
         /// <summary>Дараагийн цонх (ажлын зураг) гарахад урдаас нь зайлуулна — жагсаалт хадгалагдана.</summary>
         public void Minimize() { try { if (IsOpen) _w.WindowState = WindowState.Minimized; } catch { } }
@@ -132,11 +155,13 @@ namespace MglBb.Infra
             Line("────────");
             foreach (string l in lines) if (!string.IsNullOrEmpty(l)) Line(l);
             _stop.Visibility = Visibility.Collapsed;
+            // «Хуудас руу очих» байгаа үед «Эхний зургийг нээх» давхардах тул нуугдана.
+            canOpenFirst = canOpenFirst && !_hasTargets;
             _first.Visibility = canOpenFirst ? Visibility.Visible : Visibility.Collapsed;
             _first.IsEnabled = canOpenFirst;
             _excel.Visibility = hasExcel ? Visibility.Visible : Visibility.Collapsed;
             _excel.IsEnabled = hasExcel;
-            _close.IsDefault = true;
+            if (_hasTargets) _go.IsDefault = true; else _close.IsDefault = true;
             try { if (_w.WindowState == WindowState.Minimized) _w.WindowState = WindowState.Normal; _w.Activate(); } catch { }
         }
     }

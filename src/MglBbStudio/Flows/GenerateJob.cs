@@ -25,6 +25,7 @@ namespace MglBb.Generate
         private BbProgressWindow _win;
         private int _next, _failed;
         private bool _finished, _openFirst;
+        private long _goId = -1;
         private string _excel;
         private ElementId _firstId = ElementId.InvalidElementId;
 
@@ -39,6 +40,7 @@ namespace MglBb.Generate
             h._ev = ExternalEvent.Create(h);
             h._win = new BbProgressWindow("MGL ББ — Ажлын зураг үүсгэх (" + job.Doc.Title + ")", job.Items.Count, "Стандарт: " + source);
             h._win.OpenFirst += (s, e) => { h._openFirst = true; h._ev.Raise(); };
+            h._win.GoTo += id => { h._goId = id; h._ev.Raise(); };
             h._win.OpenExcel += (s, e) => { if (h._excel != null) FlowCommon.Open(h._excel); };
             _current = h;
             h._win.Show(uidoc.Application.MainWindowHandle);
@@ -56,6 +58,13 @@ namespace MglBb.Generate
                 OpenFirstView();
                 if (_finished) return;
             }
+            if (_goId > 0)
+            {
+                long id = _goId;
+                _goId = -1;
+                GoToView(id);
+                if (_finished) return;
+            }
             if (_finished) return;
             Document doc = _job.Doc;
             int n = _job.Items.Count;
@@ -64,7 +73,8 @@ namespace MglBb.Generate
 
             GenerateFlow.Item it = _job.Items[_next];
             GenerateFlow.GenRun g = _job.Progress;
-            int e0 = g.Elevs, s0 = g.Secs, h0 = g.Sheets, t0 = g.Schedules;
+            int e0 = g.Elevs, s0 = g.Secs, h0 = g.Sheets, t0 = g.Schedules, c0 = g.CreatedSheets.Count;
+            long target = -1;
             object[] snap = g.Snap();
             var sw = Stopwatch.StartNew();
             string line;
@@ -75,6 +85,10 @@ namespace MglBb.Generate
                 {
                     _job.RunItem(it);
                     tg.Assimilate();
+                    // «Хуудас руу очих»: энэ гишүүний эхний шинэ хуудас; хуудасгүй (хуудсанд байрлуулаагүй) бол эхний харагдац.
+                    ViewSheet ns = g.CreatedSheets.Skip(c0).FirstOrDefault(x => x != null && x.IsValidObject);
+                    if (ns != null) target = ns.Id.Value;
+                    else if (c0 == 0 && g.CreatedSheets.Count == 0 && g.First != null && g.First.IsValidObject && g.Elevs + g.Secs > e0 + s0) target = g.First.Id.Value;
                     line = "✓ " + Short(it) + " — дэлгээс " + (g.Elevs - e0) + ", огтлол " + (g.Secs - s0)
                         + (_job.OnSheet ? ", хуудас " + (g.Sheets - h0) + (g.Schedules > t0 ? ", түүвэр " + (g.Schedules - t0) : "") : "")
                         + " · " + Sec(sw);
@@ -95,7 +109,7 @@ namespace MglBb.Generate
                     line = "✗ " + Short(it) + " — алдаа (буцаагдсан): " + (ex.Message ?? "").Split('\n')[0];
                 }
             }
-            _win.Line(line);
+            _win.Line(line, target);
             _next++;
             if (_next < n && !_win.StopRequested)
             {
@@ -126,13 +140,29 @@ namespace MglBb.Generate
 
             // Асуудалгүй, бүрэн дууссан бол цонхыг хаана (хэрэглэгч 2026-11-20); асуудал, алдаа, зогсоосон бол дүнг харуулна.
             bool clean = reason == null && done >= n && _failed == 0 && open == 0 && !FlowCommon.HasWarning(lines);
-            if (_win.IsOpen && clean) _win.CloseQuiet();
+            // Гэхдээ очих хуудас байвал цонх үлдэнэ — «Хуудас руу очих» (хэрэглэгч 2026-11-27) дармагц хуудас нээгдэж цонх хаагдана.
+            if (_win.IsOpen && clean && !_win.HasTargets) _win.CloseQuiet();
             else if (_win.IsOpen) _win.Complete(instruction, lines, _firstId != ElementId.InvalidElementId, _excel != null);
             else if (clean) { }
             else
             {
                 // Хэрэглэгч цонхыг хаасан (зогсоох хүсэлт) — дүгнэлтийг товч харуулна.
                 TaskDialog.Show("MGL ББ — Ажлын зураг үүсгэх", instruction + Environment.NewLine + Environment.NewLine + string.Join(Environment.NewLine, lines.Take(12)));
+            }
+        }
+
+        private void GoToView(long id)
+        {
+            try
+            {
+                Document doc = _job.Doc;
+                if (!doc.IsValidObject) return;
+                if (!(doc.GetElement(new ElementId(id)) is View v) || !v.IsValidObject) { _win.Say("Тэр хуудас алга (устсан эсвэл дахин үүссэн) — өөр мөр сонгоно уу."); return; }
+                new UIDocument(doc).ActiveView = v;
+            }
+            catch (Exception ex)
+            {
+                TaskDialog.Show("MGL ББ", "Хуудсыг нээж чадсангүй (төслийг идэвхтэй болгоод дахин оролдоно уу): " + ex.Message);
             }
         }
 
