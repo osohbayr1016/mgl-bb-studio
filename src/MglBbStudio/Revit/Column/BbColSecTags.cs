@@ -366,12 +366,56 @@ namespace MglBb.RevitSide
                     }
                     catch (Exception ex) { rep?.Notes.Add(view.Name + ": баганын шошгыг байрлуулж чадсангүй — " + (ex.Message ?? "").Split('\n')[0]); }
                 }
-                BbAnnoStore.Append(view, created.Select(kv => (Element)kv.Key));
+                // Алтан дүрэм column.SecTagOncePerPosition (хэрэглэгч 2026-11-27: «адил арматурыг давхарлаж шошго тавихгүй»): огтлолд ижил
+                // позицын шошго давхар байвал (шинэ ба өмнөх шошго, хэд хэдэн бүс) НЭГ л үлдэнэ.
+                if (ms.SecTagOncePerPosition)
+                {
+                    int gone = DedupeView(doc, view, null);
+                    if (gone > 0) { made = Math.Max(0, made - created.Count(kv => !kv.Key.IsValidObject)); rep?.Notes.Add(view.Name + ": давхар шошго " + gone + " хасав (позиц бүрт нэг)."); }
+                }
+                BbAnnoStore.Append(view, created.Where(kv => kv.Key.IsValidObject).Select(kv => (Element)kv.Key));
                 if (tr.Commit() != TransactionStatus.Committed) return 0;
                 HiddenDiag?.Add("  after commit: " + string.Join(",", created.Select(kv => kv.Key.Id.Value + (doc.GetElement(kv.Key.Id) == null ? "X" : ""))));
             }
             if (rep != null) rep.SecTags += made;
             return made;
+        }
+
+        /// <summary>
+        /// Огтлолд ижил позицын (шошгоны төрөл + бичвэр) арматурын шошго давхар бол хамгийн олон хөлтэйг (тэнцвэл анхныхыг) үлдээж бусдыг устгана.
+        /// Нээлттэй Transaction дотор.  <paramref name="log"/> — устгах бүлгийн тайлбар (null бол бичихгүй).  Устгасан тоо.
+        /// </summary>
+        internal static int DedupeView(Document doc, View view, List<string> log, bool dry = false)
+        {
+            var groups = new Dictionary<string, List<KeyValuePair<IndependentTag, int>>>(StringComparer.Ordinal);
+            foreach (IndependentTag t in new FilteredElementCollector(doc, view.Id).OfClass(typeof(IndependentTag)).Cast<IndependentTag>())
+            {
+                if (t.OwnerViewId != view.Id) continue;
+                List<Rebar> tagged;
+                try { tagged = t.GetTaggedLocalElementIds().Select(id => doc.GetElement(id) as Rebar).Where(r => r != null).ToList(); } catch { continue; }
+                if (tagged.Count == 0) continue;
+                string txt = "";
+                try { txt = (t.TagText ?? "").Trim(); } catch { }
+                if (txt.Length == 0) txt = KeyOf(tagged[0], new RfLongBar());
+                string key = t.GetTypeId().Value + "|" + txt;
+                int nref = 1;
+                try { nref = t.GetTaggedReferences().Count; } catch { }
+                if (!groups.TryGetValue(key, out var l)) groups[key] = l = new List<KeyValuePair<IndependentTag, int>>();
+                l.Add(new KeyValuePair<IndependentTag, int>(t, nref));
+            }
+            int n = 0;
+            foreach (var g in groups.Where(g => g.Value.Count > 1))
+            {
+                IndependentTag keep = g.Value.OrderByDescending(x => x.Value).ThenBy(x => x.Key.Id.Value).First().Key;
+                log?.Add("  «" + view.Name + "» " + g.Key.Substring(g.Key.IndexOf('|') + 1) + " ×" + g.Value.Count);
+                foreach (var x in g.Value)
+                {
+                    if (x.Key.Id == keep.Id) continue;
+                    if (dry) { n++; continue; }
+                    try { doc.Delete(x.Key.Id); n++; } catch { }
+                }
+            }
+            return n;
         }
 
         /// <summary>Шошгоны бичвэрийн тэгшлэх ирмэг: бүсийн шошго өөрийн <see cref="BbColTag.AlignR"/>, хажуугийнх хэмжээсийн цаана.</summary>
