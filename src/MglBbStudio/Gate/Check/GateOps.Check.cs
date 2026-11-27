@@ -49,6 +49,20 @@ namespace MglBb.Gate
                         foreach (string n in r.Notes) sb.AppendLine("NOTE\t" + n);
                         foreach (var g in r.Issues.GroupBy(i => (i.Key ?? "").Split('|').Skip(i.Key.StartsWith("qa|") ? 1 : 0).FirstOrDefault())) sb.AppendLine("KIND\t" + g.Key + "\t" + g.Count());
                         foreach (BbIssue i in r.Issues.Take(kv.ContainsKey("dump") ? 5000 : 60)) sb.AppendLine("ISSUE\t" + i.Severity + "\t" + i.Sheet + "\t" + i.View + "\t" + i.Member + "\t" + i.Problem);
+                        if (kv.TryGetValue("go", out string goArg))
+                        {
+                            // go=0|3|7 — дүнгийн цонхны жагсаалтын тэр мөрүүдээр «Хуудас руу очих» (идэвхтэй харагдац, сонголтыг мөр бүрээр бичнэ).
+                            QaResultWindow.FillSheets(doc, r.Issues);
+                            List<QaResultWindow.Row> rows = QaResultWindow.Rows(r.Issues, true);
+                            UIDocument gud = app.ActiveUIDocument;
+                            foreach (string gi in goArg.Split('|'))
+                            {
+                                int gn = int.Parse(gi);
+                                if (gn < 0 || gn >= rows.Count) { sb.AppendLine("GO\t" + gn + "\tno such row (" + rows.Count + ")"); continue; }
+                                string gm = QaResultHost.Go(gud, rows[gn].Src);
+                                sb.AppendLine("GO\t" + gn + "\t" + rows[gn].Sev + "\t" + rows[gn].Sheet + "\t«" + rows[gn].View + "»\t→ " + gm + "\tactive «" + gud.ActiveView?.Name + "» selected " + gud.Selection.GetElementIds().Count);
+                            }
+                        }
                         break;
                     }
                 case "qty":

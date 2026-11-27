@@ -54,6 +54,8 @@ namespace MglBb.Flows
     {
         /// <summary>Туршилт (gate checkui type=N): цонх нээгдэхэд «Төрлөөр сонгох»-ын N-р мөрийг сонгоно; ажил дээр −1.</summary>
         internal static int TypeForTest = -1;
+        /// <summary>Сүүлийн шалгалтын толгой мөр (gate / туршилт).</summary>
+        internal static string LastHead = "";
 
         public static Result Run(UIDocument uidoc)
         {
@@ -61,7 +63,7 @@ namespace MglBb.Flows
             List<ViewSheet> picked = CheckCommon.PickedSheets(uidoc);
             List<ViewSheet> all = CheckCommon.AllSheets(doc);
             if (all.Count == 0) { TaskDialog.Show("MGL ББ — Зураг шалгах", "Төсөлд хуудас алга."); return Result.Cancelled; }
-            var dlg = new BbDialog("MGL ББ — Зураг шалгах", "Хэвлэхийн өмнөх шалгалт. Загварт юу ч өөрчлөхгүй; олдсон бүхэн «Асуудал – Шийдэл» Excel-д бичигдэнэ.", 640);
+            var dlg = new BbDialog("MGL ББ — Зураг шалгах", "Хэвлэхийн өмнөх шалгалт. Загварт юу ч өөрчлөхгүй; олдсон бүхэн дүнгийн цонхонд жагсаагдана — хүсвэл тэндээс Excel болгоно.", 640);
             var pick = new SheetPicker(dlg, all, picked, 230, TypeForTest);
             var cLayout = dlg.Check("Харагдацын байрлал, хоосон түүвэр, хэмжээсгүй огтлол", true, "Хуудаснаас гарсан, булангийн хүснэгт дээр эсвэл хоорондоо давхцсан харагдац; хоосон түүвэр; хэмжээс, шошгогүй огтлол.");
             cLayout.IsEnabled = false;
@@ -78,19 +80,16 @@ namespace MglBb.Flows
             using (var pr = new CheckProgress("MGL ББ — Зураг шалгах", CheckCommon.Owner(uidoc)))
                 r = BbQaScan.Run(doc, sheets, cRebar.IsChecked == true, cOver.IsChecked == true, 86400, pr.Step, cache);
             BbCheckStore.SaveQa(doc, cache);
-            string path = BbStore.WriteIssues(doc, r.Issues, out string err);
+            // Дүн = тусдаа (нээлттэй) цонх; Excel-д зөвхөн хэрэглэгч «Excel болгох» дарсан үед бичнэ (хэрэглэгч 2026-11-27).
             int e = r.Issues.Count(i => i.Severity == BbSeverity.Error), w = r.Issues.Count(i => i.Severity == BbSeverity.Warning), inf = r.Issues.Count(i => i.Severity == BbSeverity.Info);
-            var sb = new StringBuilder();
-            foreach (var g in r.Issues.Where(i => i.Severity != BbSeverity.Info).GroupBy(i => Kind(i.Key)).OrderByDescending(g => g.Count()))
-                sb.AppendLine(g.Key + ": " + g.Count());
-            foreach (BbIssue i in r.Issues.Where(i => i.Severity == BbSeverity.Error).Take(8)) sb.AppendLine("• " + (i.Sheet.Length > 0 ? i.Sheet + " " : "") + (i.View.Length > 0 ? "«" + i.View + "» " : "") + i.Problem);
-            foreach (string n in r.Notes) sb.AppendLine(n);
             string head = e + w == 0 ? "Асуудал олдсонгүй — " + r.Sheets + " хуудас." : "Алдаа " + e + ", анхааруулга " + w + (inf > 0 ? ", мэдээлэл " + inf : "") + " — " + r.Sheets + " хуудас.";
-            CheckCommon.Report("Зураг шалгах", head, sb.ToString(), path, err != null ? "Excel: " + err : null);
+            LastHead = head;
+            if (r.Issues.Count == 0) { TaskDialog.Show("MGL ББ — Зураг шалгах", head + (r.Notes.Count > 0 ? Environment.NewLine + string.Join(Environment.NewLine, r.Notes) : "")); return Result.Succeeded; }
+            QaResultWindow.Open(uidoc, r.Issues, head, r.Notes);
             return Result.Succeeded;
         }
 
-        static string Kind(string key)
+        internal static string Kind(string key)
         {
             string[] p = (key ?? "").Split('|');
             string c = p.Length > 1 && p[0] == "qa" ? p[1] : p[0];
