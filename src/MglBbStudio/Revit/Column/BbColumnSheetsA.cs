@@ -58,7 +58,8 @@ namespace MglBb.RevitSide
                 if (g.Length == 0 || groups.Any(x => x.Value == g)) continue;
                 Element host = doc.GetElement(r.GetHostId());
                 BoundingBoxXYZ hb = host?.get_BoundingBox(null);
-                if (hb != null) groups.Add(new KeyValuePair<double, string>(hb.Min.Z, g));
+                // сууринд суулгасан багана: дэлгээс суурийн дээд нүүрээс эхэлдэг (BbColumns.EmbeddedBottom) — бүлэглэлийг мөн тэр өндрөөр тааруулна (GATEWAY B Б-8 B2).
+                if (hb != null) groups.Add(new KeyValuePair<double, string>(host is FamilyInstance hfi ? BbColumns.EmbeddedBottom(doc, hfi, hb) : hb.Min.Z, g));
             }
             groups = groups.OrderBy(x => x.Key).ToList();
             sb.AppendLine(mark + ": дэлгээс " + elevs.Count + ", огтлол " + secs.Count + ", бүлэглэл " + groups.Count + ", хуудас " + sheets.Count);

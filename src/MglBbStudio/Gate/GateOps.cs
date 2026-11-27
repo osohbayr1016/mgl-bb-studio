@@ -2766,9 +2766,10 @@ namespace MglBb.Gate
                             BbFrameSectionFix.Quiet(t);
                             for (int i = 0; i < cnt; i++)
                             {
-                                ViewSheet sh = all.FirstOrDefault(x => x.SheetNumber == pre + (from + i));
+                                string fsuf = kv.TryGetValue("fromsuf", out string fs1) ? fs1 : "";
+                                ViewSheet sh = all.FirstOrDefault(x => x.SheetNumber == pre + (from + i) + fsuf);
                                 string target = pre + (to + i);
-                                if (sh == null) { sb.AppendLine(pre + (from + i) + ": алга"); continue; }
+                                if (sh == null) { sb.AppendLine(pre + (from + i) + fsuf + ": алга"); continue; }
                                 if (all.Any(x => x.Id != sh.Id && x.SheetNumber == target)) { sb.AppendLine(target + ": эзэлсэн — алгасав"); continue; }
                                 sh.SheetNumber = target;
                                 sb.AppendLine(pre + (from + i) + " → " + target + " «" + sh.Name + "»");

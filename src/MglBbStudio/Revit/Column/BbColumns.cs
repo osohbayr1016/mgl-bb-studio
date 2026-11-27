@@ -27,6 +27,31 @@ namespace MglBb.RevitSide
     /// </summary>
     internal static class BbColumns
     {
+        /// <summary>
+        /// Баганын арматурын ёроол: сууринд суулгаж загварчилсан бол (доод нүүр нь суурийн / хавтан суурийн дотор, суурийн дээд нүүр ≥ 100 мм дээш, ≥ 1000 мм
+        /// баганын оройгоос доош, зузаан ≥ 200, баганын төвийг хамарсан) тэр суурийн дээд нүүр; эс бөгөөс элементийн ёроол (хэрэглэгч 2026-11-27, GATEWAY B Б-8).
+        /// </summary>
+        public static double EmbeddedBottom(Document doc, FamilyInstance c, BoundingBoxXYZ bb)
+        {
+            if (bb == null) return 0;
+            double cx = (bb.Min.X + bb.Max.X) / 2, cy = (bb.Min.Y + bb.Max.Y) / 2, best = bb.Min.Z;
+            try
+            {
+                var ol = new Outline(new XYZ(cx - 0.1, cy - 0.1, bb.Min.Z), new XYZ(cx + 0.1, cy + 0.1, bb.Max.Z));
+                var cats = new ElementMulticategoryFilter(new List<BuiltInCategory> { BuiltInCategory.OST_Floors, BuiltInCategory.OST_StructuralFoundation });
+                foreach (Element e in new FilteredElementCollector(doc).WherePasses(cats).WherePasses(new BoundingBoxIntersectsFilter(ol)).WhereElementIsNotElementType())
+                {
+                    BoundingBoxXYZ f = e.get_BoundingBox(null);
+                    if (f == null) continue;
+                    if (f.Max.Z - bb.Min.Z >= BbGeom.Ft(100) && f.Max.Z < bb.Max.Z - BbGeom.Ft(1000) && f.Min.Z <= bb.Min.Z + BbGeom.Ft(100) && f.Max.Z - f.Min.Z >= BbGeom.Ft(200)
+                        && f.Min.X <= cx && f.Max.X >= cx && f.Min.Y <= cy && f.Max.Y >= cy)
+                        best = Math.Max(best, f.Max.Z);
+                }
+            }
+            catch { }
+            return best;
+        }
+
         public static BbColumnStack Stack(Document doc, FamilyInstance seed, IEnumerable<FamilyInstance> sameMark = null)
         {
             var st = new BbColumnStack { Mark = BbGeom.Mark(seed) };
@@ -153,8 +178,11 @@ namespace MglBb.RevitSide
                         partNames = new List<string>();
                         for (int k = 0; k < withBars.Count; k++)
                         {
-                            BoundingBoxXYZ b = st.Members[withBars[k]].get_BoundingBox(null);
-                            double top = k + 1 < withBars.Count ? st.Members[withBars[k + 1]].get_BoundingBox(null).Min.Z : st.Top;
+                            BoundingBoxXYZ b0 = st.Members[withBars[k]].get_BoundingBox(null);
+                            // Сууринд суулгаж загварчилсан багана: дэлгээс, нэр суурийн ДЭЭД нүүрээс (арматур тэндээс; BbColumnRebarGen.Embedding-тэй адил).
+                            double effBot = EmbeddedBottom(doc, st.Members[withBars[k]], b0);
+                            var b = new BoundingBoxXYZ { Min = new XYZ(b0.Min.X, b0.Min.Y, effBot), Max = b0.Max };
+                            double top = k + 1 < withBars.Count ? EmbeddedBottom(doc, st.Members[withBars[k + 1]], st.Members[withBars[k + 1]].get_BoundingBox(null)) : st.Top;
                             double zb = BbGeom.ToMm(b.Min.Z) - 100, zt = Math.Min(BbGeom.ToMm(b.Max.Z) + 2700, BbGeom.ToMm(st.Top) + BbGeom.ToMm(vert));
                             parts.Add(new BbSpan(zb, zt));
                             if (hidden)

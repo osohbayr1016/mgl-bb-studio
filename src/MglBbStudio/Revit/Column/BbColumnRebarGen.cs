@@ -358,6 +358,8 @@ namespace MglBb.RevitSide
             BoundingBoxXYZ b = it.Column.get_BoundingBox(null);
             double lo = LevelElev(doc, it.Column, BuiltInParameter.FAMILY_BASE_LEVEL_PARAM, BuiltInParameter.FAMILY_BASE_LEVEL_OFFSET_PARAM, b?.Min.Z ?? 0);
             double hi = LevelElev(doc, it.Column, BuiltInParameter.FAMILY_TOP_LEVEL_PARAM, BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM, b?.Max.Z ?? 0);
+            // Сууринд суулгасан багана: бүлэглэл суурийн дээд нүүрээс («/-9.20 ÷ -4.50/», элементийн ёроол −11.20 биш) — хэрэглэгч 2026-11-27 GATEWAY B Б-8.
+            if (b != null) { double eb = BbColumns.EmbeddedBottom(doc, it.Column, b); if (eb > b.Min.Z + 0.3) lo = eb; }
             // Түүвэр «Бүлэглэл»-ээр эрэмбэлэгддэг; Revit хасах түвшнийг эерэгийн ард тавьдаг тул инженерүүдийн арга (ЖИШЭЭ-1: «БАГАНА  Б-5   /-10.17…»):
             // хасах суурьтай давхарт «/»-ийн өмнө илүү зай — доод давхар тусам олон, ингэснээр түүвэр доороос дээш жагсана.
             int neg = 0;

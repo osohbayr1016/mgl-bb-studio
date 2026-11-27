@@ -1708,7 +1708,10 @@ namespace MglBb.Gate
                         {
                             t.Start();
                             MglBb.Flows.FlowCommon.Swallow(t);
-                            int ug = BbColumnRules.Ungroup(doc, wcols);
+                            // keepbars=1 — зөвхөн зураг (харагдац, хуудас) устгана; арматур, group хэвээр.
+                            bool keepBars = kv.ContainsKey("keepbars");
+                            if (keepBars) wbars.Clear();
+                            int ug = keepBars ? 0 : BbColumnRules.Ungroup(doc, wcols);
                             doc.Regenerate();
                             int nv = 0, ns = 0, nb = 0;
                             foreach (ViewSheet s in wsheets) { try { if (s.IsValidObject) { doc.Delete(s.Id); ns++; } } catch (Exception ex) { sb.AppendLine("  ! sheet " + s.SheetNumber + " " + ex.Message.Split((char)10)[0]); } }
