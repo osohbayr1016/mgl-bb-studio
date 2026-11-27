@@ -172,6 +172,37 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void ProjectFilesAreFoundByCentralNameForEveryUser()
+        {
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "bbtest-projfile-" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                // 1) Нэг хүний хуучин гарчгийн файл: central нэр рүү хуулагдана, эх нь хэвээр.
+                System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "GW_B_dalai.json"), "A");
+                string p = BbRebarBook.ProjectFile(dir, "GW_B", "GW_B_dalai");
+                Assert.Eq("GW_B.json", System.IO.Path.GetFileName(p));
+                Assert.Eq("A", System.IO.File.ReadAllText(p));
+                Assert.True(System.IO.File.Exists(System.IO.Path.Combine(dir, "GW_B_dalai.json")), "эх файл хэвээр");
+                // 2) Өөр хэрэглэгч (өөрийн гарчгийн файлгүй): central нэрийн файлыг авна.
+                Assert.Eq(p, BbRebarBook.ProjectFile(dir, "GW_B", "GW_B_bat"));
+                // 3) Central нэрийн файл байхгүй, зөвхөн өөр хүний local-ийн файл: түүнийг хуулж авна.
+                System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "GW_C_dalai.json"), "C");
+                string q = BbRebarBook.ProjectFile(dir, "GW_C", "GW_C_bat");
+                Assert.Eq("GW_C.json", System.IO.Path.GetFileName(q));
+                Assert.Eq("C", System.IO.File.ReadAllText(q));
+                // 4) Workshared биш: гарчгаар, юу ч хуулахгүй.
+                string r = BbRebarBook.ProjectFile(dir, null, "local");
+                Assert.Eq("local.json", System.IO.Path.GetFileName(r));
+                Assert.True(!System.IO.File.Exists(r), "байхгүй файл үүсгэхгүй");
+                // 5) Өөр төслийн ижил эхлэлтэй нэрийг андуурахгүй («GW_B» нь «GW_BX_dalai»-г авахгүй).
+                System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "GW_DX_dalai.json"), "X");
+                Assert.True(!System.IO.File.Exists(BbRebarBook.ProjectFile(dir, "GW_D", "GW_D_bat")), "өөр төслийн файл");
+            }
+            finally { try { System.IO.Directory.Delete(dir, true); } catch { } }
+        }
+
+        [Test]
         public static void SheetTypesFollowTheBrowserFolders()
         {
             var t = BbSheetType.GroupByFolder(new List<string> { "10 - ТҮҮВЭР", "2 - СУУРЬ", "4 - БАГАНА", "2 - СУУРЬ", "", "4 - БАГАНА" });

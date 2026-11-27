@@ -68,7 +68,7 @@ namespace MglBb.BeamRebar
             List<BbColumnGenItem> items = BbColumnRebarGen.Collect(doc, cols);
             if (items.Count == 0) { TaskDialog.Show(Title, "Төмөр бетон (Concrete материалтай) багана олдсонгүй."); return Result.Cancelled; }
 
-            string path = Path.Combine(Paths.Root, "rebar", BbRebarBook.SafeName(doc.Title) + ".json");
+            string path = MglBb.Infra.BbStore.ProjectFile(doc, "rebar");
             BbRebarBook book;
             try { book = BbRebarBook.Load(path); }
             catch { book = new BbRebarBook(); }

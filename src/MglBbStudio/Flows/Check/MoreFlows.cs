@@ -409,7 +409,7 @@ namespace MglBb.Flows
             "standard.json", "standard", "golden-rules.json", "golden-rules", "golden", "styles", "options.json", "element-styles.txt", "golden-style.txt",
             "bar-layout-approved.json", "gen-style.txt", "gen-choices.txt", "elev-direction.txt", "wall-opening-presets.txt", "wall-rebar-opts.txt", "slab-rebar.txt",
             "hidden-col-rebar.txt", "rebar-roles.txt", "dimlines.json", "stair-shape.txt", "stair-zoffset.txt", "families", "templates", "shapes",
-            "schedule-library.rvt", "schedule-library.txt", "rebar", "colschemes", "filters.json",
+            "schedule-library.rvt", "schedule-library.txt", "rebar", "colschemes", "filters.json", "sketch", "linkmodel-map.txt", "linkmodel-dz.txt",
         };
 
         static IEnumerable<string> Files(string root)

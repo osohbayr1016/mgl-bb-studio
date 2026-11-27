@@ -135,7 +135,7 @@ namespace MglBb.BeamRebar
             return book;
         }
 
-        internal static string BookPath(Document doc) { return Path.Combine(Paths.Root, "rebar", BbRebarBook.SafeName(doc.Title) + ".json"); }
+        internal static string BookPath(Document doc) { return MglBb.Infra.BbStore.ProjectFile(doc, "rebar"); }
 
         internal static string Step(Document doc, string name, string tag, Func<Document, BbBeamRebarGen.Outcome> gen, ref int made, ref int failed, ref int kept, List<string> notes)
         {

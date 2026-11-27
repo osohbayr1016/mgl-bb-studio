@@ -41,7 +41,7 @@ namespace MglBb.Flows
     {
         public const string Title = "MGL ББ — Гар даалгавар унших";
 
-        public static string StorePath(Document doc) { return System.IO.Path.Combine(Paths.Root, "sketch", BbRebarBook.SafeName(doc.Title) + ".json"); }
+        public static string StorePath(Document doc) { return MglBb.Infra.BbStore.ProjectFile(doc, "sketch"); }
 
         public static Result Run(UIDocument uidoc)
         {

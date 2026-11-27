@@ -313,6 +313,23 @@ namespace MglBb.Infra
 
         public static void SaveOptions(BbOptionBook book) { book.Save(OptionsPath); }
 
+        /// <summary>Төслийн файлын зам (<paramref name="folder"/> = «rebar», «sketch») — central загварын нэрээр, хэрэглэгчээс хамаарахгүй (<see cref="BbRebarBook.ProjectFile"/>).</summary>
+        public static string ProjectFile(Document doc, string folder)
+        {
+            string central = null;
+            try
+            {
+                if (doc != null && doc.IsWorkshared)
+                {
+                    ModelPath mp = doc.GetWorksharingCentralModelPath();
+                    string cp = mp != null ? ModelPathUtils.ConvertModelPathToUserVisiblePath(mp) : null;
+                    if (!string.IsNullOrEmpty(cp)) central = Path.GetFileNameWithoutExtension(cp);
+                }
+            }
+            catch { }
+            return BbRebarBook.ProjectFile(Path.Combine(Paths.Root, folder), central, doc?.Title);
+        }
+
         /// <summary>Төслийн түлхүүр (идэвхтэй option-ийг төсөл бүрт санах): central / файлын зам, хадгалаагүй бол нэр.</summary>
         public static string ProjectKey(Document doc)
         {

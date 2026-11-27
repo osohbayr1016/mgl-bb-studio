@@ -27,3 +27,6 @@ schedule-library.txt
 rebar
 colschemes
 filters.json
+sketch
+linkmodel-map.txt
+linkmodel-dz.txt

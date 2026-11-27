@@ -412,6 +412,30 @@ namespace MglBb.Core
         }
 
         /// <summary>Файлын нэрэнд тохирох (төслийн нэрээс) — хориотой тэмдэгтийг «_» болгоно.</summary>
+        /// <summary>
+        /// Төслийн файл (сурсан арматур, гар даалгавар) — ХЭРЭГЛЭГЧЭЭС ХАМААРАХГҮЙ нэрээр (хэрэглэгч 2026-11-27: «яг би яаж ажилладаг тэрэн шиг л
+        /// ажилладаг баймаар»).  Өмнө файлын гарчгаар («…_BB_B_dalai») хадгалдаг байсан тул өөр хүний local («…_BB_B_bat») түүнийг олдоггүй байв.
+        /// Одоо central загварын нэрээр («…_BB_B.json»).  Байхгүй бол хуучин гарчгийн файл, тэр ч байхгүй бол өөр хүний local-ийн («‹central›_*.json»,
+        /// хамгийн сүүлд өөрчлөгдсөн) файлыг central нэр рүү ХУУЛЖ хэрэглэнэ (эх файл хэвээр).  <paramref name="centralName"/> хоосон = workshared биш.
+        /// </summary>
+        public static string ProjectFile(string dir, string centralName, string title)
+        {
+            bool shared = !string.IsNullOrWhiteSpace(centralName);
+            string pref = Path.Combine(dir, SafeName(shared ? centralName : title) + ".json");
+            if (File.Exists(pref)) return pref;
+            string own = Path.Combine(dir, SafeName(title) + ".json");
+            string from = null;
+            try
+            {
+                if (File.Exists(own)) from = own;
+                else if (shared && Directory.Exists(dir))
+                    from = Directory.GetFiles(dir, SafeName(centralName) + "_*.json").OrderByDescending(f => File.GetLastWriteTimeUtc(f)).FirstOrDefault();
+                if (from != null && !string.Equals(from, pref, StringComparison.OrdinalIgnoreCase)) File.Copy(from, pref, false);
+            }
+            catch { if (from != null) return from; }
+            return pref;
+        }
+
         public static string SafeName(string title)
         {
             string s = string.IsNullOrWhiteSpace(title) ? "project" : title.Trim();

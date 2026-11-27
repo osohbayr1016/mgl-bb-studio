@@ -30,7 +30,7 @@ namespace MglBb.BeamRebar
 
         static string BookPath(Document doc)
         {
-            return Path.Combine(Paths.Root, "rebar", BbRebarBook.SafeName(doc.Title) + ".json");
+            return MglBb.Infra.BbStore.ProjectFile(doc, "rebar");
         }
 
         public static Result Run(UIDocument uidoc)
