@@ -1533,6 +1533,60 @@ namespace MglBb.Gate
                 case "collayout":
                     sb.AppendLine(GateColLayout.Run(doc, kv, outDir));
                     break;
+                case "colsectagdedupe":
+                    {
+                        // colsectagdedupe[:mark=Б-8][;dry=1] — баганын огтлолд («Б-n S …») ижил позицын арматурын шошго давхар бол НЭГИЙГ л үлдээнэ
+                        // (хамгийн олон хөлтэйг, тэнцвэл анхныхыг).  Алтан дүрэм column.SecTagOncePerPosition (хэрэглэгч 2026-11-27: «адил арматурыг
+                        // давхарлаж шошго тавихгүй»).  Арматур, хэмжээсийг хөндөхгүй.
+                        string dm = kv.TryGetValue("mark", out string dm0) ? dm0 : null;
+                        var drx = new System.Text.RegularExpressions.Regex(@"^(Б-[\d-]+) S \S+$");
+                        int dviews = 0, dgone = 0;
+                        var dels = new List<ElementId>();
+                        foreach (ViewSection v in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>())
+                        {
+                            if (v.IsTemplate) continue;
+                            var mm = drx.Match(v.Name ?? "");
+                            if (!mm.Success || (dm != null && mm.Groups[1].Value != dm)) continue;
+                            var groups = new Dictionary<string, List<KeyValuePair<IndependentTag, int>>>(StringComparer.Ordinal);
+                            foreach (IndependentTag t in new FilteredElementCollector(doc, v.Id).OfClass(typeof(IndependentTag)).Cast<IndependentTag>())
+                            {
+                                if (t.OwnerViewId != v.Id) continue;
+                                List<Autodesk.Revit.DB.Structure.Rebar> tagged;
+                                try { tagged = t.GetTaggedLocalElementIds().Select(id => doc.GetElement(id) as Autodesk.Revit.DB.Structure.Rebar).Where(r => r != null).ToList(); } catch { continue; }
+                                if (tagged.Count == 0) continue;
+                                string txt = "";
+                                try { txt = (t.TagText ?? "").Trim(); } catch { }
+                                if (txt.Length == 0)
+                                {
+                                    Parameter pp = tagged[0].LookupParameter(BbRebarPos.Param);
+                                    txt = "pos|" + (pp == null ? "" : pp.StorageType == StorageType.String ? pp.AsString() : pp.AsValueString());
+                                }
+                                string key = t.GetTypeId().Value + "|" + txt;
+                                int nref = 1;
+                                try { nref = t.GetTaggedReferences().Count; } catch { }
+                                if (!groups.TryGetValue(key, out var l)) groups[key] = l = new List<KeyValuePair<IndependentTag, int>>();
+                                l.Add(new KeyValuePair<IndependentTag, int>(t, nref));
+                            }
+                            int before = dels.Count;
+                            foreach (var g in groups.Where(g => g.Value.Count > 1))
+                            {
+                                IndependentTag keep = g.Value.OrderByDescending(x => x.Value).ThenBy(x => x.Key.Id.Value).First().Key;
+                                foreach (var x in g.Value) if (x.Key.Id != keep.Id) dels.Add(x.Key.Id);
+                                sb.AppendLine("  «" + v.Name + "» " + g.Key.Substring(g.Key.IndexOf('|') + 1) + " ×" + g.Value.Count);
+                            }
+                            if (dels.Count > before) dviews++;
+                        }
+                        if (!kv.ContainsKey("dry") && dels.Count > 0)
+                            using (var t = new Transaction(doc, "MGL ББ: огтлолын давхар шошго устгах"))
+                            {
+                                t.Start();
+                                MglBb.Flows.FlowCommon.Swallow(t);
+                                foreach (ElementId id in dels) { try { if (doc.GetElement(id) != null) { doc.Delete(id); dgone++; } } catch { } }
+                                t.Commit();
+                            }
+                        sb.AppendLine("views " + dviews + " duplicate tags " + dels.Count + " deleted " + dgone);
+                        break;
+                    }
                 case "colwipe":
                     {
                         // colwipe:mark=Б-4[;dry=1] — тэмдгийн ББ-ийн арматур + ажлын зургийн харагдац («БАГАНА Б-4 АРМАТУРЧЛАЛ…», «Б-4 S n») + хуудас
