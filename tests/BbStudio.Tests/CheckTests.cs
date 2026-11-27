@@ -162,6 +162,16 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void DrawingSoftLimitsWarnAboveTenBeamsOrFiveColumns()
+        {
+            Assert.Eq(0, BbGenLimits.Over(10, 5).Count);
+            Assert.Eq(1, BbGenLimits.Over(11, 5).Count);
+            Assert.Eq(1, BbGenLimits.Over(0, 6).Count);
+            Assert.Eq(2, BbGenLimits.Over(29, 16).Count);
+            Assert.True(BbGenLimits.Over(11, 0)[0].Contains("11") && BbGenLimits.Over(11, 0)[0].Contains("10"), "тоо ба хязгаар харагдана");
+        }
+
+        [Test]
         public static void SheetTypesFollowTheBrowserFolders()
         {
             var t = BbSheetType.GroupByFolder(new List<string> { "10 - ТҮҮВЭР", "2 - СУУРЬ", "4 - БАГАНА", "2 - СУУРЬ", "", "4 - БАГАНА" });

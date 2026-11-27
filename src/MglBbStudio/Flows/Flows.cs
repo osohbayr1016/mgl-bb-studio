@@ -374,6 +374,25 @@ namespace MglBb.Generate
                 TaskDialog.Show("MGL ББ — Ажлын зураг үүсгэх", "Өмнөх ажлын зураг үүсгэлт дуусаагүй байна — явцын цонхноос дуусахыг хүлээх эсвэл «Зогсоох» дарна уу.");
                 return Result.Cancelled;
             }
+            // Зөөлөн хязгаар (хэрэглэгч 2026-11-27): дамнуруу 10, багана 5-аас олныг нэг дор сонговол анхааруулж асууна — хориглохгүй.
+            List<string> over = BbGenLimits.Over(items.Count(i => i.Beam != null), items.Count(i => i.Column != null));
+            if (over.Count > 0)
+            {
+                var lim = new TaskDialog("MGL ББ — Ажлын зураг үүсгэх")
+                {
+                    MainIcon = TaskDialogIcon.TaskDialogIconWarning,
+                    MainInstruction = "Нэг удаад олон гишүүн сонгогдлоо",
+                    MainContent = string.Join(Environment.NewLine, over) + Environment.NewLine + Environment.NewLine +
+                        "Олон гишүүнийг нэг дор үүсгэхэд удна (компьютерийн хүчин чадлаас хамаарна)" +
+                        (doc.IsWorkshared ? ", мөн workshare-д бусадтай зөрчилдөх хугацаа уртасна — эхлээд Synchronize хийхийг зөвлөнө." : ".") +
+                        "  Явцын цонхноос хүссэн үедээ «Зогсоох» боломжтой; дууссан гишүүдийн зураг хэвээр үлдэнэ.",
+                    AllowCancellation = true,
+                    DefaultButton = TaskDialogResult.CommandLink2,
+                };
+                lim.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Бүгдийг үүсгэх");
+                lim.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Болих", "Цөөн гишүүн сонгоод дахин эхлүүлнэ.");
+                if (lim.Show() != TaskDialogResult.CommandLink1) return Result.Cancelled;
+            }
             string tbPicked = tbBox != null && tbBox.SelectedIndex >= 0 ? tbs[tbBox.SelectedIndex] : null;
             if (dirBox != null)
             {
