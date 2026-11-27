@@ -402,7 +402,15 @@ namespace MglBb.Flows
     internal static class SettingsPackFlow
     {
         /// <summary>Багцад орох файл / хавтсууд (%APPDATA%\MGL\BbStudio дотор): стандарт, алтан дүрэм, загвар, сонголт.</summary>
-        static readonly string[] Items = { "standard.json", "standard", "golden-rules.json", "golden-rules", "golden", "styles", "options.json", "element-styles.txt", "golden-style.txt", "bar-layout-approved.json", "gen-style.txt", "wall-opening-presets.txt" };
+        /// <remarks>installer\settings-items.txt-тэй ИЖИЛ байлгана (суулгах багц тэр жагсаалтаар тохиргоог авдаг).  2026-11-27: батлагдсан family,
+        /// түүврийн сан, төслийн сурсан арматур, хэрэгслүүдийн тохиргоо нэмэгдсэн — эдгээргүйгээр өөр компьютерт үр дүн зөрдөг байв.</remarks>
+        static readonly string[] Items =
+        {
+            "standard.json", "standard", "golden-rules.json", "golden-rules", "golden", "styles", "options.json", "element-styles.txt", "golden-style.txt",
+            "bar-layout-approved.json", "gen-style.txt", "gen-choices.txt", "elev-direction.txt", "wall-opening-presets.txt", "wall-rebar-opts.txt", "slab-rebar.txt",
+            "hidden-col-rebar.txt", "rebar-roles.txt", "dimlines.json", "stair-shape.txt", "stair-zoffset.txt", "families", "templates", "shapes",
+            "schedule-library.rvt", "schedule-library.txt", "rebar", "colschemes", "filters.json",
+        };
 
         static IEnumerable<string> Files(string root)
         {

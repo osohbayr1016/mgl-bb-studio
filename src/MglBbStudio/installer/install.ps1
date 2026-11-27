@@ -10,7 +10,9 @@
 [CmdletBinding()]
 param(
   [switch]$Uninstall,
-  [switch]$Quiet
+  [switch]$Quiet,
+  # Багцтай ирсэн компанийн тохиргоог (settings\ — сурсан стандарт, алтан дүрэм, зургийн загвар, батлагдсан family, түүврийн сан) суулгахгүй.
+  [switch]$KeepSettings
 )
 
 $ErrorActionPreference = 'Stop'
@@ -69,5 +71,29 @@ foreach ($y in $years) {
 
 if ($Uninstall) { Say ('MGL ББ Студи: ' + ($done -join ', ')); exit 0 }
 if (-not $done) { Say 'Суусан Revit (2024–2027) олдсонгүй.'; exit 1 }
+
+# Компанийн тохиргоо (хэрэглэгч 2026-11-27: өөр компьютерт ижил үр дүн гарах ёстой): багцын settings\ доторхийг %APPDATA%\MGL\BbStudio-д хуулна.
+# Тэнд байсан ижил нэртэй файл / хавтсыг эхлээд settings-backup\before-install-<огноо>\-д НӨӨЦӨЛНӨ (устгахгүй).
+$setSrc = Join-Path $Here 'settings'
+if ((Test-Path $setSrc) -and -not $KeepSettings) {
+  $data = Join-Path $AppData 'MGL\BbStudio'
+  New-Item -ItemType Directory -Force -Path $data | Out-Null
+  $items = @(Get-ChildItem -LiteralPath $setSrc -Force)
+  $old = @($items | Where-Object { Test-Path -LiteralPath (Join-Path $data $_.Name) })
+  $bak = ''
+  if ($old.Count -gt 0) {
+    $bak = Join-Path $data ('settings-backup\before-install-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    New-Item -ItemType Directory -Force -Path $bak | Out-Null
+    foreach ($o in $old) { Copy-Item -LiteralPath (Join-Path $data $o.Name) -Destination $bak -Recurse -Force }
+  }
+  foreach ($i in $items) {
+    # Стандарт, алтан дүрэм, загварын хавтсыг бүхлээр нь солино (хуучин, багцад байхгүй загвар / дүрэм холилдож үлдэхгүй) — хуучин нь нөөцөд бий.
+    # Бусад хавтас (төсөл тус бүрийн сурсан арматур, family, загвар …) нэмэгдэж нийлнэ: тэр хүний өөрийн төслийн файл устахгүй.
+    $target = Join-Path $data $i.Name
+    if ($i.PSIsContainer -and (@('standard', 'golden', 'golden-rules', 'styles') -contains $i.Name) -and (Test-Path -LiteralPath $target)) { Remove-Item -LiteralPath $target -Recurse -Force }
+    Copy-Item -LiteralPath $i.FullName -Destination $data -Recurse -Force
+  }
+  Say ("Компанийн тохиргоо суулаа (" + $items.Count + " зүйл): сурсан стандарт, алтан дүрэм, зургийн загвар, батлагдсан family, түүврийн сан." + $(if ($bak) { "  Өмнөх тохиргооны нөөц: $bak" } else { '' }))
+}
 Say ("MGL ББ Студи $Version суулаа: " + ($done -join ', ') + ".  Revit-ийг дахин нээхэд «MGL ББ» таб гарна.")
 exit 0

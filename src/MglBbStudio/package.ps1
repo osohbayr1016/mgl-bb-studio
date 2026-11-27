@@ -10,7 +10,10 @@ param(
   # Лицензийн шалгалтгүй туршилтын багц (үндсэн MGL plugin шаардахгүй) — zip нэрэнд «-nolicense».
   [switch]$NoLicense,
   # «MGL Арматурын шошго» (Tag align, Давхар шошго) нэмэлтийг мөн багцад: RebarTag\ дэд хавтас, Install.bat хоёуланг суулгана (хэрэглэгч 2026-11-27).
-  [switch]$WithRebarTag
+  [switch]$WithRebarTag,
+  # Энэ компьютерийн компанийн тохиргоог (%APPDATA%\MGL\BbStudio: сурсан стандарт, алтан дүрэм, зургийн загвар, батлагдсан family, түүврийн сан —
+  # installer\settings-items.txt-ийн жагсаалт) багцад settings\ болгож оруулна; суулгагч тэр компьютерт суулгана (хэрэглэгч 2026-11-27).
+  [switch]$WithSettings
 )
 
 $ErrorActionPreference = 'Stop'
@@ -52,6 +55,18 @@ foreach ($y in $Years) {
 
 Copy-Item (Join-Path $Here 'installer\install.ps1') $Stage
 Set-Content -Path (Join-Path $Stage 'version.txt') -Value $Version -Encoding UTF8
+if ($WithSettings) {
+  $SetSrc = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'MGL\BbStudio'
+  $SetDst = Join-Path $Stage 'settings'
+  New-Item -ItemType Directory -Force -Path $SetDst | Out-Null
+  $n = 0
+  foreach ($name in (Get-Content (Join-Path $Here 'installer\settings-items.txt') -Encoding UTF8 | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+    $p = Join-Path $SetSrc $name
+    if (Test-Path -LiteralPath $p) { Copy-Item -LiteralPath $p -Destination $SetDst -Recurse -Force; $n++ }
+  }
+  if (-not (Test-Path (Join-Path $SetDst 'standard.json'))) { throw 'settings: standard.json not found on this PC' }
+  Write-Host "settings: $n items from $SetSrc"
+}
 $tagInstall = ''
 $tagUninstall = ''
 if ($WithRebarTag) {
