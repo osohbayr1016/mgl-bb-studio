@@ -42,6 +42,13 @@ namespace MglBb.Generate
         /// </summary>
         protected override void Sheets(DrawCtx c, GenerateFlow.Item it, BbGenResult r)
         {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            try { SheetsCore(c, it, r); }
+            finally { ElementDrawing.Log(Element, it.Mark + " — хуудас " + sw.ElapsedMilliseconds + " ms" + (c.Std.Sheet.BeamFullWidth ? " (бүтэн өргөн)" : "")); }
+        }
+
+        private void SheetsCore(DrawCtx c, GenerateFlow.Item it, BbGenResult r)
+        {
             if (!c.Std.Sheet.BeamFullWidth || !c.Schedules || string.IsNullOrEmpty(it.Mark) || r.Elevations.Count + r.Sections.Count == 0) { base.Sheets(c, it, r); return; }
             Document doc = c.Doc; GenerateFlow.GenRun g = c.G;
             using (var t = new Transaction(doc, "MGL ББ: хуудас " + it.Mark))
@@ -99,31 +106,45 @@ namespace MglBb.Generate
             if (fullWidth) c.Std.Sheet.SchedFromBottom = true;
             try
             {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
                 List<ViewSheet> sh = BbSheets.Place(c.Doc, it.Mark, it.Kind, r.Elevations.Cast<View>().ToList(), r.Sections.Cast<View>().ToList(), c.Std, res.Issues, res.Notes);
+                long tPlace = sw.ElapsedMilliseconds;
                 if (sh.Count > 0)
                 {
                     var more = new List<ViewSheet>();
                     ViewSheet home = sh[sh.Count - 1];
-                    ViewSheet extra = GenerateFlow.PlaceSchedules(c.Doc, it.Mark, it.Kind, home, c.Std, c.RoleCache, res.Issues, res.Notes, ref res.Schedules, more);
-                    // Хэрэглэгчийн 5-8 бүтэц: бүх түүврийг (түүврийн хуудасных ч) зурагтай хуудсанд нэг блокоор — бүтвэл түүврийн хуудсыг устгана.
-                    if (fullWidth && more.Count == 0 && (extra == null || extra.GetAllViewports().Count == 0) && Arrange(c.Doc, home, extra, res.Notes))
+                    ViewSheet extra = null;
+                    bool done = false;
+                    long tSched = sw.ElapsedMilliseconds;
+                    if (fullWidth)
                     {
-                        if (extra != null)
+                        // Хэрэглэгчийн 5-8 бүтэц: гишүүний түүврийг шууд нэг блокоор (хуучин аргаар байрлуулж, буцааж арилгахгүй — 8–17 с хэмнэнэ).
+                        List<ViewSchedule> list = GenerateFlow.MemberSchedules(c.Doc, it.Mark, it.Kind, c.Std, c.RoleCache, res.Issues, res.Notes);
+                        if (list != null && list.Count > 0)
+                            using (var st = new SubTransaction(c.Doc))
+                            {
+                                st.Start();
+                                var n2 = new List<string>();
+                                bool ok = false;
+                                try { ok = BbSchedules.ArrangeBottom(c.Doc, home, list, StackOverlapMm, n2); } catch { ok = false; }
+                                if (ok) { st.Commit(); res.Notes.AddRange(n2); res.Schedules += list.Count; done = true; }
+                                else st.RollBack();
+                            }
+                        if (!done && list != null && list.Count > 0)
                         {
-                            res.Notes.RemoveAll(n => n.IndexOf("«" + extra.SheetNumber + " ", StringComparison.Ordinal) >= 0);
-                            try { c.Doc.Delete(extra.Id); } catch { }
-                            extra = null;
+                            extra = GenerateFlow.PlaceSchedulesList(c.Doc, it.Mark, it.Kind, home, c.Std, list, res.Issues, res.Notes, ref res.Schedules, more);
+                            Restack(c.Doc, home);
+                            // Түүврийн тусдаа хуудсанд гарсныг зурагтай хуудасны сул зайд хувааж — бүгд багтвал түүврийн хуудсыг устгана.
+                            if (extra != null && more.Count == 0 && extra.GetAllViewports().Count == 0 && PullBack(c.Doc, extra, home, c.Std.Sheet, res.Notes))
+                            {
+                                res.Notes.RemoveAll(n => n.IndexOf("«" + extra.SheetNumber + " ", StringComparison.Ordinal) >= 0);
+                                try { c.Doc.Delete(extra.Id); } catch { }
+                                extra = null;
+                            }
                         }
                     }
-                    else if (fullWidth) Restack(c.Doc, home);
-                    // Түүврийн тусдаа хуудсанд гарсныг зурагтай хуудасны сул зайд хувааж (хэрэглэгчийн 5-8: «Хэсгийн тодорхойлолт» хоёр баганаар) —
-                    // бүгд багтвал түүврийн хуудсыг устгана.
-                    if (fullWidth && extra != null && more.Count == 0 && extra.GetAllViewports().Count == 0 && PullBack(c.Doc, extra, home, c.Std.Sheet, res.Notes))
-                    {
-                        res.Notes.RemoveAll(n => n.IndexOf("«" + extra.SheetNumber + " ", StringComparison.Ordinal) >= 0);
-                        try { c.Doc.Delete(extra.Id); } catch { }
-                        extra = null;
-                    }
+                    else extra = GenerateFlow.PlaceSchedules(c.Doc, it.Mark, it.Kind, home, c.Std, c.RoleCache, res.Issues, res.Notes, ref res.Schedules, more);
+                    try { ElementDrawing.Log(BbElements.Beam, it.Mark + " — layout " + (fullWidth ? "full" : "old") + ": place " + tPlace + " ms, schedules " + (sw.ElapsedMilliseconds - tSched) + " ms" + (fullWidth ? (done ? " (блок)" : " (блок бүтсэнгүй)") : "")); } catch { }
                     if (extra != null) sh.Add(extra);
                     sh.AddRange(more.Where(x => x != null && x.IsValidObject));
                 }
@@ -131,32 +152,6 @@ namespace MglBb.Generate
             }
             finally { BbSheets.FullWidth = false; BbSchedules.AboveBand = false; c.Std.Sheet.SchedFromBottom = fromBottom; }
             return res;
-        }
-
-        /// <summary>
-        /// Зурагтай ба түүврийн хуудасны гишүүний түүврийг арилгаад <see cref="BbSchedules.ArrangeBottom"/>-оор зурагтай хуудсанд дахин — бүтэлгүй бол
-        /// SubTransaction-аар бүгдийг буцаана (өмнөх байрлал хэвээр).
-        /// </summary>
-        private static bool Arrange(Document doc, ViewSheet home, ViewSheet extra, List<string> notes)
-        {
-            var inst = new List<ScheduleSheetInstance>();
-            foreach (ViewSheet s in new[] { home, extra }.Where(x => x != null))
-                inst.AddRange(new FilteredElementCollector(doc, s.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>().Where(q => !q.IsTitleblockRevisionSchedule));
-            var scheds = inst.Select(q => doc.GetElement(q.ScheduleId) as ViewSchedule).Where(v => v != null).GroupBy(v => v.Id.Value).Select(gr => gr.First()).ToList();
-            if (scheds.Count == 0) return false;
-            using (var st = new SubTransaction(doc))
-            {
-                st.Start();
-                try
-                {
-                    foreach (ScheduleSheetInstance q in inst) doc.Delete(q.Id);
-                    var n2 = new List<string>();
-                    if (BbSchedules.ArrangeBottom(doc, home, scheds, StackOverlapMm, n2)) { st.Commit(); notes.AddRange(n2); return true; }
-                }
-                catch { }
-                if (st.HasStarted() && !st.HasEnded()) st.RollBack();
-                return false;
-            }
         }
 
         /// <summary>Хэрэглэгчийн 5-8: АРМАТУР / НЭГДСЭН / БЕТОН нэг хүснэгт шиг нийлнэ — хайрцаг нь 4.3 мм давхцана (хүрээний дотоод зай).</summary>

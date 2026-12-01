@@ -2673,6 +2673,12 @@ namespace MglBb.Gate
                         XYZ o0 = tbb?.Min ?? XYZ.Zero;
                         Func<double, string> f = v => (v * 304.8).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
                         if (tbb != null) sb.AppendLine("TB " + f(tbb.Max.X - o0.X) + " x " + f(tbb.Max.Y - o0.Y) + " flag " + (tbe.LookupParameter(BbTitleBlockFlags.Notes)?.AsInteger().ToString() ?? "none"));
+                        foreach (ElementId vid in sbs.GetAllViewports())
+                            if (doc.GetElement(vid) is Viewport vpo)
+                            {
+                                Outline ol = vpo.GetBoxOutline();
+                                sb.AppendLine("VP " + doc.GetElement(vpo.ViewId)?.Name + " x " + f(ol.MinimumPoint.X - o0.X) + ".." + f(ol.MaximumPoint.X - o0.X) + " y " + f(ol.MinimumPoint.Y - o0.Y) + ".." + f(ol.MaximumPoint.Y - o0.Y));
+                            }
                         foreach (ScheduleSheetInstance q in new FilteredElementCollector(doc, sbs.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
                         {
                             BoundingBoxXYZ b = q.get_BoundingBox(sbs);

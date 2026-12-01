@@ -741,6 +741,15 @@ namespace MglBb.Generate
         internal static ViewSheet PlaceSchedules(Document doc, string mark, BbMemberKind kind, ViewSheet sheet, BbStandard std,
             Dictionary<BbMemberKind, List<BbSchedules.Role>> cache, List<BbIssue> issues, List<string> notes, ref int count, List<ViewSheet> moreSheets = null)
         {
+            List<ViewSchedule> list = MemberSchedules(doc, mark, kind, std, cache, issues, notes);
+            if (list == null || list.Count == 0) return null;
+            return PlaceSchedulesList(doc, mark, kind, sheet, std, list, issues, notes, ref count, moreSheets);
+        }
+
+        /// <summary>Гишүүний түүврүүд (цувралын жишээнээс хувилсан / байгаа) — байрлуулахгүй.  Нээлттэй Transaction дотор.</summary>
+        internal static List<ViewSchedule> MemberSchedules(Document doc, string mark, BbMemberKind kind, BbStandard std,
+            Dictionary<BbMemberKind, List<BbSchedules.Role>> cache, List<BbIssue> issues, List<string> notes)
+        {
             if (!cache.TryGetValue(kind, out List<BbSchedules.Role> roles))
             {
                 BuiltInCategory cat = kind == BbMemberKind.Column ? BuiltInCategory.OST_StructuralColumns : kind == BbMemberKind.Wall ? BuiltInCategory.OST_Walls : BuiltInCategory.OST_StructuralFraming;
@@ -773,8 +782,13 @@ namespace MglBb.Generate
                     });
             }
             if (roles.Count == 0) return null;
-            List<ViewSchedule> list = BbSchedules.ForMember(doc, mark, roles, issues, notes);
-            if (list.Count == 0) return null;
+            return BbSchedules.ForMember(doc, mark, roles, issues, notes);
+        }
+
+        /// <summary>Өгсөн түүврүүдийг зурагтай хуудсанд (багтаагүйг «… ТҮҮВЭР» хуудсанд) — <see cref="PlaceSchedules"/>-ийн байрлуулах хэсэг.</summary>
+        internal static ViewSheet PlaceSchedulesList(Document doc, string mark, BbMemberKind kind, ViewSheet sheet, BbStandard std, List<ViewSchedule> list,
+            List<BbIssue> issues, List<string> notes, ref int count, List<ViewSheet> moreSheets = null)
+        {
             // Багтсаныг зурагтай хуудсанд үлдээнэ (GATEWAY A: АРМАТУР, БЕТОН зурагтай хамт), багтаагүйг л дараагийн хуудсанд.
             if (BbSchedules.PlaceOn(doc, sheet, list, out int n, out List<ViewSchedule> rest, std.Sheet, true)) { count += n; return null; }
             // «АРМАТУР» түүвэр зурагтай хуудсанд багтаагүй бол «НЭГДСЭН», «БЕТОН» (нэг мөрийн дүн) түүнийг ДАГАНА — өмнө нь тэд зурагтай хуудасны
