@@ -248,13 +248,13 @@ namespace MglBb.Flows
         /// тэдгээр хуудасны автоматаар засагддаг төрлийн хуучин олдворыг авч шинээр олдсоноор солино; бусад мөр хэвээр.  Буцаах: асуусан
         /// олдворуудаас ҮЛДСЭН-ий тоо.
         /// </summary>
-        public static int Recheck(Document doc, Plan p, List<BbIssue> all, bool overlaps, out int fresh)
+        public static int Recheck(Document doc, Plan p, List<BbIssue> all, bool overlaps, out int fresh, Func<int, int, string, bool> progress = null)
         {
             fresh = 0;
             var sheets = p.Sheets.Values.Where(s => s != null && s.IsValidObject).ToList();
             if (sheets.Count == 0) return 0;
             var numbers = new HashSet<string>(sheets.Select(s => s.SheetNumber ?? ""), StringComparer.Ordinal);
-            BbQaScan.Result r = BbQaScan.Run(doc, sheets, false, overlaps || p.TagMoves.Count > 0, 86400, null, null);
+            BbQaScan.Result r = BbQaScan.Run(doc, sheets, false, overlaps || p.TagMoves.Count > 0, 86400, progress, null);
             QaResultWindow.FillSheets(doc, r.Issues);
             var now = r.Issues.Where(i => BbQaFix.Kind(i.Key) != null).ToList();
             var oldKeys = new HashSet<string>(all.Select(i => i.Key ?? ""), StringComparer.Ordinal);

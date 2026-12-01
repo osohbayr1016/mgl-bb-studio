@@ -91,6 +91,22 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void TightSheetGetsASmallNudge()
+        {
+            // GATEWAY C 4-6 (2026-12-01): хоорондоо шүргэсэн түүврүүдийн нэг нь хүрээнээс баруун тийш 2 мм гарсан — 2 мм л зүүн тийш.
+            BbQaView a = V(1, "201", 600, 300, 723, 400, true), b = V(2, "205", 720, 300, 843, 400, true);
+            BbQaSheet sh = A1(a, b);
+            Assert.Eq(1, Layout(sh));
+            var no = new List<string>();
+            List<BbQaMove> m = BbQaFix.Place(sh, null, no);
+            Assert.Eq(0, no.Count);
+            Assert.Eq(1, m.Count);
+            Assert.Eq(2L, m[0].ViewId);
+            Assert.True(m[0].Shift <= 3.0, "small nudge, got " + m[0].Shift);
+            Assert.Eq(0, Layout(sh));
+        }
+
+        [Test]
         public static void OnlyTheAskedViewsMove()
         {
             BbQaView a = V(1, "A", 780, 300, 900, 500), b = V(2, "B", -40, 100, 60, 200);

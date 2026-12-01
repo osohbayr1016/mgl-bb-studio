@@ -46,6 +46,7 @@ namespace MglBb.Flows
         private readonly DataGrid _grid;
         private readonly CheckBox _info;
         private readonly TextBlock _status;
+        private readonly TextBlock _kinds;
 
         public string DocTitle { get; private set; }
         public IList<BbIssue> Issues { get { return _issues; } }
@@ -128,8 +129,8 @@ namespace MglBb.Flows
 
             var top = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
             DockPanel.SetDock(top, Dock.Top);
-            var kinds = issues.Where(i => i.Severity != BbSeverity.Info).GroupBy(i => QaFlow.Kind(i.Key)).OrderByDescending(g => g.Count()).Select(g => g.Key + " " + g.Count()).ToList();
-            if (kinds.Count > 0) top.Children.Add(new TextBlock { Text = string.Join("   ·   ", kinds), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
+            _kinds = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) };
+            top.Children.Add(_kinds);
             foreach (string n in notes ?? Enumerable.Empty<string>())
                 top.Children.Add(new TextBlock { Text = n, TextWrapping = TextWrapping.Wrap, Foreground = BbTheme.Muted });
             _info = new CheckBox { Content = "Мэдээллийн мөрийг харуулах (" + issues.Count(i => i.Severity == BbSeverity.Info) + ")", Margin = new Thickness(0, 6, 0, 0), IsChecked = false };
@@ -210,6 +211,9 @@ namespace MglBb.Flows
         private void Fill()
         {
             List<Row> rows = Rows(_issues, _info.IsChecked == true);
+            // Төрлөөр тоо — засварын дараа шинэчлэгдэнэ.
+            var kinds = _issues.Where(i => i.Severity != BbSeverity.Info).GroupBy(i => QaFlow.Kind(i.Key)).OrderByDescending(g => g.Count()).Select(g => g.Key + " " + g.Count()).ToList();
+            _kinds.Text = kinds.Count > 0 ? "Одоо: " + string.Join("   ·   ", kinds) : "Одоо: асуудал үлдсэнгүй.";
             _grid.ItemsSource = rows;
             if (rows.Count > 0) _grid.SelectedIndex = 0;
             Say(rows.Count + " мөр");
@@ -235,7 +239,7 @@ namespace MglBb.Flows
         /// <summary>Олдворын жагсаалт (засварын дараах дахин шалгалт үүнийг шинэчилнэ).</summary>
         internal List<BbIssue> Live { get { return _issues; } }
 
-        public void Say(string text) { _status.Text = text ?? ""; }
+        public void Say(string text) { _status.Text = text ?? ""; _status.ToolTip = string.IsNullOrEmpty(text) ? null : text; }
     }
 
     /// <summary>Хуудасны дугаарыг тоон дарааллаар («4-2» нь «4-10»-ын өмнө).</summary>
@@ -323,8 +327,14 @@ namespace MglBb.Flows
             if (p.Asked.Count == 0) return LastFix = "Сонгосон " + p.Other + " мөр автоматаар засагдахгүй: " + p.OtherWhy + ".";
             if (p.Empty) return LastFix = "Засах боломжтой өөрчлөлт олдсонгүй — " + (p.Skipped.Count > 0 ? p.Skipped[0] : "гараар засна уу.");
             if (!QaFix.Confirm(p, CheckCommon.Owner(uidoc))) return LastFix = "Засвар цуцлагдлаа.";
-            QaFix.Outcome o = QaFix.Apply(doc, p);
-            int left = QaFix.Recheck(doc, p, all, QaFlow.LastOverlaps, out int fresh);
+            QaFix.Outcome o;
+            int left, fresh;
+            using (var pr = QaFix.AutoConfirm ? null : new CheckProgress("MGL ББ — Шалгалтын засвар", CheckCommon.Owner(uidoc)))
+            {
+                pr?.Step(0, 1, "Засаж байна…");
+                o = QaFix.Apply(doc, p);
+                left = QaFix.Recheck(doc, p, all, QaFlow.LastOverlaps, out fresh, pr != null ? (Func<int, int, string, bool>)((i, n, t) => { pr.Step(i, n, "Дахин шалгаж байна: " + t); return true; }) : null);
+            }
             return LastFix = BbQaFix.Summary(p.Asked.Count, left, p.Other) + (fresh > 0 ? "  Шинээр илэрсэн " + fresh + "." : "") +
                 (o.Notes.Count > 0 ? "  ⚠ " + o.Notes[0] : p.Skipped.Count > 0 ? "  ⚠ " + p.Skipped[0] : "");
         }

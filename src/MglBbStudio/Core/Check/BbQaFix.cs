@@ -134,34 +134,19 @@ namespace MglBb.Core
                 if (pick == null) break;
                 locked.Add(pick);
                 double w = pick.X1 - pick.X0, h = pick.Y1 - pick.Y0;
-                if (w > ax1 - ax0 + 0.5 || h > ay1 - ay0 + 0.5) { noRoom?.Add(pick.Name + " (хуудаснаас том)"); continue; }
+                if (w > sh.W - BbQa.MarginLeft + 3.5 || h > sh.H + 0.5) { noRoom?.Add(pick.Name + " (хуудаснаас том)"); continue; }
                 var others = sh.Views.Where(o => o != pick).ToList();
                 others.Add(stamp);
-                // Нэр дэвшигч байрлал: тор + саадуудын ирмэгт шүргүүлсэн (зайтай) байрлалууд.
-                var xs = new SortedSet<double> { ax0, ax1 - w, Math.Min(Math.Max(pick.X0, ax0), ax1 - w) };
-                var ys = new SortedSet<double> { ay0, ay1 - h, Math.Min(Math.Max(pick.Y0, ay0), ay1 - h) };
-                for (double x = ax0; x <= ax1 - w + 1e-6; x += Step) xs.Add(x);
-                for (double y = ay0; y <= ay1 - h + 1e-6; y += Step) ys.Add(y);
-                foreach (BbQaView o in others)
-                {
-                    foreach (double x in new[] { o.X1 + Gap, o.X0 - Gap - w }) if (x >= ax0 - 1e-6 && x <= ax1 - w + 1e-6) xs.Add(x);
-                    foreach (double y in new[] { o.Y1 + Gap, o.Y0 - Gap - h }) if (y >= ay0 - 1e-6 && y <= ay1 - h + 1e-6) ys.Add(y);
-                }
-                double best = double.MaxValue, bx = 0, by = 0;
-                foreach (double x in xs)
-                {
-                    double ddx = x - pick.X0;
-                    if (ddx * ddx >= best) continue;
-                    foreach (double y in ys)
-                    {
-                        double d2 = ddx * ddx + (y - pick.Y0) * (y - pick.Y0);
-                        if (d2 >= best) continue;
-                        bool free = true;
-                        foreach (BbQaView o in others)
-                            if (Hits(x, y, x + w, y + h, o, o == stamp ? 0.5 : 0.5 - Gap)) { free = false; break; }   // бусад харагдацаас Gap зайтай
-                        if (free) { best = d2; bx = x; by = y; }
-                    }
-                }
+                // 1) ЧАНГА: хүрээний захаас дотогш, бусад харагдацаас Gap зайтай.  2) СУЛ: шалгалтын босгод л багтсан (хүрээний дотор, давхцал
+                // NudgeTol-оос бага) — инженерийн нягт байрлуулсан хуудсанд (түүврүүд хоорондоо шүргэдэг, GATEWAY C 4-6: түүвэр хүрээнээс 2 мм
+                // гарсан) чанга зай олдохгүй ч 2 мм түлхэхэд л болдог.  Сул шилжилт NudgeMax-аас бага бол түүнийг (байрлал бараг хэвээр), үгүй бол
+                // чанга; чанга олдоогүй бол сул.
+                double sx, sy, nx, ny;
+                double strict = Search(pick, others, stamp, ax0, ay0, ax1, ay1, w, h, -Gap, out sx, out sy);
+                double nudge = Search(pick, others, stamp, BbQa.MarginLeft - 3, 0, sh.W, sh.H, w, h, NudgeTol, out nx, out ny);
+                double best, bx, by;
+                if (nudge <= NudgeMax * NudgeMax || strict == double.MaxValue) { best = nudge; bx = nx; by = ny; }
+                else { best = strict; bx = sx; by = sy; }
                 if (best == double.MaxValue) { noRoom?.Add(pick.Name); continue; }
                 double dx = bx - pick.X0, dy = by - pick.Y0;
                 if (Math.Abs(dx) + Math.Abs(dy) < 0.5) continue;
@@ -169,6 +154,45 @@ namespace MglBb.Core
                 res.Add(new BbQaMove { ViewId = pick.Id, Name = pick.Name, IsSchedule = pick.IsSchedule, DX = dx, DY = dy });
             }
             return res;
+        }
+
+        /// <summary>Сул хайлтад зөвшөөрөх давхцлын гүн, мм (шалгалтын босго <see cref="BbQa.MinOverlap"/>-оос бага) ба «бараг хэвээр» шилжилтийн дээд хэмжээ.</summary>
+        public const double NudgeTol = 10, NudgeMax = 20;
+
+        /// <summary>
+        /// <paramref name="pick"/>-ийн хамгийн ойрын сул байрлал [x0…x1 − w] × [y0…y1 − h] дотор; саадтай <paramref name="tol"/>-оос гүн давхцахгүй
+        /// (сөрөг tol = зай үлдээнэ; булангийн хүснэгтэд үргэлж 0.5).  Буцаах: шилжилтийн квадрат (олдоогүй бол MaxValue).
+        /// </summary>
+        static double Search(BbQaView pick, List<BbQaView> others, BbQaView stamp, double x0, double y0, double x1, double y1, double w, double h, double tol, out double bx, out double by)
+        {
+            bx = by = 0;
+            double best = double.MaxValue;
+            if (w > x1 - x0 + 0.5 || h > y1 - y0 + 0.5) return best;
+            double gap = tol < 0 ? -tol : 0;
+            var xs = new SortedSet<double> { x0, x1 - w, Math.Min(Math.Max(pick.X0, x0), x1 - w) };
+            var ys = new SortedSet<double> { y0, y1 - h, Math.Min(Math.Max(pick.Y0, y0), y1 - h) };
+            for (double x = x0; x <= x1 - w + 1e-6; x += Step) xs.Add(x);
+            for (double y = y0; y <= y1 - h + 1e-6; y += Step) ys.Add(y);
+            foreach (BbQaView o in others)
+            {
+                foreach (double x in new[] { o.X1 + gap + 0.5, o.X0 - gap - 0.5 - w, o.X1 - tol, o.X0 + tol - w }) if (x >= x0 - 1e-6 && x <= x1 - w + 1e-6) xs.Add(x);
+                foreach (double y in new[] { o.Y1 + gap + 0.5, o.Y0 - gap - 0.5 - h, o.Y1 - tol, o.Y0 + tol - h }) if (y >= y0 - 1e-6 && y <= y1 - h + 1e-6) ys.Add(y);
+            }
+            foreach (double x in xs)
+            {
+                double ddx = x - pick.X0;
+                if (ddx * ddx >= best) continue;
+                foreach (double y in ys)
+                {
+                    double d2 = ddx * ddx + (y - pick.Y0) * (y - pick.Y0);
+                    if (d2 >= best) continue;
+                    bool free = true;
+                    foreach (BbQaView o in others)
+                        if (Hits(x, y, x + w, y + h, o, o == stamp ? Math.Max(0.5, tol) : tol)) { free = false; break; }
+                    if (free) { best = d2; bx = x; by = y; }
+                }
+            }
+            return best;
         }
 
         /// <summary>Засварын дүнгийн нэг мөр: «12 олдвороос 11 засагдсан, 1 үлдсэн».</summary>
