@@ -313,7 +313,7 @@ namespace MglBb.BeamRebar
             _grid = Grid(0);
             _grid.ItemsSource = _rows;
             _grid.Columns.Add(new DataGridCheckBoxColumn { Header = "✓", Binding = new WBinding("On") { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged } });
-            Col(_grid, "Марк", "Mark", true, 120);
+            Col(_grid, "Марк", "Mark", true, _rows.Any(r => r.Item.DupSize) ? 195 : 120);   // «ДН-1-5 (550×700) 3-р хэсэг» бүтэн харагдана
             Col(_grid, "Огтлол", "Size", true, 75);
             Col(_grid, "Алгасал", "Spans", true, 60);
             Col(_grid, "Cover д/д/х", "Cover", true, 85);
