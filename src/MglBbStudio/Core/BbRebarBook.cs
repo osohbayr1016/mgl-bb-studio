@@ -25,6 +25,16 @@ namespace MglBb.Core
         public string TopGaps = "", BottomGaps = "", SideGaps = "";
         /// <summary>Алгасал бүрийн засвар (дугаар 0-ээс): доод нэмэлт, тулгуурын нэмэлт дээд, s1, s2; Off = энэ алгаслыг үүсгэхгүй.</summary>
         public List<BbSpanRow> Spans = new List<BbSpanRow>();
+        /// <summary>Туслах дамнурууны огтлолцол бүрийн засвар (тэнхлэгийн байрлалаар, хэсгийн эхлэлээс мм).</summary>
+        public List<BbLoadPointRow> LoadPoints = new List<BbLoadPointRow>();
+
+        /// <summary>Огтлолцлын засвар — төвийн байрлал <paramref name="x"/> (±<paramref name="tol"/>); <paramref name="create"/> бол шинээр.</summary>
+        public BbLoadPointRow LoadPoint(double x, double tol = 150, bool create = false)
+        {
+            BbLoadPointRow r = LoadPoints.Where(l => Math.Abs(l.X - x) <= tol).OrderBy(l => Math.Abs(l.X - x)).FirstOrDefault();
+            if (r == null && create) { r = new BbLoadPointRow { X = Math.Round(x) }; LoadPoints.Add(r); }
+            return r;
+        }
 
         public Dictionary<string, object> ToJson()
         {
@@ -34,6 +44,7 @@ namespace MglBb.Core
                 { "addBottom", AddBottom }, { "sd", StirrupD }, { "s1", S1 }, { "s2", S2 }, { "asTop", AsTop }, { "asBottom", AsBottom },
                 { "layout", Layout }, { "side", Side }, { "topGaps", TopGaps }, { "botGaps", BottomGaps }, { "sideGaps", SideGaps },
                 { "spans", Spans.Select(s => (object)s.ToJson()).ToList() },
+                { "lps", LoadPoints.Where(l => !l.Empty).Select(l => (object)l.ToJson()).ToList() },
             };
         }
 
@@ -72,7 +83,21 @@ namespace MglBb.Core
             r.BottomGaps = BbJson.Str(o, "botGaps", "");
             r.SideGaps = BbJson.Str(o, "sideGaps", "");
             foreach (object s in BbJson.Arr(o, "spans") ?? new List<object>()) r.Spans.Add(BbSpanRow.FromJson(s));
+            foreach (object s in BbJson.Arr(o, "lps") ?? new List<object>()) r.LoadPoints.Add(BbLoadPointRow.FromJson(s));
             return r;
+        }
+
+        /// <summary>Мөрийн огтлолцлын засварыг дамнурууны оролтын туслах дамнуруунд онооно (олдохгүй бол анхдагч).</summary>
+        public void ApplyLoadPoints(BbBeamInput beam)
+        {
+            if (beam?.LoadPoints == null) return;
+            for (int i = 0; i < beam.LoadPoints.Count; i++)
+            {
+                BbLoadPoint lp = beam.LoadPoints[i];
+                BbLoadPointRow r = LoadPoint(lp.Mid, Math.Max(150, (lp.Hi - lp.Lo) / 2));
+                lp.Rule = r == null || r.Empty ? null : r.Rule();
+                beam.LoadPoints[i] = lp;
+            }
         }
 
         static BbRebarRow Parse(object o)
@@ -492,6 +517,44 @@ namespace MglBb.Core
         static bool Num(string s, out double v)
         {
             return double.TryParse((s ?? "").Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out v);
+        }
+    }
+
+    /// <summary>Туслах дамнурууны огтлолцлын засвар (цонхны «Туслах дамнуруу» таб) — дэвтэрт.</summary>
+    public sealed class BbLoadPointRow
+    {
+        /// <summary>Огтлолцлын төв — хэсгийн эхлэлээс (мм).</summary>
+        public double X;
+        public bool Off;
+        /// <summary>Тал бүрийн нягт хомут (≤ 0 = анхдагч), алхам (0 = анхдагч).</summary>
+        public int Stirrups;
+        public double Pitch;
+        /// <summary>Муруй арматур: −1 = анхдагч, 0 = байхгүй; Ø (0 = анхдагч); дээд хэвтээ L3 (0 = анхдагч).</summary>
+        public int BentN = -1, BentD;
+        public double BentTop;
+
+        public bool Empty { get { return !Off && Stirrups <= 0 && Pitch <= 0 && BentN < 0 && BentD <= 0 && BentTop <= 0; } }
+
+        public BbLoadPointRule Rule()
+        {
+            return new BbLoadPointRule { Off = Off, Stirrups = Stirrups > 0 ? Stirrups : -1, Pitch = Pitch, BentN = BentN, BentD = BentD, BentTop = BentTop };
+        }
+
+        public Dictionary<string, object> ToJson()
+        {
+            return new Dictionary<string, object>
+            {
+                { "x", X }, { "off", Off }, { "n", Stirrups }, { "pitch", Pitch }, { "bentN", BentN }, { "bentD", BentD }, { "bentTop", BentTop },
+            };
+        }
+
+        public static BbLoadPointRow FromJson(object o)
+        {
+            return new BbLoadPointRow
+            {
+                X = BbJson.Num(o, "x", 0), Off = BbJson.Bool(o, "off", false), Stirrups = (int)BbJson.Num(o, "n", 0), Pitch = BbJson.Num(o, "pitch", 0),
+                BentN = (int)BbJson.Num(o, "bentN", -1), BentD = (int)BbJson.Num(o, "bentD", 0), BentTop = BbJson.Num(o, "bentTop", 0),
+            };
         }
     }
 
