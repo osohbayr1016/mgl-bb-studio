@@ -143,6 +143,23 @@ namespace MglBb.Core
     {
         private static readonly Regex Ws = new Regex(@"\s+", RegexOptions.CultureInvariant);
 
+        /// <summary>
+        /// Нэрс нэг угтвар + төгсгөлийн тоотой бол («ДН-1 S 1», «ДН-1 S 3») — угтвар + (их тоо + 1) («ДН-1 S 4»); өөр өөр угтвар (дийлэнх нь) эсвэл
+        /// тоогүй бол дийлэнх угтвараар, нэг ч тоотой нэр байхгүй бол null.  «Огтлол нэмэх»-ийн нэр (2026-12-01).
+        /// </summary>
+        public static string NextInSequence(IEnumerable<string> names)
+        {
+            var hits = new List<KeyValuePair<string, int>>();
+            foreach (string n in names ?? Enumerable.Empty<string>())
+            {
+                Match m = Regex.Match(n ?? "", @"^(.*?\D)(\d+)$");
+                if (m.Success && int.TryParse(m.Groups[2].Value, out int k)) hits.Add(new KeyValuePair<string, int>(m.Groups[1].Value, k));
+            }
+            if (hits.Count == 0) return null;
+            var g = hits.GroupBy(h => h.Key, StringComparer.Ordinal).OrderByDescending(x => x.Count()).ThenBy(x => x.Key.Length).First();
+            return g.Key + (g.Max(h => h.Value) + 1);
+        }
+
         /// <summary>Түвшний өндөр (мм) → «50.40», «-8.70», «0.00» (м, 2 орон, цэгтэй; эерэгт тэмдэггүй).</summary>
         public static string LevelText(double mm)
         {

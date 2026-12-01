@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -200,6 +200,89 @@ namespace MglBb.Gate
                                 sb.AppendLine("   cand " + st.ToString("0") + " : " + sig.At(st));
                             foreach (double st in EngineerStations(doc, chain, std))
                                 sb.AppendLine("   ENG  " + st.ToString("0") + " : " + sig.At(st));
+                        }
+                        break;
+                    }
+                case "usersec":
+                    {
+                        // usersec:elev=<дэлгээсийн нэр>;frac=0.3[|0.7] [;img=1] — «Огтлол нэмэх» товчны ажил: crop-ын өргөний frac цэгт (өндрөөр дунд) дарсантай адил.
+                        BbStandard std = kv.ContainsKey("std") ? LoadStd(kv, outDir) : Generate.BeamSectionFlow.Standard(doc);
+                        string en = kv.TryGetValue("elev", out string ev) ? ev : "";
+                        View elev = new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(v => !v.IsTemplate && v.Name == en);
+                        if (elev == null) { sb.AppendLine("usersec: дэлгээс «" + en + "» алга"); break; }
+                        BoundingBoxXYZ cb = elev.CropBox;
+                        foreach (string fs in (kv.TryGetValue("frac", out string fr) ? fr : "0.5").Split('|'))
+                        {
+                            double f = double.Parse(fs, System.Globalization.CultureInfo.InvariantCulture);
+                            double zf = kv.TryGetValue("zfrac", out string zs) ? double.Parse(zs, System.Globalization.CultureInfo.InvariantCulture) : 0.5;
+                            XYZ local = new XYZ(cb.Min.X + (cb.Max.X - cb.Min.X) * f, cb.Min.Y + (cb.Max.Y - cb.Min.Y) * zf, cb.Max.Z);
+                            XYZ p = cb.Transform.OfPoint(local);
+                            var notes = new List<string>();
+                            var issues = new List<BbIssue>();
+                            ViewSection v;
+                            string err;
+                            var sw = System.Diagnostics.Stopwatch.StartNew();
+                            using (var tg = new TransactionGroup(doc, "gate usersec"))
+                            {
+                                tg.Start();
+                                v = Generate.BeamSectionFlow.AddAt(doc, elev, p, std, notes, issues, out err);
+                                if (v != null) tg.Assimilate(); else tg.RollBack();
+                            }
+                            sb.AppendLine("usersec frac " + fs + " → " + (v == null ? "АЛДАА " + err : "«" + v.Name + "» 1:" + v.Scale + " tpl=" + (doc.GetElement(v.ViewTemplateId)?.Name ?? "-")) + " " + sw.ElapsedMilliseconds + " ms");
+                            foreach (string n in notes) sb.AppendLine("   note " + n);
+                            foreach (BbIssue i in issues) sb.AppendLine("   issue " + i.Problem);
+                            if (v != null)
+                            {
+                                sb.AppendLine("   anno: dims " + new FilteredElementCollector(doc, v.Id).OfClass(typeof(Dimension)).GetElementCount() + ", tags " + new FilteredElementCollector(doc, v.Id).OfClass(typeof(IndependentTag)).GetElementCount());
+                                Viewport vp = new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().FirstOrDefault(x => x.ViewId == v.Id);
+                                if (vp != null)
+                                {
+                                    var sh = (ViewSheet)doc.GetElement(vp.SheetId);
+                                    foreach (Viewport o in sh.GetAllViewports().Select(id => doc.GetElement(id)).OfType<Viewport>())
+                                    {
+                                        Outline ol = o.GetBoxOutline();
+                                        sb.AppendLine("   vp " + (o.Id == vp.Id ? "NEW " : "    ") + (o.get_Parameter(BuiltInParameter.VIEWPORT_DETAIL_NUMBER)?.AsString() ?? "") + " «" + doc.GetElement(o.ViewId).Name + "» " +
+                                            (ol.MinimumPoint.X * 304.8).ToString("0") + "," + (ol.MinimumPoint.Y * 304.8).ToString("0") + " – " + (ol.MaximumPoint.X * 304.8).ToString("0") + "," + (ol.MaximumPoint.Y * 304.8).ToString("0") +
+                                            " type=" + doc.GetElement(o.GetTypeId())?.Name);
+                                    }
+                                    if (kv.ContainsKey("img")) sb.AppendLine("   img " + ExportImage(doc, sh, outDir));
+                                }
+                                Viewport evp = new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().FirstOrDefault(x => x.ViewId == elev.Id);
+                                if (evp != null && kv.ContainsKey("dump"))
+                                {
+                                    var sh = (ViewSheet)doc.GetElement(evp.SheetId);
+                                    foreach (Element e in new FilteredElementCollector(doc, sh.Id).OwnedByView(sh.Id).WhereElementIsNotElementType())
+                                        {
+                                            BoundingBoxXYZ b = null;
+                                            try { b = e.get_BoundingBox(sh); } catch { }
+                                            if (e.Category?.Id.Value == (long)BuiltInCategory.OST_TitleBlocks)
+                                            {
+                                                var kinds = new Dictionary<string, int>();
+                                                Action<GeometryElement, Transform> walk = null;
+                                                walk = (g, t) =>
+                                                {
+                                                    foreach (GeometryObject o in g)
+                                                    {
+                                                        string k = o.GetType().Name;
+                                                        kinds[k] = (kinds.TryGetValue(k, out int c) ? c : 0) + 1;
+                                                        if (o is GeometryInstance gi) walk(gi.GetSymbolGeometry(), t.Multiply(gi.Transform));
+                                                        else if (o is Line ln)
+                                                        {
+                                                            XYZ a = t.OfPoint(ln.GetEndPoint(0)), q = t.OfPoint(ln.GetEndPoint(1));
+                                                            if (Math.Abs(a.Y - q.Y) < 1e-4 && Math.Abs(a.X - q.X) * 304.8 > 100)
+                                                                sb.AppendLine("     hline y=" + (a.Y * 304.8).ToString("0.0") + " x " + (Math.Min(a.X, q.X) * 304.8).ToString("0") + "…" + (Math.Max(a.X, q.X) * 304.8).ToString("0"));
+                                                        }
+                                                    }
+                                                };
+                                                try { GeometryElement g0 = e.get_Geometry(new Options { View = sh }) ?? e.get_Geometry(new Options()); sb.AppendLine("     geomnull " + (g0 == null)); if (g0 != null) walk(g0, Transform.Identity); } catch (Exception ex) { sb.AppendLine("     geom " + ex.Message); }
+                                                sb.AppendLine("     kinds " + string.Join(" ", kinds.Select(kk => kk.Key + "=" + kk.Value)));
+                                            }
+                                            sb.AppendLine("   own " + e.GetType().Name + " " + e.Category?.Name + " «" + e.Name + "» " + (b == null ? "-" :
+                                                (b.Min.X * 304.8).ToString("0") + "," + (b.Min.Y * 304.8).ToString("0") + " – " + (b.Max.X * 304.8).ToString("0") + "," + (b.Max.Y * 304.8).ToString("0")));
+                                        }
+                                }
+                                if (kv.ContainsKey("img")) sb.AppendLine("   img " + ExportImage(doc, v, outDir));
+                            }
                         }
                         break;
                     }
