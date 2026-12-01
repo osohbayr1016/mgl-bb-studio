@@ -159,7 +159,31 @@ namespace MglBb.Flows
                     Action<string, object> add = (k, v) => props.Add(new KeyValuePair<string, object>(k, v));
                     add("Mark", RevitSide.BbGeom.Mark(e));
                     try { add("Group", e.LookupParameter("Бүлэглэл")?.AsString()); } catch { }
-                    try { add("Type", doc.GetElement(e.GetTypeId())?.Name); } catch { }
+                    string type = "";
+                    try { type = doc.GetElement(e.GetTypeId())?.Name ?? ""; add("Type", type); } catch { }
+                    // Талбайн хяналтын аппын хүсэлт (2026-12-01): давхрын нэр, бетоны анги, үе шат; Revit-ийн өөрийн эзлэхүүн / талбай (IFC экспортын
+                    // BaseQuantities зарим шал, хананд буруу — NetVolume ft²→m² давхар хувирсан, GrossSideArea-д эзлэхүүн бичигдсэн).
+                    try { add("Level", RevitSide.BbRebarScan.LevelOf(doc, e)?.Name); } catch { }
+                    try
+                    {
+                        string mat = "";
+                        Parameter sm = e.get_Parameter(BuiltInParameter.STRUCTURAL_MATERIAL_PARAM);
+                        if (sm != null && sm.AsElementId() != ElementId.InvalidElementId) mat = doc.GetElement(sm.AsElementId())?.Name ?? "";
+                        // Family-ийн багана / дамнурууд материал нь төрлийн параметрт эсвэл геометрт байдаг — элементийн бүх материалын нэрийг нэмж харна.
+                        try { foreach (ElementId mid in e.GetMaterialIds(false)) mat += " " + (doc.GetElement(mid)?.Name ?? ""); } catch { }
+                        System.Text.RegularExpressions.Match cm = System.Text.RegularExpressions.Regex.Match(mat + " " + type, @"(?<![A-Za-zА-Яа-яЁёӨөҮү0-9])[BВ]\s?(\d{2}(?:[.,]\d)?)(?!\d)");
+                        if (cm.Success) add("ConcreteClass", "B" + cm.Groups[1].Value.Replace(',', '.'));
+                    }
+                    catch { }
+                    try { if (doc.GetElement(e.CreatedPhaseId) is Phase ph) add("Phase", ph.Name); } catch { }
+                    try
+                    {
+                        Parameter pv = e.get_Parameter(BuiltInParameter.HOST_VOLUME_COMPUTED);
+                        if (pv != null && pv.HasValue && pv.AsDouble() > 0) add("VolumeM3", Math.Round(UnitUtils.ConvertFromInternalUnits(pv.AsDouble(), UnitTypeId.CubicMeters), 3));
+                        Parameter pa = e.get_Parameter(BuiltInParameter.HOST_AREA_COMPUTED);
+                        if (pa != null && pa.HasValue && pa.AsDouble() > 0) add("AreaM2", Math.Round(UnitUtils.ConvertFromInternalUnits(pa.AsDouble(), UnitTypeId.SquareMeters), 3));
+                    }
+                    catch { }
                     if (rebar.TryGetValue(e.Id.Value, out List<BbBarItem> bars))
                     {
                         add("RebarWeightKg", Math.Round(bars.Sum(b => b.Kg), 1));
