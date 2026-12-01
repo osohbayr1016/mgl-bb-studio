@@ -460,6 +460,14 @@ namespace MglBb.RevitSide
                 res.Add(it);
             }
             ContinueTops(res);
+            // Шаталсан залгаас (тулгуургүй): хөрш хэсгийн дээд / доод нүүрийн зөрүү (Alpha BIM «difference height», 2026-12-01).
+            for (int k = 0; k + 1 < res.Count; k++)
+            {
+                BbBeamGenItem a = res[k], b = res[k + 1];
+                double topA = Mm(a.Bottom) + a.Input.H, topB = Mm(b.Bottom) + b.Input.H, dBot = Mm(b.Bottom - a.Bottom);
+                if (a.Input.JoinEnd) { a.Input.StepTopEnd = topB - topA; a.Input.StepBotEnd = dBot; }
+                if (b.Input.JoinStart) { b.Input.StepTopStart = topA - topB; b.Input.StepBotStart = -dBot; }
+            }
             return res;
         }
 
@@ -644,7 +652,9 @@ namespace MglBb.RevitSide
         /// <summary>Дэвтрийн мөрийн preset (элементийн cover-тэй, сонголтоор) — алгасал <paramref name="first"/>-ээс <paramref name="count"/>.</summary>
         public static BbBeamPreset PresetFor(BbRebarBook book, BbBeamGenItem it, List<string> errors, int first = 0, int count = 0)
         {
-            BbBeamPreset p = book.Preset(book.Row(it.Key), it.Input.B, errors, first, count, it.Input.H, Direction(it), it.Aux, it.Key);
+            BbRebarRow row = book.Row(it.Key);
+            row.ApplyLoadPoints(it.Input);   // огтлолцол бүрийн засвар (цонхны «Туслах дамнуруу»)
+            BbBeamPreset p = book.Preset(row, it.Input.B, errors, first, count, it.Input.H, Direction(it), it.Aux, it.Key);
             if (book.UseHostCover) ApplyHostCover(it, p);
             // Алтан дүрэм (эмээлний арматур г.м.) — хэрэглэгчийн баталсан утга хамгийн сүүлд.
             try { BbGoldenRules.ApplyPresetFile(p, MglBb.Infra.BbStore.GoldenPath); } catch { }
@@ -658,6 +668,7 @@ namespace MglBb.RevitSide
         /// <summary>Дэвтрээс үүсгэх: мөрийн утга, алгасал бүрийн засвар, унтраасан алгасал, элементийн cover.</summary>
         public static Outcome Generate(Document doc, BbBeamGenItem it, BbRebarBook book, List<string> errors)
         {
+            book.Row(it.Key).ApplyLoadPoints(it.Input);   // алгаслаар хуваахаас өмнө
             return Generate(doc, it, (a, c) => PresetFor(book, it, errors, a, c), Enabled(book, it), book.ReplaceForeign);
         }
 

@@ -26,6 +26,12 @@ namespace MglBb.Core
         /// </summary>
         public bool JoinStart, JoinEnd;
         /// <summary>
+        /// Шаталсан залгаас (Alpha BIM «difference height», 2026-12-01): тулгуургүй залгагдсан хөрш хэсгийн дээд / доод нүүр минус энэ хэсгийнх (мм; + = дээш).
+        /// Хөршийн дээд нүүр доогуур (<see cref="StepTopEnd"/> &lt; −10) бол дээд арматур шулуун үргэлжилбэл бетоноос гарна — энэ хэсэгт хөлтэй зогсоно;
+        /// хөршийн доод нүүр дээгүүр (&gt; 10) бол доод арматур мөн адил.
+        /// </summary>
+        public double StepTopStart, StepTopEnd, StepBotStart, StepBotEnd;
+        /// <summary>
         /// Өргөн ба дээд нүүр ижил, өндөр нь өөр хөрш хэсэгтэй тулгуур (багана) дээр залгагдана — дээд арматур тасралтгүй (ЖИШЭЭ-4 ДН-4 400×600 /
         /// 400×500): <see cref="ContinueTopEnd"/> &gt; 0 = эцсийн тулгуурын дээд арматурыг ЭНЭ хэсэг тавьж хөршийн алгаслын (мм) ⅓ хүртэл цааш
         /// үргэлжлүүлнэ (хөрш нь консол бол — <see cref="ContinueTopEndTip"/>, үзүүр хүртэл, хөл нь консолын өндөр <see cref="ContinueTopEndH"/>-аар);
@@ -68,8 +74,38 @@ namespace MglBb.Core
     public struct BbLoadPoint
     {
         public double Lo, Hi, SoffitDepth;
-        public BbLoadPoint(double lo, double hi, double soffitDepth) { Lo = Math.Min(lo, hi); Hi = Math.Max(lo, hi); SoffitDepth = soffitDepth; }
+        /// <summary>Энэ огтлолцлын инженерийн засвар (цонхны «Туслах дамнуруу» таб); null = preset-ийн анхдагч.</summary>
+        public BbLoadPointRule Rule;
+        public BbLoadPoint(double lo, double hi, double soffitDepth) { Lo = Math.Min(lo, hi); Hi = Math.Max(lo, hi); SoffitDepth = soffitDepth; Rule = null; }
         public double Mid { get { return (Lo + Hi) / 2; } }
+        /// <summary>Тэнхлэгийн дагуу <paramref name="dx"/>-ээр шилжүүлсэн хуулбар (засвартай нь).</summary>
+        public BbLoadPoint Shift(double dx) { return new BbLoadPoint(Lo + dx, Hi + dx, SoffitDepth) { Rule = Rule }; }
+        public bool Off { get { return Rule != null && Rule.Off; } }
+        /// <summary>Хоёр талын нягт хомутын тоо (засвар эсвэл preset).</summary>
+        public int Stirrups(BbBeamPreset p) { return Math.Max(1, Rule != null && Rule.Stirrups > 0 ? Rule.Stirrups : p.LoadPointStirrups); }
+        public double Pitch(BbBeamPreset p) { return Rule != null && Rule.Pitch > 0 ? Rule.Pitch : p.LoadPointPitch; }
+        /// <summary>Муруй арматур (засвар: тоо 0 = байхгүй, Ø 0 = preset-ийнх).</summary>
+        public BbBarSpec Bent(BbBeamPreset p)
+        {
+            if (Rule == null || Rule.BentN < 0) return p.Bent;
+            int d = Rule.BentD > 0 ? Rule.BentD : p.Bent.D > 0 ? p.Bent.D : 16;
+            return new BbBarSpec(Rule.BentN, d);
+        }
+        public double BentTop(BbBeamPreset p) { return Rule != null && Rule.BentTop > 0 ? Rule.BentTop : p.BentTop; }
+    }
+
+    /// <summary>
+    /// Туслах дамнурууны огтлолцлын засвар (Alpha BIM «Secondary Beam» шиг, хэрэглэгч 2026-12-01 «хялбар болго»): Off = энэ огтлолцолд нягт хомут /
+    /// муруй тавихгүй; <see cref="Stirrups"/> тал бүрийн хомут (≤ 0 = анхдагч), <see cref="Pitch"/> алхам; муруй арматур <see cref="BentN"/> (−1 = анхдагч,
+    /// 0 = байхгүй) Ø <see cref="BentD"/>, дээд хэвтээ <see cref="BentTop"/> (L3).
+    /// </summary>
+    public sealed class BbLoadPointRule
+    {
+        public bool Off;
+        public int Stirrups = -1;
+        public double Pitch;
+        public int BentN = -1, BentD;
+        public double BentTop;
     }
 
     /// <summary>
@@ -502,7 +538,22 @@ namespace MglBb.Core
             double xeT = joinR ? beam.Length + lanJ : cantR ? beam.Length + tipE - eT : sup[last].Hi - (p.BendEnds ? p.EndOffsetTop : eT);
             double xsB = joinL ? -lanJ : cantL ? eB - tipS : sup[0].Lo + (p.BendEnds ? p.EndOffsetBottom : eB);
             double xeB = joinR ? beam.Length + lanJ : cantR ? beam.Length + tipE - eB : sup[last].Hi - (p.BendEnds ? p.EndOffsetBottom : eB);
+            // Шаталсан залгаас (тулгуургүй): хөршийн дээд нүүр доогуур / доод нүүр дээгүүр бол шулуун үргэлжлэх арматур бетоноос гарна — энэ хэсгийн
+            // үзүүрт хамгаалах үе хүртэл, бүтэн өндрийн хөлтэй зогсоно (хөршийн арматур энэ гүн хэсэг рүү шулуун анкерлана).
+            const double StepTol = 10;
+            bool stTL = joinL && beam.StepTopStart < -StepTol, stTR = joinR && beam.StepTopEnd < -StepTol;
+            bool stBL = joinL && beam.StepBotStart > StepTol, stBR = joinR && beam.StepBotEnd > StepTol;
+            if (stTL) xsT = eT;
+            if (stTR) xeT = beam.Length - eT;
+            if (stBL) xsB = eB;
+            if (stBR) xeB = beam.Length - eB;
+            if (stTL || stTR || stBL || stBR)
+                r.Warnings.Add("Шаталсан залгаас (" + string.Join(", ", new[] { stTL || stBL ? "эхэнд" : null, stTR || stBR ? "төгсгөлд" : null }.Where(s => s != null)) +
+                    "): хөрш хэсгийн нүүр өөр түвшинд — " + (stTL || stTR ? "дээд" : "") + (( stTL || stTR) && (stBL || stBR) ? ", " : "") + (stBL || stBR ? "доод" : "") +
+                    " арматур энд хөлтэй зогсож, хөршийнх энэ хэсэг рүү анкерлана.");
             double xsS = xsB, xeS = xeB;   // хажуугийн арматур — тулгуурын дотор
+            if (stTL) xsS = eB;
+            if (stTR) xeS = beam.Length - eB;
             // Хөрш хэсэг нь гүн (ЖИШЭЭ-4 ДН-4 FX2–FX3): доод арматур хөлгүй, баганыг дайрч алс нүүрээс 100 (анкерлах уртаас багагүй) — гүн хэсэгт зоогдоно.
             bool sbS = beam.StraightBottomStart && !joinL && !cantL, sbE = beam.StraightBottomEnd && !joinR && !cantR;
             double lanB = BbRebarCode.Anchorage(p.Bottom.D, p.Steel, p.Concrete);
@@ -542,7 +593,7 @@ namespace MglBb.Core
             double topCol = p.TopHookIntoColumn ? legMax + 600 : legMax;   // баганад орох хөлийн дээд хязгаар
             Func<int, double, int, string, double> topHookRaw = (end, straight, d, what) =>
                 end == 1 && contE ? (beam.ContinueTopEndTip ? Math.Max(0, legMax - (beam.ContinueTopEndH > 0 ? beam.H - beam.ContinueTopEndH : 0) - p.TipHookClear) : 0) : end == 0 && contS ? 0
-                : (end == 0 ? joinL : joinR) ? 0 : (end == 0 ? cantL : cantR) ? Math.Max(0, legMax - p.TipHookClear) : p.BendEnds ? checkL(legMax, straight, d, what)
+                : (end == 0 ? joinL : joinR) ? ((end == 0 ? stTL : stTR) ? legMax : 0) : (end == 0 ? cantL : cantR) ? Math.Max(0, legMax - p.TipHookClear) : p.BendEnds ? checkL(legMax, straight, d, what)
                 : p.FullEndHooks ? checkL(Math.Min(topCol, zTop + p.TipHookClear), straight, d, what) : EndHook(straight, d, p, topCol, what, r);
             Func<int, double, int, string, double> topHook = (end, straight, d, what) =>
             {
@@ -553,7 +604,7 @@ namespace MglBb.Core
             // Консол (ЖИШЭЭ-4 ДН-4-1, хэрэглэгчийн засвар): доод нь үзүүрт дээш хөлтэй, тулгуурт шулуун.
             double tipLeg = Math.Min(legMax, p.BottomLeg > 0 ? p.BottomLeg : BbRebarCode.CeilTo(15 * p.Bottom.D, 50));
             Func<int, double, int, string, double> botHookRaw = (end, straight, d, what) =>
-                (end == 0 ? joinL : joinR) ? 0
+                (end == 0 ? joinL : joinR) ? ((end == 0 ? stBL : stBR) ? legMax : 0)
                 : (end == 0 ? cantL : cantR) ? (p.CantileverBottomTipHook && cantOnly ? tipLeg : 0)
                 : (end == 0 ? sbS : sbE) || (p.CantileverBottomTipHook && cantOnly) ? 0
                 : p.BendEnds ? checkL(Math.Min(legMax, p.BottomLeg > 0 ? p.BottomLeg : BbRebarCode.CeilTo(15 * d, 50)), straight, d, what)
@@ -740,7 +791,7 @@ namespace MglBb.Core
                 if (x1 - x0 < Tol) { r.Warnings.Add("Алгасал " + (i + 1) + " хомут багтахгүй."); continue; }
                 List<BbLoadPoint> lps = (p.IgnoreLoadPoints ? null : beam.LoadPoints ?? new List<BbLoadPoint>()) ?? new List<BbLoadPoint>();
                 lps = lps
-                    .Where(lp => lp.Lo > x0 && lp.Hi < x1).OrderBy(lp => lp.Lo).ToList();
+                    .Where(lp => lp.Lo > x0 && lp.Hi < x1 && !lp.Off).OrderBy(lp => lp.Lo).ToList();
                 // Алгаслын дугаар (тулгуур хоорондын, консолгүй) — алгасал бүрийн алхам.
                 int si = i - spanOffset;
                 double s1 = p.S1BySpan != null && si >= 0 && si < p.S1BySpan.Length && p.S1BySpan[si].HasValue ? p.S1BySpan[si].Value : r.S1;
@@ -758,22 +809,23 @@ namespace MglBb.Core
             }
 
             // Туслах дамнуруун доорх муруй арматур.
-            if (p.Bent.Any)
-                foreach (BbLoadPoint lp in beam.LoadPoints ?? new List<BbLoadPoint>())
+            foreach (BbLoadPoint lp in beam.LoadPoints ?? new List<BbLoadPoint>())
                 {
-                    double zl = beam.H - lp.SoffitDepth - (p.BentOnSoffit ? p.Bent.D / 2.0 : p.BentBelow);
+                    BbBarSpec bs = lp.Bent(p);
+                    if (lp.Off || !bs.Any) continue;
+                    double zl = beam.H - lp.SoffitDepth - (p.BentOnSoffit ? bs.D / 2.0 : p.BentBelow);
                     if (zl < zBot)
                     {
                         // Доод эгнээний түвшинд хүртэл (ЖИШЭЭ 3 ДН-1-12: h500, туслах 400 → доод эгнээнд) — их зөрвөл л анхааруулна.
-                        if (zBot - zl > p.Bent.D) r.Warnings.Add("Туслах дамнуруу x=" + Math.Round(lp.Mid) + ": муруй арматурын доод хэвтээ доод эгнээнээс доош.");
+                        if (zBot - zl > bs.D) r.Warnings.Add("Туслах дамнуруу x=" + Math.Round(lp.Mid) + ": муруй арматурын доод хэвтээ доод эгнээнээс доош.");
                         zl = zBot;
                     }
                     // ЖИШЭЭ-4 ДН-3: дээд хэвтээ дээд эгнээний доор шууд; харагдах урт бүхэл (дээд 500, налуу 400, доод 400).
-                    double zh = p.BentOnSoffit ? zTop - (p.Top.D + p.Bent.D) / 2.0 : zTop;
-                    double flat = lp.Hi - lp.Lo + p.BentFlatExtra, topLen = p.BentTop, ang = p.BentAngle;
+                    double zh = p.BentOnSoffit ? zTop - (p.Top.D + bs.D) / 2.0 : zTop;
+                    double flat = lp.Hi - lp.Lo + p.BentFlatExtra, topLen = lp.BentTop(p), ang = p.BentAngle;
                     if (p.NiceLengths)
                     {
-                        double hb = p.Bent.D / 2.0;
+                        double hb = bs.D / 2.0;
                         flat = NiceRound(flat + hb) - hb;
                         topLen = NiceRound(topLen) - hb;
                         double dy = zh - zl, ls = NiceRound(dy / Math.Sin(ang * Math.PI / 180));
@@ -781,8 +833,8 @@ namespace MglBb.Core
                     }
                     r.Bent.Add(new BbBentBar
                     {
-                        D = p.Bent.D, X = lp.Mid, Flat = flat, TopLen = topLen, Angle = ang, ZLow = zl, ZHigh = zh,
-                        Y = Spread(p.Bent.N, w - 2 * p.BentInset + p.Bent.D, c + p.BentInset - p.Bent.D / 2.0, p.Bent.D),
+                        D = bs.D, X = lp.Mid, Flat = flat, TopLen = topLen, Angle = ang, ZLow = zl, ZHigh = zh,
+                        Y = Spread(bs.N, w - 2 * p.BentInset + bs.D, c + p.BentInset - bs.D / 2.0, bs.D),
                     });
                 }
 
@@ -923,7 +975,9 @@ namespace MglBb.Core
                     Supports = sup.Skip(a).Take(b - a + 2).Where(s => s.Hi - s.Lo > Tol || (s.Lo > Tol && s.Lo < beam.Length - Tol))
                         .Select(s => new BbSupport(s.Lo - x0, s.Hi - x0)).ToList(),
                     LoadPoints = (beam.LoadPoints ?? new List<BbLoadPoint>()).Where(l => l.Lo > x0 && l.Hi < x1)
-                        .Select(l => new BbLoadPoint(l.Lo - x0, l.Hi - x0, l.SoffitDepth)).ToList(),
+                        .Select(l => l.Shift(-x0)).ToList(),
+                    StepTopStart = a == 0 ? beam.StepTopStart : 0, StepBotStart = a == 0 ? beam.StepBotStart : 0,
+                    StepTopEnd = b == n - 1 ? beam.StepTopEnd : 0, StepBotEnd = b == n - 1 ? beam.StepBotEnd : 0,
                 };
                 res.Add(Tuple.Create(x0, sub, a, b - a + 1));
                 a = b;
@@ -1366,17 +1420,18 @@ namespace MglBb.Core
         static List<BbStirrupSet> LoadPointZones(double x0, double x1, BbSupport span, List<BbLoadPoint> lps, BbBeamPreset p, double s1, double s2)
         {
             double zl = span.Lo + p.ZoneFrac * Len(span), zr = span.Hi - p.ZoneFrac * Len(span);
-            int n = Math.Max(1, p.LoadPointStirrups);
             var fixedX = new List<double> { x0, x1 };
             var lpX = new List<double>();
             var bands = new List<double[]>();
             foreach (BbLoadPoint lp in lps)
             {
-                double lo = lp.Lo - p.FirstStirrup - (n - 1) * p.LoadPointPitch, hi = lp.Hi + p.FirstStirrup + (n - 1) * p.LoadPointPitch;
+                int n = lp.Stirrups(p);
+                double pt = lp.Pitch(p);
+                double lo = lp.Lo - p.FirstStirrup - (n - 1) * pt, hi = lp.Hi + p.FirstStirrup + (n - 1) * pt;
                 for (int k = 0; k < n; k++)
                 {
-                    lpX.Add(lp.Lo - p.FirstStirrup - k * p.LoadPointPitch);
-                    lpX.Add(lp.Hi + p.FirstStirrup + k * p.LoadPointPitch);
+                    lpX.Add(lp.Lo - p.FirstStirrup - k * pt);
+                    lpX.Add(lp.Hi + p.FirstStirrup + k * pt);
                 }
                 if (p.LoadPointBand > 0) { bands.Add(new[] { lo - p.LoadPointBand, lo }); bands.Add(new[] { hi, hi + p.LoadPointBand }); }
             }
@@ -1464,17 +1519,19 @@ namespace MglBb.Core
         static List<BbStirrupSet> AroundLoadPoints(double x0, double x1, List<BbLoadPoint> lps, BbBeamPreset p, double s1)
         {
             var res = new List<BbStirrupSet>();
-            int n = Math.Max(1, p.LoadPointStirrups);
-            double dense = (n - 1) * p.LoadPointPitch;
             double a = x0;
+            int np = 1;
+            double pp = 0, dp = 0;   // өмнөх огтлолцлын тоо, алхам, нягт урт
             for (int k = 0; k <= lps.Count; k++)
             {
+                int n = k < lps.Count ? lps[k].Stirrups(p) : 1;
+                double pt = k < lps.Count ? lps[k].Pitch(p) : 0, dense = (n - 1) * pt;
                 double b = k < lps.Count ? lps[k].Lo - p.FirstStirrup - dense : x1;
-                if (k > 0 && n > 1) res.Add(new BbStirrupSet { X0 = a - dense, Count = n - 1, Spacing = p.LoadPointPitch });
+                if (k > 0 && np > 1) res.Add(new BbStirrupSet { X0 = a - dp, Count = np - 1, Spacing = pp });
                 if (b > a + Tol) res.AddRange(Uniform(a, b, s1));
                 else res.Add(new BbStirrupSet { X0 = a, Count = 1 });
-                if (k < lps.Count && n > 1) res.Add(new BbStirrupSet { X0 = b + p.LoadPointPitch, Count = n - 1, Spacing = p.LoadPointPitch });
-                if (k < lps.Count) a = lps[k].Hi + p.FirstStirrup + dense;
+                if (k < lps.Count && n > 1) res.Add(new BbStirrupSet { X0 = b + pt, Count = n - 1, Spacing = pt });
+                if (k < lps.Count) { a = lps[k].Hi + p.FirstStirrup + dense; np = n; pp = pt; dp = dense; }
             }
             return res;
         }
