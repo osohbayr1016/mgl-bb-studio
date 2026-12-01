@@ -42,6 +42,36 @@ namespace MglBb.RevitSide
                 return res;
             }
             bool beam = kind == BbMemberKind.Beam || kind == BbMemberKind.BeamAux;
+            if (beam && FullWidth)
+            {
+                // Хэрэглэгчийн GATEWAY B 5-7…5-11 («Огтлол нэмэх»-ээр хийсэн, 2026-12-01): огтлолууд бүтэн өргөнөөр мөр мөрөөр, түүвэр доод баруун
+                // буланд сул зайд (дуудагч — BeamDrawing).  Мөрөөр 1-ээс олон хуудас бол skyline-аар цөөн хуудастайг нь.
+                _reserve = false;
+                int rows;
+                using (var st = new SubTransaction(doc))
+                {
+                    st.Start();
+                    rows = PlaceOnce(doc, mark, kind, elevs, secs, std, new List<BbIssue>(), new List<string>()).Count;
+                    st.RollBack();
+                }
+                bool sky = false;
+                if (rows > 1 && Skyline)
+                    using (var st = new SubTransaction(doc))
+                    {
+                        st.Start();
+                        _skyline = true;
+                        int k;
+                        try { k = PlaceOnce(doc, mark, kind, elevs, secs, std, new List<BbIssue>(), new List<string>()).Count; }
+                        finally { _skyline = false; }
+                        st.RollBack();
+                        sky = k < rows;
+                    }
+                _skyline = sky;
+                try { res = PlaceOnce(doc, mark, kind, elevs, secs, std, issues, notes); }
+                finally { _skyline = false; }
+                Number(doc, res, secs, false);
+                return res;
+            }
             // Оролдлогууд: (нарийн зурвас, мөрөөр) → (өргөн зурвас, мөрөөр) → дамнуруунд мөн skyline-аар.  Нэг хуудсанд багтсан эхнийх нь үлдэнэ.
             var tries = new List<bool[]> { new[] { true, false }, new[] { false, false } };
             if (beam && Skyline) { tries.Add(new[] { true, true }); tries.Add(new[] { false, true }); }
@@ -106,6 +136,9 @@ namespace MglBb.RevitSide
         }
 
         /// <summary>Дамнурууны огтлолыг шаталж байрлуулах (skyline) оролдлогыг зөвшөөрөх — gate-ээс унтрааж хуучин үр дүнтэй харьцуулна.</summary>
+        /// <summary>Дамнуруу: түүврийн зурвас нөөцлөхгүй, бүтэн өргөнөөр (BeamDrawing тохируулна; түүвэр нь доод баруун буланд).</summary>
+        [ThreadStatic] internal static bool FullWidth;
+
         internal static bool Skyline { get { return Environment.GetEnvironmentVariable("MGL_BB_NO_SKYLINE") != "1"; } }
 
         /// <summary>
