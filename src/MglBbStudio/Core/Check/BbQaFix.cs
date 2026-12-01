@@ -143,7 +143,7 @@ namespace MglBb.Core
                 // чанга; чанга олдоогүй бол сул.
                 double sx, sy, nx, ny;
                 double strict = Search(pick, others, stamp, ax0, ay0, ax1, ay1, w, h, -Gap, out sx, out sy);
-                double nudge = Search(pick, others, stamp, BbQa.MarginLeft - 3, 0, sh.W, sh.H, w, h, NudgeTol, out nx, out ny);
+                double nudge = Search(pick, others, stamp, BbQa.MarginLeft - 2, 0, sh.W, sh.H, w, h, NudgeTol, out nx, out ny);
                 double best, bx, by;
                 if (nudge <= NudgeMax * NudgeMax || strict == double.MaxValue) { best = nudge; bx = nx; by = ny; }
                 else { best = strict; bx = sx; by = sy; }

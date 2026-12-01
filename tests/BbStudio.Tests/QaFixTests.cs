@@ -107,6 +107,18 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void ViewJustInsideTheBindingMarginMoves()
+        {
+            // GATEWAY B 5-12 (2026-12-01): X0 = 16.9 — 3 mm past the binding margin by a hair; the fix must really move it.
+            BbQaView a = V(1, "S1", 16.9, 300, 116.9, 400);
+            BbQaSheet sh = A1(a);
+            Assert.Eq(1, Layout(sh));
+            List<BbQaMove> m = BbQaFix.Place(sh, null, new List<string>());
+            Assert.Eq(1, m.Count);
+            Assert.Eq(0, Layout(sh));
+        }
+
+        [Test]
         public static void OnlyTheAskedViewsMove()
         {
             BbQaView a = V(1, "A", 780, 300, 900, 500), b = V(2, "B", -40, 100, 60, 200);
