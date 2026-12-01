@@ -99,6 +99,13 @@ namespace MglBb.Generate
                 double zb = chain.Origin.Z + mn.Y, zt = chain.Origin.Z + mx.Y;
                 m.Parts.Add(new[] { BbGeom.ToMm(mn.X) - x0, BbGeom.ToMm(mx.X) - x0, BbGeom.ToMm(zb - chain.Bottom), BbGeom.ToMm(zt - chain.Bottom) });
             }
+            // Өндрийг бодит геометрээс (GATEWAY C ДН-2-1: bbox-оор H = 1350, гишүүд 750) — бүдүүвчийн босоо масштабын төлөө.
+            if (m.Parts.Count > 0)
+            {
+                double z0 = m.Parts.Min(p => p[2]), z1 = m.Parts.Max(p => p[3]);
+                foreach (double[] p in m.Parts) { p[2] -= z0; p[3] -= z0; }
+                m.H = z1 - z0;
+            }
             foreach (BbSpan s in MergeSpans(chain.Supports))
                 if (s.B - x0 > -600 && s.A - x0 < m.Len + 600) m.Supports.Add(new[] { s.A - x0, s.B - x0 });
             List<KeyValuePair<double, string>> grids = BbGeom.GridHits(doc, chain, chain.S0, chain.S1);
@@ -259,6 +266,9 @@ namespace MglBb.Generate
             List<string> siblings = hostVp == null ? ExistingSections(doc, chain).Select(x => x.Value).ToList()
                 : ((ViewSheet)doc.GetElement(hostVp.SheetId)).GetAllPlacedViews().Select(id => doc.GetElement(id)).OfType<ViewSection>()
                     .Where(x => Math.Abs(x.ViewDirection.DotProduct(chain.Axis)) > 0.98).Select(x => x.Name).ToList();
+            // Олон дамнуруутай рамын хуудас (GATEWAY C 3-15: ДН-2-1-ийн огтлол «ДН-1-1 S3» нэртэй гарч байв) — зөвхөн ЭНЭ тэмдгээр эхэлсэн нэрс
+            // (дараа нь тоо биш тэмдэгт: «ДН-1» ≠ «ДН-11»).
+            siblings = siblings.Where(n => SameMark(n, mark)).ToList();
             ViewSection v;
             using (var t = new Transaction(doc, "MGL ББ: огтлол " + mark))
             {
@@ -296,6 +306,13 @@ namespace MglBb.Generate
         /// Хуудасны огтлолууд (<paramref name="siblings"/>) нэг угтвар + тоотой бол («ДН-1 S 1», «ДН-1 S 3») — тэр угтвараар дараагийн тоо; үгүй бол
         /// стандартын «{mark} S{n}»-ийн эзэнгүй дараагийн n.
         /// </summary>
+        /// <summary>Нэр <paramref name="mark"/>-аар эхэлж, дараагийн тэмдэгт нь тоо биш (эсвэл нэр дууссан).</summary>
+        internal static bool SameMark(string name, string mark)
+        {
+            if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(mark) || !name.StartsWith(mark, StringComparison.Ordinal)) return false;
+            return name.Length == mark.Length || !char.IsDigit(name[mark.Length]);
+        }
+
         internal static string NextName(Document doc, BbMemberStandard ms, string mark, IList<string> siblings)
         {
             var names = new HashSet<string>(new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(x => !x.IsTemplate).Select(x => x.Name), StringComparer.Ordinal);
