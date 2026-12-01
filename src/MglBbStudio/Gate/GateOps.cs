@@ -2663,6 +2663,24 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "schedbox":
+                    {
+                        // schedbox:sheet=5-20 — хүрээ (title block) ба түүвэр бүрийн хайрцаг (хүрээний зүүн доод булангаас, мм) — байрлалын туршилт.
+                        ViewSheet sbs = new FilteredElementCollector(doc).OfClass(typeof(ViewSheet)).Cast<ViewSheet>().FirstOrDefault(x => x.SheetNumber == (kv.TryGetValue("sheet", out string sbn) ? sbn : ""));
+                        if (sbs == null) { sb.AppendLine("no sheet"); break; }
+                        Element tbe = new FilteredElementCollector(doc, sbs.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType().FirstOrDefault();
+                        BoundingBoxXYZ tbb = tbe?.get_BoundingBox(sbs);
+                        XYZ o0 = tbb?.Min ?? XYZ.Zero;
+                        Func<double, string> f = v => (v * 304.8).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+                        if (tbb != null) sb.AppendLine("TB " + f(tbb.Max.X - o0.X) + " x " + f(tbb.Max.Y - o0.Y) + " flag " + (tbe.LookupParameter(BbTitleBlockFlags.Notes)?.AsInteger().ToString() ?? "none"));
+                        foreach (ScheduleSheetInstance q in new FilteredElementCollector(doc, sbs.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+                        {
+                            BoundingBoxXYZ b = q.get_BoundingBox(sbs);
+                            if (b == null) continue;
+                            sb.AppendLine("SCHED " + (q.IsTitleblockRevisionSchedule ? "rev " : "") + q.Name + " seg " + q.SegmentIndex + " x " + f(b.Min.X - o0.X) + ".." + f(b.Max.X - o0.X) + " y " + f(b.Min.Y - o0.Y) + ".." + f(b.Max.Y - o0.Y) + " pt " + f(q.Point.X - o0.X) + "," + f(q.Point.Y - o0.Y));
+                        }
+                        break;
+                    }
                 case "dimdump":
                     sb.Append(GateDims.DimDump(doc, kv));
                     break;
