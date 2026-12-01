@@ -203,6 +203,45 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void IfcPsetsAreAppendedByElementTag()
+        {
+            string p = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "bbtest-ifc-" + Guid.NewGuid().ToString("N") + ".ifc");
+            string nl = Environment.NewLine;
+            System.IO.File.WriteAllText(p, string.Join(nl, new[]
+            {
+                "ISO-10303-21;", "HEADER;", "FILE_SCHEMA(('IFC4'));", "ENDSEC;", "DATA;",
+                "#6=IFCOWNERHISTORY($,$,$,.NOCHANGE.,$,$,$,0);",
+                "#10=IFCCOLUMN('0oCzFW2IP8x8Qex059uiU9',#6,'col:900 x 1200:101',$,$,#3,#4,'101',.COLUMN.);",
+                "#11=IFCCOLUMNTYPE('0oCzFW2IP8x8Qev059uiU9',#6,'col',$,$,(#5),(#7),'101',$,.COLUMN.);",
+                "#12=IFCWALL('0C3Qp17dj7hB1V$OBzN1e8',#6,'wall:102',$,$,#3,#4,'102',.NOTDEFINED.);",
+                "#40=IFCOPENINGELEMENT('0C3Qp17dj7hB1V$OBzN1e9',#6,'o',$,$,#3,#4,'103',.OPENING.);",
+                "ENDSEC;", "", "END-ISO-10303-21;",
+            }));
+            try
+            {
+                var by = new Dictionary<long, List<KeyValuePair<string, object>>>
+                {
+                    [101] = new List<KeyValuePair<string, object>> { new KeyValuePair<string, object>("Mark", "Б-7"), new KeyValuePair<string, object>("RebarWeightKg", 966.7), new KeyValuePair<string, object>("RebarBars", 24), new KeyValuePair<string, object>("Group", "") },
+                    [102] = new List<KeyValuePair<string, object>> { new KeyValuePair<string, object>("Mark", null) },
+                    [103] = new List<KeyValuePair<string, object>> { new KeyValuePair<string, object>("Mark", "нүх") },
+                    [999] = new List<KeyValuePair<string, object>> { new KeyValuePair<string, object>("Mark", "байхгүй") },
+                };
+                int n = BbIfcPsets.Append(p, "MGL_BB", by, t => "uid-" + t);
+                Assert.Eq(1, n);   // зөвхөн багана: хана утгагүй, нүх нь барилгын элемент биш, 999 файлд алга, төрөл (TYPE) нь элемент биш
+                string s = System.IO.File.ReadAllText(p);
+                Assert.True(s.Contains("#41=IFCPROPERTYSINGLEVALUE('Mark',$,IFCTEXT('\\X2\\0411\\X0\\-7'),$);"), "кирилл STEP кодчилол, дараагийн id");
+                Assert.True(s.Contains("#42=IFCPROPERTYSINGLEVALUE('RebarWeightKg',$,IFCREAL(966.7),$);"), "бодит тоо");
+                Assert.True(s.Contains("#43=IFCPROPERTYSINGLEVALUE('RebarBars',$,IFCINTEGER(24),$);"), "бүхэл тоо");
+                Assert.True(s.Contains(",#6,'MGL_BB',$,(#41,#42,#43));") && s.Contains(",#6,$,$,(#10),#44);"), "багц ба холбоос багана #10-д");
+                Assert.True(s.TrimEnd().EndsWith("END-ISO-10303-21;") && s.IndexOf("#45=", StringComparison.Ordinal) < s.LastIndexOf("ENDSEC;", StringComparison.Ordinal), "DATA хэсгийн дотор");
+                Assert.Eq(22, BbIfcPsets.Guid22("x").Length);
+                Assert.Eq(BbIfcPsets.Guid22("uid-101|MGL_BB|pset"), BbIfcPsets.Guid22("uid-101|MGL_BB|pset"));
+                Assert.Eq("it''s \\\\ ok", BbIfcPsets.Str("it's \\ ok"));
+            }
+            finally { try { System.IO.File.Delete(p); } catch { } }
+        }
+
+        [Test]
         public static void SheetTypesFollowTheBrowserFolders()
         {
             var t = BbSheetType.GroupByFolder(new List<string> { "10 - ТҮҮВЭР", "2 - СУУРЬ", "4 - БАГАНА", "2 - СУУРЬ", "", "4 - БАГАНА" });

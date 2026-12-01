@@ -481,6 +481,14 @@ namespace MglBb.Infra
                 p.Rect(p.Accent, 0.24, 0.58, 0.52, 0.42);
                 p.Line(p.Thin, 0.34, 0.74, 0.66, 0.74); p.Line(p.Thin, 0.34, 0.86, 0.66, 0.86);
             },
+            ["ifc"] = p =>
+            {
+                // Шоо (загвар) + доош сум (гаргах).
+                p.Rect(p.Pen, 0.08, 0.3, 0.5, 0.5);
+                p.Line(p.Pen, 0.08, 0.3, 0.3, 0.1); p.Line(p.Pen, 0.58, 0.3, 0.8, 0.1); p.Line(p.Pen, 0.3, 0.1, 0.8, 0.1);
+                p.Line(p.Pen, 0.8, 0.1, 0.8, 0.6); p.Line(p.Pen, 0.58, 0.8, 0.8, 0.6);
+                p.Line(p.Accent, 0.33, 0.42, 0.33, 0.7); p.Line(p.Accent, 0.22, 0.6, 0.33, 0.7); p.Line(p.Accent, 0.44, 0.6, 0.33, 0.7);
+            },
             ["sheetlist"] = p =>
             {
                 p.Sheet(0.12, 0.0, 0.76, 1.0);

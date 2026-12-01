@@ -96,6 +96,17 @@ namespace MglBb.Commands
     }
 
     [Transaction(TransactionMode.Manual)]
+    public sealed class LightIfcCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return Flows.LightIfcFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Хөнгөн IFC", ex); }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
     public sealed class PrintCommand : IExternalCommand
     {
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
