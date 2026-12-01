@@ -80,7 +80,10 @@ if ($WithRebarTag) {
   $tagInstall = "powershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0RebarTag\install.ps1`"`r`n"
   $tagUninstall = "powershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0RebarTag\install.ps1`" -Uninstall`r`n"
 }
-$bat = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0install.ps1`"`r`n${tagInstall}pause`r`n"
+# Zip-ийг задлалгүй, Windows-ийн zip цонхон дотроос Install.bat-ыг ажиллуулбал зөвхөн .bat нь түр хавтсанд задардаг тул юу ч суудаггүй
+# (2026-12-01: өөр компьютерт «Revit дээр гарч ирэхгүй») — эхлээд шалгаж ойлгомжтой хэлнэ.  .bat нь ASCII тул латин үсгээр.
+$guard = "if not exist `"%~dp0install.ps1`" (`r`n  echo.`r`n  echo  ZIP file-iig ehleed BUHLEER NI zadlana uu:`r`n  echo  zip deer baruun tovch -^> `"Extract All...`" -^> zadalsan havtsaas Install.bat-iig ajilluulna.`r`n  echo  ^(The zip must be extracted first: right-click the zip, Extract All, then run Install.bat from the extracted folder.^)`r`n  echo.`r`n  pause`r`n  exit /b 1`r`n)`r`n"
+$bat = "@echo off`r`n${guard}powershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0install.ps1`"`r`n${tagInstall}pause`r`n"
 [IO.File]::WriteAllText((Join-Path $Stage 'Install.bat'), $bat, (New-Object Text.ASCIIEncoding))
 $ubat = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0install.ps1`" -Uninstall`r`n${tagUninstall}pause`r`n"
 [IO.File]::WriteAllText((Join-Path $Stage 'Uninstall.bat'), $ubat, (New-Object Text.ASCIIEncoding))

@@ -25,7 +25,31 @@ $AnyYear  = $env:MGL_BBS_TEST_ANYYEAR -eq '1'
 $Version  = (Get-Content (Join-Path $Here 'version.txt') -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -First 1)
 if (-not $Version) { $Version = '0.0.0' }
 
-function Say([string]$m) { if (-not $Quiet) { Write-Host $m } }
+# Суулгалтын тэмдэглэл (2026-12-01: өөр компьютерт «Revit дээр гарч ирэхгүй» гэхэд шалтгааныг олохын тулд) — багцын хавтсанд ба %TEMP%-д.
+$LogLines = New-Object System.Collections.Generic.List[string]
+function Say([string]$m) { $LogLines.Add($m); if (-not $Quiet) { Write-Host $m } }
+function Note([string]$m) { $LogLines.Add($m) }
+function Save-Log {
+  foreach ($p in @((Join-Path $Here 'install-log.txt'), (Join-Path $env:TEMP 'MGL-BB-install-log.txt'))) {
+    try { [IO.File]::WriteAllLines($p, $LogLines, (New-Object Text.UTF8Encoding($true))) } catch { }
+  }
+}
+try {
+  $os = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop)
+  Note ("== MGL BB Studio $Version  " + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))
+  Note ("user $env:USERDOMAIN\$env:USERNAME  computer $env:COMPUTERNAME  OS $($os.Caption) $($os.Version)  PowerShell $($PSVersionTable.PSVersion)")
+} catch { Note ("user $env:USERNAME  PowerShell $($PSVersionTable.PSVersion)") }
+Note ("package $Here")
+Note ("AppData $AppData")
+Note ("LocalAppData $Local")
+# Zip-ийг өөр компьютероос / интернэтээс авахад Windows файл бүрийг «блоклогдсон» гэж тэмдэглэдэг (Zone.Identifier) — Revit 2024 (.NET Framework)
+# блоклогдсон DLL-ийг ачаалдаггүй тул таб гарч ирдэггүй.  Багцын бүх файлын тэмдгийг эхлээд арилгана.
+try { Get-ChildItem -LiteralPath $Here -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue } catch { }
+# Админ эрхээр (өөр хэрэглэгчийн нэрээр) ажиллуулбал нэмэлт ТЭР хэрэглэгчид сууж, Revit ажиллуулдаг хүнд харагдахгүй.
+try {
+  $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+  if ($admin) { Say "АНХААР: админ эрхээр ажиллаж байна.  Нэмэлт «$env:USERNAME» хэрэглэгчид сууна — Revit-ийг өөр хэрэглэгчээр ажиллуулдаг бол тэр хэрэглэгчээр (админ эрхгүй) Install.bat-ыг давхар товшиж суулгана уу." }
+} catch { }
 
 $years = Get-ChildItem -Path $Here -Directory | Where-Object { $_.Name -match '^20\d\d$' } | Select-Object -ExpandProperty Name
 if (-not $years) { Say 'Багцад Revit оны хавтас (2024…2027) алга.'; exit 1 }
@@ -43,6 +67,7 @@ foreach ($y in $years) {
   }
   # Revit тэр он суусан эсэх: Addins хавтас (Revit анх нээгдэхэд үүсдэг) эсвэл Program Files.
   $installed = $AnyYear -or (Test-Path $addinDir) -or (Test-Path "C:\Program Files\Autodesk\Revit $y\Revit.exe")
+  Note ("Revit ${y}: installed=$installed  addins=" + (Test-Path $addinDir) + "  exe=" + (Test-Path "C:\Program Files\Autodesk\Revit $y\Revit.exe"))
   if (-not $installed) { continue }
   $dst = Join-Path $root "versions\$Version"
   New-Item -ItemType Directory -Force -Path $dst | Out-Null
@@ -64,13 +89,26 @@ foreach ($y in $years) {
 </RevitAddIns>
 "@
   [IO.File]::WriteAllText($manifest, $xml, (New-Object Text.UTF8Encoding($true)))
+  # Суусан файлууд блоклогдсон хэвээр үлдэхгүй (Revit ачаалахгүй болдог) — шалгаад тэмдэглэлд бичнэ.
+  try { Get-ChildItem -LiteralPath $dst -Recurse -File | Unblock-File -ErrorAction SilentlyContinue } catch { }
+  $blocked = $false
+  try { $blocked = [bool](Get-Item -LiteralPath $dll -Stream Zone.Identifier -ErrorAction SilentlyContinue) } catch { }
+  Note ("  ${y}: dll $dll  (" + (Get-Item -LiteralPath $dll).Length + " bytes, blocked=$blocked)")
+  Note ("  ${y}: manifest $manifest  exists=" + (Test-Path -LiteralPath $manifest))
+  if ($blocked) { Say "  ${y}: АНХААР — DLL «блоклогдсон» хэвээр байна.  Файл дээр баруун товч → Properties → Unblock: $dll" }
   # Хуучин хувилбарын хавтсыг цэвэрлэнэ (түгжигдсэн бол үлдээнэ — дараагийн суулгалтаар).
   Get-ChildItem (Join-Path $root 'versions') -Directory | Where-Object { $_.Name -ne $Version } | ForEach-Object { try { Remove-Item $_.FullName -Recurse -Force } catch { } }
   $done += "Revit $y"
 }
 
-if ($Uninstall) { Say ('MGL ББ Студи: ' + ($done -join ', ')); exit 0 }
-if (-not $done) { Say 'Суусан Revit (2024–2027) олдсонгүй.'; exit 1 }
+if ($Uninstall) { Say ('MGL ББ Студи: ' + ($done -join ', ')); Save-Log; exit 0 }
+if (-not $done) {
+  # Энэ нэмэлт Revit 2024–2027-д л ажиллана — өөр хувилбар суусан бол аль нь болохыг хэлнэ.
+  $others = @(Get-ChildItem 'C:\Program Files\Autodesk' -Directory -Filter 'Revit 20*' -ErrorAction SilentlyContinue | ForEach-Object Name)
+  Say ('Суусан Revit 2024–2027 олдсонгүй тул суулгасангүй.' + $(if ($others.Count -gt 0) { '  Энэ компьютерт байгаа нь: ' + ($others -join ', ') + ' — MGL ББ Студи эдгээрийг дэмжихгүй.' } else { '  Revit суугаагүй, эсвэл нэг ч удаа нээгээгүй байна.' }))
+  Save-Log
+  exit 1
+}
 
 # Компанийн тохиргоо (хэрэглэгч 2026-11-27: өөр компьютерт ижил үр дүн гарах ёстой): багцын settings\ доторхийг %APPDATA%\MGL\BbStudio-д хуулна.
 # Тэнд байсан ижил нэртэй файл / хавтсыг эхлээд settings-backup\before-install-<огноо>\-д НӨӨЦӨЛНӨ (устгахгүй).
@@ -95,5 +133,8 @@ if ((Test-Path $setSrc) -and -not $KeepSettings) {
   }
   Say ("Компанийн тохиргоо суулаа (" + $items.Count + " зүйл): сурсан стандарт, алтан дүрэм, зургийн загвар, батлагдсан family, түүврийн сан." + $(if ($bak) { "  Өмнөх тохиргооны нөөц: $bak" } else { '' }))
 }
-Say ("MGL ББ Студи $Version суулаа: " + ($done -join ', ') + ".  Revit-ийг дахин нээхэд «MGL ББ» таб гарна.")
+Say ("MGL ББ Студи $Version суулаа: " + ($done -join ', ') + ".  Revit-ийг ХААЖ дахин нээхэд «MGL ББ» таб гарна.")
+Say "Анх нээхэд Revit «гарын үсэггүй нэмэлт» гэж асуувал «Always Load» дарна («Do Not Load» дарсан бол таб гарахгүй — дахин суулгаад Revit-ээ нээнэ)."
+Say ("Таб гарахгүй бол энэ хоёр файлыг хөгжүүлэгчид илгээнэ үү: " + (Join-Path $Here 'install-log.txt') + "  ба  " + (Join-Path $AppData 'MGL\BbStudio\startup-error.txt'))
+Save-Log
 exit 0

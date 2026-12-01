@@ -43,6 +43,8 @@ foreach ($y in $years) {
   New-Item -ItemType Directory -Force -Path $dst | Out-Null
   Copy-Item -Path (Join-Path $Here "$y\*") -Destination $dst -Recurse -Force
   $dll = Join-Path $dst 'MglRebarTag.dll'
+  # Өөр компьютероос авсан zip-ийн файл «блоклогдсон» байдаг — Revit 2024 тийм DLL-ийг ачаалдаггүй.
+  try { Get-ChildItem -LiteralPath $dst -Recurse -File | Unblock-File -ErrorAction SilentlyContinue } catch { }
   if (-not (Test-Path $dll)) { Say "  ${y}: MglRebarTag.dll олдсонгүй — алгасав."; continue }
   New-Item -ItemType Directory -Force -Path $addinDir | Out-Null
   $xml = @"
