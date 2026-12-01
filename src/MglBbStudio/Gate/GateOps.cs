@@ -2413,6 +2413,7 @@ namespace MglBb.Gate
                 case "ui":
                     {
                         // Цонхтой урсгал (лицензийн шалгалтгүй — үндсэн plugin harness-д байхгүй).  Цонхыг гаднаас UIA driver дарна.
+                        // ui:cmd=…[;marks=a,b (таслалаар)][;ids=1|2 («|»-ээр)][;views=x|y][;active=<view>][;shot=<png> — beamrebar/wallrebar/slabrebar/wallopening]
                         UIDocument ud = app.ActiveUIDocument;
                         var sel = new List<ElementId>();
                         foreach (string mark in (kv.TryGetValue("marks", out string msu) ? msu : "").Split(',').Select(x => x.Trim()).Where(x => x.Length > 0))
