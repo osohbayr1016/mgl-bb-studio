@@ -280,6 +280,13 @@ namespace MglBb.RevitSide
         /// <summary>Гинжийн шугамыг [<paramref name="lo"/>, <paramref name="hi"/>] (± 1 м) мужид дайрсан тэнхлэгүүдийг <paramref name="want"/> эрэмбэд оруулахын тулд эргүүлэх эсэх.</summary>
         private static bool GridsFlip(Document doc, BbBeamChain chain, double lo, double hi, int want)
         {
+            List<KeyValuePair<double, string>> hits = GridHits(doc, chain, lo, hi);
+            return hits != null && BbGridOrder.Flip(hits, want);
+        }
+
+        /// <summary>Гинжийн шугамыг [<paramref name="lo"/>, <paramref name="hi"/>] (станц, фут; ± 1 м) мужид дайрсан шулуун тэнхлэгүүд {станц (фут), нэр}; алдаа бол null.</summary>
+        public static List<KeyValuePair<double, string>> GridHits(Document doc, BbBeamChain chain, double lo, double hi)
+        {
             var hits = new List<KeyValuePair<double, string>>();
             double ox = chain.Origin.X, oy = chain.Origin.Y, ax = chain.Axis.X, ay = chain.Axis.Y, pad = Ft(1000);
             try
@@ -300,8 +307,8 @@ namespace MglBb.RevitSide
                     hits.Add(new KeyValuePair<double, string>(t, g.Name));
                 }
             }
-            catch { return false; }
-            return BbGridOrder.Flip(hits, want);
+            catch { return null; }
+            return hits;
         }
 
         private static bool PerpOverlap(Element a, Element b, XYZ perp)

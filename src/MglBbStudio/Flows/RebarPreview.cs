@@ -26,7 +26,7 @@ namespace MglBb.BeamRebar
         {
             Background = Brushes.White;
             ClipToBounds = true;
-            Height = 230;
+            Height = 270;
         }
 
         public void Clear(string text)
@@ -81,13 +81,42 @@ namespace MglBb.BeamRebar
             List<BbSupport> sup = BbBeamRebarPlan.MergeSupports(beam.Supports);
             double s0 = Math.Min(0, sup.Count > 0 ? sup.Min(s => s.Lo) : 0), s1 = Math.Max(beam.Length, sup.Count > 0 ? sup.Max(s => s.Hi) : beam.Length);
             double kx = (elevW - 2 * pad) / Math.Max(1, s1 - s0);
-            double kz = Math.Min((H - 70) / Math.Max(1, beam.H), kx * 6);   // босоо хэмжээг томруулна (харагдахуйц)
-            double ox = pad, oy = 36 + beam.H * kz;   // доод нүүр
+            bool hasGrids = beam.Grids != null && beam.Grids.Count > 0;
+            double gridBand = hasGrids ? 30 : 0;                             // доор тэнхлэгийн бөмбөлөг
+            double kz = Math.Min((H - 84 - gridBand) / Math.Max(1, beam.H), kx * 6);   // босоо хэмжээг томруулна (харагдахуйц)
+            double ox = pad, oy = 44 + beam.H * kz;   // доод нүүр (дээр нь уртын бичвэрт зай)
             Func<double, double> X = s => ox + (s - s0) * kx;
             Func<double, double> Z = z => oy - z * kz;
 
             Label(title + " — " + Math.Round(beam.B) + "×" + Math.Round(beam.H) + ", алгасал " + Math.Max(0, sup.Count - 1) + ", хомут Ø" + r.StirrupD
                 + " @" + r.S1 + "/" + r.S2 + (r.Warnings.Count > 0 ? "   ⚠ " + r.Warnings.Count : ""), 8, 4, null, 12);
+
+            // Тэнхлэг (хэрэглэгч 2026-12-01): цэг-зураас шугам + доор бөмбөлөг, хоорондох зай — бетоны дээр харагдахаар хамгийн сүүлд зурна.
+            Action drawGrids = () =>
+            {
+                if (!hasGrids) return;
+                double yb = H - 13, rb = 9;
+                var gs = beam.Grids.Where(g => g.Key >= s0 - 1 && g.Key <= s1 + 1).ToList();
+                if (gs.Count == 0) gs = beam.Grids.Where(g => g.Key >= s0 - 600 && g.Key <= s1 + 600).Select(g => new KeyValuePair<double, string>(Math.Max(s0, Math.Min(s1, g.Key)), g.Value)).ToList();
+                for (int i = 0; i < gs.Count; i++)
+                {
+                    double gx = X(gs[i].Key);
+                    Target.Children.Add(new WLine { X1 = gx, Y1 = 24, X2 = gx, Y2 = yb - rb, Stroke = Brushes.DimGray, StrokeThickness = 0.7, StrokeDashArray = new DoubleCollection { 10, 3, 2, 3 } });
+                    Add(new WEllipse { Width = 2 * rb, Height = 2 * rb, Stroke = Brushes.DimGray, StrokeThickness = 1, Fill = Brushes.White }, gx - rb, yb - rb);
+                    var tb = new TextBlock { Text = gs[i].Value, FontSize = gs[i].Value.Length > 2 ? 8 : 10, Width = 2 * rb + 16, TextAlignment = TextAlignment.Center };
+                    Add(tb, gx - rb - 8, yb - (gs[i].Value.Length > 2 ? 6 : 7));
+                    if (i > 0)
+                    {
+                        double px = X(gs[i - 1].Key), d = gs[i].Key - gs[i - 1].Key;
+                        if (gx - px > 46)
+                        {
+                            Line(px, yb - rb - 6, gx, yb - rb - 6, Brushes.DimGray, 0.6);
+                            var dt = new TextBlock { Text = Math.Round(d).ToString(), FontSize = 9, Foreground = Brushes.DimGray, Width = gx - px, TextAlignment = TextAlignment.Center };
+                            Add(dt, px, yb - rb - 18);
+                        }
+                    }
+                }
+            };
             foreach (BbSupport s in sup) Box(X(s.Lo), Z(beam.H) - 10, X(s.Hi), Z(0) + 14, Support, null);
             Box(X(0), Z(beam.H), X(beam.Length), Z(0), Concrete, Brushes.Gray);
             foreach (BbLoadPoint lp in beam.LoadPoints) Box(X(lp.Lo), Z(beam.H), X(lp.Hi), Z(beam.H - lp.SoffitDepth), Support, Brushes.Gray);
@@ -131,6 +160,44 @@ namespace MglBb.BeamRebar
                     Box(X(inner[i].Lo), Z(beam.H) - 6, X(inner[i].Hi), Z(0) + 6, new SolidColorBrush(Color.FromArgb(150, 0xFF, 0xFF, 0xFF)), Brushes.Silver);
                     Label("үүсгэхгүй", (X(inner[i].Lo) + X(inner[i].Hi)) / 2 - 24, Z(beam.H / 2) - 7, Brushes.Gray, 11);
                 }
+
+            // Арматурын урт (хэрэглэгч 2026-12-01): ширхэг бүрийн «nØd L=…» (хөл, налууг оруулсан бүтэн урт), бичвэрүүд давхцахгүй шилжинэ.
+            var placed = new List<Rect>();
+            Action<string, double, double, double, Brush, bool> lenLabel = (text, xa, xb, yLine, br, above) =>
+            {
+                double w = text.Length * 5.6 + 6, h = 12;
+                double cx = (Math.Max(X(s0), xa) + Math.Min(X(s1), xb)) / 2;
+                double x = Math.Max(2, Math.Min(elevW - w, cx - w / 2));
+                double y0 = above ? yLine - h - 1 : yLine + 1;
+                double step = above ? -h : h;
+                Rect rc = new Rect(x, y0, w, h);
+                for (int k = 0; k < 6 && placed.Any(q => q.IntersectsWith(rc)); k++)
+                {
+                    double y = y0 + (k % 2 == 0 ? 1 : -1) * ((k / 2) + 1) * step;
+                    rc = new Rect(x, y, w, h);
+                }
+                placed.Add(rc);
+                Add(new TextBlock
+                {
+                    Text = text, FontSize = 9, Foreground = br, Width = w, TextAlignment = TextAlignment.Center,
+                    Background = new SolidColorBrush(Color.FromArgb(215, 255, 255, 255)), IsHitTestVisible = false,
+                }, rc.X, rc.Y);
+            };
+            foreach (BbBarRun b in r.Bars.OrderBy(b => b.Role == BbRunRole.Top || b.Role == BbRunRole.Bottom ? 0 : 1).ThenBy(b => b.X0))
+            {
+                bool top = b.Role == BbRunRole.Top || b.Role == BbRunRole.AddTop || b.Role == BbRunRole.SpanTop;
+                Brush br = b.Role == BbRunRole.SpanTop || b.Role == BbRunRole.Side ? Minor : top ? TopBar : BotBar;
+                // Үндсэн дээд — шугамын дээр, бусад дээд — доор; доод бүгд шугамын дээр (доор нь хамгаалах үе нарийн).
+                bool above = b.Role == BbRunRole.Top || !top;
+                lenLabel(b.N + "Ø" + b.D + " L=" + Math.Round(b.Length), X(b.X0), X(b.X1), Z(b.Z), br, above);
+            }
+            foreach (BbBentBar bb in r.Bent)
+            {
+                double slope = Math.Sqrt(bb.Run * bb.Run + Math.Pow(bb.ZHigh - bb.ZLow, 2));
+                lenLabel((bb.Y != null ? bb.Y.Length : 1) + "Ø" + bb.D + " L=" + Math.Round(2 * bb.TopLen + 2 * slope + bb.Flat), X(bb.X - bb.Flat / 2), X(bb.X + bb.Flat / 2), Z(bb.ZLow), Bent, false);
+            }
+
+            drawGrids();
 
             // Огтлол: эхний дунд тулгуурын нүүрнээс 100 (эсвэл 1-р алгаслын төв).
             double xs = sup.Count > 2 ? sup[1].Hi + 100 : r.Spans.Count > 0 ? r.Spans[0].Mid : beam.Length / 2;

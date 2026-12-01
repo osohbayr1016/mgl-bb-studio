@@ -403,6 +403,9 @@ namespace MglBb.RevitSide
             List<BbSupport> supChain = ch.Supports.Select(s => new BbSupport(s.A - s0c, s.B - s0c)).ToList();
             // Туслах гинжид ч огтлолцох туслах / нимгэн дамнуруу = ачааны цэг (ЖИШЭЭ-1 ТДН-11, -30, -59: хоёр талд 3@50; 2026-11-24).
             List<BbLoadPoint> lpChain = LoadPoints(index, ch, fr, s0c, supChain);
+            // Урьдчилсан зурагт тэнхлэг (хэрэглэгч 2026-12-01): гинжийн шугамыг дайрсан тэнхлэгүүд, станц мм-ээр.
+            List<KeyValuePair<double, string>> grids = null;
+            try { grids = BbGeom.GridHits(doc, ch, ch.S0, ch.S1); } catch { grids = null; }
             var res = new List<BbBeamGenItem>();
             for (int k = 0; k < parts.Count; k++)
             {
@@ -419,6 +422,10 @@ namespace MglBb.RevitSide
                 it.Input.Supports = supChain.Select(s => new BbSupport(s.Lo - shift, s.Hi - shift)).Where(s => s.Hi > -1 && s.Lo < len + 1).ToList();
                 it.Input.LoadPoints = lpChain.Select(l => new BbLoadPoint(l.Lo - shift, l.Hi - shift, l.SoffitDepth - Mm(ch.Top - top)))
                     .Where(l => l.Lo > 0 && l.Hi < len).ToList();
+                if (grids != null)
+                    it.Input.Grids = grids.Select(g => new KeyValuePair<double, string>(Mm(g.Key - ps0), g.Value))
+                        .Where(g => g.Key > -600 && g.Key < len + 600)
+                        .GroupBy(g => g.Value + "|" + Math.Round(g.Key / 10)).Select(q => q.First()).OrderBy(g => g.Key).ToList();
                 bool coveredStart = it.Input.Supports.Any(s => s.Lo <= 1 && s.Hi >= -1), coveredEnd = it.Input.Supports.Any(s => s.Lo <= len + 1 && s.Hi >= len - 1);
                 it.Input.JoinStart = k > 0 && !coveredStart;
                 it.Input.JoinEnd = k < parts.Count - 1 && !coveredEnd;
