@@ -251,6 +251,16 @@ namespace MglBb.Infra
                 p.Poly(p.Pen, false, null, 0.82, 0.5, 0.95, 0.5, 0.95, 0.2);
                 p.Line(p.Thin, 0.36, 0.3, 0.36, 0.7); p.Line(p.Thin, 0.6, 0.3, 0.6, 0.7);
             },
+            ["usersec"] = p =>
+            {
+                // Дамнурууны дэлгээс, дундуур нь огтлолын шугам (сумтай), баруун дээд буланд огтлол.
+                p.Rect(p.Pen, 0.0, 0.42, 0.62, 0.3);
+                p.Line(p.Accent, 0.31, 0.3, 0.31, 0.84);
+                p.Poly(p.Pen, false, null, 0.31, 0.3, 0.2, 0.3);
+                p.Poly(p.Pen, false, null, 0.31, 0.84, 0.2, 0.84);
+                p.Fill(p.Orange, 0.72, 0.08, 0.26, 0.36);
+                p.Rect(p.Pen, 0.72, 0.08, 0.26, 0.36);
+            },
             ["dimline"] = p =>
             {
                 p.Line(p.Pen, 0.0, 0.5, 1.0, 0.5);

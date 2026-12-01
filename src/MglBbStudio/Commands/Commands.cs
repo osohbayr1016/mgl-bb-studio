@@ -142,6 +142,17 @@ namespace MglBb.Commands
     }
 
     [Transaction(TransactionMode.Manual)]
+    public sealed class BeamSectionCommand : IExternalCommand
+    {
+        public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
+        {
+            if (!CommandGuard.Begin(commandData, out UIDocument uidoc)) return Result.Cancelled;
+            try { return Generate.BeamSectionFlow.Run(uidoc); }
+            catch (Exception ex) { return CommandGuard.Fail("Огтлол нэмэх", ex); }
+        }
+    }
+
+    [Transaction(TransactionMode.Manual)]
     public sealed class ScheduleCommand : IExternalCommand
     {
         public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)

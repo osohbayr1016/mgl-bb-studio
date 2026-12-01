@@ -173,29 +173,55 @@ namespace MglBb.RevitSide
                         res.Notes.Add("«" + name + "» аль хэдийн байгаа — алгасав.");
                         continue;
                     }
-                    XYZ V = chain.Axis.Negate();            // харагч гинжийн ЭХЭНД зогсож төгсгөл рүү харна (ЖИШЭЭ-1: 479/688)
-                    XYZ U = XYZ.BasisZ, R = U.CrossProduct(V).Normalize();
-                    XYZ onAxis = chain.Origin + chain.Axis * BbGeom.Ft(st);
-                    FamilyInstance host = HostAt(chain, BbGeom.Ft(st)) ?? chain.Members[0];
-                    BoundingBoxXYZ hb = host.get_BoundingBox(null);
-                    var f = new BbFrame { O = new XYZ(onAxis.X, onAxis.Y, (chain.Bottom + chain.Top) / 2), R = R, U = U, V = V };
-                    // Хазайсан дамнуруу (GATEWAY C ДН-Т2): дэлхийн тэнхлэгийн bbox огтлолын хавтгайд 12 м өргөн гарч огтлол бүр бүтэн хуудас эзэлж байв —
-                    // solid-оос (2026-11-09).
-                    BbBeamRebarGen.TrueExtent(host, hb, f, out XYZ a, out XYZ b);
-                    // Crop: ЭНЭ гишүүний нүүрнээс бүх талдаа ижил зай (дээд/доод = хажуугийнх — BbCompanyRules) — ББ инженерийн шаардлага 2026-10-21.
-                    // Огтлолын тэмдгийн төлөө crop-ыг ТОМРУУЛАХГҮЙ: Revit тэмдгийн шугамыг crop-оор, толгойг crop-ын ирмэгээс family-ийн тогтмол
-                    // зайд зурдаг (Revit 2027-д хэмжсэн: crop-ыг өөрчлөхөд тэмдэг дагадаг, толгой ирмэгээс ≈ 1057 мм / 1:50) — тэр зай бол «crop-оос».
-                    double side = BbGeom.Ft(ms.SecCropSideMm);
-                    double u0 = a.Y - BbGeom.Ft(ms.SecCropBelowMm), u1 = b.Y + BbGeom.Ft(ms.SecCropAboveMm);
-                    ViewSection v = CreateDetail(doc, vft, f.O, R, U, V, a.X - side, b.X + side, u0, u1, BbGeom.Ft(ms.SecFarMm), res, mark);
+                    ViewSection v = CreateBeamSection(doc, chain, ms, vft, template, st, name, res, mark);
                     if (v == null) continue;
-                    Configure(doc, v, template, ms.SecScale, BbGeom.Ft(ms.SecFarMm), BbGeom.UniqueViewName(doc, name), res, mark);
                     res.Sections.Add(v);
                 }
                 if (stations.Count == 0)
                     res.Issues.Add(Issue(mark, BbSeverity.Warning, "Огтлолын байрлал олдсонгүй (тулгуур/арматур танигдсангүй).", "Огтлолыг гараар тавих эсвэл «алгасал бүрд» горимоор дахин.", "sec-none"));
             }
             return res;
+        }
+
+        /// <summary>
+        /// Гинжийн станц <paramref name="st"/>-д (мм, chain.Origin-оос тэнхлэгийн дагуу) стандартын нэг огтлол: харагч гинжийн эхэнд зогсож төгсгөл рүү
+        /// харна, crop нь тэр цэгийн гишүүний нүүрнээс стандартын зайгаар.  «Ажлын зураг үүсгэх» болон «Огтлол нэмэх» хоёулаа үүгээр.  Нээлттэй Transaction дотор.
+        /// </summary>
+        internal static ViewSection CreateBeamSection(Document doc, BbBeamChain chain, BbMemberStandard ms, ViewFamilyType vft, View template, double st, string name,
+            BbGenResult res, string mark)
+        {
+            XYZ V = chain.Axis.Negate();            // харагч гинжийн ЭХЭНД зогсож төгсгөл рүү харна (ЖИШЭЭ-1: 479/688)
+            XYZ U = XYZ.BasisZ, R = U.CrossProduct(V).Normalize();
+            XYZ onAxis = chain.Origin + chain.Axis * BbGeom.Ft(st);
+            FamilyInstance host = HostAt(chain, BbGeom.Ft(st)) ?? NearestMember(chain, BbGeom.Ft(st));
+            BoundingBoxXYZ hb = host.get_BoundingBox(null);
+            var f = new BbFrame { O = new XYZ(onAxis.X, onAxis.Y, (chain.Bottom + chain.Top) / 2), R = R, U = U, V = V };
+            // Хазайсан дамнуруу (GATEWAY C ДН-Т2): дэлхийн тэнхлэгийн bbox огтлолын хавтгайд 12 м өргөн гарч огтлол бүр бүтэн хуудас эзэлж байв —
+            // solid-оос (2026-11-09).
+            BbBeamRebarGen.TrueExtent(host, hb, f, out XYZ a, out XYZ b);
+            // Crop: ЭНЭ гишүүний нүүрнээс бүх талдаа ижил зай (дээд/доод = хажуугийнх — BbCompanyRules) — ББ инженерийн шаардлага 2026-10-21.
+            // Огтлолын тэмдгийн төлөө crop-ыг ТОМРУУЛАХГҮЙ: Revit тэмдгийн шугамыг crop-оор, толгойг crop-ын ирмэгээс family-ийн тогтмол
+            // зайд зурдаг (Revit 2027-д хэмжсэн: crop-ыг өөрчлөхөд тэмдэг дагадаг, толгой ирмэгээс ≈ 1057 мм / 1:50) — тэр зай бол «crop-оос».
+            double side = BbGeom.Ft(ms.SecCropSideMm);
+            double u0 = a.Y - BbGeom.Ft(ms.SecCropBelowMm), u1 = b.Y + BbGeom.Ft(ms.SecCropAboveMm);
+            ViewSection v = CreateDetail(doc, vft, f.O, R, U, V, a.X - side, b.X + side, u0, u1, BbGeom.Ft(ms.SecFarMm), res, mark);
+            if (v == null) return null;
+            Configure(doc, v, template, ms.SecScale, BbGeom.Ft(ms.SecFarMm), BbGeom.UniqueViewName(doc, name), res, mark);
+            return v;
+        }
+
+        private static FamilyInstance NearestMember(BbBeamChain chain, double stFt)
+        {
+            FamilyInstance best = chain.Members[0];
+            double bd = double.MaxValue;
+            foreach (FamilyInstance m in chain.Members)
+            {
+                if (!BbGeom.LineOf(m, out XYZ p0, out XYZ p1)) continue;
+                double a = chain.Station(p0), b = chain.Station(p1);
+                double d = Math.Max(0, Math.Max(Math.Min(a, b) - stFt, stFt - Math.Max(a, b)));
+                if (d < bd) { bd = d; best = m; }
+            }
+            return best;
         }
 
         /// <summary>
