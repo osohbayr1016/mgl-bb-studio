@@ -188,6 +188,41 @@ namespace MglBb.RevitSide
             return res;
         }
 
+        /// <summary>Шалгасан хуудсуудын харагдацууд дахь арматурын тоо харуулдаггүй шошгоны төрлүүд (төрөл бүрд нэг олдвор; баримтын түвшнээс OwnerViewId-аар).</summary>
+        public static List<BbIssue> TagsWithoutCount(Document doc, IList<ViewSheet> sheets)
+        {
+            var res = new List<BbIssue>();
+            var sheetOf = new Dictionary<long, string>();
+            foreach (ViewSheet sh in sheets)
+                foreach (ElementId vpId in sh.GetAllViewports())
+                    if (doc.GetElement(vpId) is Viewport vp) sheetOf[vp.ViewId.Value] = sh.SheetNumber ?? "";
+            if (sheetOf.Count == 0) return res;
+            var bad = new Dictionary<long, FamilySymbol>();
+            var ok = new HashSet<long>();
+            var count = new Dictionary<long, int>();
+            var on = new Dictionary<long, SortedSet<string>>();
+            foreach (IndependentTag t in new FilteredElementCollector(doc).OfClass(typeof(IndependentTag)).Cast<IndependentTag>())
+            {
+                long ov, tid;
+                try { ov = t.OwnerViewId.Value; tid = t.GetTypeId().Value; } catch { continue; }
+                if (!sheetOf.TryGetValue(ov, out string num) || ok.Contains(tid)) continue;
+                if (!bad.ContainsKey(tid))
+                {
+                    FamilySymbol fs = doc.GetElement(new ElementId(tid)) as FamilySymbol;
+                    Parameter f = fs != null && fs.Name.IndexOf("Тоо хэмжээ", StringComparison.OrdinalIgnoreCase) >= 0 ? fs.LookupParameter(BbAnnotate.CountFlag) : null;
+                    if (f == null || f.StorageType != StorageType.Integer || f.AsInteger() != 0) { ok.Add(tid); continue; }
+                    bad[tid] = fs; count[tid] = 0; on[tid] = new SortedSet<string>(StringComparer.Ordinal);
+                }
+                count[tid]++; on[tid].Add(num);
+            }
+            foreach (var kv in bad)
+            {
+                BbIssue i = BbQa.TagWithoutCount(kv.Value.FamilyName, kv.Value.Name, kv.Key, count[kv.Key], on[kv.Key].First(), on[kv.Key].Count);
+                if (i != null) res.Add(i);
+            }
+            return res;
+        }
+
         public static List<BbQaMember> Members(Document doc)
         {
             var res = new List<BbQaMember>();
@@ -264,6 +299,8 @@ namespace MglBb.RevitSide
             int markFrom = res.Issues.Count;
             res.Issues.AddRange(BbQa.DuplicateMarks(members));
             int dupTo = res.Issues.Count;
+            try { res.Issues.AddRange(TagsWithoutCount(doc, fresh)); }
+            catch (Exception ex) { res.Notes.Add("Шошгоны төрлийн шалгалт — " + ex.Message.Split('\n')[0]); }
 
             if (rebarChecks)
             {

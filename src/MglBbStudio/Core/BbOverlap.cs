@@ -13,6 +13,8 @@ namespace MglBb.Core
         public long Id;
         /// <summary>Ижил эзэнтэй хайрцгууд (нэг хэмжээсийн сегментүүд гэх мэт) хоорондоо давхцал тооцогдохгүй.</summary>
         public long Owner;
+        /// <summary>«dim»: хэмжээсийн сегментийн дугаар (нэг сегменттэй бол −1) — бичвэрийг зөөхөд.</summary>
+        public int Seg = -1;
         public double U0, V0, U1, V1;
 
         public BbInkBox() { }
@@ -113,6 +115,26 @@ namespace MglBb.Core
                 if (!any) break;
             }
             return moves.Values.Where(m => Math.Abs(m.DU) + Math.Abs(m.DV) > 1e-9).ToList();
+        }
+
+        /// <summary>
+        /// «Ихэр» хэмжээсийн бичвэр: өөр хэмжээсийн яг ижил бичвэр яг ижил байрлалд (±<paramref name="tol"/> мм) — давхардсан хэмжээс (GATEWAY C Б-2
+        /// дэлгээс: «1500» × «1500» 3.0 мм).  Тэдний бичвэрийг салгаж зөөвөл нуугдаж байсан давхардал ил гарч зураг мууддаг тул ЗӨӨХГҮЙ; давхардсан
+        /// хэмжээсийг устгах нь зөв засвар.
+        /// </summary>
+        public static HashSet<BbInkBox> Twins(IList<BbInkBox> boxes, double tol = 0.5)
+        {
+            var res = new HashSet<BbInkBox>();
+            var dims = boxes.Where(b => b != null && b.Kind == "dim").OrderBy(b => b.U0).ToList();
+            for (int i = 0; i < dims.Count; i++)
+                for (int j = i + 1; j < dims.Count && dims[j].U0 - dims[i].U0 <= tol; j++)
+                {
+                    BbInkBox a = dims[i], b = dims[j];
+                    if (a.Owner == b.Owner || !string.Equals(a.Text, b.Text, StringComparison.Ordinal)) continue;
+                    if (Math.Abs(a.V0 - b.V0) > tol || Math.Abs(a.U1 - b.U1) > tol || Math.Abs(a.V1 - b.V1) > tol) continue;
+                    res.Add(a); res.Add(b);
+                }
+            return res;
         }
 
         private static double Depth(BbInkBox a, BbInkBox b)

@@ -74,6 +74,7 @@ namespace MglBb.Core
                 case "notag": return "аль саваанд шошго тавихыг инженер шийднэ (эсвэл «Стандартаар тэмдэглэх»)";
                 case "sched": return "арматурын Partition / байрлалыг загварт засна";
                 case "dupmark": return "тэмдгийг загварт өөрчилнө";
+                case "tagcount": return "шошгоны family-г шинэчилнэ (төрлийн тохиргоог солиход хуучин family-д «⌀⌀25» болдог)";
                 case "outside": case "cover": return "арматурыг загварт засна";
                 default: return "автомат засвар байхгүй";
             }

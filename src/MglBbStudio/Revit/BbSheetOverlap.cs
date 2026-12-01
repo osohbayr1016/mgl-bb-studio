@@ -192,11 +192,14 @@ namespace MglBb.RevitSide
             double off = 0.4 * h;
             try { double x = dt?.get_Parameter(BuiltInParameter.TEXT_DIST_TO_LINE)?.AsDouble() ?? -1; if (x >= 0) off = x * 304.8; } catch { }
             bool vert = Math.Abs(l.Direction.DotProduct(v.UpDirection)) > Math.Abs(l.Direction.DotProduct(v.RightDirection));
-            var parts = new List<Tuple<XYZ, string>>();
-            if (d.NumberOfSegments == 0) parts.Add(Tuple.Create(Safe(() => d.TextPosition), Shown(d.Prefix, d.ValueOverride, d.ValueString, d.Suffix)));
+            var parts = new List<Tuple<XYZ, string, int>>();
+            if (d.NumberOfSegments == 0) parts.Add(Tuple.Create(Safe(() => d.TextPosition), Shown(d.Prefix, d.ValueOverride, d.ValueString, d.Suffix), -1));
             else
+            {
+                int si = 0;
                 foreach (DimensionSegment s in d.Segments)
-                    parts.Add(Tuple.Create(Safe(() => s.TextPosition), Shown(s.Prefix, s.ValueOverride, s.ValueString, s.Suffix)));
+                    parts.Add(Tuple.Create(Safe(() => s.TextPosition), Shown(s.Prefix, s.ValueOverride, s.ValueString, s.Suffix), si++));
+            }
             Paper(v, l.Origin, out double lu, out double lw);
             foreach (var p in parts)
             {
@@ -208,8 +211,8 @@ namespace MglBb.RevitSide
                 // TextPosition = бичвэрийн доод ирмэгийн дунд: шугамаас яг «Text Offset»-ын зайд (227 хэмжээсээр батлагдсан, 2026-11-25), бичвэрийг
                 // зөөсөн үед ч.  Үсэг нь TextPosition-оос «дээш» (хэвтээд +v, доороос дээш уншдаг босоод −u): хэвтээ «1935» 0.42h…1.40h,
                 // босоо «280» 0.13h…1.32h (хуудасны зураг дээр хэмжсэн).
-                if (vert) outp.Add(new BbInkBox("dim", p.Item2, d.Id.Value, u - 1.32 * h, w - len / 2, u - 0.13 * h, w + len / 2, d.Id.Value));
-                else outp.Add(new BbInkBox("dim", p.Item2, d.Id.Value, u - len / 2, w + 0.42 * h, u + len / 2, w + 1.40 * h, d.Id.Value));
+                if (vert) outp.Add(new BbInkBox("dim", p.Item2, d.Id.Value, u - 1.32 * h, w - len / 2, u - 0.13 * h, w + len / 2, d.Id.Value) { Seg = p.Item3 });
+                else outp.Add(new BbInkBox("dim", p.Item2, d.Id.Value, u - len / 2, w + 0.42 * h, u + len / 2, w + 1.40 * h, d.Id.Value) { Seg = p.Item3 });
             }
         }
 
@@ -275,7 +278,7 @@ namespace MglBb.RevitSide
         /// хэрэглэгчийн эзэмшлийн шошго; null бол («Зураг шалгах» → «Засах», хэрэглэгч өөрөө хүссэн) хадаагүй, өөр хүн эзэмшээгүй БҮХ шошго.
         /// Хайрцгийн координатыг ӨӨРЧИЛНӨ (<see cref="BbOverlap.PlanMoves"/>) — нэг л удаа дуудна.
         /// </summary>
-        public static List<Tuple<View, IndependentTag, BbInkMove>> Plan(Document doc, List<ViewResult> rs, HashSet<long> before, double maxShift = 6)
+        public static List<Tuple<View, IndependentTag, BbInkMove>> Plan(Document doc, List<ViewResult> rs, HashSet<long> before, double maxShift = 6, double minDepth = BbOverlap.MinDepthMm)
         {
             var plan = new List<Tuple<View, IndependentTag, BbInkMove>>();
             foreach (ViewResult r in rs.Where(x => x.Clashes.Count > 0))
@@ -296,7 +299,7 @@ namespace MglBb.RevitSide
                     catch { }
                 }
                 if (tags.Count == 0) continue;
-                foreach (BbInkMove m in BbOverlap.PlanMoves(r.Boxes, x => x.Kind == "tag" && tags.ContainsKey(x.Id), maxShift))
+                foreach (BbInkMove m in BbOverlap.PlanMoves(r.Boxes, x => x.Kind == "tag" && tags.ContainsKey(x.Id), maxShift, 0.6, minDepth))
                     plan.Add(Tuple.Create(r.View, tags[m.Box.Id], m));
             }
             return plan;
@@ -339,6 +342,82 @@ namespace MglBb.RevitSide
             if (bad > 0) notes?.Add("Давхцсан шошго зөөх: " + bad + " шошго зөөгдсөнгүй (буцаав).");
             // Хайрцгууд PlanMoves-оор аль хэдийн шилжсэн (бүтэлгүйг нь буцаасан) — Revit-ээс дахин хэмжилгүй давхцлыг шинэчилнэ (13 с → мс).
             foreach (ViewResult r in rs) r.Clashes = BbOverlap.Find(r.Boxes).Where(c => !(c.A.Kind == "bubble" && c.B.Kind == "bubble")).ToList();
+            return n;
+        }
+
+        /// <summary>
+        /// Шошго зөөсний ДАРАА үлдсэн давхцлыг хэмжээсийн БИЧВЭР зөөж салгах төлөвлөгөө (хэрэглэгч 2026-12-01: «Зураг шалгах» → «Засах»; GATEWAY B-ийн
+        /// дамнурууны хуудсуудад 19 давхцлаас 15 нь хэмжээс × хэмжээс байв).  Зөвхөн бичвэр хөдөлнө — хэмжээсийн шугам, лавлагаа, утга хэвээр.  Хадсан,
+        /// өөр хүний эзэмшлийн хэмжээс хөдлөхгүй.  <see cref="Plan"/>-ын дараа дуудна (хайрцгууд тэр байрлалаас үргэлжилнэ).
+        /// </summary>
+        public static List<Tuple<View, Dimension, BbInkMove>> PlanDims(Document doc, List<ViewResult> rs, double maxShift = 8, double minDepth = BbOverlap.MinDepthMm)
+        {
+            var plan = new List<Tuple<View, Dimension, BbInkMove>>();
+            foreach (ViewResult r in rs)
+            {
+                if (BbOverlap.Find(r.Boxes).Count(c => !(c.A.Kind == "bubble" && c.B.Kind == "bubble")) == 0) continue;
+                var dims = new Dictionary<long, Dimension>();
+                foreach (BbInkBox b in r.Boxes.Where(x => x.Kind == "dim"))
+                {
+                    if (dims.ContainsKey(b.Id)) continue;
+                    try
+                    {
+                        if (!(doc.GetElement(new ElementId(b.Id)) is Dimension d) || d.Pinned) continue;
+                        if (doc.IsWorkshared && WorksharingUtils.GetCheckoutStatus(doc, d.Id) == CheckoutStatus.OwnedByOtherUser) continue;
+                        dims[b.Id] = d;
+                    }
+                    catch { }
+                }
+                if (dims.Count == 0) continue;
+                HashSet<BbInkBox> twins = BbOverlap.Twins(r.Boxes);   // давхардсан хэмжээсийн бичвэрийг салгахгүй
+                foreach (BbInkMove m in BbOverlap.PlanMoves(r.Boxes, x => x.Kind == "dim" && dims.ContainsKey(x.Id) && !twins.Contains(x), maxShift, 0.6, minDepth))
+                    plan.Add(Tuple.Create(r.View, dims[m.Box.Id], m));
+            }
+            return plan;
+        }
+
+        /// <summary><see cref="PlanDims"/>-ын шилжилтийг хийнэ: сегментийн (эсвэл хэмжээсийн) TextPosition-ыг зөөнө.  Зөөсөн бичвэрийн тоо.</summary>
+        public static int ApplyDims(Document doc, List<Tuple<View, Dimension, BbInkMove>> plan, List<string> notes)
+        {
+            if (plan == null || plan.Count == 0 || doc.IsReadOnly || doc.IsModifiable) return 0;
+            int n = 0, bad = 0;
+            using (var t = new Transaction(doc, "MGL ББ: давхцсан хэмжээсийн бичвэр зөөх"))
+            {
+                t.Start();
+                FailureHandlingOptions fho = t.GetFailureHandlingOptions();
+                fho.SetFailuresPreprocessor(new BbSwallowWarnings());
+                t.SetFailureHandlingOptions(fho);
+                foreach (var p in plan)
+                {
+                    using (var st = new SubTransaction(doc))
+                    {
+                        try
+                        {
+                            st.Start();
+                            View v = p.Item1;
+                            Dimension d = p.Item2;
+                            double k = Math.Max(1, v.Scale) / 304.8;
+                            XYZ dd = (v.RightDirection * p.Item3.DU + v.UpDirection * p.Item3.DV) * k;
+                            int seg = p.Item3.Box.Seg;
+                            if (seg < 0 || d.NumberOfSegments == 0) d.TextPosition = d.TextPosition + dd;
+                            else
+                            {
+                                DimensionSegment s = d.Segments.get_Item(seg);
+                                s.TextPosition = s.TextPosition + dd;
+                            }
+                            st.Commit(); n++;
+                            Debug?.Add("DIMMOVED\t" + d.Id.Value + "\tseg " + seg + "\t" + v.Name + "\tdu " + p.Item3.DU.ToString("0.00") + "\tdv " + p.Item3.DV.ToString("0.00"));
+                        }
+                        catch { if (st.HasStarted() && !st.HasEnded()) st.RollBack(); bad++; Unshift(p.Item3); }
+                    }
+                }
+                if (t.Commit() != TransactionStatus.Committed)
+                {
+                    foreach (var p in plan) Unshift(p.Item3);
+                    n = 0; notes?.Add("Хэмжээсийн бичвэр зөөх — гүйлгээ бүтсэнгүй.");
+                }
+            }
+            if (bad > 0) notes?.Add("Хэмжээсийн бичвэр зөөх: " + bad + " бичвэр зөөгдсөнгүй (буцаав).");
             return n;
         }
 

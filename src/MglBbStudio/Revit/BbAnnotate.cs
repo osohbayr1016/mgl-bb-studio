@@ -387,7 +387,7 @@ namespace MglBb.RevitSide
             return ElementId.InvalidElementId;
         }
 
-        private const string CountFlag = "Тоо/ш+D+Алхам";
+        internal const string CountFlag = "Тоо/ш+D+Алхам";
 
         /// <summary>
         /// «… Тоо хэмжээ⌀Диаметр» төрөл «Тоо/ш+D+Алхам» = No бол (GATEWAY C — «Ø25», GATEWAY A-д Yes «2Ø25») асуудал бичнэ.  Хуулбар төрөлд Yes

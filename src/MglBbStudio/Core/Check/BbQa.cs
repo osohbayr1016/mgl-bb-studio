@@ -192,6 +192,22 @@ namespace MglBb.Core
             };
         }
 
+        /// <summary>
+        /// Арматурын тоог харуулдаггүй шошгоны төрөл (хэрэглэгч 2026-12-01): «… Тоо хэмжээ⌀Диаметр» төрлийн «Тоо/ш+D+Алхам» = No — зураг дээр «2Ø25»
+        /// биш «Ø25» гарна (GATEWAY C).  Автоматаар засахгүй: хуучин family-д Yes болгоход «⌀⌀25» болж давхцдаг (2026-11-09 хэмжсэн) — family-г шинэчилнэ.
+        /// </summary>
+        public static BbIssue TagWithoutCount(string family, string type, long typeId, int tags, string sheet, int sheets)
+        {
+            if (tags <= 0) return null;
+            return new BbIssue
+            {
+                Tool = Tool, Severity = BbSeverity.Warning, Sheet = sheet ?? "", ElementId = typeId,
+                Problem = "Шошго «" + type + "» арматурын тоог харуулахгүй («2Ø25» биш «Ø25»): " + tags + " шошго" + (sheets > 1 ? ", " + sheets + " хуудсанд" : "") + ".",
+                Proposal = "«" + family + "» family-г шинэ хувилбараар (GATEWAY A төслийнх, «Тоо/ш+D+Алхам» = Yes) Load Family → Overwrite хийж шинэчлэх.",
+                Key = "qa|tagcount|" + typeId,
+            };
+        }
+
         /// <summary>Нэг давхарт ижил тэмдэгтэй ч өөр төрөл / огтлолтой гишүүд (нэг ангилалд).  Давхар шилжихэд огтлол өөрчлөгдөх нь хэвийн.</summary>
         public static List<BbIssue> DuplicateMarks(IEnumerable<BbQaMember> members)
         {

@@ -111,6 +111,7 @@ namespace MglBb.Flows
                 case "outside": return "Бетоноос гарсан арматур";
                 case "overlap": return "Тэмдэглэгээний давхцал";
                 case "empty": return "Хоосон хуудас";
+                case "tagcount": return "Тоо харуулдаггүй шошго";
                 default: return c;
             }
         }

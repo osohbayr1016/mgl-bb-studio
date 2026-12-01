@@ -20,8 +20,20 @@ namespace MglBb.Flows
     internal static class QaFix
     {
         const double Mm = 304.8;
-        /// <summary>Хэрэглэгч өөрөө «Засах» дарсан тул шинэ шошгоны автомат зөөлтөөс (6 мм) илүү зайд зөөхийг зөвшөөрнө.</summary>
-        internal const double TagMaxShiftMm = 10;
+        /// <summary>
+        /// Шошгыг зөөх дээд зай (цаасан мм) — «Ажлын зураг үүсгэх»-ийн шинэ шошгоны автомат зөөлттэй ижил 6 мм.  Илүү хол (10 мм) зөөхөд шошго
+        /// багана / дамнурууны зураас дээр гардаг (GATEWAY C 3-16, 2026-12-01 зургаар харьцуулсан): зөөлт зөвхөн тэмдэглэгээний хайрцгийг мэддэг,
+        /// загварын зураасыг мэддэггүй.
+        /// </summary>
+        internal const double TagMaxShiftMm = 6;
+        /// <summary>Хэмжээсийн бичвэрийг зөөх дээд зай (цаасан мм) ба унтраалга (gate qafix dimtext=0).</summary>
+        internal const double DimMaxShiftMm = 6;
+        /// <summary>
+        /// Засах давхцлын хамгийн бага гүн (цаасан мм).  Шалгалт 0.4 мм-ээс мэдээлдэг ч 1 мм-ээс бага нь эгнээ шошгонуудын шүргэлт (GATEWAY C Б-2
+        /// огтлол: «8 Ø28» × «6 Ø28» 0.8 мм) — тэднийг зөөвөл шулуун хөтлөгч ташуу болж зураг муудна (2026-12-01 зургаар харьцуулсан).
+        /// </summary>
+        internal const double FixMinDepthMm = 1.0;
+        internal static bool DimText = true;
 
         internal sealed class SheetMoves
         {
@@ -37,12 +49,13 @@ namespace MglBb.Flows
             public readonly List<SheetMoves> Layout = new List<SheetMoves>();
             public List<BbSheetOverlap.ViewResult> OverlapViews = new List<BbSheetOverlap.ViewResult>();
             public List<Tuple<View, IndependentTag, BbInkMove>> TagMoves = new List<Tuple<View, IndependentTag, BbInkMove>>();
+            public List<Tuple<View, Dimension, BbInkMove>> DimMoves = new List<Tuple<View, Dimension, BbInkMove>>();
             public readonly List<View> Annot = new List<View>();
             public readonly List<string> Lines = new List<string>();
             public readonly List<string> Skipped = new List<string>();
             /// <summary>Засварын дараа дахин шалгах хуудсууд.</summary>
             public readonly Dictionary<long, ViewSheet> Sheets = new Dictionary<long, ViewSheet>();
-            public bool Empty { get { return Layout.Sum(l => l.Moves.Count) + TagMoves.Count + Annot.Count == 0; } }
+            public bool Empty { get { return Layout.Sum(l => l.Moves.Count) + TagMoves.Count + DimMoves.Count + Annot.Count == 0; } }
         }
 
         static ViewSheet SheetOf(Document doc, BbIssue i, Dictionary<long, ViewSheet> byView)
@@ -138,13 +151,23 @@ namespace MglBb.Flows
             if (overlapViews.Count > 0)
             {
                 p.OverlapViews = BbSheetOverlap.Check(doc, null, overlapViews.Values);
-                p.TagMoves = BbSheetOverlap.Plan(doc, p.OverlapViews, null, TagMaxShiftMm);
+                var was = p.OverlapViews.ToDictionary(r => r.View.Id.Value, r => r.Clashes.Count);
+                p.TagMoves = BbSheetOverlap.Plan(doc, p.OverlapViews, null, TagMaxShiftMm, FixMinDepthMm);
+                // Шошгоор салаагүй үлдсэнийг хэмжээсийн бичвэр зөөж (шугам, утга хэвээр; давхардсан «ихэр» хэмжээсийг хөндөхгүй).
+                if (DimText) p.DimMoves = BbSheetOverlap.PlanDims(doc, p.OverlapViews, DimMaxShiftMm, FixMinDepthMm);
                 foreach (BbSheetOverlap.ViewResult r in p.OverlapViews)
                 {
-                    int was = BbSheetOverlapCount(r, p.TagMoves, out int moved), left = r.Clashes.Count;
-                    int after = BbOverlap.Find(r.Boxes).Count(c => !(c.A.Kind == "bubble" && c.B.Kind == "bubble"));
-                    if (moved > 0) p.Lines.Add("«" + r.View.Name + "»: " + moved + " шошго зөөнө — давхцал " + was + " → " + after + ".");
-                    else p.Skipped.Add("«" + r.View.Name + "»: давхцал " + left + " — шошго зөөж салгах боломжгүй (хэмжээс / бичвэр хоорондоо, эсвэл зай алга) — гараар.");
+                    int tags = p.TagMoves.Count(x => x.Item1.Id == r.View.Id), dims = p.DimMoves.Count(x => x.Item1.Id == r.View.Id);
+                    var left = BbOverlap.Find(r.Boxes).Where(c => !(c.A.Kind == "bubble" && c.B.Kind == "bubble")).ToList();
+                    HashSet<BbInkBox> twins = BbOverlap.Twins(r.Boxes);
+                    int twin = left.Count(c => twins.Contains(c.A) && twins.Contains(c.B)), small = left.Count(c => c.Depth < FixMinDepthMm && !(twins.Contains(c.A) && twins.Contains(c.B)));
+                    string rest = left.Count == 0 ? "" : " (үлдэх: " + string.Join(", ", new[] { twin > 0 ? twin + " давхардсан хэмжээс — нэгийг нь устгана" : null, small > 0 ? small + " нь 1 мм-ээс бага шүргэлт" : null,
+                        left.Count - twin - small > 0 ? (left.Count - twin - small) + " зай алга" : null }.Where(x => x != null)) + ")";
+                    var what = new List<string>();
+                    if (tags > 0) what.Add(tags + " шошго");
+                    if (dims > 0) what.Add(dims + " хэмжээсийн бичвэр");
+                    if (what.Count > 0) p.Lines.Add("«" + r.View.Name + "»: " + string.Join(", ", what) + " зөөнө — давхцал " + was[r.View.Id.Value] + " → " + left.Count + rest + ".");
+                    else p.Skipped.Add("«" + r.View.Name + "»: давхцал " + was[r.View.Id.Value] + " — зөөхгүй" + rest + ".");
                 }
             }
 
@@ -160,13 +183,6 @@ namespace MglBb.Flows
             return p;
         }
 
-        /// <summary>Төлөвлөгөөний өмнөх давхцлын тоо (хайрцаг аль хэдийн шилжсэн тул шилжилтийг түр буцааж тоолно) ба энэ харагдацад зөөх шошгоны тоо.</summary>
-        static int BbSheetOverlapCount(BbSheetOverlap.ViewResult r, List<Tuple<View, IndependentTag, BbInkMove>> plan, out int moved)
-        {
-            moved = plan.Count(x => x.Item1.Id == r.View.Id);
-            return r.Clashes.Count;
-        }
-
         /// <summary>Хуудсан дээрх тэр харагдацын viewport (эсвэл түүврийн instance)-ийн id.</summary>
         static ElementId Instance(Document doc, ViewSheet sh, long viewId)
         {
@@ -179,7 +195,7 @@ namespace MglBb.Flows
 
         internal sealed class Outcome
         {
-            public int Moved, Tags, Annotated;
+            public int Moved, Tags, Dims, Annotated;
             public readonly List<string> Notes = new List<string>();
             public readonly List<BbIssue> AnnoIssues = new List<BbIssue>();
         }
@@ -224,6 +240,7 @@ namespace MglBb.Flows
                             if (t.Commit() != TransactionStatus.Committed) { o.Moved = 0; o.Notes.Add("Харагдац зөөх — гүйлгээ бүтсэнгүй."); }
                         }
                     if (p.TagMoves.Count > 0) o.Tags = BbSheetOverlap.Apply(doc, p.TagMoves, p.OverlapViews, o.Notes);
+                    if (p.DimMoves.Count > 0) o.Dims = BbSheetOverlap.ApplyDims(doc, p.DimMoves, o.Notes);
                     if (p.Annot.Count > 0)
                     {
                         BbStandard std = BbDrawingFix.Approved(doc, out string src);
@@ -232,7 +249,7 @@ namespace MglBb.Flows
                         o.Notes.AddRange(r.Skipped);
                         o.AnnoIssues.AddRange(r.Anno.Issues);
                     }
-                    if (o.Moved + o.Tags + o.Annotated > 0) tg.Assimilate(); else tg.RollBack();
+                    if (o.Moved + o.Tags + o.Dims + o.Annotated > 0) tg.Assimilate(); else tg.RollBack();
                 }
                 catch
                 {
@@ -254,7 +271,7 @@ namespace MglBb.Flows
             var sheets = p.Sheets.Values.Where(s => s != null && s.IsValidObject).ToList();
             if (sheets.Count == 0) return 0;
             var numbers = new HashSet<string>(sheets.Select(s => s.SheetNumber ?? ""), StringComparer.Ordinal);
-            BbQaScan.Result r = BbQaScan.Run(doc, sheets, false, overlaps || p.TagMoves.Count > 0, 86400, progress, null);
+            BbQaScan.Result r = BbQaScan.Run(doc, sheets, false, overlaps || p.TagMoves.Count + p.DimMoves.Count > 0, 86400, progress, null);
             QaResultWindow.FillSheets(doc, r.Issues);
             var now = r.Issues.Where(i => BbQaFix.Kind(i.Key) != null).ToList();
             var oldKeys = new HashSet<string>(all.Select(i => i.Key ?? ""), StringComparer.Ordinal);

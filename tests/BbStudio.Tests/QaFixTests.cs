@@ -143,6 +143,44 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void TwinDimensionTextsAreNotSeparated()
+        {
+            // Давхардсан хоёр хэмжээсийн «1500» яг нэг байрлалд — зөөхгүй; өөр утгатай давхцсан «50» × «200» зөөгдөнө.
+            var boxes = new List<BbInkBox>
+            {
+                new BbInkBox("dim", "1500", 1, 10, 10, 18, 13, 1), new BbInkBox("dim", "1500", 2, 10.1, 10, 18.1, 13, 2),
+                new BbInkBox("dim", "50", 3, 40, 10, 44, 13, 3), new BbInkBox("dim", "200", 4, 42, 10, 48, 13, 4),
+            };
+            HashSet<BbInkBox> twins = BbOverlap.Twins(boxes);
+            Assert.Eq(2, twins.Count);
+            Assert.True(twins.Contains(boxes[0]) && twins.Contains(boxes[1]), "the two 1500");
+            List<BbInkMove> m = BbOverlap.PlanMoves(boxes, b => b.Kind == "dim" && !twins.Contains(b), 8, 0.6, 1.0);
+            Assert.Eq(1, m.Count);
+            Assert.True(m[0].Box.Id == 3 || m[0].Box.Id == 4, "one of the 50 / 200 pair");
+            Assert.Near(10, boxes[0].U0, 1e-9);
+            Assert.Near(10.1, boxes[1].U0, 1e-9);
+        }
+
+        [Test]
+        public static void ShallowTouchIsNotAFixableClash()
+        {
+            // Эгнээ шошгонууд 0.8 мм шүргэсэн — засварын босго 1 мм-ээр зөөхгүй (шулуун хөтлөгч ташуу болохгүй).
+            var boxes = new List<BbInkBox> { new BbInkBox("tag", "8", 1, 0, 0, 12, 3.5), new BbInkBox("tag", "6", 2, 0, 2.7, 12, 6.2) };
+            Assert.Eq(1, BbOverlap.Find(boxes).Count);
+            Assert.Eq(0, BbOverlap.PlanMoves(boxes, b => true, 10, 0.6, 1.0).Count);
+        }
+
+        [Test]
+        public static void TagWithoutBarCountIsReportedButNotAutoFixed()
+        {
+            BbIssue i = BbQa.TagWithoutCount("MGL_Rebar tag", "(Арматурын дугаар) Тоо хэмжээ⌀Диаметр", 77, 12, "4-1", 3);
+            Assert.True(i != null && i.Problem.Contains("12 шошго") && i.Problem.Contains("3 хуудсанд"), "problem text");
+            Assert.Eq("tagcount", BbQaFix.Code(i.Key));
+            Assert.True(BbQaFix.Kind(i.Key) == null && BbQaFix.WhyNot(i.Key).Contains("family"), "not auto-fixable, says why");
+            Assert.True(BbQa.TagWithoutCount("f", "t", 1, 0, "", 0) == null, "no tags, no finding");
+        }
+
+        [Test]
         public static void SummaryCountsWhatIsLeft()
         {
             Assert.Eq("12 олдвороос 11 засагдсан, 1 үлдсэн.", BbQaFix.Summary(12, 1, 0));

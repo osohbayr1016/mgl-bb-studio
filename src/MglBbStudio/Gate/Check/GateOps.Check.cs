@@ -92,6 +92,7 @@ namespace MglBb.Gate
                             }
                         }
                         var kinds = new HashSet<string>((kv.TryGetValue("kinds", out string fk) ? fk : "layout|overlap|annot").Split('|'));
+                        QaFix.DimText = !(kv.TryGetValue("dimtext", out string dtx) && dtx == "0");
                         var swf = System.Diagnostics.Stopwatch.StartNew();
                         BbQaScan.Result r0 = BbQaScan.Run(doc, pick, false, kinds.Contains("overlap"), 86400, null, null);
                         QaResultWindow.FillSheets(doc, r0.Issues);
@@ -103,7 +104,7 @@ namespace MglBb.Gate
                         if (kv.ContainsKey("dry"))
                         {
                             QaFix.Plan pl = QaFix.Make(doc, sel);
-                            sb.AppendLine("plan: asked " + pl.Asked.Count + " moves " + pl.Layout.Sum(x => x.Moves.Count) + " tags " + pl.TagMoves.Count + " annot " + pl.Annot.Count + " · " + swf.ElapsedMilliseconds + " ms");
+                            sb.AppendLine("plan: asked " + pl.Asked.Count + " moves " + pl.Layout.Sum(x => x.Moves.Count) + " tags " + pl.TagMoves.Count + " dims " + pl.DimMoves.Count + " annot " + pl.Annot.Count + " · " + swf.ElapsedMilliseconds + " ms");
                             foreach (string l in pl.Lines) sb.AppendLine("DO\t" + l);
                             foreach (string l in pl.Skipped) sb.AppendLine("SKIP\t" + l);
                             break;
