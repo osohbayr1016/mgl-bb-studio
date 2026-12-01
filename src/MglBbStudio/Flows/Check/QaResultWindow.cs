@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -33,6 +33,8 @@ namespace MglBb.Flows
             public string Member { get; set; }
             public string Problem { get; set; }
             public string Proposal { get; set; }
+            /// <summary>Автомат засвар («Зөөх», «Шошго салгах», «Тэмдэглэх»); байхгүй бол хоосон.</summary>
+            public string Fix { get; set; }
             public BbIssue Src;
         }
 
@@ -108,9 +110,13 @@ namespace MglBb.Flows
             DockPanel.SetDock(buttons, Dock.Bottom);
             var right = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             DockPanel.SetDock(right, Dock.Right);
+            var fix = new Button { Content = "Сонгосныг засах", Margin = new Thickness(0, 0, 8, 0), ToolTip = "Сонгосон мөрүүдийн (Ctrl / Shift-ээр олныг) асуудлыг засна: юу өөрчлөгдөхийг эхлээд харуулна, дараа нь тэр хуудсыг дахин шалгана." };
+            var fixAll = new Button { Content = "Бүгдийг засах", Margin = new Thickness(0, 0, 8, 0), ToolTip = "Жагсаалтын «Засвар» баганад тэмдэглэгээтэй бүх мөрийг засна (эхлээд урьдчилж харуулна)." };
             var go = new Button { Content = "Хуудас руу очих", Margin = new Thickness(0, 0, 8, 0) };
             var xl = new Button { Content = "Excel болгох", Margin = new Thickness(0, 0, 8, 0), ToolTip = "Жагсаалтыг «Асуудал – Шийдэл» Excel-д нэмж бичээд нээнэ (инженер «Шийдэл / Төлөв» баганыг бөглөнө)." };
             var close = new Button { Content = "Хаах", IsCancel = true };
+            right.Children.Add(fix);
+            right.Children.Add(fixAll);
             right.Children.Add(go);
             right.Children.Add(xl);
             right.Children.Add(close);
@@ -134,7 +140,7 @@ namespace MglBb.Flows
 
             _grid = new DataGrid
             {
-                AutoGenerateColumns = false, IsReadOnly = true, CanUserAddRows = false, CanUserDeleteRows = false, SelectionMode = DataGridSelectionMode.Single,
+                AutoGenerateColumns = false, IsReadOnly = true, CanUserAddRows = false, CanUserDeleteRows = false, SelectionMode = DataGridSelectionMode.Extended,
                 HeadersVisibility = DataGridHeadersVisibility.Column, CanUserResizeRows = false, RowHeaderWidth = 0,
             };
             BbTheme.Grid(_grid);
@@ -144,6 +150,7 @@ namespace MglBb.Flows
             _grid.Columns.Add(Col("Гишүүн", "Member", 80, false));
             _grid.Columns.Add(Col("Асуудал", "Problem", 1.2, true, true));
             _grid.Columns.Add(Col("Санал болгох шийдэл", "Proposal", 1.0, true, true));
+            _grid.Columns.Add(Col("Засвар", "Fix", 104, false));
             var rs = new Style(typeof(DataGridRow));
             var err = new DataTrigger { Binding = new Binding("Sev"), Value = "Алдаа" };
             err.Setters.Add(new Setter(Control.ForegroundProperty, new SolidColorBrush(Color.FromRgb(0xB4, 0x23, 0x18))));
@@ -157,6 +164,18 @@ namespace MglBb.Flows
             root.Children.Add(_grid);
 
             go.Click += (s, e) => Go();
+            fix.Click += (s, e) =>
+            {
+                var sel = _grid.SelectedItems.OfType<Row>().Select(r => r.Src).ToList();
+                if (sel.Count == 0) { Say("Засах мөрөө сонгоно уу."); return; }
+                AskFix(sel);
+            };
+            fixAll.Click += (s, e) =>
+            {
+                var l = (_grid.ItemsSource as List<Row> ?? new List<Row>()).Where(r => r.Fix.Length > 0).Select(r => r.Src).ToList();
+                if (l.Count == 0) { Say("Автоматаар засагдах мөр алга."); return; }
+                AskFix(l);
+            };
             xl.Click += (s, e) => { _host.Ask(QaResultHost.Op.Excel, null); _ev.Raise(); };
             close.Click += (s, e) => Close();
 
@@ -184,7 +203,7 @@ namespace MglBb.Flows
             return issues.Where(i => info || i.Severity != BbSeverity.Info)
                 .OrderBy(i => i.Severity == BbSeverity.Error ? 0 : i.Severity == BbSeverity.Warning ? 1 : 2)
                 .ThenBy(i => i.Sheet ?? "", new BbNaturalComparer()).ThenBy(i => i.View ?? "", StringComparer.Ordinal)
-                .Select(i => new Row { Sev = SevName(i.Severity), Sheet = i.Sheet ?? "", View = i.View ?? "", Member = i.Member ?? "", Problem = i.Problem ?? "", Proposal = i.Proposal ?? "", Src = i })
+                .Select(i => new Row { Sev = SevName(i.Severity), Sheet = i.Sheet ?? "", View = i.View ?? "", Member = i.Member ?? "", Problem = i.Problem ?? "", Proposal = i.Proposal ?? "", Fix = BbQaFix.Label(i.Key), Src = i })
                 .ToList();
         }
 
@@ -202,6 +221,19 @@ namespace MglBb.Flows
             _host.Ask(QaResultHost.Op.Go, r.Src);
             _ev.Raise();
         }
+
+        private void AskFix(List<BbIssue> issues)
+        {
+            Say("Засварыг төлөвлөж байна…");
+            _host.Ask(QaResultHost.Op.Fix, null, issues);
+            _ev.Raise();
+        }
+
+        /// <summary>Засварын дараа: жагсаалтыг шинэчилнэ (олдворын жагсаалт аль хэдийн солигдсон).</summary>
+        public void Refill() { Fill(); }
+
+        /// <summary>Олдворын жагсаалт (засварын дараах дахин шалгалт үүнийг шинэчилнэ).</summary>
+        internal List<BbIssue> Live { get { return _issues; } }
 
         public void Say(string text) { _status.Text = text ?? ""; }
     }
@@ -237,13 +269,14 @@ namespace MglBb.Flows
 
     internal sealed class QaResultHost : IExternalEventHandler
     {
-        public enum Op { Go, Excel }
+        public enum Op { Go, Excel, Fix }
 
         public QaResultWindow Window;
         private Op _op;
         private BbIssue _issue;
+        private List<BbIssue> _list;
 
-        public void Ask(Op op, BbIssue issue) { _op = op; _issue = issue; }
+        public void Ask(Op op, BbIssue issue, List<BbIssue> list = null) { _op = op; _issue = issue; _list = list; }
 
         public string GetName() { return "MGL ББ — Зураг шалгах: дүн"; }
 
@@ -264,11 +297,41 @@ namespace MglBb.Flows
                     FlowCommon.Open(path);
                     return;
                 }
+                if (_op == Op.Fix)
+                {
+                    msg = Fix(uidoc, Window.Live, _list);
+                    Window.Refill();
+                    return;
+                }
                 msg = Go(uidoc, _issue);
             }
             catch (Exception ex) { msg = "Алдаа: " + ex.Message; }
             finally { try { Window?.Say(msg); } catch { } }
         }
+
+        /// <summary>
+        /// Сонгосон олдворуудыг засна: төлөвлөх → урьдчилж харуулах → нэг undo-гоор хийх → тэр хуудсуудыг дахин шалгаж <paramref name="all"/>-ыг
+        /// шинэчлэх.  Буцаах = төлөвийн мөр.
+        /// </summary>
+        internal static string Fix(UIDocument uidoc, List<BbIssue> all, List<BbIssue> issues)
+        {
+            Document doc = uidoc.Document;
+            if (doc.IsReadOnly) return "Загвар зөвхөн уншихаар нээгдсэн.";
+            if (doc.IsModifiable) return "Өөр үйлдэл явж байна — дуусаад дахин дарна уу.";
+            QaFix.Plan p = QaFix.Make(doc, issues);
+            LastPlan = p;
+            if (p.Asked.Count == 0) return LastFix = "Сонгосон " + p.Other + " мөр автоматаар засагдахгүй: " + p.OtherWhy + ".";
+            if (p.Empty) return LastFix = "Засах боломжтой өөрчлөлт олдсонгүй — " + (p.Skipped.Count > 0 ? p.Skipped[0] : "гараар засна уу.");
+            if (!QaFix.Confirm(p, CheckCommon.Owner(uidoc))) return LastFix = "Засвар цуцлагдлаа.";
+            QaFix.Outcome o = QaFix.Apply(doc, p);
+            int left = QaFix.Recheck(doc, p, all, QaFlow.LastOverlaps, out int fresh);
+            return LastFix = BbQaFix.Summary(p.Asked.Count, left, p.Other) + (fresh > 0 ? "  Шинээр илэрсэн " + fresh + "." : "") +
+                (o.Notes.Count > 0 ? "  ⚠ " + o.Notes[0] : p.Skipped.Count > 0 ? "  ⚠ " + p.Skipped[0] : "");
+        }
+
+        /// <summary>Сүүлийн засварын төлөвийн мөр ба төлөвлөгөө (gate / туршилт).</summary>
+        internal static string LastFix = "";
+        internal static QaFix.Plan LastPlan;
 
         /// <summary>Асуудлын хуудсыг (байхгүй бол харагдацыг) нээж, элементийг нь (байхгүй бол харагдацын viewport-ыг) сонгоно.</summary>
         internal static string Go(UIDocument uidoc, BbIssue i)

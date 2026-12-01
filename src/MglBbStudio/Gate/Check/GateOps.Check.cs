@@ -65,6 +65,68 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "qafix":
+                    {
+                        // qafix[:sheets=5-1|5-2][;kinds=layout|overlap|annot][;dry=1][;break=N][;breakdx=400][;undo=1] — «Зураг шалгах» → «Засах»: шалгаад, тэр
+                        // төрлийн олдворыг төлөвлөж (dry бол зөвхөн төлөвлөгөө), засаад, дахин шалгана.  break=N: эхлээд N харагдацыг breakdx мм баруун
+                        // тийш зөөж алдаа үүсгэнэ (туршилт).
+                        var all = CheckCommon.AllSheets(doc);
+                        var pick = kv.TryGetValue("sheets", out string fsa) && fsa != "all" ? all.Where(x => fsa.Split('|').Contains(x.SheetNumber)).ToList() : all;
+                        if (kv.TryGetValue("break", out string brk))
+                        {
+                            double bdx = kv.TryGetValue("breakdx", out string bd) ? double.Parse(bd, ci) : 400;
+                            int bn = int.Parse(brk), done = 0;
+                            using (var t = new Transaction(doc, "qafix break"))
+                            {
+                                t.Start();
+                                foreach (ViewSheet sh in pick)
+                                    foreach (ElementId id in sh.GetAllViewports())
+                                    {
+                                        if (done >= bn) break;
+                                        if (!(doc.GetElement(id) is Viewport vp)) continue;
+                                        vp.SetBoxCenter(vp.GetBoxCenter() + new XYZ(bdx / 304.8, 0, 0));
+                                        sb.AppendLine("BROKE\t" + sh.SheetNumber + "\t«" + doc.GetElement(vp.ViewId)?.Name + "»\t+" + bdx + " mm");
+                                        done++;
+                                    }
+                                t.Commit();
+                            }
+                        }
+                        var kinds = new HashSet<string>((kv.TryGetValue("kinds", out string fk) ? fk : "layout|overlap|annot").Split('|'));
+                        var swf = System.Diagnostics.Stopwatch.StartNew();
+                        BbQaScan.Result r0 = BbQaScan.Run(doc, pick, false, kinds.Contains("overlap"), 86400, null, null);
+                        QaResultWindow.FillSheets(doc, r0.Issues);
+                        sb.AppendLine("before: issues " + r0.Issues.Count + " · " + swf.ElapsedMilliseconds + " ms");
+                        foreach (var g in r0.Issues.GroupBy(i => BbQaFix.Code(i.Key))) sb.AppendLine("KIND0\t" + g.Key + "\t" + g.Count() + "\t" + (BbQaFix.Kind(g.First().Key) ?? "-"));
+                        var sel = r0.Issues.Where(i => { string k = BbQaFix.Kind(i.Key); return k != null && kinds.Contains(k); }).ToList();
+                        if (kv.TryGetValue("take", out string tk)) sel = sel.Take(int.Parse(tk)).ToList();
+                        swf.Restart();
+                        if (kv.ContainsKey("dry"))
+                        {
+                            QaFix.Plan pl = QaFix.Make(doc, sel);
+                            sb.AppendLine("plan: asked " + pl.Asked.Count + " moves " + pl.Layout.Sum(x => x.Moves.Count) + " tags " + pl.TagMoves.Count + " annot " + pl.Annot.Count + " · " + swf.ElapsedMilliseconds + " ms");
+                            foreach (string l in pl.Lines) sb.AppendLine("DO\t" + l);
+                            foreach (string l in pl.Skipped) sb.AppendLine("SKIP\t" + l);
+                            break;
+                        }
+                        QaFlow.LastOverlaps = kinds.Contains("overlap");
+                        QaFix.AutoConfirm = true;
+                        string fm;
+                        try { fm = QaResultHost.Fix(app.ActiveUIDocument, r0.Issues, sel); }
+                        finally { QaFix.AutoConfirm = false; }
+                        QaFix.Plan lp2 = QaResultHost.LastPlan;
+                        if (lp2 != null)
+                        {
+                            foreach (string l in lp2.Lines) sb.AppendLine("DO\t" + l);
+                            foreach (string l in lp2.Skipped) sb.AppendLine("SKIP\t" + l);
+                        }
+                        sb.AppendLine("result: " + fm + " · " + swf.ElapsedMilliseconds + " ms");
+                        sb.AppendLine("after: issues " + r0.Issues.Count);
+                        foreach (var g in r0.Issues.GroupBy(i => BbQaFix.Code(i.Key))) sb.AppendLine("KIND1\t" + g.Key + "\t" + g.Count());
+                        foreach (BbIssue i in r0.Issues.Where(x => BbQaFix.Kind(x.Key) != null).Take(30)) sb.AppendLine("LEFT\t" + i.Sheet + "\t" + i.View + "\t" + i.Problem);
+                        if (kv.ContainsKey("img"))
+                            foreach (ViewSheet sh in pick.Take(4)) sb.AppendLine("img " + ExportImage(doc, sh, outDir));
+                        break;
+                    }
                 case "lightifc":
                     {
                         // lightifc:out=<file.ifc>[;rebar=1][;all=1][;std=1[;psets=1][;ifc4=1]] — хөнгөн IFC (std = Revit-ийн анхдагч IFC2x3-аар, хэмжээ харьцуулахад).

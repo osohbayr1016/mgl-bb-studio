@@ -267,25 +267,45 @@ namespace MglBb.RevitSide
         public static int Fix(Document doc, List<ViewResult> rs, HashSet<long> before, List<string> notes)
         {
             if (doc.IsReadOnly || doc.IsModifiable || before == null) return 0;
+            return Apply(doc, Plan(doc, rs, before), rs, notes);
+        }
+
+        /// <summary>
+        /// Давхцсан шошгыг салгах төлөвлөгөө (харагдац, шошго, шилжилт).  <paramref name="before"/> байвал зөвхөн түүнд БАЙГААГҮЙ (шинэ), одоогийн
+        /// хэрэглэгчийн эзэмшлийн шошго; null бол («Зураг шалгах» → «Засах», хэрэглэгч өөрөө хүссэн) хадаагүй, өөр хүн эзэмшээгүй БҮХ шошго.
+        /// Хайрцгийн координатыг ӨӨРЧИЛНӨ (<see cref="BbOverlap.PlanMoves"/>) — нэг л удаа дуудна.
+        /// </summary>
+        public static List<Tuple<View, IndependentTag, BbInkMove>> Plan(Document doc, List<ViewResult> rs, HashSet<long> before, double maxShift = 6)
+        {
             var plan = new List<Tuple<View, IndependentTag, BbInkMove>>();
             foreach (ViewResult r in rs.Where(x => x.Clashes.Count > 0))
             {
                 var tags = new Dictionary<long, IndependentTag>();
-                foreach (BbInkBox b in r.Boxes.Where(x => x.Kind == "tag" && !before.Contains(x.Id)))
+                foreach (BbInkBox b in r.Boxes.Where(x => x.Kind == "tag" && (before == null || !before.Contains(x.Id))))
                 {
                     try
                     {
                         if (!(doc.GetElement(new ElementId(b.Id)) is IndependentTag tg) || tg.Pinned) continue;
-                        if (doc.IsWorkshared && WorksharingUtils.GetCheckoutStatus(doc, tg.Id) != CheckoutStatus.OwnedByCurrentUser) continue;
+                        if (doc.IsWorkshared)
+                        {
+                            CheckoutStatus cs = WorksharingUtils.GetCheckoutStatus(doc, tg.Id);
+                            if (before != null ? cs != CheckoutStatus.OwnedByCurrentUser : cs == CheckoutStatus.OwnedByOtherUser) continue;
+                        }
                         tags[b.Id] = tg;
                     }
                     catch { }
                 }
                 if (tags.Count == 0) continue;
-                foreach (BbInkMove m in BbOverlap.PlanMoves(r.Boxes, x => x.Kind == "tag" && tags.ContainsKey(x.Id)))
+                foreach (BbInkMove m in BbOverlap.PlanMoves(r.Boxes, x => x.Kind == "tag" && tags.ContainsKey(x.Id), maxShift))
                     plan.Add(Tuple.Create(r.View, tags[m.Box.Id], m));
             }
-            if (plan.Count == 0) return 0;
+            return plan;
+        }
+
+        /// <summary><see cref="Plan"/>-ын шилжилтийг хийнэ (нэг Transaction, шошго бүр SubTransaction).  Зөөсөн шошгоны тоо.  Transaction-гүй үед дуудна.</summary>
+        public static int Apply(Document doc, List<Tuple<View, IndependentTag, BbInkMove>> plan, List<ViewResult> rs, List<string> notes)
+        {
+            if (plan == null || plan.Count == 0 || doc.IsReadOnly || doc.IsModifiable) return 0;
             int n = 0, bad = 0;
             using (var t = new Transaction(doc, "MGL ББ: давхцсан шошго зөөх"))
             {

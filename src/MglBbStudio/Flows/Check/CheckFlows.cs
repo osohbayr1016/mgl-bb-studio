@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -56,6 +56,8 @@ namespace MglBb.Flows
         internal static int TypeForTest = -1;
         /// <summary>Сүүлийн шалгалтын толгой мөр (gate / туршилт).</summary>
         internal static string LastHead = "";
+        /// <summary>Сүүлийн шалгалтад тэмдэглэгээний давхцлыг шалгасан эсэх — засварын дараах дахин шалгалт ижил хүрээтэй байна.</summary>
+        internal static bool LastOverlaps = true;
 
         public static Result Run(UIDocument uidoc)
         {
@@ -79,6 +81,7 @@ namespace MglBb.Flows
             BbQaScan.Result r;
             using (var pr = new CheckProgress("MGL ББ — Зураг шалгах", CheckCommon.Owner(uidoc)))
                 r = BbQaScan.Run(doc, sheets, cRebar.IsChecked == true, cOver.IsChecked == true, 86400, pr.Step, cache);
+            LastOverlaps = cOver.IsChecked == true;
             BbCheckStore.SaveQa(doc, cache);
             // Дүн = тусдаа (нээлттэй) цонх; Excel-д зөвхөн хэрэглэгч «Excel болгох» дарсан үед бичнэ (хэрэглэгч 2026-11-27).
             int e = r.Issues.Count(i => i.Severity == BbSeverity.Error), w = r.Issues.Count(i => i.Severity == BbSeverity.Warning), inf = r.Issues.Count(i => i.Severity == BbSeverity.Info);
