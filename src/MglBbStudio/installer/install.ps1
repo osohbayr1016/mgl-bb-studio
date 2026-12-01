@@ -80,7 +80,7 @@ foreach ($y in $years) {
 <RevitAddIns>
   <AddIn Type="Application">
     <Name>MGL ББ Студи</Name>
-    <Assembly>$dll</Assembly>
+    <Assembly>$([Security.SecurityElement]::Escape($dll))</Assembly>
     <AddInId>$AddInId</AddInId>
     <FullClassName>MglBb.App</FullClassName>
     <VendorId>MGL</VendorId>

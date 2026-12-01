@@ -52,7 +52,7 @@ foreach ($y in $years) {
 <RevitAddIns>
   <AddIn Type="Application">
     <Name>MGL Арматурын шошго</Name>
-    <Assembly>$dll</Assembly>
+    <Assembly>$([Security.SecurityElement]::Escape($dll))</Assembly>
     <AddInId>$AddInId</AddInId>
     <FullClassName>MglRebarTag.App</FullClassName>
     <VendorId>MGL</VendorId>
