@@ -15,64 +15,211 @@ namespace MglBb.Generate
     /// <summary>
     /// «Огтлол нэмэх» (хэрэглэгч 2026-12-01: «дамнурууны дэлгээс дээр хүссэн газраа огтлол үүсгэдэг болно»): идэвхтэй дэлгээсэн дээр дарсан цэг бүрд
     /// тэр станцад «Ажлын зураг үүсгэх»-ийн огтлолтой ИЖИЛ стандартын огтлол (төрөл, загвар, масштаб, crop, нэр) — стандартаар тэмдэглэж, дэлгээсийн
-    /// хуудсанд чөлөөт зайд (огтлолуудын хажууд) байрлуулна.  Esc дартал давтана; огтлол бүр тусдаа undo.  Гишүүн, арматурт хүрэхгүй.
+    /// хуудсанд чөлөөт зайд (огтлолуудын хажууд) байрлуулна.  2-р хувилбар (хэрэглэгч 2026-12-01): дамнуруу сонгоод тусдаа цонхонд олон байрлал заана,
+    /// бүгд нэг undo.  Гишүүн, арматурт хүрэхгүй.
     /// </summary>
     internal static class BeamSectionFlow
     {
         internal const string Title = "MGL ББ — Огтлол нэмэх";
 
-        private const ObjectSnapTypes Snaps = ObjectSnapTypes.Endpoints | ObjectSnapTypes.Midpoints | ObjectSnapTypes.Nearest | ObjectSnapTypes.Intersections |
-            ObjectSnapTypes.Perpendicular | ObjectSnapTypes.Centers;
-
+        /// <summary>
+        /// Хэрэглэгч 2026-12-01 (2-р хувилбар): «дамнуруу сонгоод тусдаа цонх дээр дурын огтлолын байрлалыг заахад нэгэн зэрэг олон огтлол үүсэх».
+        /// Сонгосон (эсвэл одоо сонгох) дамнуруу → цонхонд бүдүүвч дэлгээс (тулгуур, тэнхлэг, одоо байгаа огтлол) → дарсан бүх байрлалд огтлол, нэг undo.
+        /// </summary>
         public static Result Run(UIDocument uidoc)
         {
             Document doc = uidoc.Document;
-            View view = uidoc.ActiveView;
-            if (!(view is ViewSection) || view.IsTemplate)
+            FamilyInstance beam = uidoc.Selection.GetElementIds().Select(id => doc.GetElement(id)).OfType<FamilyInstance>().FirstOrDefault(IsConcreteBeam);
+            if (beam == null)
             {
-                TaskDialog.Show(Title, "Дамнурууны дэлгээсийг (detail / section харагдац) нээгээд товчийг дарна уу — дараа нь огтлол тавих цэг дээрээ дарна.");
-                return Result.Cancelled;
+                try
+                {
+                    Reference r = uidoc.Selection.PickObject(ObjectType.Element, new BeamFilter(), "Огтлол хийх дамнуруугаа сонгоно уу (Esc — болих)");
+                    beam = doc.GetElement(r) as FamilyInstance;
+                }
+                catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
             }
-            if (Math.Abs(view.ViewDirection.Z) > 0.1)
-            {
-                TaskDialog.Show(Title, "Энэ харагдац босоо (дэлгээс / огтлол) биш байна.");
-                return Result.Cancelled;
-            }
+            if (beam == null) return Result.Cancelled;
+            Prep prep = Prepare(doc, beam, uidoc.ActiveView, out string perr);
+            if (prep == null) { TaskDialog.Show(Title, perr); return Result.Cancelled; }
+            List<double> xs = BeamSectionWindow.Show(prep.Model, uidoc.Application.MainWindowHandle);
+            if (xs == null || xs.Count == 0) return Result.Cancelled;
             BbStandard std = Standard(doc);
-            EnsureWorkPlane(doc, view);
-
-            int made = 0;
             var notes = new List<string>();
             var issues = new List<BbIssue>();
-            while (true)
+            var failed = new List<string>();
+            int made = Make(doc, prep, xs, std, notes, issues, failed);
+            if (failed.Count > 0 || issues.Count > 0 || notes.Any(n => n.IndexOf("байрлуулсангүй", StringComparison.Ordinal) >= 0))
+                FlowCommon.Summary(uidoc, "Огтлол нэмэх", made + " / " + xs.Count + " огтлол нэмэв.", failed.Concat(notes).Take(12), issues);
+            return made > 0 ? Result.Succeeded : Result.Cancelled;
+        }
+
+        /// <summary>Цонхонд үзүүлэх гинж + түүний дэлгээс (байвал) + бүдүүвч.</summary>
+        internal sealed class Prep
+        {
+            public BbBeamChain Chain;
+            public View Elev;
+            public BeamSecModel Model;
+            /// <summary>Цонхны x (мм, зүүн захаас) → гинжийн станц (мм, Origin-оос) = x + X0.</summary>
+            public double X0;
+        }
+
+        internal static bool IsConcreteBeam(FamilyInstance fi)
+        {
+            return fi != null && fi.Category?.Id.Value == (long)BuiltInCategory.OST_StructuralFraming &&
+                   (fi.StructuralMaterialType == StructuralMaterialType.Concrete || fi.StructuralMaterialType == StructuralMaterialType.PrecastConcrete);
+        }
+
+        sealed class BeamFilter : ISelectionFilter
+        {
+            public bool AllowElement(Element e) { return IsConcreteBeam(e as FamilyInstance); }
+            public bool AllowReference(Reference r, XYZ p) { return false; }
+        }
+
+        /// <summary>
+        /// Гинж (тулгууртай), дэлгээс (идэвхтэй харагдац энэ дамнурууны дэлгээс бол тэр, үгүй бол хуудсанд байгаа дэлгээс), гинжийн чиглэлийг
+        /// дэлгээсийн баруун чиглэлд тааруулна (огтлол «Ажлын зураг үүсгэх»-тэй ижил талаас харна), цонхны бүдүүвч.
+        /// </summary>
+        internal static Prep Prepare(Document doc, FamilyInstance beam, View active, out string err)
+        {
+            err = null;
+            BbBeamChain chain = BbGeom.BeamChain(doc, beam, findSupports: true);
+            if (chain == null || chain.Members.Count == 0) { err = "Дамнурууны гинж танигдсангүй (тэнхлэгийн шугамгүй гишүүн)."; return null; }
+            View elev = FindElevation(doc, chain, active);
+            if (elev != null && chain.Axis.DotProduct(elev.RightDirection) < 0) Flip(chain);
+
+            var m = new BeamSecModel { Mark = string.IsNullOrEmpty(chain.Mark) ? "#" + chain.Members[0].Id.Value : chain.Mark };
+            double x0 = BbGeom.ToMm(chain.S0);
+            m.Len = BbGeom.ToMm(chain.S1 - chain.S0);
+            m.H = BbGeom.ToMm(chain.Top - chain.Bottom);
+            var fr = new BbFrame { O = chain.Origin, R = chain.Axis, U = XYZ.BasisZ, V = chain.Axis.CrossProduct(XYZ.BasisZ).Normalize() };
+            foreach (FamilyInstance f in chain.Members)
             {
-                XYZ p;
-                try { p = uidoc.Selection.PickPoint(Snaps, "Огтлолын байрлал — дамнуруун дээр дарна уу (Esc — дуусгах)"); }
-                catch (Autodesk.Revit.Exceptions.OperationCanceledException) { break; }
-                string err;
-                ViewSection v;
-                using (var tg = new TransactionGroup(doc, "MGL ББ: огтлол нэмэх"))
+                if (!fr.ExtentOf(f, out XYZ mn, out XYZ mx)) continue;
+                double zb = chain.Origin.Z + mn.Y, zt = chain.Origin.Z + mx.Y;
+                m.Parts.Add(new[] { BbGeom.ToMm(mn.X) - x0, BbGeom.ToMm(mx.X) - x0, BbGeom.ToMm(zb - chain.Bottom), BbGeom.ToMm(zt - chain.Bottom) });
+            }
+            foreach (BbSpan s in MergeSpans(chain.Supports))
+                if (s.B - x0 > -600 && s.A - x0 < m.Len + 600) m.Supports.Add(new[] { s.A - x0, s.B - x0 });
+            List<KeyValuePair<double, string>> grids = BbGeom.GridHits(doc, chain, chain.S0, chain.S1);
+            if (grids != null)
+                foreach (var g in grids.Select(g => new KeyValuePair<double, string>(BbGeom.ToMm(g.Key) - x0, g.Value)).Where(g => g.Key > -600 && g.Key < m.Len + 600).OrderBy(g => g.Key))
+                    if (!m.Grids.Any(o => o.Value == g.Value || Math.Abs(o.Key - g.Key) < 10)) m.Grids.Add(g);
+            foreach (var e in ExistingSections(doc, chain)) m.Existing.Add(new KeyValuePair<double, string>(e.Key - x0, e.Value));
+            Viewport vp = elev == null ? null : new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().FirstOrDefault(x => x.ViewId == elev.Id);
+            if (vp != null) m.Sheet = (doc.GetElement(vp.SheetId) as ViewSheet)?.SheetNumber;
+            return new Prep { Chain = chain, Elev = elev, Model = m, X0 = x0 };
+        }
+
+        static List<BbSpan> MergeSpans(IEnumerable<BbSpan> spans)
+        {
+            var res = new List<BbSpan>();
+            foreach (BbSpan s in spans.OrderBy(x => x.A))
+            {
+                if (res.Count > 0 && s.A <= res[res.Count - 1].B + 1) res[res.Count - 1] = new BbSpan(res[res.Count - 1].A, Math.Max(res[res.Count - 1].B, s.B));
+                else res.Add(s);
+            }
+            return res;
+        }
+
+        /// <summary>Гинжийн тэнхлэгийг эсрэгээр (станц s → −s): муж, тулгуур, гишүүдийн дараалал.</summary>
+        internal static void Flip(BbBeamChain c)
+        {
+            c.Axis = c.Axis.Negate();
+            double s0 = c.S0, n = c.Near;
+            c.S0 = -c.S1; c.S1 = -s0;
+            c.Near = -c.Far; c.Far = -n;
+            for (int i = 0; i < c.Supports.Count; i++) c.Supports[i] = new BbSpan(-c.Supports[i].B, -c.Supports[i].A);
+            c.Members.Reverse();
+        }
+
+        /// <summary>
+        /// Энэ гинжийн дэлгээс: босоо, баруун чиглэл нь тэнхлэгтэй зэрэгцээ, crop нь гинжийн дунд цэгийг агуулсан, гишүүн нь харагдах харагдац.  Идэвхтэй
+        /// харагдац тохирвол тэр; үгүй бол хуудсанд байрласан, нэрэнд тэмдэг орсон, crop-ын урт гинжинд хамгийн ойр нь.
+        /// </summary>
+        internal static View FindElevation(Document doc, BbBeamChain chain, View active)
+        {
+            double mid = (chain.S0 + chain.S1) / 2, len = chain.S1 - chain.S0;
+            XYZ pm = chain.Origin + chain.Axis * mid;
+            pm = new XYZ(pm.X, pm.Y, (chain.Bottom + chain.Top) / 2);
+            var onSheet = new HashSet<long>(new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().Select(x => x.ViewId.Value));
+            Func<View, double> fit = v =>
+            {
+                if (!(v is ViewSection) || v.IsTemplate || Math.Abs(v.ViewDirection.Z) > 0.1 || Math.Abs(v.RightDirection.DotProduct(chain.Axis)) < 0.98) return -1;
+                BoundingBoxXYZ cb;
+                try { cb = v.CropBox; } catch { return -1; }
+                if (cb == null) return -1;
+                XYZ q = cb.Transform.Inverse.OfPoint(pm);
+                if (q.X < cb.Min.X || q.X > cb.Max.X || q.Y < cb.Min.Y || q.Y > cb.Max.Y) return -1;
+                double w = cb.Max.X - cb.Min.X;
+                if (w < len * 0.5) return -1;
+                if (!new FilteredElementCollector(doc, v.Id).OfCategory(BuiltInCategory.OST_StructuralFraming).WhereElementIsNotElementType().ToElementIds().Contains(chain.Members[0].Id)) return -1;
+                return Math.Abs(w - len);
+            };
+            if (active != null && fit(active) >= 0) return active;
+            View best = null;
+            double bs = double.MaxValue;
+            foreach (ViewSection v in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>())
+            {
+                if (v.IsTemplate || !onSheet.Contains(v.Id.Value)) continue;
+                double f = fit(v);
+                if (f < 0) continue;
+                if (!string.IsNullOrEmpty(chain.Mark) && v.Name.IndexOf(chain.Mark, StringComparison.Ordinal) < 0) f += BbGeom.Ft(100000);
+                if (f < bs) { bs = f; best = v; }
+            }
+            return best;
+        }
+
+        /// <summary>Энэ гинжийг хөндлөн огтолсон одоо байгаа огтлолууд {станц мм (Origin-оос), нэр}.</summary>
+        internal static List<KeyValuePair<double, string>> ExistingSections(Document doc, BbBeamChain chain)
+        {
+            var res = new List<KeyValuePair<double, string>>();
+            XYZ perp = chain.Axis.CrossProduct(XYZ.BasisZ).Normalize();
+            double lat0 = Math.Min(chain.Near, chain.Far) - BbGeom.Ft(500), lat1 = Math.Max(chain.Near, chain.Far) + BbGeom.Ft(500);
+            foreach (ViewSection v in new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).Cast<ViewSection>())
+            {
+                if (v.IsTemplate || Math.Abs(v.ViewDirection.DotProduct(chain.Axis)) < 0.98) continue;
+                XYZ o;
+                BoundingBoxXYZ cb;
+                try { o = v.Origin; cb = v.CropBox; } catch { continue; }
+                if (o == null || cb == null) continue;
+                double st = chain.Station(o);
+                if (st < chain.S0 - BbGeom.Ft(50) || st > chain.S1 + BbGeom.Ft(50)) continue;
+                // Crop-ын төв гинжийн хажуугийн болон өндрийн мужид.
+                XYZ c = cb.Transform.OfPoint(new XYZ((cb.Min.X + cb.Max.X) / 2, (cb.Min.Y + cb.Max.Y) / 2, cb.Max.Z));
+                double lat = (c - chain.Origin).DotProduct(perp);
+                double zlo = cb.Transform.OfPoint(new XYZ(0, cb.Min.Y, 0)).Z, zhi = cb.Transform.OfPoint(new XYZ(0, cb.Max.Y, 0)).Z;
+                if (lat < lat0 || lat > lat1 || Math.Max(zlo, zhi) < chain.Bottom || Math.Min(zlo, zhi) > chain.Top) continue;
+                // Дамнурууны огтлол л (баганын дэлгээс «БАГАНА Б-1 АРМАТУРЧЛАЛ» ч энэ чиглэлтэй, дамнуруугаар дайрдаг): crop-ын өндөр/өргөн жижиг.
+                if (cb.Max.Y - cb.Min.Y > chain.Top - chain.Bottom + BbGeom.Ft(3000) || cb.Max.X - cb.Min.X > Math.Abs(chain.Near - chain.Far) + BbGeom.Ft(3000)) continue;
+                res.Add(new KeyValuePair<double, string>(BbGeom.ToMm(st), v.Name));
+            }
+            return res.OrderBy(x => x.Key).ToList();
+        }
+
+        /// <summary>Цонхны байрлал бүрд (зүүнээс баруун, нэр дараалан) огтлол — бүгд нэг undo.  Үүссэн тоо.</summary>
+        internal static int Make(Document doc, Prep prep, IList<double> xs, BbStandard std, List<string> notes, List<BbIssue> issues, List<string> failed)
+        {
+            int made = 0;
+            using (var tg = new TransactionGroup(doc, "MGL ББ: огтлол нэмэх («" + prep.Model.Mark + "», " + xs.Count + ")"))
+            {
+                tg.Start();
+                foreach (double x in xs.OrderBy(v => v))
                 {
-                    tg.Start();
-                    try
-                    {
-                        v = AddAt(doc, view, p, std, notes, issues, out err);
-                        if (v != null) { tg.Assimilate(); made++; }
-                        else tg.RollBack();
-                    }
+                    string err;
+                    ViewSection v = null;
+                    try { v = AddStation(doc, prep.Elev, prep.Chain, x + prep.X0, std, notes, issues, out err); }
                     catch (Exception ex)
                     {
-                        if (tg.HasStarted() && !tg.HasEnded()) tg.RollBack();
                         err = ex.Message.Split('\n')[0];
-                        v = null;
                         ElementDrawing.Log(BbElements.Beam, "огтлол нэмэх алдаа: " + ex.GetType().Name + ": " + err);
                     }
+                    if (v != null) made++;
+                    else failed.Add("x = " + x.ToString("0") + " мм: огтлол үүсгэсэнгүй — " + err);
                 }
-                if (v == null) TaskDialog.Show(Title, "Огтлол үүсгэсэнгүй: " + err);
+                if (made > 0) tg.Assimilate(); else tg.RollBack();
             }
-            if (made > 0 && (issues.Count > 0 || notes.Any(n => n.IndexOf("байрлуулсангүй", StringComparison.Ordinal) >= 0)))
-                FlowCommon.Summary(uidoc, "Огтлол нэмэх", made + " огтлол нэмэв.", notes.Take(10), issues);
-            return made > 0 ? Result.Succeeded : Result.Cancelled;
+            return made;
         }
 
         /// <summary>Сүүлд сонгосон зургийн загвар + энэ төслийн option (ажлын зураг үүсгэхтэй ижил стандарт, цонхгүй).</summary>
@@ -81,21 +228,8 @@ namespace MglBb.Generate
             return FlowCommon.StandardFor(doc, BbStore.LoadOptions(), null, out string _, null);
         }
 
-        /// <summary>Огтлол/фасадад ажлын хавтгай байхгүй бол PickPoint ажиллахгүй — харагдацын хавтгайгаар.</summary>
-        private static void EnsureWorkPlane(Document doc, View view)
-        {
-            if (view.SketchPlane != null) return;
-            using (var t = new Transaction(doc, "MGL ББ: ажлын хавтгай"))
-            {
-                t.Start();
-                view.SketchPlane = SketchPlane.Create(doc, Plane.CreateByNormalAndOrigin(view.ViewDirection, view.Origin));
-                t.Commit();
-            }
-        }
-
         /// <summary>
-        /// Дэлгээс <paramref name="elev"/> дээрх цэг <paramref name="p"/>-д огтлол: дамнуруу олох → стандартын огтлол → тэмдэглэх → хуудсанд.  Өөрийн
-        /// Transaction-уудтай (дуудагч TransactionGroup-д).  Амжилтгүй бол null, <paramref name="err"/> = шалтгаан.
+        /// Дэлгээс <paramref name="elev"/> дээрх цэг <paramref name="p"/>-д огтлол (gate тест): дамнуруу олох → <see cref="AddStation"/>.
         /// </summary>
         internal static ViewSection AddAt(Document doc, View elev, XYZ p, BbStandard std, List<string> notes, List<BbIssue> issues, out string err)
         {
@@ -105,16 +239,24 @@ namespace MglBb.Generate
             BbBeamChain chain = BbGeom.BeamChain(doc, beam, findSupports: false);
             if (chain == null || chain.Members.Count == 0) { err = "дамнурууны гинж танигдсангүй."; return null; }
             // Огтлолын харах чиглэл «Ажлын зураг үүсгэх»-тэй ижил: дэлгээсийн баруун чиглэл = гинжийн тэнхлэг (харагч гинжийн эхэнд).
-            if (chain.Axis.DotProduct(elev.RightDirection) < 0) chain.Axis = chain.Axis.Negate();
-            double st = BbGeom.ToMm(chain.Station(p));
+            if (chain.Axis.DotProduct(elev.RightDirection) < 0) Flip(chain);
+            return AddStation(doc, elev, chain, BbGeom.ToMm(chain.Station(p)), std, notes, issues, out err);
+        }
 
+        /// <summary>
+        /// Гинжийн станц <paramref name="st"/> (мм, Origin-оос)-д огтлол: стандартын огтлол → тэмдэглэх → дэлгээсийн хуудсанд (<paramref name="elev"/> null бол
+        /// Project Browser-т).  Өөрийн Transaction-уудтай (дуудагч TransactionGroup-д).  Амжилтгүй бол null, <paramref name="err"/> = шалтгаан.
+        /// </summary>
+        internal static ViewSection AddStation(Document doc, View elev, BbBeamChain chain, double st, BbStandard std, List<string> notes, List<BbIssue> issues, out string err)
+        {
+            err = null;
             BbMemberKind kind = chain.Aux ? BbMemberKind.BeamAux : BbMemberKind.Beam;
             BbMemberStandard ms = std.For(kind);
             string mark = string.IsNullOrEmpty(chain.Mark) ? "#" + chain.Members[0].Id.Value : chain.Mark;
             var res = new BbGenResult { Mark = chain.Mark, Kind = kind };
             // Энэ хуудасны ижил чиглэлийн огтлолууд — нэрийг тэдний дугаарлалтаар үргэлжлүүлнэ (MODERN LIFE C «ДН-1 S 1…3» → «ДН-1 S 4»).
-            Viewport hostVp = new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().FirstOrDefault(x => x.ViewId == elev.Id);
-            List<string> siblings = hostVp == null ? new List<string>()
+            Viewport hostVp = elev == null ? null : new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().FirstOrDefault(x => x.ViewId == elev.Id);
+            List<string> siblings = hostVp == null ? ExistingSections(doc, chain).Select(x => x.Value).ToList()
                 : ((ViewSheet)doc.GetElement(hostVp.SheetId)).GetAllPlacedViews().Select(id => doc.GetElement(id)).OfType<ViewSection>()
                     .Where(x => Math.Abs(x.ViewDirection.DotProduct(chain.Axis)) > 0.98).Select(x => x.Name).ToList();
             ViewSection v;
@@ -143,7 +285,7 @@ namespace MglBb.Generate
                 FlowCommon.Swallow(t);
                 try { BbDatums.Trim(doc, v); } catch { }
                 try { BbCrop.AnnotationCropOff(v); } catch { }
-                string where = PlaceOnSheet(doc, elev, v, chain.Axis);
+                string where = elev == null ? "дамнурууны дэлгээс хуудсанд олдсонгүй тул хуудсанд байрлуулсангүй (Project Browser-т)." : PlaceOnSheet(doc, elev, v, chain.Axis);
                 notes.Add("«" + v.Name + "»: " + where);
                 t.Commit();
             }
@@ -290,16 +432,23 @@ namespace MglBb.Generate
             double hw = c0.X - cr.X0, hwR = cr.X1 - c0.X, hb = c0.Y - cr.Y0, ht = cr.Y1 - c0.Y;
 
             // Зангуу: огтлолууд байвал хамгийн доод мөрийн баруун захын хажууд; үгүй бол дэлгээсийн доор зүүн талд.
-            double ax, ay;
+            // ay = дээд ирмэгийг сүүлийн огтлолынхтой тэгшилсэн төвийн өндөр (гарчгууд нэг мөрөнд).
+            // xl = шинэ мөрийн зүүн ирмэг: дээрх огтлолуудын (үгүй бол дэлгээсийн) зүүн ирмэг.
+            double ax, ay, xl;
             if (secs.Count > 0)
             {
-                Outline last = secs.Select(x => x.GetBoxOutline()).OrderBy(o => o.MinimumPoint.Y).ThenByDescending(o => o.MaximumPoint.X).First();
-                ax = last.MaximumPoint.X + gap + hw; ay = (last.MinimumPoint.Y + last.MaximumPoint.Y) / 2;
+                Viewport lastVp = secs.OrderBy(x => x.GetBoxOutline().MinimumPoint.Y).ThenByDescending(x => x.GetBoxOutline().MaximumPoint.X).First();
+                Outline last = lastVp.GetBoxOutline();
+                double top = last.MaximumPoint.Y;
+                try { Outline lo = lastVp.GetLabelOutline(); if (lo != null && !lo.IsEmpty) top = Math.Max(top, lo.MaximumPoint.Y); } catch { }
+                ax = last.MaximumPoint.X + gap + hw; ay = top - ht;
+                xl = secs.Min(x => x.GetBoxOutline().MinimumPoint.X);
             }
             else
             {
                 Outline e = host.GetBoxOutline();
                 ax = e.MinimumPoint.X + hw; ay = e.MinimumPoint.Y - gap - ht;
+                xl = e.MinimumPoint.X;
             }
             double step = 5 / 304.8, bestD = double.MaxValue, bx = 0, by = 0;
             for (double cy = y1 - ht; cy >= y0 + hb; cy -= step)
@@ -310,10 +459,12 @@ namespace MglBb.Generate
                     foreach (double[] o in obstacles)
                         if (l < o[2] && r > o[0] && b < o[3] && t > o[1]) { hit = true; break; }
                     if (hit) continue;
-                    double dd = (cx - ax) * (cx - ax) + 4 * (cy - ay) * (cy - ay);     // мөр солихоос илүү хажууд нь
-                    // Уншигдах дарааллаар (дээрээс доош, зүүнээс баруун) сүүлийн огтлолын ӨМНӨХ байрлал — зөвхөн өөр газар зай байхгүй бол.
-                    bool before = cy > ay + ht || (Math.Abs(cy - ay) <= ht && cx < ax - hw);
-                    if (before) dd += 1e4;
+                    // Уншигдах дараалал (MODERN LIFE C 5-1: «5» нь «4»-ийн ЗҮҮН талд орж байв): 1) сүүлийн огтлолын мөрөнд баруун тийш, 2) доорх мөрөнд —
+                    // аль болох дээр, ЗҮҮН захаас, 3) өмнөх байрлал — зөвхөн өөр зай байхгүй бол.
+                    double dd;
+                    if (Math.Abs(cy - ay) <= ht && cx >= ax - hw * 0.5) dd = Math.Abs(cx - ax) + 4 * Math.Abs(cy - ay);
+                    else if (cy < ay) dd = 50 + 3 * (ay - cy) + Math.Abs(cx - hw - xl);
+                    else dd = 1e4 + Math.Abs(cx - ax) + Math.Abs(cy - ay);
                     if (dd < bestD) { bestD = dd; bx = cx; by = cy; }
                 }
             if (bestD == double.MaxValue)

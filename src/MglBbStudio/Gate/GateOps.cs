@@ -203,6 +203,59 @@ namespace MglBb.Gate
                         }
                         break;
                     }
+                case "usersecs":
+                    {
+                        // usersecs:beam=<тэмдэг|id>[;view=<идэвхтэй харагдацын нэр>];at=x1|x2 (мм, цонхны зүүн захаас)[;mid=1][;shot=1][;img=1] — «Огтлол нэмэх» цонхны ажил.
+                        string bq = kv.TryGetValue("beam", out string bv) ? bv : "";
+                        var beams = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_StructuralFraming).OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>()
+                            .Where(Generate.BeamSectionFlow.IsConcreteBeam).ToList();
+                        View act = kv.TryGetValue("view", out string vn) ? new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().FirstOrDefault(v => !v.IsTemplate && v.Name == vn) : null;
+                        if (act != null)
+                        {
+                            var vis = new HashSet<long>(new FilteredElementCollector(doc, act.Id).OfCategory(BuiltInCategory.OST_StructuralFraming).ToElementIds().Select(id => id.Value));
+                            beams = beams.Where(b => vis.Contains(b.Id.Value)).ToList();
+                        }
+                        FamilyInstance beam = beams.FirstOrDefault(b => b.Id.Value.ToString() == bq) ?? beams.Where(b => BbGeom.Mark(b) == bq).OrderBy(b => b.Id.Value).FirstOrDefault();
+                        if (beam == null) { sb.AppendLine("usersecs: дамнуруу «" + bq + "» алга"); break; }
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        var prep = Generate.BeamSectionFlow.Prepare(doc, beam, act, out string perr);
+                        if (prep == null) { sb.AppendLine("usersecs: " + perr); break; }
+                        var m = prep.Model;
+                        sb.AppendLine("usersecs «" + m.Mark + "» L=" + m.Len.ToString("0") + " H=" + m.H.ToString("0") + " elev=" + (prep.Elev?.Name ?? "-") + " sheet=" + (m.Sheet ?? "-") + " " + sw.ElapsedMilliseconds + " ms");
+                        sb.AppendLine("   parts " + string.Join(" ", m.Parts.Select(p => p[0].ToString("0") + ".." + p[1].ToString("0") + "/" + p[2].ToString("0") + ".." + p[3].ToString("0"))));
+                        sb.AppendLine("   supports " + string.Join(" ", m.Supports.Select(p => p[0].ToString("0") + ".." + p[1].ToString("0"))));
+                        sb.AppendLine("   grids " + string.Join(" ", m.Grids.Select(g => g.Value + "@" + g.Key.ToString("0"))));
+                        sb.AppendLine("   existing " + string.Join(" | ", m.Existing.Select(g => g.Value + "@" + g.Key.ToString("0"))));
+                        var xs = Generate.BeamSectionWindow.ParseList(kv.TryGetValue("at", out string at) ? at.Replace('|', ';') : "");
+                        if (kv.ContainsKey("mid")) xs.AddRange(Generate.BeamSectionWindow.MidSpans(m));
+                        sb.AppendLine("   at " + string.Join(" ", xs.Select(x => x.ToString("0"))));
+                        if (kv.ContainsKey("shot"))
+                        {
+                            string shot = Path.Combine(outDir, "usersecs-" + DateTime.Now.ToString("HHmmss") + ".png");
+                            var got = Generate.BeamSectionWindow.Show(m, IntPtr.Zero, shot, xs);
+                            sb.AppendLine("   shot " + shot + " picks " + (got == null ? "null" : string.Join(" ", got.Select(x => x.ToString("0")))));
+                        }
+                        if (xs.Count == 0) break;
+                        BbStandard std = kv.ContainsKey("std") ? LoadStd(kv, outDir) : Generate.BeamSectionFlow.Standard(doc);
+                        var notes = new List<string>();
+                        var issues = new List<BbIssue>();
+                        var failed = new List<string>();
+                        int before = new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).GetElementCount();
+                        sw.Restart();
+                        int made = Generate.BeamSectionFlow.Make(doc, prep, xs, std, notes, issues, failed);
+                        sb.AppendLine("   made " + made + " / " + xs.Count + " (views " + before + " → " + new FilteredElementCollector(doc).OfClass(typeof(ViewSection)).GetElementCount() + ") " + sw.ElapsedMilliseconds + " ms");
+                        foreach (string n in failed) sb.AppendLine("   FAIL " + n);
+                        foreach (string n in notes) sb.AppendLine("   note " + n);
+                        foreach (BbIssue i in issues) sb.AppendLine("   issue " + i.Problem);
+                        var after = Generate.BeamSectionFlow.ExistingSections(doc, prep.Chain);
+                        sb.AppendLine("   now " + string.Join(" | ", after.Select(g => g.Value + "@" + (g.Key - prep.X0).ToString("0"))));
+                        if (kv.ContainsKey("img") && prep.Elev != null)
+                        {
+                            Viewport evp = new FilteredElementCollector(doc).OfClass(typeof(Viewport)).Cast<Viewport>().FirstOrDefault(x => x.ViewId == prep.Elev.Id);
+                            if (evp != null) sb.AppendLine("   img " + ExportImage(doc, (ViewSheet)doc.GetElement(evp.SheetId), outDir));
+                        }
+                        break;
+                    }
                 case "usersec":
                     {
                         // usersec:elev=<дэлгээсийн нэр>;frac=0.3[|0.7] [;img=1] — «Огтлол нэмэх» товчны ажил: crop-ын өргөний frac цэгт (өндрөөр дунд) дарсантай адил.
