@@ -27,6 +27,8 @@ namespace MglBb.BeamRebar
     internal static class BeamRebarFlow
     {
         internal const string Title = "MGL ББ — Арматур үүсгэх";
+        /// <summary>Тест (gate flow:cmd=beamrebar;marks=…;shot=…png): цонхыг зураад, мөрийн түлхүүрийг «.txt»-д бичээд хаана (үүсгэхгүй, хадгалахгүй).</summary>
+        internal static string ShotPath;
 
         static string BookPath(Document doc)
         {
@@ -75,6 +77,27 @@ namespace MglBb.BeamRebar
             if (!learned.Empty && (book.Style == null || learned.Chains >= book.Style.Chains)) book.Style = learned;
             var win = new BeamRebarWindow(book, items);
             try { new WindowInteropHelper(win).Owner = uidoc.Application.MainWindowHandle; } catch { }
+            if (ShotPath != null)
+            {
+                string shot = ShotPath;
+                try { File.WriteAllLines(shot + ".txt", items.Select(it => it.Key + "	part " + it.Part + "/" + it.Parts + "	" + it.Size + "	top=" + book.Row(it.Key).Top + "	s1=" + book.Row(it.Key).S1)); } catch { }
+                win.ContentRendered += (s, e) =>
+                {
+                    try
+                    {
+                        var fe = (System.Windows.FrameworkElement)win.Content;
+                        var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(fe.ActualWidth), (int)Math.Ceiling(fe.ActualHeight), 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                        rtb.Render(fe);
+                        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                        enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+                        using (var fs = File.Create(shot)) enc.Save(fs);
+                    }
+                    catch { }
+                    win.Close();
+                };
+                win.ShowDialog();
+                return Result.Cancelled;
+            }
             if (win.ShowDialog() != true) return Result.Cancelled;
             try { book.Save(path); } catch { /* тохиргоо хадгалагдаагүй ч үүсгэнэ */ }
 
