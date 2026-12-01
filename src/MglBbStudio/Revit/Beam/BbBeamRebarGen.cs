@@ -29,7 +29,11 @@ namespace MglBb.RevitSide
         /// <summary>Гинжийн хэсгийн дугаар / тоо (1 / 1 = бүхэл гинж).</summary>
         public int Part = 1, Parts = 1;
         /// <summary>Дэвтрийн мөрийн түлхүүр: марк, хэсэгтэй бол «ДН-37 (600×500)».</summary>
-        public string Key { get { return Parts > 1 ? Mark + " (" + Size + ")" : Mark; } }
+        /// Нэг гинжид ижил огтлол давтагдвал (ДДН-2: 500×600 / 400×600 / 500×600) дараагийнх нь өөрийн мөртэй — «ДДН-2 (500×600) 3-р хэсэг»
+        /// (хэрэглэгч 2026-12-01: хэсэг бүрийн дээд, нэмэлт, хомутын алхам чөлөөтэй).  Шинэ мөр эхнийхээс хуулагдана (<see cref="BbRebarBook.Row"/>).
+        public string Key { get { return Parts > 1 ? Mark + " (" + Size + ")" + (DupSize ? " " + Part + BbRebarBook.PartSuffix : "") : Mark; } }
+        /// <summary>Энэ гинжийн өмнөх хэсэг ижил огтлолтой.</summary>
+        public bool DupSize;
         /// <summary>Элементийн «Rebar Cover» параметрүүд (мм, 0 = тодорхойгүй).</summary>
         public double CoverTop, CoverBottom, CoverSide;
     }
@@ -452,6 +456,7 @@ namespace MglBb.RevitSide
                     it.CoverBottom = HostCover(doc, it.Members[0], BuiltInParameter.CLEAR_COVER_BOTTOM);
                     it.CoverSide = HostCover(doc, it.Members[0], BuiltInParameter.CLEAR_COVER_OTHER);
                 }
+                it.DupSize = res.Any(o => o.Size == it.Size);
                 res.Add(it);
             }
             ContinueTops(res);

@@ -172,10 +172,23 @@ namespace MglBb.Core
             return p;
         }
 
+        /// <summary>Гинжийн давтагдсан огтлолтой хэсгийн түлхүүрийн төгсгөл: «ДДН-2 (500×600) 3-р хэсэг».</summary>
+        public const string PartSuffix = "-р хэсэг";
+
         public BbRebarRow Row(string mark)
         {
             BbRebarRow r = Rows.FirstOrDefault(x => x.Mark == mark);
-            if (r == null) { r = new BbRebarRow { Mark = mark }; Rows.Add(r); }
+            if (r != null) return r;
+            // Давтагдсан огтлолын хэсэг анх удаа: өмнө нь хамт байсан «ДДН-2 (500×600)» мөрийн утгуудаас эхэлнэ (инженерийн оруулсан нь алдагдахгүй).
+            var m = global::System.Text.RegularExpressions.Regex.Match(mark ?? "", @"^(.*\)) \d+" + PartSuffix + "$");
+            BbRebarRow src = m.Success ? Rows.FirstOrDefault(x => x.Mark == m.Groups[1].Value) : null;
+            if (src != null)
+            {
+                try { r = BbRebarRow.FromJson(BbJson.Parse(BbJson.Write(src.ToJson()))); } catch { r = null; }
+            }
+            if (r == null) r = new BbRebarRow();
+            r.Mark = mark;
+            Rows.Add(r);
             return r;
         }
 
@@ -188,6 +201,7 @@ namespace MglBb.Core
             BbBeamPreset p = Preset(row, b, errors, h, dirDeg, aux, key);
             if (row == null || row.Spans.Count == 0 || spanCount <= 0) return p;
             p.AddTopBySupport = new BbBarSpec?[spanCount + 1];
+            p.TopBySupport = new BbBarSpec?[spanCount + 1];
             p.AddBottomBySpan = new BbBarSpec?[spanCount];
             p.S1BySpan = new double?[spanCount];
             p.S2BySpan = new double?[spanCount];
@@ -201,6 +215,8 @@ namespace MglBb.Core
                 if (s.EndExtL >= 0 || s.EndExtR >= 0) p.AddTopExtBySupport[k + 1] = new[] { s.EndExtL, s.EndExtR };
                 if (s.BotCutL >= 0 || s.BotCutR >= 0) p.AddBottomCutBySpan[k] = new[] { s.BotCutL, s.BotCutR };
                 BbBarSpec v;
+                if (Spec(s.TopStart, out v, row.Mark, "алгасал " + (s.Index + 1) + " эхлэлийн тулгуурын дээд", errors)) p.TopBySupport[k] = v;
+                if (Spec(s.TopEnd, out v, row.Mark, "алгасал " + (s.Index + 1) + " төгсгөлийн тулгуурын дээд", errors)) p.TopBySupport[k + 1] = v;
                 if (Spec(s.AddTop, out v, row.Mark, "алгасал " + (s.Index + 1) + " нэмэлт дээд", errors)) p.AddTopBySupport[k] = v;
                 if (Spec(s.AddTopEnd, out v, row.Mark, "алгасал " + (s.Index + 1) + " төгсгөлийн нэмэлт дээд", errors)) p.AddTopBySupport[k + 1] = v;
                 if (Spec(s.AddBottom, out v, row.Mark, "алгасал " + (s.Index + 1) + " нэмэлт доод", errors)) p.AddBottomBySpan[k] = v;
@@ -488,6 +504,10 @@ namespace MglBb.Core
         public int Index;
         public bool Off;
         public string AddTop = "", AddTopEnd = "", AddBottom = "";
+        /// <summary>
+        /// Энэ алгаслын эхлэлийн / төгсгөлийн тулгуурын ҮНДСЭН дээд арматур (хоосон = мөрийн «Тулгуурын дээд»): хоёр талд өөр диаметр (хэрэглэгч 2026-12-01).
+        /// </summary>
+        public string TopStart = "", TopEnd = "";
         public double S1, S2;
         /// <summary>
         /// LIRA-ийн огтлол бүрийн As-аас тооцсон нэмэлтийн урт (мм, −1 = дүрмээр): <see cref="AddTop"/>-ын тулгуурын зүүн / баруун нүүрээс, <see cref="AddTopEnd"/>-ийн
@@ -501,6 +521,8 @@ namespace MglBb.Core
             {
                 { "i", Index }, { "off", Off }, { "addTop", AddTop }, { "addTopEnd", AddTopEnd }, { "addBottom", AddBottom }, { "s1", S1 }, { "s2", S2 },
             };
+            if (TopStart.Length > 0) d["top"] = TopStart;
+            if (TopEnd.Length > 0) d["topEnd"] = TopEnd;
             if (TopExtL >= 0 || TopExtR >= 0 || EndExtL >= 0 || EndExtR >= 0 || BotCutL >= 0 || BotCutR >= 0)
                 d["len"] = new List<object> { TopExtL, TopExtR, EndExtL, EndExtR, BotCutL, BotCutR };
             return d;
@@ -512,6 +534,7 @@ namespace MglBb.Core
             {
                 Index = (int)BbJson.Num(o, "i", 0), Off = BbJson.Bool(o, "off", false), AddTop = BbJson.Str(o, "addTop", ""), AddTopEnd = BbJson.Str(o, "addTopEnd", ""),
                 AddBottom = BbJson.Str(o, "addBottom", ""), S1 = BbJson.Num(o, "s1", 0), S2 = BbJson.Num(o, "s2", 0),
+                TopStart = BbJson.Str(o, "top", ""), TopEnd = BbJson.Str(o, "topEnd", ""),
             };
             if (BbJson.Arr(o, "len") is List<object> l && l.Count == 6)
             {

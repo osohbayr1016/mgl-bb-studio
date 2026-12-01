@@ -445,6 +445,7 @@ namespace MglBb.Core
 
             int maxD = new[] { p.Top, p.Bottom, p.AddTop, p.AddBottom }
                 .Concat(p.AddTopBySupport?.Where(x => x.HasValue).Select(x => x.Value) ?? Enumerable.Empty<BbBarSpec>())
+                .Concat(p.TopBySupport?.Where(x => x.HasValue).Select(x => x.Value) ?? Enumerable.Empty<BbBarSpec>())
                 .Concat(p.AddBottomBySpan?.Where(x => x.HasValue).Select(x => x.Value) ?? Enumerable.Empty<BbBarSpec>())
                 .Where(x => x.Any).Select(x => x.D).DefaultIfEmpty(12).Max();
             int ds = p.StirrupD > 0 ? p.StirrupD : BbRebarCode.MinStirrupDiameter(maxD, beam.H);
@@ -599,6 +600,8 @@ namespace MglBb.Core
                 var centers = r.Spans.Skip(spanOffset).Take(last).Select(s => s.Mid).ToList();
                 AddPieces(r, BbRunRole.Top, p.Top.D, xsT, xeT, h0, h1, zTop, top.Main, 1, r.LapTop, p.MaxBarLength, centers);
             }
+            if (!p.SupportTop && p.TopBySupport != null && p.TopBySupport.Any(x => x.HasValue && x.Value.Any && (x.Value.D != p.Top.D || x.Value.N != p.Top.N)))
+                r.Warnings.Add("Тулгуур тус бүрийн дээд арматур зөвхөн «тулгуурын дээд + голын дээд» хэв маягт хэрэгжинэ — энэ дамнурууны дээд арматур тасралтгүй тул мөрийн «Тулгуурын дээд»-ээр.");
             if (p.Top.Any && p.SupportTop) SupportTopBars(r, sup, spanOffset, cantL, cantR, xsT, xeT, zTop, w, c, top, p, topHook, contS, WideSpanTop(p.SpanTop, beam.B, r));
             if (p.Bottom.Any)
             {
