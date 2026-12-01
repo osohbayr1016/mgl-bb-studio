@@ -51,7 +51,19 @@ namespace MglBb.RevitSide
                 using (var st = new SubTransaction(doc))
                 {
                     st.Start();
-                    rows = PlaceOnce(doc, mark, kind, elevs, secs, std, new List<BbIssue>(), new List<string>()).Count;
+                    var i0 = new List<BbIssue>();
+                    var n0 = new List<string>();
+                    res = PlaceOnce(doc, mark, kind, elevs, secs, std, i0, n0);
+                    rows = res.Count;
+                    // Нэг хуудсанд багтсан бол шууд — дахин байрлуулахгүй (integrator 2026-12-01: шинэ байрлал +43% удаан байв).
+                    if (rows <= 1 || !Skyline)
+                    {
+                        st.Commit();
+                        issues.AddRange(i0);
+                        notes.AddRange(n0);
+                        Number(doc, res, secs, false);
+                        return res;
+                    }
                     st.RollBack();
                 }
                 bool sky = false;
@@ -647,7 +659,9 @@ namespace MglBb.RevitSide
             // Эхний оролдлого: ЖИШЭЭ-1 5-4 шиг зөвхөн АРМАТУРЫН түүврийн зурвас (≈ 200), ХЭСГИЙН ТОДОРХОЙЛОЛТ чөлөөт буланд (зүүн доор); багтахгүй бол
             // GATEWAY A шиг 255 (хоёулаа зэрэгцээ), дараа нь бүтэн өргөн.
             double strip = kind == BbMemberKind.Beam || kind == BbMemberKind.BeamAux ? (_narrow ? 200 : 255) : 200;
-            double left = Mm(Math.Max(5, ss.LeftMarginMm)), right = Mm(_reserve ? strip : 8);
+            // Дамнурууны бүтэн өргөний горим: эхний огтлолын viewport-ын хүрээ агуулгаасаа ≈ 3 мм зүүн тийш гардаг — үдээсийн 20 мм-ийн зайд
+            // орохгүйн тулд агуулгыг 24 мм-ээс (integrator-ийн «Зураг шалгах», 2026-12-01: 16.9 мм).
+            double left = Mm(FullWidth && (kind == BbMemberKind.Beam || kind == BbMemberKind.BeamAux) ? Math.Max(24, ss.LeftMarginMm) : Math.Max(5, ss.LeftMarginMm)), right = Mm(_reserve ? strip : 8);
             var sh = new Page { Sheet = s, X0 = x0 + left, X1 = x1 - right, XF0 = x0 + left, XF1 = x1 - Mm(8), Y0 = y0 + Mm(12), Top = y1 - Mm(8) };
             sh.Y = sh.Top;
             sh.X = sh.X0;

@@ -650,6 +650,124 @@ namespace MglBb.RevitSide
             var follow = all.Where(v => StackOrder(v.Name) == 1).Concat(all.Where(v => StackOrder(v.Name) == 2)).ToList();
             var others = all.Where(v => v != main && !follow.Contains(v)).ToList();
             double mm = 1 / 304.8, gap = 3 * mm, ov = overlapMm * mm;
+            if (!Frame(doc, sheet, out double left, out double right, out double floor, out double top)) return false;
+            List<BbSheets.Rect> busy = Busy(doc, sheet, null);
+            // Хэмжээг ХООСОН түр хуудсан дээр (PlaceOn-ы адил): зурагтай хуудсан дээр хэмжвэл Revit бүх огтлолыг дахин зурдаг — ДДН-3-т 37 с байв.
+            ViewSheet probe = Probe(doc);
+            if (probe == null) return false;
+            try
+            {
+                var fm = follow.Select(f => MeasureOnProbe(doc, probe, f, 1)).ToList();
+                if (fm.Any(x => x == null || x.Count != 1)) return false;
+                for (int n = 1; n <= 3; n++)
+                {
+                    List<Seg> pm = MeasureOnProbe(doc, probe, main, n);
+                    if (pm == null || pm.Count == 0) { UnsplitOwn(doc, main); return false; }
+                    // Блокийн доторх байрлал (зүүн дээд = 0, 0): хэсгүүд зэрэгцээ дээд ирмэгээрээ; дагалдах нь сүүлийн хэсгийн доор, баруун ирмэгээрээ.
+                    var rel = new List<double[]>();   // {зүүн ирмэг, дээд ирмэг}
+                    double cx = 0;
+                    foreach (Seg s in pm) { rel.Add(new[] { cx, 0.0 }); cx += s.W + gap; }
+                    double W = cx - gap;
+                    Seg last = pm[pm.Count - 1];
+                    double lastX1 = rel[rel.Count - 1][0] + last.W, y = -last.H;
+                    var fsegs = fm.Select(x => x[0]).ToList();
+                    foreach (Seg s in fsegs) { rel.Add(new[] { lastX1 - s.W, y + ov }); y = y + ov - s.H; }
+                    double H = Math.Max(pm.Max(s => s.H), -y);
+                    double x0min = Math.Min(0, rel.Min(r => r[0]));
+                    if (x0min < 0) { foreach (double[] r in rel) r[0] -= x0min; W -= x0min; }
+                    W = Math.Max(W, rel.Skip(pm.Count).Select((r, i) => r[0] + fsegs[i].W).DefaultIfEmpty(0).Max());
+                    BbSheets.Rect? spot = Spot(busy, W, H, left, right, floor, top, gap);
+                    if (spot == null) continue;
+                    var segs = pm.Concat(fsegs).ToList();
+                    var scheds = pm.Select(_ => main).Concat(follow).ToList();
+                    for (int i = 0; i < segs.Count; i++)
+                    {
+                        XYZ pt = new XYZ(spot.Value.X0 + rel[i][0] - segs[i].DX0, spot.Value.Y1 + rel[i][1] - segs[i].DY1, 0);
+                        if (segs[i].Index >= 0) ScheduleSheetInstance.Create(doc, sheet.Id, scheds[i].Id, pt, segs[i].Index);
+                        else ScheduleSheetInstance.Create(doc, sheet.Id, scheds[i].Id, pt);
+                    }
+                    busy.Add(new BbSheets.Rect { X0 = spot.Value.X0, X1 = spot.Value.X0 + W, Y0 = spot.Value.Y1 - H, Y1 = spot.Value.Y1 });
+                    var n2 = new List<string>();
+                    foreach (ViewSchedule o in others)
+                        if (!PlaceSplitFree(doc, sheet, o, null, n2, probe, busy)) return false;
+                    if (n > 1) notes?.Add("Түүвэр «" + main.Name + "» — " + n + " хэсэгт хувааж, НЭГДСЭН / БЕТОН-ыг доор нь нийлүүлэв.");
+                    notes?.AddRange(n2);
+                    return true;
+                }
+                UnsplitOwn(doc, main);
+                return false;
+            }
+            finally { try { doc.Delete(probe.Id); } catch { } }
+        }
+
+        /// <summary>Түүврийн хэсгийн хэмжээ: хайрцгийн зүүн ирмэг / дээд ирмэг нь Point-оос (DX0, DY1), өргөн, өндөр; Index = хэсгийн дугаар (−1 = хуваагдаагүй).</summary>
+        private struct Seg { public int Index; public double DX0, DY1, W, H; }
+
+        private static ViewSheet Probe(Document doc)
+        {
+            try { return ViewSheet.Create(doc, ElementId.InvalidElementId); } catch { return null; }
+        }
+
+        /// <summary>Түүврийг <paramref name="n"/> хэсэгт хувааж (1 = бүтэн) түр хуудсан дээр хэмжинэ — instance-уудыг устгана, хуваалт үлдэнэ.</summary>
+        private static List<Seg> MeasureOnProbe(Document doc, ViewSheet probe, ViewSchedule vs, int n)
+        {
+            // Өөр хуудсанд (хэрэглэгчийн гар хуудас г.м.) байрласан түүврийн хуваалтыг ХӨНДӨХГҮЙ — хуваах / нийлүүлэх нь тэр хуудсыг өөрчилнө.
+            // Ийм түүврийг байгаа хуваалтаар нь л (нэг хувилбар) хэмжинэ.
+            bool split = SplitNow(vs);
+            if (PlacedElsewhere(doc, vs, probe))
+            {
+                if (n > 1) return null;
+                n = split ? vs.GetSegmentCount() : 1;
+            }
+            else
+            {
+                Unsplit(vs);
+                if (n > 1) vs.Split(n);
+                split = n > 1;
+            }
+            var res = new List<Seg>();
+            var tmp = new List<ScheduleSheetInstance>();
+            try
+            {
+                int segs = split ? vs.GetSegmentCount() : 1;
+                for (int i = 0; i < segs; i++)
+                    tmp.Add(split ? ScheduleSheetInstance.Create(doc, probe.Id, vs.Id, XYZ.Zero, i) : ScheduleSheetInstance.Create(doc, probe.Id, vs.Id, XYZ.Zero));
+                doc.Regenerate();
+                for (int i = 0; i < tmp.Count; i++)
+                {
+                    BoundingBoxXYZ b = tmp[i].get_BoundingBox(probe);
+                    if (b == null) return null;
+                    XYZ p = tmp[i].Point;
+                    res.Add(new Seg { Index = split ? i : -1, DX0 = b.Min.X - p.X, DY1 = b.Max.Y - p.Y, W = b.Max.X - b.Min.X, H = b.Max.Y - b.Min.Y });
+                }
+                return res;
+            }
+            finally { foreach (ScheduleSheetInstance q in tmp) { try { doc.Delete(q.Id); } catch { } } }
+        }
+
+        private static bool SplitNow(ViewSchedule vs)
+        {
+            try { return vs.IsSplit() && vs.GetSegmentCount() > 1; } catch { return false; }
+        }
+
+        /// <summary>Түүвэр түр хуудаснаас бусад аль нэг хуудсанд байрласан эсэх.</summary>
+        private static bool PlacedElsewhere(Document doc, ViewSchedule vs, ViewSheet probe)
+        {
+            foreach (ScheduleSheetInstance q in new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+                if (q.ScheduleId == vs.Id && (probe == null || q.OwnerViewId != probe.Id)) return true;
+            return false;
+        }
+
+        /// <summary>Байгаа хуваалтыг ХӨНДӨХГҮЙ нийлүүлэлт: өөр хуудсанд байрласан бол юу ч хийхгүй.</summary>
+        private static void UnsplitOwn(Document doc, ViewSchedule vs)
+        {
+            if (!PlacedElsewhere(doc, vs, null)) Unsplit(vs);
+        }
+
+        private static bool Frame(Document doc, ViewSheet sheet, out double left, out double right, out double floor, out double top)
+        {
+            double mm = 1 / 304.8;
+            left = right = floor = top = 0;
             BoundingBoxXYZ tb = null;
             foreach (Element e in new FilteredElementCollector(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType())
             {
@@ -657,180 +775,87 @@ namespace MglBb.RevitSide
                 if (tb != null) break;
             }
             if (tb == null) return false;
-            double left = tb.Min.X + 25 * mm, right = tb.Max.X - 3 * mm, floor = tb.Min.Y + BandMm * mm, top = tb.Max.Y - 10 * mm;
-            doc.Regenerate();
+            left = tb.Min.X + 25 * mm; right = tb.Max.X - 3 * mm; floor = tb.Min.Y + BandMm * mm; top = tb.Max.Y - 10 * mm;
+            return true;
+        }
+
+        /// <summary>Хуудасны саад: viewport-ын агуулга ба бусад түүвэр (<paramref name="except"/>-ээс бусад).</summary>
+        private static List<BbSheets.Rect> Busy(Document doc, ViewSheet sheet, ViewSchedule except)
+        {
             var busy = new List<BbSheets.Rect>();
             foreach (ElementId id in sheet.GetAllViewports())
                 if (doc.GetElement(id) is Viewport vp && doc.GetElement(vp.ViewId) is View v) busy.Add(BbSheets.Content(doc, vp, v));
             foreach (ScheduleSheetInstance q in new FilteredElementCollector(doc, sheet.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
             {
-                if (q.IsTitleblockRevisionSchedule) continue;
+                if (q.IsTitleblockRevisionSchedule || (except != null && q.ScheduleId == except.Id)) continue;
                 BoundingBoxXYZ b = q.get_BoundingBox(sheet);
                 if (b != null) busy.Add(new BbSheets.Rect { X0 = b.Min.X, Y0 = b.Min.Y, X1 = b.Max.X, Y1 = b.Max.Y });
             }
-            var made = new List<ScheduleSheetInstance>();
-            Action undo = () =>
-            {
-                foreach (ScheduleSheetInstance q in made) { try { doc.Delete(q.Id); } catch { } }
-                made.Clear();
-                Unsplit(main);
-            };
-            XYZ at = new XYZ(left, top, 0);
-            for (int n = 1; n <= 3; n++)
-            {
-                undo();
-                if (n > 1) main.Split(n);
-                doc.Regenerate();
-                int segs = n > 1 ? main.GetSegmentCount() : 1;
-                var parts = new List<ScheduleSheetInstance>();
-                for (int i = 0; i < segs; i++) parts.Add(n > 1 ? ScheduleSheetInstance.Create(doc, sheet.Id, main.Id, at, i) : ScheduleSheetInstance.Create(doc, sheet.Id, main.Id, at));
-                var fol = follow.Select(f => ScheduleSheetInstance.Create(doc, sheet.Id, f.Id, at)).ToList();
-                made.AddRange(parts); made.AddRange(fol);
-                doc.Regenerate();
-                var pb = parts.Select(q => q.get_BoundingBox(sheet)).ToList();
-                var fb = fol.Select(q => q.get_BoundingBox(sheet)).ToList();
-                if (pb.Any(b => b == null) || fb.Any(b => b == null)) { undo(); return false; }
-                // Блокийн доторх байрлал (зүүн дээд = 0, 0): хэсгүүд зэрэгцээ дээд ирмэгээрээ; дагалдах нь сүүлийн хэсгийн доор, баруун ирмэгээрээ.
-                var rel = new List<double[]>();   // {x0, y1} — хайрцгийн зүүн ирмэг, дээд ирмэг (дээрээс хасахаар)
-                double cx = 0;
-                foreach (BoundingBoxXYZ b in pb) { rel.Add(new[] { cx, 0.0 }); cx += b.Max.X - b.Min.X + gap; }
-                double W = cx - gap;
-                BoundingBoxXYZ last = pb[pb.Count - 1];
-                double lastX1 = rel[rel.Count - 1][0] + (last.Max.X - last.Min.X);
-                double y = -(last.Max.Y - last.Min.Y);   // сүүлийн хэсгийн доод ирмэг (дээрээс)
-                foreach (BoundingBoxXYZ b in fb)
+            return busy;
+        }
+
+        /// <summary>W×H блокийн байр: доороос дээш, баруунаас зүүн тийш (саадын ирмэгүүдээр нэр дэвшигч).</summary>
+        private static BbSheets.Rect? Spot(List<BbSheets.Rect> busy, double W, double H, double left, double right, double floor, double top, double gap)
+        {
+            var xs = new List<double> { right };
+            var ys = new List<double> { floor };
+            foreach (BbSheets.Rect q in busy) { xs.Add(q.X0 - gap); ys.Add(q.Y1 + gap); }
+            foreach (double yb in ys.Where(v => v >= floor - 1e-9).OrderBy(v => v))
+                foreach (double xr in xs.Where(v => v <= right + 1e-9).OrderByDescending(v => v))
                 {
-                    double w = b.Max.X - b.Min.X;
-                    rel.Add(new[] { lastX1 - w, y + ov });
-                    y = y + ov - (b.Max.Y - b.Min.Y);
+                    var r = new BbSheets.Rect { X0 = xr - W, X1 = xr, Y0 = yb, Y1 = yb + H };
+                    if (r.X0 < left || r.Y1 > top) continue;
+                    if (busy.Any(q => Overlap(q, r))) continue;
+                    return r;
                 }
-                double H = Math.Max(pb.Max(b => b.Max.Y - b.Min.Y), -y);
-                W = Math.Max(W, rel.Skip(pb.Count).Select((r, i) => r[0] + (fb[i].Max.X - fb[i].Min.X)).DefaultIfEmpty(0).Max());
-                double x0min = Math.Min(0, rel.Min(r => r[0]));
-                if (x0min < 0) { foreach (double[] r in rel) r[0] -= x0min; W -= x0min; }
-                var xs = new List<double> { right };
-                var ys = new List<double> { floor };
-                foreach (BbSheets.Rect q in busy) { xs.Add(q.X0 - gap); ys.Add(q.Y1 + gap); }
-                BbSheets.Rect? spot = null;
-                foreach (double yb in ys.Where(v => v >= floor - 1e-9).OrderBy(v => v))
-                {
-                    foreach (double xr in xs.Where(v => v <= right + 1e-9).OrderByDescending(v => v))
-                    {
-                        var r = new BbSheets.Rect { X0 = xr - W, X1 = xr, Y0 = yb, Y1 = yb + H };
-                        if (r.X0 < left || r.Y1 > top) continue;
-                        if (busy.Any(q => Overlap(q, r))) continue;
-                        spot = r;
-                        break;
-                    }
-                    if (spot != null) break;
-                }
-                if (spot == null) continue;
-                var boxes = pb.Concat(fb).ToList();
-                var all2 = parts.Concat(fol).ToList();
-                for (int i = 0; i < all2.Count; i++)
-                {
-                    XYZ p = all2[i].Point;
-                    double tx = spot.Value.X0 + rel[i][0], ty = spot.Value.Y1 + rel[i][1];
-                    all2[i].Point = new XYZ(p.X + (tx - boxes[i].Min.X), p.Y + (ty - boxes[i].Max.Y), p.Z);
-                }
-                doc.Regenerate();
-                var n2 = new List<string>();
-                foreach (ViewSchedule o in others)
-                    if (!PlaceSplitFree(doc, sheet, o, null, n2)) { undo(); return false; }
-                if (n > 1) notes?.Add("Түүвэр «" + main.Name + "» — " + n + " хэсэгт хувааж, НЭГДСЭН / БЕТОН-ыг доор нь нийлүүлэв.");
-                notes?.AddRange(n2);
-                return true;
-            }
-            undo();
-            return false;
+            return null;
         }
 
         /// <summary>
         /// Зурагтай хуудасны СУЛ зайд түүврийг 1…4 хэсэгт хувааж (хэрэглэгчийн GATEWAY B 5-8: «Хэсгийн тодорхойлолт» хоёр баганаар, материалын
         /// түүврийн зүүн талд) — хэсэг бүр доороос дээш, баруунаас зүүн тийш, viewport / түүвэр / доод зурвастай давхцахгүй.  Хэсгүүдийн дээд ирмэг
-        /// нэг шугамд.  Багтахгүй бол юу ч үлдээхгүй, false.  Нээлттэй Transaction дотор.
+        /// нэг шугамд.  Хэмжээг түр хуудсан дээр.  Энэ түүврийн instance энэ хуудсанд БАЙХГҮЙ байх ёстой.  Багтахгүй бол юу ч үлдээхгүй, false.
         /// </summary>
-        public static bool PlaceSplitFree(Document doc, ViewSheet sheet, ViewSchedule vs, BbSheetStandard ss, List<string> notes)
+        public static bool PlaceSplitFree(Document doc, ViewSheet sheet, ViewSchedule vs, BbSheetStandard ss, List<string> notes, ViewSheet probe = null, List<BbSheets.Rect> busy = null)
         {
             double mm = 1 / 304.8;
-            BoundingBoxXYZ tb = null;
-            foreach (Element e in new FilteredElementCollector(doc, sheet.Id).OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType())
-            {
-                tb = e.get_BoundingBox(sheet);
-                if (tb != null) break;
-            }
-            if (tb == null) return false;
+            if (!Frame(doc, sheet, out double left, out double right, out double floor, out double top)) return false;
             double gap = Math.Max(3, ss != null ? ss.SchedGapMm : 3) * mm;
-            double left = tb.Min.X + 25 * mm, right = tb.Max.X - 3 * mm, floor = tb.Min.Y + BandMm * mm, top = tb.Max.Y - 10 * mm;
-            doc.Regenerate();
-            var busy = new List<BbSheets.Rect>();
-            foreach (ElementId id in sheet.GetAllViewports())
-                if (doc.GetElement(id) is Viewport vp && doc.GetElement(vp.ViewId) is View v) busy.Add(BbSheets.Content(doc, vp, v));
-            foreach (ScheduleSheetInstance q in new FilteredElementCollector(doc, sheet.Id).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
-            {
-                if (q.IsTitleblockRevisionSchedule || q.ScheduleId == vs.Id) continue;
-                BoundingBoxXYZ b = q.get_BoundingBox(sheet);
-                if (b != null) busy.Add(new BbSheets.Rect { X0 = b.Min.X, Y0 = b.Min.Y, X1 = b.Max.X, Y1 = b.Max.Y });
-            }
-            var made = new List<ScheduleSheetInstance>();
-            Action undo = () =>
-            {
-                foreach (ScheduleSheetInstance q in made) { try { doc.Delete(q.Id); } catch { } }
-                made.Clear();
-                Unsplit(vs);
-            };
+            busy = busy ?? Busy(doc, sheet, vs);
+            bool ownProbe = probe == null;
+            if (ownProbe) probe = Probe(doc);
+            if (probe == null) return false;
             try
             {
                 for (int n = 1; n <= 4; n++)
                 {
-                    undo();
-                    if (n > 1) vs.Split(n);
-                    doc.Regenerate();
-                    int segs = n > 1 ? vs.GetSegmentCount() : 1;
-                    for (int i = 0; i < segs; i++)
-                        made.Add(n > 1 ? ScheduleSheetInstance.Create(doc, sheet.Id, vs.Id, new XYZ(left, top, 0), i) : ScheduleSheetInstance.Create(doc, sheet.Id, vs.Id, new XYZ(left, top, 0)));
-                    doc.Regenerate();
-                    var boxes = made.Select(q => q.get_BoundingBox(sheet)).ToList();
-                    if (boxes.Any(b => b == null)) { undo(); return false; }
-                    double H = boxes.Max(b => b.Max.Y - b.Min.Y), W = boxes.Sum(b => b.Max.X - b.Min.X) + gap * (boxes.Count - 1);
-                    // Нийт блок (хэсгүүд зэрэгцээ) — баруун ирмэгийн нэр дэвшигч: right, саадын зүүн ирмэг − зай; доод: floor, саадын дээд + зай.
-                    var xs = new List<double> { right };
-                    var ys = new List<double> { floor };
-                    foreach (BbSheets.Rect q in busy) { xs.Add(q.X0 - gap); ys.Add(q.Y1 + gap); }
-                    BbSheets.Rect? spot = null;
-                    foreach (double y in ys.Where(v => v >= floor - 1e-9).OrderBy(v => v))
-                    {
-                        foreach (double xr in xs.Where(v => v <= right + 1e-9).OrderByDescending(v => v))
-                        {
-                            var r = new BbSheets.Rect { X0 = xr - W, X1 = xr, Y0 = y, Y1 = y + H };
-                            if (r.X0 < left || r.Y1 > top) continue;
-                            if (busy.Any(q => Overlap(q, r))) continue;
-                            spot = r;
-                            break;
-                        }
-                        if (spot != null) break;
-                    }
+                    List<Seg> segs = MeasureOnProbe(doc, probe, vs, n);
+                    if (segs == null || segs.Count == 0) break;
+                    double H = segs.Max(s => s.H), W = segs.Sum(s => s.W) + gap * (segs.Count - 1);
+                    BbSheets.Rect? spot = Spot(busy, W, H, left, right, floor, top, gap);
                     if (spot == null) continue;
                     double cx = spot.Value.X0;
-                    for (int i = 0; i < made.Count; i++)
+                    foreach (Seg s in segs)
                     {
-                        XYZ p = made[i].Point;
-                        made[i].Point = new XYZ(p.X + (cx - boxes[i].Min.X), p.Y + (spot.Value.Y1 - boxes[i].Max.Y), p.Z);
-                        cx += boxes[i].Max.X - boxes[i].Min.X + gap;
+                        XYZ pt = new XYZ(cx - s.DX0, spot.Value.Y1 - s.DY1, 0);
+                        if (s.Index >= 0) ScheduleSheetInstance.Create(doc, sheet.Id, vs.Id, pt, s.Index);
+                        else ScheduleSheetInstance.Create(doc, sheet.Id, vs.Id, pt);
+                        cx += s.W + gap;
                     }
-                    doc.Regenerate();
+                    busy.Add(new BbSheets.Rect { X0 = spot.Value.X0, X1 = spot.Value.X0 + W, Y0 = spot.Value.Y1 - H, Y1 = spot.Value.Y1 });
                     if (n > 1) notes?.Add("Түүвэр «" + vs.Name + "» — " + n + " хэсэгт хувааж «" + sheet.SheetNumber + "» хуудасны сул зайд байрлуулав.");
                     return true;
                 }
-                undo();
+                UnsplitOwn(doc, vs);
                 return false;
             }
             catch (Exception ex)
             {
-                undo();
+                UnsplitOwn(doc, vs);
                 notes?.Add("Түүвэр «" + vs.Name + "»-ийг сул зайд хувааж чадсангүй: " + (ex.Message ?? "").Split('\n')[0]);
                 return false;
             }
+            finally { if (ownProbe) { try { doc.Delete(probe.Id); } catch { } } }
         }
 
         /// <summary>Хуваалтыг арилгана (Revit API-д «DeleteSplit» байхгүй — хэсгүүдийг нийлүүлнэ).</summary>
