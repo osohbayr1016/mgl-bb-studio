@@ -122,6 +122,8 @@ namespace MglBb.BeamRebar
         public string No { get { return (Row.Index + 1).ToString(); } }
         public string Length { get { return Math.Round(Len).ToString("0"); } }
         public bool On { get { return !Row.Off; } set { Row.Off = !value; } }
+        public string TopStart { get { return Row.TopStart; } set { Row.TopStart = (value ?? "").Trim(); } }
+        public string TopEnd { get { return Row.TopEnd; } set { Row.TopEnd = (value ?? "").Trim(); } }
         public string AddTop { get { return Row.AddTop; } set { Row.AddTop = value ?? ""; } }
         public string AddTopEnd { get { return Row.AddTopEnd; } set { Row.AddTopEnd = value ?? ""; } }
         public string AddBottom { get { return Row.AddBottom; } set { Row.AddBottom = value ?? ""; } }
@@ -298,6 +300,8 @@ namespace MglBb.BeamRebar
             _spans.Columns.Add(new DataGridCheckBoxColumn { Header = "Үүсгэх", Binding = new WBinding("On") { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged } });
             Col(_spans, "№", "No", true, 40);
             Col(_spans, "Цэвэр урт", "Length", true, 80);
+            Col(_spans, "Эхлэлийн тулгуурын дээд", "TopStart", false, 150);
+            Col(_spans, "Төгсгөлийн тулгуурын дээд", "TopEnd", false, 160);
             Col(_spans, "Эхлэлийн тулгуурын нэмэлт дээд", "AddTop", false, 200);
             Col(_spans, "Төгсгөлийн тулгуурын нэмэлт дээд", "AddTopEnd", false, 210);
             Col(_spans, "Нэмэлт доод", "AddBottom", false, 110);
