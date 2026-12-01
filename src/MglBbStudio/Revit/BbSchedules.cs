@@ -294,9 +294,36 @@ namespace MglBb.RevitSide
             var byName = new Dictionary<string, ViewSchedule>(StringComparer.OrdinalIgnoreCase);
             foreach (ViewSchedule v in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>())
                 if (!v.IsTemplate && !byName.ContainsKey(v.Name ?? "")) byName[v.Name ?? ""] = v;
+            // Инженерийн хуудсанд аль хэдийн байрласан энэ гишүүний түүвэр (хэрэглэгчийн GATEWAY B 5-11: «201.ББ.РАМ.АРМАТУР ДДн-5/variable/» — хувьсах
+            // урттай хомутыг нэг мөрөөр; энгийн «… ДДН-5» нь 2 дахин өндөр, 2026-12-01 «variable түүврийг зас»): ижил төрлийн (201 / 204 …) байрласан
+            // хувилбарыг энгийн байрлаагүйгээс ТҮРҮҮЛЖ авна.
+            var placedOn = new Dictionary<long, HashSet<long>>();   // түүвэр → хуудсууд
+            foreach (ScheduleSheetInstance q in new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+            {
+                if (q.IsTitleblockRevisionSchedule) continue;
+                if (!placedOn.TryGetValue(q.ScheduleId.Value, out HashSet<long> ss)) placedOn[q.ScheduleId.Value] = ss = new HashSet<long>();
+                ss.Add(q.OwnerViewId.Value);
+            }
+            var mine = byName.Values.Where(v => placedOn.ContainsKey(v.Id.Value) && TokenIndex(v.Name ?? "", mark) >= 0).ToList();
+            // Энэ гишүүний түүвэр хамгийн олон байрласан хуудас — тэнд байгаа хувилбар давуу.
+            long homeSheet = mine.SelectMany(v => placedOn[v.Id.Value]).GroupBy(x => x).OrderByDescending(gr => gr.Count()).Select(gr => gr.Key).FirstOrDefault();
             foreach (Role r in roles)
             {
                 string name = r.Pattern.Replace("{mark}", mark);
+                byName.TryGetValue(name, out ViewSchedule exact);
+                if (exact == null || !placedOn.ContainsKey(exact.Id.Value))
+                {
+                    string fam = Family(r.Pattern);
+                    ViewSchedule alt = mine.Where(v => v != exact && !res.Contains(v) && string.Equals(Family(v.Name ?? ""), fam, StringComparison.OrdinalIgnoreCase))
+                        .OrderByDescending(v => placedOn[v.Id.Value].Contains(homeSheet)).ThenBy(v => v.Name, StringComparer.Ordinal).FirstOrDefault();
+                    if (alt != null)
+                    {
+                        notes?.Add(mark + ": «" + name + "»-ийн оронд хуудсанд байгаа «" + alt.Name + "» түүврийг авав.");
+                        res.Add(alt);
+                        continue;
+                    }
+                }
+                if (exact != null && res.Contains(exact)) continue;
                 if (byName.TryGetValue(name, out ViewSchedule have))
                 {
                     // Төсөлд байгаа түүвэр хуучин Partition-той хоосон бол (ЖИШЭЭ-2 «202 … НЭГДСЭН ДН-4» = «ДАМНУРУУ ДН-4» атал арматур нь
