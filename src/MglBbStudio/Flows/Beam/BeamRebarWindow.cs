@@ -250,33 +250,33 @@ namespace MglBb.BeamRebar
 
             var buttons = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
             DockPanel.SetDock(buttons, Dock.Bottom);
-            var lira = new Button { Content = "LIRA CSV ачаалах…", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 8, 0) };
+            var lira = new Button { Content = "LIRA CSV…", Padding = new Thickness(6, 3, 6, 3), Margin = new Thickness(0, 0, 4, 0), ToolTip = "LIRA CSV ачаалах — As-ыг «LIRA санал»-д." };
             lira.Click += (s, e) => LoadLira();
-            var apply = new Button { Content = "Саналыг хоосон нүдэнд бичих", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 8, 0) };
+            var apply = new Button { Content = "Санал бичих", Padding = new Thickness(6, 3, 6, 3), Margin = new Thickness(0, 0, 4, 0), ToolTip = "Саналыг хоосон нүдэнд бичих (бичсэн утга хөндөгдөхгүй)." };
             apply.Click += (s, e) => ApplySuggestions();
             var copy = new Button
             {
-                Content = "Энэ мөрийг ижил огтлолтой бүгдэд хуулах", Padding = new Thickness(10, 4, 10, 4),
-                ToolTip = "Сонгосон мөрийн арматур, хомутын хэлбэр, алхмыг ижил b×h-тэй бусад мөрөнд (Naviate-ийн «settings» шиг).",
+                Content = "Ижилд хуулах", Padding = new Thickness(6, 3, 6, 3), Margin = new Thickness(0, 0, 4, 0),
+                ToolTip = "Энэ мөрийг ижил огтлолтой бүгдэд хуулах: сонгосон мөрийн арматур, хомутын хэлбэр, алхмыг ижил b×h-тэй бусад мөрөнд (Naviate-ийн «settings» шиг).",
             };
             copy.Click += (s, e) => CopyToSameSize();
             var task = new Button
             {
-                Content = "Тооцооны даалгавар…", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 8, 0),
-                ToolTip = "«MGL Лира даалгавар»-ын үр дүн: инженерийн зурсан арматураар (тасралтгүй, алгаслын нэмэлт доод, тулгуурын нэмэлт дээд) ХООСОН нүдийг бөглөнө, " +
+                Content = "Даалгавар…", Padding = new Thickness(6, 3, 6, 3), Margin = new Thickness(0, 0, 4, 0),
+                ToolTip = "Тооцооны даалгавар — «MGL Лира даалгавар»-ын үр дүн: инженерийн зурсан арматураар (тасралтгүй, алгаслын нэмэлт доод, тулгуурын нэмэлт дээд) ХООСОН нүдийг бөглөнө, " +
                           "LIRA-ийн As-ыг «LIRA санал»-д.  Revit ба LIRA-ийн загварыг баганын байрлалаар тааруулна.  Бичсэн утга хөндөгдөхгүй.",
             };
             task.Click += (s, e) => LoadTask();
-            var album = new Button { Content = "Албом", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 8, 0),
+            var album = new Button { Content = "Албом", Padding = new Thickness(6, 3, 6, 3), Margin = new Thickness(0, 0, 4, 0),
                 ToolTip = "Г1.000-1Г албомын арматурчлалын дүрэм (анкерлах, давхцал, хомут, бөөр …)." };
             album.Click += (s, e) => MglBb.Album.AlbumWindow.Show(new System.Windows.Interop.WindowInteropHelper(this).Handle, "дамнуруу хомут анкер давхцал");
-            var presetSave = new Button { Content = "Хэв маяг хадгалах…", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 8, 0),
-                ToolTip = "Каркасын систем, бетон, ган, гар арматураас сурсан хэв маягийг файлд — өөр төсөлд (гар арматургүй) «Хэв маяг ачаалах»-аар авна." };
+            var presetSave = new Button { Content = "Хэв хадгалах…", Padding = new Thickness(6, 3, 6, 3), Margin = new Thickness(0, 0, 4, 0),
+                ToolTip = "Хэв маяг хадгалах: каркасын систем, бетон, ган, гар арматураас сурсан хэв маягийг файлд — өөр төсөлд (гар арматургүй) «Хэв ачаалах»-аар авна." };
             presetSave.Click += (s, e) => SavePreset();
-            var presetLoad = new Button { Content = "Хэв маяг ачаалах…", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 8, 0),
-                ToolTip = "Өмнөх төслийн хадгалсан хэв маяг.  Маркийн мөрүүд (бичсэн утга) хөндөгдөхгүй." };
+            var presetLoad = new Button { Content = "Хэв ачаалах…", Padding = new Thickness(6, 3, 6, 3), Margin = new Thickness(0, 0, 4, 0),
+                ToolTip = "Хэв маяг ачаалах: өмнөх төслийн хадгалсан хэв маяг.  Маркийн мөрүүд (бичсэн утга) хөндөгдөхгүй." };
             presetLoad.Click += (s, e) => LoadPreset();
-            var toGroup = new Button { Content = "Бүлгийнхээр", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(8, 0, 8, 0),
+            var toGroup = new Button { Content = "Бүлгийнхээр", Padding = new Thickness(6, 3, 6, 3), Margin = new Thickness(0, 0, 4, 0),
                 ToolTip = "Сонгосон мөрийг ижил огтлолтой мөрүүдийн дийлэнх тохиргоогоор солино («⚑ ижил огтлолын бүлгээс өөр» тэмдэгтэй мөрөнд)." };
             toGroup.Click += (s, e) => ResetToGroup();
             foreach (Button b in new[] { task, album, lira, apply, copy, toGroup, presetSave, presetLoad }) { DockPanel.SetDock(b, Dock.Left); buttons.Children.Add(b); }

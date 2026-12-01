@@ -46,6 +46,8 @@ namespace MglBb.Core
         /// (<see cref="H"/> = хамгийн их өндөр).  MODERN LIFE B ДН-8: консол 800 → 500.
         /// </summary>
         public List<double[]> Soffit;
+        /// <summary>Дамнурууны шугамыг дайрсан тэнхлэгүүд: {эхлэлээс мм, нэр} — зөвхөн урьдчилсан зурагт (2026-12-01); арматурт нөлөөгүй.</summary>
+        public List<KeyValuePair<double, string>> Grids;
 
         /// <summary>Доод нүүрийн өндөр <paramref name="x"/>-т (мм; хавтгай бол 0).</summary>
         public double SoffitAt(double x)
