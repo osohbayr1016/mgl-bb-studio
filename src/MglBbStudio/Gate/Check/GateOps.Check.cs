@@ -67,9 +67,9 @@ namespace MglBb.Gate
                     }
                 case "lightifc":
                     {
-                        // lightifc:out=<file.ifc>[;rebar=1][;all=1][;std=1] — хөнгөн IFC (std = Revit-ийн анхдагч IFC2x3-аар, хэмжээ харьцуулахад).
+                        // lightifc:out=<file.ifc>[;rebar=1][;all=1][;std=1[;psets=1][;ifc4=1]] — хөнгөн IFC (std = Revit-ийн анхдагч IFC2x3-аар, хэмжээ харьцуулахад).
                         string lp = kv.TryGetValue("out", out string lo) ? lo : Path.Combine(outDir, "light.ifc");
-                        LightIfcFlow.Res lr = LightIfcFlow.Compute(doc, lp, kv.ContainsKey("rebar"), kv.ContainsKey("all"), kv.ContainsKey("std"));
+                        LightIfcFlow.Res lr = LightIfcFlow.Compute(doc, lp, kv.ContainsKey("rebar"), kv.ContainsKey("all"), kv.ContainsKey("std"), kv.ContainsKey("psets"), kv.ContainsKey("ifc4"));
                         sb.AppendLine("ifc " + lr.Path + " bytes " + lr.Bytes + " (" + LightIfcFlow.Size(lr.Bytes) + ") elements " + lr.Elements + " rebars " + lr.Rebars + " psets " + lr.Psets + " " + lr.Note + " sec " + lr.Seconds.ToString("0.0", ci) + (lr.Error.Length > 0 ? " ERROR " + lr.Error : ""));
                         sb.AppendLine("views after " + new FilteredElementCollector(doc).OfClass(typeof(View3D)).GetElementCount());
                         break;

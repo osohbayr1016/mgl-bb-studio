@@ -43,7 +43,7 @@ namespace MglBb.Flows
         /// <param name="rebar">Арматурыг мөн гаргах (хэмжээ хэд дахин өснө).</param>
         /// <param name="all">Бүтээцийн бус ангиллыг ч гаргах (архитектур, MEP).</param>
         /// <param name="standard">Харьцуулах туршилтад: Revit-ийн анхдагч тохиргоогоор (IFC2x3 CV2, бүх параметр) — хөнгөлөлтгүй.</param>
-        public static Res Compute(Document doc, string path, bool rebar, bool all, bool standard = false)
+        public static Res Compute(Document doc, string path, bool rebar, bool all, bool standard = false, bool stdPsets = false, bool stdIfc4 = false)
         {
             var r = new Res { Path = path };
             var sw = Stopwatch.StartNew();
@@ -60,8 +60,15 @@ namespace MglBb.Flows
                     var o = new IFCExportOptions { FilterViewId = view.Id };
                     if (standard)
                     {
-                        o.FileVersion = IFCVersion.IFC2x3CV2;
-                        o.ExportBaseQuantities = false;
+                        // Харьцуулах туршилт: stdPsets = Revit-ийн параметрийн багц + тоо хэмжээтэй (UI-ийн «бүгдийг» тохиргоо шиг), stdIfc4 = IFC4 Reference View.
+                        o.FileVersion = stdIfc4 ? IFCVersion.IFC4RV : IFCVersion.IFC2x3CV2;
+                        o.ExportBaseQuantities = stdPsets;
+                        if (stdPsets)
+                        {
+                            o.AddOption("ExportInternalRevitPropertySets", "true");
+                            o.AddOption("ExportIFCCommonPropertySets", "true");
+                            o.AddOption("ExportBaseQuantities", "true");
+                        }
                     }
                     else
                     {
