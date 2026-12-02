@@ -54,6 +54,16 @@ namespace MglBb.Tests
         }
 
         [Test]
+        public static void SmallStepWithinHalfCoverStaysStraight()
+        {
+            // MODERN LIFE C СДН-1: налуу хэсэг залгаасанд хөршөөс ≈ 10 мм зөрүүтэй — шулуун хэвээр (хөршид хамгаалах үе хангалттай).
+            BbBeamRebar r = BbBeamRebarPlan.Plan(Stepped(-12, 12), Plain());
+            Assert.True(r.Bars.Where(b => b.Role == BbRunRole.Top).Max(b => b.X1) > 4100, "дээд шулуун");
+            Assert.True(r.Bars.Where(b => b.Role == BbRunRole.Bottom).Max(b => b.X1) > 4100, "доод шулуун");
+            Assert.True(!r.Warnings.Any(w => w.Contains("Шаталсан")), "анхааруулгагүй");
+        }
+
+        [Test]
         public static void SplitBySpansKeepsStepAndRules()
         {
             var beam = new BbBeamInput

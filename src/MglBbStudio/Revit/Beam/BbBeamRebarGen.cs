@@ -464,7 +464,9 @@ namespace MglBb.RevitSide
             for (int k = 0; k + 1 < res.Count; k++)
             {
                 BbBeamGenItem a = res[k], b = res[k + 1];
-                double topA = Mm(a.Bottom) + a.Input.H, topB = Mm(b.Bottom) + b.Input.H, dBot = Mm(b.Bottom - a.Bottom);
+                double topA = Mm(a.Bottom) + a.Input.H, topB = Mm(b.Bottom) + b.Input.H;
+                // Ёроол залгаас дээр (хувьсах өндөртэй хэсэгт хамгийн доод цэг биш — MODERN LIFE C СДН-1: налуу хэсэг залгаасанд 890, доод цэг 0).
+                double dBot = (Mm(b.Bottom) + b.Input.SoffitAt(0)) - (Mm(a.Bottom) + a.Input.SoffitAt(a.Input.Length));
                 if (a.Input.JoinEnd) { a.Input.StepTopEnd = topB - topA; a.Input.StepBotEnd = dBot; }
                 if (b.Input.JoinStart) { b.Input.StepTopStart = topA - topB; b.Input.StepBotStart = -dBot; }
             }

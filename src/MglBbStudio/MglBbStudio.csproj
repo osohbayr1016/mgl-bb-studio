@@ -95,6 +95,7 @@
     <EmbeddedResource Include="Resources\album-index.txt" LogicalName="MglBb.album-index.txt" />
     <!-- «Гар даалгавар» цонхны «Заавар» — даалгаврыг алдаагүй уншигдахаар зурах (инженерт өгөх гарын авлага). -->
     <EmbeddedResource Include="Resources\sketch-guide.html" LogicalName="MglBb.sketch-guide.html" />
+    <EmbeddedResource Include="Resources\beam-rebar-guide.html" LogicalName="MglBb.beam-rebar-guide.html" />
     <!-- «SFR-Шат,Цутгамал+Энгийн» (BIM on Mongolia), GATEWAY C-аас; Revit 2027 формат — хуучин Revit-д ачаалагдахгүй, төсөлд байгааг ашиглана -->
     <EmbeddedResource Include="Resources\stair-family.rfa" LogicalName="MglBb.stair-family.rfa" />
   </ItemGroup>

@@ -32,6 +32,8 @@ namespace MglBb.BeamRebar
         public void Clear(string text)
         {
             Children.Clear();
+            _bKx = 0;
+            LastWarnings = new List<string>();
             Add(new TextBlock { Text = text, Foreground = Brushes.Gray }, 8, 8);
         }
 
@@ -58,10 +60,33 @@ namespace MglBb.BeamRebar
             Add(new TextBlock { Text = t, FontSize = size, Foreground = b ?? Brushes.Black }, x, y);
         }
 
+        // ── Дамнурууны схем дээр дарж алгасал сонгох (хэрэглэгч 2026-12-02 «Alpha BIM шиг хялбар»): фасадын x → тэнхлэгийн станц.
+        double _bOx, _bKx, _bS0, _bElevW;
+        List<BbSupport> _bSpans;
+        /// <summary>Огтлолын байрлал (мм, тэнхлэгийн дагуу); NaN = анхдагч (эхний дунд тулгуурын нүүрээс 100).</summary>
+        public double SectionX = double.NaN;
+        /// <summary>Тодруулах алгасал (тулгуур хоорондын, 0-ээс); −1 = үгүй.</summary>
+        public int SelectedSpan = -1;
+        /// <summary>Фасад дээр дарсан: алгаслын дугаар (−1 = тулгуур / консол дээр) ба станц (мм).</summary>
+        public event Action<int, double> SpanClick;
+        /// <summary>Сүүлд зурсан дамнурууны төлөвлөгөөний анхааруулга (цонхны улаан мөрөнд).</summary>
+        public List<string> LastWarnings = new List<string>();
+
+        bool ToStation(Point pt, out double x, out int span)
+        {
+            x = 0; span = -1;
+            if (_bKx <= 0 || pt.X > _bElevW || pt.Y < 22) return false;
+            x = (pt.X - _bOx) / _bKx + _bS0;
+            for (int i = 0; _bSpans != null && i < _bSpans.Count; i++)
+                if (x >= _bSpans[i].Lo - 1 && x <= _bSpans[i].Hi + 1) { span = i; break; }
+            return true;
+        }
+
         /// <summary>Дамнуруу: фасад зүүн ⅔-т, огтлол (эхний дунд тулгуур эсвэл 1-р алгаслын төв) баруун ⅓-т.</summary>
         public void ShowBeam(BbBeamInput beam, BbBeamPreset p, string title, bool[] enabled = null)
         {
             Children.Clear();
+            _cIn = null;
             // Унтраасан алгасалтай бол асаалттай хэсгүүдийг тус тусд нь (үүсгэхтэй адил) тооцоод нэг зурагт нэгтгэнэ.
             var parts = BbBeamRebarPlan.SplitBySpans(beam, enabled);
             BbBeamRebar r = new BbBeamRebar();
@@ -87,6 +112,9 @@ namespace MglBb.BeamRebar
             double ox = pad, oy = 44 + beam.H * kz;   // доод нүүр (дээр нь уртын бичвэрт зай)
             Func<double, double> X = s => ox + (s - s0) * kx;
             Func<double, double> Z = z => oy - z * kz;
+            _bOx = ox; _bKx = kx; _bS0 = s0; _bElevW = elevW;
+            _bSpans = BbBeamRebarPlan.InteriorSpans(beam);
+            LastWarnings = r.Warnings.Distinct().ToList();
 
             Label(title + " — " + Math.Round(beam.B) + "×" + Math.Round(beam.H) + ", алгасал " + Math.Max(0, sup.Count - 1) + ", хомут Ø" + r.StirrupD
                 + " @" + r.S1 + "/" + r.S2 + (r.Warnings.Count > 0 ? "   ⚠ " + r.Warnings.Count : ""), 8, 4, null, 12);
@@ -117,7 +145,21 @@ namespace MglBb.BeamRebar
                     }
                 }
             };
+            // Сонгосон алгасал — цайвар цэнхэр дэвсгэр (схемээр сонгоно).
+            if (SelectedSpan >= 0 && SelectedSpan < _bSpans.Count)
+                Box(X(_bSpans[SelectedSpan].Lo), Z(beam.H) - 18, X(_bSpans[SelectedSpan].Hi), Z(0) + 28, new SolidColorBrush(Color.FromRgb(0xDD, 0xEB, 0xFB)), null);
             foreach (BbSupport s in sup) Box(X(s.Lo), Z(beam.H) - 10, X(s.Hi), Z(0) + 14, Support, null);
+            // Алгаслын цэвэр урт ба дугаар (Alpha BIM-ийн хэмжээсийн мөр шиг) — доод нүүрний доор.
+            for (int i = 0; i < _bSpans.Count; i++)
+            {
+                double xa = X(_bSpans[i].Lo), xb = X(_bSpans[i].Hi);
+                if (xb - xa < 30) continue;
+                Add(new TextBlock
+                {
+                    Text = (i + 1) + ":  " + Math.Round(_bSpans[i].Hi - _bSpans[i].Lo), FontSize = 10, Width = xb - xa, TextAlignment = TextAlignment.Center,
+                    Foreground = i == SelectedSpan ? Brushes.MediumBlue : Brushes.DimGray, FontWeight = i == SelectedSpan ? FontWeights.SemiBold : FontWeights.Normal, IsHitTestVisible = false,
+                }, xa, Z(0) + 15);
+            }
             Box(X(0), Z(beam.H), X(beam.Length), Z(0), Concrete, Brushes.Gray);
             foreach (BbLoadPoint lp in beam.LoadPoints) Box(X(lp.Lo), Z(beam.H), X(lp.Hi), Z(beam.H - lp.SoffitDepth), Support, Brushes.Gray);
 
@@ -200,9 +242,12 @@ namespace MglBb.BeamRebar
             drawGrids();
 
             // Огтлол: эхний дунд тулгуурын нүүрнээс 100 (эсвэл 1-р алгаслын төв).
-            double xs = sup.Count > 2 ? sup[1].Hi + 100 : r.Spans.Count > 0 ? r.Spans[0].Mid : beam.Length / 2;
-            Line(X(xs), Z(beam.H) - 14, X(xs), Z(0) + 14, Brushes.Black, 0.8);
+            double xs = !double.IsNaN(SectionX) ? Math.Max(1, Math.Min(beam.Length - 1, SectionX))
+                : SelectedSpan >= 0 && SelectedSpan < _bSpans.Count ? Math.Min(_bSpans[SelectedSpan].Mid, _bSpans[SelectedSpan].Lo + 100)
+                : sup.Count > 2 ? sup[1].Hi + 100 : r.Spans.Count > 0 ? r.Spans[0].Mid : beam.Length / 2;
+            Line(X(xs), Z(beam.H) - 14, X(xs), Z(0) + 14, Brushes.Black, 1.2);
             Label("1", X(xs) + 2, Z(beam.H) - 16, null, 10);
+            _secAt = xs;
             DrawBeamSection(r, beam, p, xs, W * 0.72, W - 10, H);
         }
 
@@ -212,7 +257,7 @@ namespace MglBb.BeamRebar
             double ox = left + (right - left - beam.B * k) / 2, oy = 30 + beam.H * k;
             Func<double, double> Y = y => ox + y * k;
             Func<double, double> Z = z => oy - z * k;
-            Label("1–1", left + 4, 4, null, 12);
+            Label("1–1   x = " + Math.Round(xs), left + 4, 4, null, 12);
             Box(Y(0), Z(beam.H), Y(beam.B), Z(0), Concrete, Brushes.Gray);
             foreach (BbTieShape s in r.StirrupShapes)
             {
@@ -304,8 +349,13 @@ namespace MglBb.BeamRebar
                 e.Handled = true;
                 return;
             }
-            if (ToSection(pt, out double x, out double y)) { SectionClick?.Invoke(x, y, e.ChangedButton); e.Handled = true; }
+            if (ToSection(pt, out double x, out double y)) { SectionClick?.Invoke(x, y, e.ChangedButton); e.Handled = true; return; }
+            if (e.ChangedButton == System.Windows.Input.MouseButton.Left && ToStation(pt, out double st, out int span)) { SpanClick?.Invoke(span, st); e.Handled = true; }
         }
+
+        /// <summary>Сүүлд зурсан огтлолын станц (мм).</summary>
+        double _secAt;
+        public double SectionAt { get { return _secAt; } }
 
         protected override void OnMouseUp(System.Windows.Input.MouseButtonEventArgs e)
         {
@@ -327,7 +377,8 @@ namespace MglBb.BeamRebar
                 return;
             }
             bool inside = ToSection(e.GetPosition(this), out double x, out double y);
-            Cursor = GhostD > 0 && inside ? System.Windows.Input.Cursors.Cross : inside ? System.Windows.Input.Cursors.Hand : null;
+            Cursor = GhostD > 0 && inside ? System.Windows.Input.Cursors.Cross : inside || (_cIn == null && SpanClick != null && ToStation(e.GetPosition(this), out double _, out int _))
+                ? System.Windows.Input.Cursors.Hand : null;
             if (_ghost == null) return;
             _ghost.Visibility = GhostD > 0 && inside ? Visibility.Visible : Visibility.Collapsed;
             if (GhostD <= 0 || !inside) return;
@@ -356,6 +407,7 @@ namespace MglBb.BeamRebar
         public void ShowColumn(BbColumnInput c, BbColumnPreset p, string title, double selX = double.NaN, double selY = double.NaN, string hint = null)
         {
             Children.Clear();
+            _bKx = 0;
             _redraw = () => ShowColumn(c, p, title, selX, selY, hint);
             if (!ReferenceEquals(c, _zoomFor)) { _zoomFor = c; _zoom = 1; _panX = _panY = 0; }
             BbColumnRebar r = BbColumnRebarPlan.Plan(c, p);
