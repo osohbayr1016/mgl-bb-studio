@@ -2446,7 +2446,7 @@ namespace MglBb.Gate
                             case "learn": res = MglBb.Learn.LearnFlow.Run(ud); break;
                             case "settings": res = MglBb.Settings.SettingsFlow.Run(ud); break;
                             case "dimline": res = MglBb.DimLines.DimLineFlow.Run(ud); break;
-                            case "beamrebar": MglBb.BeamRebar.BeamRebarFlow.ShotPath = kv.TryGetValue("shot", out string bsp) ? bsp : null; try { res = MglBb.BeamRebar.BeamRebarFlow.Run(ud); } finally { MglBb.BeamRebar.BeamRebarFlow.ShotPath = null; } break;
+                            case "beamrebar": MglBb.BeamRebar.BeamRebarFlow.ShotPath = kv.TryGetValue("shot", out string bsp) ? bsp : null; MglBb.BeamRebar.BeamRebarFlow.ShotTab = kv.TryGetValue("tab", out string btab) && int.TryParse(btab, out int bti) ? bti : 0; MglBb.BeamRebar.BeamRebarFlow.ShotAct = kv.ContainsKey("act"); try { res = MglBb.BeamRebar.BeamRebarFlow.Run(ud); } finally { MglBb.BeamRebar.BeamRebarFlow.ShotPath = null; MglBb.BeamRebar.BeamRebarFlow.ShotTab = 0; MglBb.BeamRebar.BeamRebarFlow.ShotAct = false; } break;
                             case "colrebar": res = MglBb.BeamRebar.ColumnRebarFlow.Run(ud); break;
                             case "wallrebar": MglBb.WallRebar.WallRebarFlow.ShotPath = kv.TryGetValue("shot", out string wsp) ? wsp : null; try { res = MglBb.WallRebar.WallRebarFlow.Run(ud); } finally { MglBb.WallRebar.WallRebarFlow.ShotPath = null; } break;
                             case "slabrebar": MglBb.SlabRebar.SlabRebarFlow.ShotPath = kv.TryGetValue("shot", out string ssp) ? ssp : null; try { res = MglBb.SlabRebar.SlabRebarFlow.Run(ud); } finally { MglBb.SlabRebar.SlabRebarFlow.ShotPath = null; } break;

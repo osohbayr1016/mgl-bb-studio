@@ -29,6 +29,10 @@ namespace MglBb.BeamRebar
         internal const string Title = "MGL ББ — Арматур үүсгэх";
         /// <summary>Тест (gate flow:cmd=beamrebar;marks=…;shot=…png): цонхыг зураад, мөрийн түлхүүрийг «.txt»-д бичээд хаана (үүсгэхгүй, хадгалахгүй).</summary>
         internal static string ShotPath;
+        /// <summary>Gate-ийн зураг: нээх таб (0 = «Үндсэн арматур», 3 = «Туслах дамнуруу» — туслахтай эхний мөрийг сонгоно).</summary>
+        internal static int ShotTab;
+        /// <summary>Gate-ийн зураг: цонхны үйлдлийг автоматаар шалгах (дээд «+», хомутын хэлбэр, 2-р алгасал схемээр, огтлолцлын хомут +) — дараа нь мөрийн утгыг «.after.txt»-д.</summary>
+        internal static bool ShotAct;
 
         static string BookPath(Document doc)
         {
@@ -96,6 +100,15 @@ namespace MglBb.BeamRebar
                     win.Close();
                 };
                 win.ShowDialog();
+                try
+                {
+                    File.WriteAllLines(shot + ".after.txt", items.Select(it =>
+                    {
+                        BbRebarRow rw = book.Row(it.Key);
+                        return it.Key + "	top=" + rw.Top + "	layout=" + rw.Layout + "	span2.s1=" + rw.Span(1).S1 + "	lps=" + string.Join(";", rw.LoadPoints.Where(l => !l.Empty).Select(l => Math.Round(l.X) + ":" + l.Stirrups + "@" + l.Pitch));
+                    }));
+                }
+                catch { }
                 return Result.Cancelled;
             }
             if (win.ShowDialog() != true) return Result.Cancelled;

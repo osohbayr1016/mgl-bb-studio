@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="mn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Дамнурууны арматур — гарын авлага</title>
+<style>
+  :root { --ink:#1d2430; --muted:#5b6575; --line:#d9dee6; --bg:#ffffff; --panel:#f5f7fa; --ok:#1b7f3b; --bad:#b42318; --accent:#2557c7; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --ink:#e6e9ef; --muted:#a3acb9; --line:#3a4250; --bg:#151a21; --panel:#1e242d; --ok:#5cc47e; --bad:#ff7a6e; --accent:#7ea2ff; } }
+  :root[data-theme="dark"] { --ink:#e6e9ef; --muted:#a3acb9; --line:#3a4250; --bg:#151a21; --panel:#1e242d; --ok:#5cc47e; --bad:#ff7a6e; --accent:#7ea2ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 16px 60px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  h2 { font-size: 19px; margin: 32px 0 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+  ol, ul { padding-left: 22px; }
+  li { margin: 5px 0; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .card h3 { margin: 0 0 6px; font-size: 16px; }
+  .ok h3 { color: var(--ok); } .bad h3 { color: var(--bad); }
+  code { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-family: Consolas, monospace; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  td, th { border: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: var(--panel); }
+  .sw { display:inline-block; width:14px; height:14px; border-radius:3px; vertical-align:-2px; margin-right:6px; }
+  figure { margin: 10px 0; }
+  figcaption { color: var(--muted); font-size: 14px; }
+  svg text { font-family: "Segoe UI", sans-serif; }
+  .check li::marker { content: "☐  "; }
+</style>
+</head>
+<body>
+<main>
+<h1>Дамнурууны арматур — гарын авлага</h1>
+<p class="sub">«MGL ББ Студи» → «Арматур үүсгэх» → дамнуруу.  Нэг цонхонд олон марк; марк бүрийг табаар засаж, схем дээр шалгаад «Үүсгэх».</p>
+
+<h2>1. Ажлын дараалал</h2>
+<ol>
+  <li><b>Систем сонгох:</b> «Раман холбоост систем» эсвэл «Энгийн рам», бетон, ган.  Анхдагч бүх утга үүнээс хамаарна.</li>
+  <li><b>Анхдагч утгыг бөглөх (заавал биш):</b> «Даалгавар…» (MGL Лира даалгавар), «LIRA CSV…» (As), эсвэл загварын гар арматураас сурсан хэв маяг.  Бичсэн утгыг хэзээ ч дарж бичихгүй.</li>
+  <li><b>Марк сонгох:</b> зүүн талын жагсаалтаас.  Баруун талын табууд тэр маркийг харуулна.</li>
+  <li><b>Схемийг шалгах:</b> доорх фасад дээр алгасал дээр дарвал тэр алгасал сонгогдож, огтлол дарсан цэг дээр зурагдана.  Улаан мөр = анхааруулга.</li>
+  <li><b>«Үүсгэх»:</b> гинж бүр нэг undo-тай.  Өмнө нь plugin-ий үүсгэсэн арматур солигдоно; гараар тавьсныг зөвхөн тэмдэглэсэн бол.</li>
+</ol>
+
+<h2>2. Утга оруулах</h2>
+<div class="grid">
+  <div class="card"><h3>Арматур (тоо × Ø)</h3>
+    <p><b>− / +</b> товчоор тоо, жагсаалтаас <b>Ø</b>.  <b>↺</b> = анхдагч руу буцах.  Тоо 0 = байхгүй.</p>
+    <p><b>Саарал</b> = анхдагч (систем / LIRA / сурсан хэв маяг); <b>хар</b> = таны бичсэн.</p></div>
+  <div class="card"><h3>Кодын нүд (туршлагатай хэрэглэгч)</h3>
+    <p>Сонголтын хажууд <code>6Ø25</code> гэж шууд бичиж болно — хоёр тийш синхрон.  <code>0</code> = байхгүй, хоосон = анхдагч.</p>
+    <p>«Код (бүх багана)» — олон маркийг нэг хүснэгтээр засах.</p></div>
+</div>
+
+<h2>3. Табууд</h2>
+<table>
+  <tr><th>Таб</th><th>Юу засах</th></tr>
+  <tr><td>Үндсэн арматур</td><td>Тулгуурын дээд, голын дээд (монтаж), нэмэлт дээд, доод, нэмэлт доод, хажуугийн (тал бүрд эгнээ × Ø), савааны зай (<code>60 120 60</code>, <code>3x100</code>).</td></tr>
+  <tr><td>Хомут</td><td>Хэлбэрийг зургаар (▭ 2 салаа, ▭▭ 4 салаа, ▣ гадна + дотоод, C, S, гурвалжин), Ø, s1 (тулгуурын бүс), s2 (гол).</td></tr>
+  <tr><td>Алгасал</td><td>Алгасал бүрд: үүсгэх / үгүй, эхлэл ба төгсгөлийн тулгуурын дээд (хоёр талд өөр Ø), нэмэлт дээд, нэмэлт доод, s1 / s2.  Схем дээр дарж эсвэл дугаар товчоор сонгоно.</td></tr>
+  <tr><td>Туслах дамнуруу</td><td>Тулсан туслах дамнуруу бүрд (огтлолцол): нэмэлт (өлгөх) хомутын тоо ба алхам, муруй (эмээлний) арматурын тоо × Ø ба дээд хэвтээ L3, эсвэл огт тавихгүй.  «Бүх огтлолцолд хуулах» = нэг засварыг бүгдэд.  ✎ = засвартай, ✕ = унтраасан.</td></tr>
+</table>
+
+<h2>4. Тохиргоо ба алтан дүрэм</h2>
+<ul>
+  <li><b>«Тохиргоо»</b> товч — сонгосон маркийн ажиллаж буй бүх дүрэм нэрээрээ, утгатай (хамгаалах үе, анкер, хомутын бүс, эмээлний арматур, хажуугийн арматур, шаталсан залгаас).</li>
+  <li><b>🔒</b> = таны баталсан алтан дүрэм.  Зөвхөн таны үгээр «Алтан дүрэм» цонхонд өөрчлөгдөнө.  Туслах дамнурууны табаар нэг огтлолцолд өөр утга өгвөл зөвхөн тэр огтлолцолд хэрэгжиж, алтан дүрэм хэвээр.</li>
+</ul>
+
+<h2>5. Шаталсан дамнуруу</h2>
+<ul>
+  <li><b>Тулгуур (багана) дээр</b> өндөр солигдвол хоёр хэсэг тус тусдаа баганад анкерлана.</li>
+  <li><b>Тулгуургүй</b> залгаасанд хөрш хэсгийн дээд нүүр доогуур (эсвэл доод нүүр дээгүүр) бол бетоноос гарах арматур энэ хэсэгт бүтэн өндрийн хөлтэй зогсоно; хөршийнх гүн хэсэг рүү анкерлах уртаар шулуун орно.  Схем дээр «Шаталсан залгаас» анхааруулга гарна.</li>
+</ul>
+
+<h2>6. Шалгалт (улаан мөр)</h2>
+<ul class="check">
+  <li>Тулгуурын дээд / доод талбай LIRA-ийн As-аас бага.</li>
+  <li>Хомутын Ø, алхам нормоос зөрсөн (норм зөрчигдвөл автоматаар засаж мэдэгдэнэ).</li>
+  <li>Арматур нэг эгнээнд багтахгүй, анкерлах урт хүрэхгүй, хамгаалах үе бага.</li>
+  <li>Уншигдаагүй код (жишээ нь <code>6Ф25 </code> буруу бичсэн).</li>
+</ul>
+</main>
+</body>
+</html>

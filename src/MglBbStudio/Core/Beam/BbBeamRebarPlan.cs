@@ -540,9 +540,10 @@ namespace MglBb.Core
             double xeB = joinR ? beam.Length + lanJ : cantR ? beam.Length + tipE - eB : sup[last].Hi - (p.BendEnds ? p.EndOffsetBottom : eB);
             // Шаталсан залгаас (тулгуургүй): хөршийн дээд нүүр доогуур / доод нүүр дээгүүр бол шулуун үргэлжлэх арматур бетоноос гарна — энэ хэсгийн
             // үзүүрт хамгаалах үе хүртэл, бүтэн өндрийн хөлтэй зогсоно (хөршийн арматур энэ гүн хэсэг рүү шулуун анкерлана).
-            const double StepTol = 10;
-            bool stTL = joinL && beam.StepTopStart < -StepTol, stTR = joinR && beam.StepTopEnd < -StepTol;
-            bool stBL = joinL && beam.StepBotStart > StepTol, stBR = joinR && beam.StepBotEnd > StepTol;
+            // Зөрүү хамгаалах үе + хомутын хагасаас бага бол шулуун арматур хөршид хангалттай бетонтой (жижиг зөрүү, загварын нарийвчлал).
+            double tolT = Math.Max(10, cTop / 2), tolB = Math.Max(10, cb / 2);
+            bool stTL = joinL && beam.StepTopStart < -tolT, stTR = joinR && beam.StepTopEnd < -tolT;
+            bool stBL = joinL && beam.StepBotStart > tolB, stBR = joinR && beam.StepBotEnd > tolB;
             if (stTL) xsT = eT;
             if (stTR) xeT = beam.Length - eT;
             if (stBL) xsB = eB;
