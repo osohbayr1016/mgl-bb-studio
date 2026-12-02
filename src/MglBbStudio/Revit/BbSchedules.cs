@@ -282,7 +282,13 @@ namespace MglBb.RevitSide
         }
 
         /// <summary>Гишүүний түүврүүд (хувилсан/байгаа).  Хоосон гарсныг асуудал болгоно.</summary>
-        public static List<ViewSchedule> ForMember(Document doc, string mark, IList<Role> roles, List<BbIssue> issues, List<string> notes)
+        /// <summary>Нэрэнд түвшний муж («/13.50 ÷ 18.00/», «-4.50÷+0.00») — давхрын хэсгийн түүвэр.</summary>
+        internal static bool LevelRange(string name)
+        {
+            return !string.IsNullOrEmpty(name) && (name.IndexOf('÷') >= 0 || System.Text.RegularExpressions.Regex.IsMatch(name, @"[-+]?\d+[.,]\d+\s*(\.\.\.|…|-|–)\s*[-+]?\d+[.,]\d+"));
+        }
+
+        public static List<ViewSchedule> ForMember(Document doc, string mark, IList<Role> roles, List<BbIssue> issues, List<string> notes, bool preferPlaced = false)
         {
             var res = new List<ViewSchedule>();
             // Гишүүний арматурын бодит Partition-ууд (тэмдэгтэй) — шүүлтүүрийн утгыг үүнд тааруулна: жишээний «БАГАНА Б-1» (GATEWAY A) → энэ
@@ -294,9 +300,38 @@ namespace MglBb.RevitSide
             var byName = new Dictionary<string, ViewSchedule>(StringComparer.OrdinalIgnoreCase);
             foreach (ViewSchedule v in new FilteredElementCollector(doc).OfClass(typeof(ViewSchedule)).Cast<ViewSchedule>())
                 if (!v.IsTemplate && !byName.ContainsKey(v.Name ?? "")) byName[v.Name ?? ""] = v;
+            // Инженерийн хуудсанд аль хэдийн байрласан энэ гишүүний түүвэр (хэрэглэгчийн GATEWAY B 5-11: «201.ББ.РАМ.АРМАТУР ДДн-5/variable/» — хувьсах
+            // урттай хомутыг нэг мөрөөр; энгийн «… ДДН-5» нь 2 дахин өндөр, 2026-12-01 «variable түүврийг зас»): ижил төрлийн (201 / 204 …) байрласан
+            // хувилбарыг энгийн байрлаагүйгээс ТҮРҮҮЛЖ авна.
+            var placedOn = new Dictionary<long, HashSet<long>>();   // түүвэр → хуудсууд
+            foreach (ScheduleSheetInstance q in new FilteredElementCollector(doc).OfClass(typeof(ScheduleSheetInstance)).Cast<ScheduleSheetInstance>())
+            {
+                if (q.IsTitleblockRevisionSchedule) continue;
+                if (!placedOn.TryGetValue(q.ScheduleId.Value, out HashSet<long> ss)) placedOn[q.ScheduleId.Value] = ss = new HashSet<long>();
+                ss.Add(q.OwnerViewId.Value);
+            }
+            // Зөвхөн ДАМНУРУУНД (preferPlaced) — баганад давхрын хэсгийн «… Б-3 /13.50 ÷ 18.00/» түүврийг бүтэн Б-3-ын оронд авч байв (integrator,
+            // GATEWAY C Б-3, 2026-12-01).  Түвшний мужтай («÷») нэрийг хэзээ ч авахгүй.
+            var mine = !preferPlaced ? new List<ViewSchedule>() : byName.Values.Where(v => placedOn.ContainsKey(v.Id.Value) && TokenIndex(v.Name ?? "", mark) >= 0 && !LevelRange(v.Name)).ToList();
+            // Энэ гишүүний түүвэр хамгийн олон байрласан хуудас — тэнд байгаа хувилбар давуу.
+            long homeSheet = mine.SelectMany(v => placedOn[v.Id.Value]).GroupBy(x => x).OrderByDescending(gr => gr.Count()).Select(gr => gr.Key).FirstOrDefault();
             foreach (Role r in roles)
             {
                 string name = r.Pattern.Replace("{mark}", mark);
+                byName.TryGetValue(name, out ViewSchedule exact);
+                if (exact == null || !placedOn.ContainsKey(exact.Id.Value))
+                {
+                    string fam = Family(r.Pattern);
+                    ViewSchedule alt = mine.Where(v => v != exact && !res.Contains(v) && string.Equals(Family(v.Name ?? ""), fam, StringComparison.OrdinalIgnoreCase))
+                        .OrderByDescending(v => placedOn[v.Id.Value].Contains(homeSheet)).ThenBy(v => v.Name, StringComparer.Ordinal).FirstOrDefault();
+                    if (alt != null)
+                    {
+                        notes?.Add(mark + ": «" + name + "»-ийн оронд хуудсанд байгаа «" + alt.Name + "» түүврийг авав.");
+                        res.Add(alt);
+                        continue;
+                    }
+                }
+                if (exact != null && res.Contains(exact)) continue;
                 if (byName.TryGetValue(name, out ViewSchedule have))
                 {
                     // Төсөлд байгаа түүвэр хуучин Partition-той хоосон бол (ЖИШЭЭ-2 «202 … НЭГДСЭН ДН-4» = «ДАМНУРУУ ДН-4» атал арматур нь

@@ -782,7 +782,7 @@ namespace MglBb.Generate
                     });
             }
             if (roles.Count == 0) return null;
-            return BbSchedules.ForMember(doc, mark, roles, issues, notes);
+            return BbSchedules.ForMember(doc, mark, roles, issues, notes, preferPlaced: kind == BbMemberKind.Beam || kind == BbMemberKind.BeamAux);
         }
 
         /// <summary>Өгсөн түүврүүдийг зурагтай хуудсанд (багтаагүйг «… ТҮҮВЭР» хуудсанд) — <see cref="PlaceSchedules"/>-ийн байрлуулах хэсэг.</summary>
